@@ -36,6 +36,16 @@ class TaskCriteriaTests(unittest.TestCase):
         body = core.section(core.task_path(self.root, 'T1').read_text(), 'Acceptance criteria')
         self.assertIn('- [ ] brief shows the decision in a new session — failed: regressed after refactor', body)
 
+    def test_hand_written_prose_in_the_section_is_kept(self):
+        path = core.task_path(self.root, 'T1')
+        path.write_text(core.set_section(path.read_text(), 'Acceptance criteria', 'Context: the user cares about speed.\n- plain bullet note'), encoding='utf-8')
+        core.task_criteria(self.root, 'T1', 'add', 'brief loads in under a second')
+        core.task_criteria(self.root, 'T1', 'pass', '1', 'timed 0.3 s')
+        body = core.section(path.read_text(), 'Acceptance criteria')
+        self.assertIn('Context: the user cares about speed.', body)
+        self.assertIn('- plain bullet note', body)
+        self.assertIn('- [x] brief loads in under a second — evidence: timed 0.3 s', body)
+
     def test_refusals(self):
         with self.assertRaisesRegex(core.WsError, 'No criteria yet'):
             core.task_criteria(self.root, 'T1', 'pass', '1', 'x')

@@ -2246,22 +2246,24 @@ def task_criteria(root, task_id, action='list', value='', evidence=''):
         worker, token = _claim_defaults(root, task_id, None, None)
         if meta.get('claimed_by') and (worker != meta['claimed_by'] or token != meta.get('claim_token')):
             raise WsError(f'{task_id} is claimed by {meta["claimed_by"]}; claim it or ask them.')
-        lines = [l for l in section(text, 'Acceptance criteria').splitlines() if CRITERION_RE.match(l)]
+        all_lines = section(text, 'Acceptance criteria').splitlines()  # prose the user wrote here is kept as it is
+        slots = [i for i, l in enumerate(all_lines) if CRITERION_RE.match(l)]
+        lines = [all_lines[i] for i in slots]
         if action == 'add':
             item = ' '.join(redact(strip_private(value)).split()).replace('<!--', '&lt;!--')
             if len(item) < 5: raise WsError('Write the criterion as a checkable outcome, e.g. "ws brief shows the decision in a new session".')
             if ' — evidence: ' in item or ' — failed: ' in item: raise WsError('A criterion cannot contain " — evidence: " or " — failed: ".')
-            lines.append(f'- [ ] {item}')
+            all_lines.append(f'- [ ] {item}')
         elif action in ('pass', 'fail'):
             if not str(value).isdigit() or not 1 <= int(value) <= len(lines):
                 raise WsError(f'Criterion number must be 1-{len(lines)}; see `ws task criteria {task_id}`.' if lines else f'No criteria yet: `ws task criteria {task_id} add "<outcome>"`.')
             note = ' '.join(redact(strip_private(evidence)).split()).replace('<!--', '&lt;!--')
             if not note: raise WsError('Evidence is required: the command and its result, a PR, or what failed.')
             item = CRITERION_RE.match(lines[int(value) - 1]).group(2)
-            lines[int(value) - 1] = f"- [{'x' if action == 'pass' else ' '}] {item} — {'evidence' if action == 'pass' else 'failed'}: {note}"
+            all_lines[slots[int(value) - 1]] = f"- [{'x' if action == 'pass' else ' '}] {item} — {'evidence' if action == 'pass' else 'failed'}: {note}"
         else:
             raise WsError('Use add, pass or fail.')
-        atomic_write(path, set_meta(set_section(text, 'Acceptance criteria', '\n'.join(lines)), {'updated': now()}))
+        atomic_write(path, set_meta(set_section(text, 'Acceptance criteria', '\n'.join(all_lines).strip('\n')), {'updated': now()}))
     return task_criteria(root, task_id)
 
 
