@@ -1,0 +1,1 @@
+Added: `ws lesson add "<rule>" --always` saves a standing rule that every brief shows in full near the top (at most 8 rules of 40 words), for instructions that must reach every session regardless of the task.
