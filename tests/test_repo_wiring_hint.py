@@ -2,10 +2,11 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+import unittest
 
 from test_ws import Base, KIT
 from testutil import run_ws
-from ws import core, upgrade
+from ws import core, repo, upgrade
 
 
 class RepoWiringHintTests(Base):
@@ -37,7 +38,8 @@ class RepoWiringHintTests(Base):
                 before = self.snapshot()
                 state = core.status(self.root)['repo_wiring'][0]
                 self.assertEqual(state, dict(repo=str(self.project), kit_version='0.1.0-beta.6',
-                                             current=False, blocked_by=['.codex/config.toml'] if edited else []))
+                                             current=False, blocked_by=['.codex/config.toml'] if edited else [],
+                                             missing=[]))
                 migration = upgrade.migration_result(self.root, {})
                 self.assertIn(f'Repo wiring for {self.project}: 0.1.0-beta.6 -> run: cd ', migration)
                 self.assertIn('&& ws start', migration)
@@ -88,3 +90,19 @@ class RepoWiringHintTests(Base):
         self.assertIsNone(state['kit_version'])
         self.assertEqual(state['blocked_by'], ['.ws-start.json'])
         self.assertEqual(record.read_bytes(), before)
+
+    def test_missing_recorded_file_is_reported_as_missing_not_as_a_blocker(self):
+        cfg = core.config(self.root)
+        cfg['kit_version'] = '0.1.0-beta.6'
+        (self.root / 'workspace.json').write_text(json.dumps(cfg))
+        (self.project / '.codex/hooks.json').unlink()
+        state = core.status(self.root)['repo_wiring'][0]
+        self.assertEqual(state['missing'], ['.codex/hooks.json'])
+        self.assertNotIn('.codex/hooks.json', state['blocked_by'])
+        hint = '\n'.join(repo.wiring_hints([state]))
+        self.assertIn('1 recorded file(s) missing; ws start recreates them', hint)
+        self.assertNotIn('first fix .codex/hooks.json', hint)
+
+
+if __name__ == '__main__':
+    unittest.main()

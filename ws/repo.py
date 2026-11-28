@@ -326,7 +326,7 @@ def wiring_status(root):
     except (OSError, ValueError):
         return result
     for project in projects:
-        version, blockers = None, []
+        version, blockers, missing = None, [], []
         try:
             state = load(project)
             version = state.get('kit_version')
@@ -337,7 +337,7 @@ def wiring_status(root):
                     raise ValueError('Invalid file entry')
                 target = path(project, name)
                 if not target.is_file():
-                    blockers.append(name)
+                    missing.append(name)  # ws start recreates it; nothing for the user to fix first
                     continue
                 raw = target.read_bytes()
                 if hashlib.sha256(raw).hexdigest() == entry.get('sha'):
@@ -350,7 +350,8 @@ def wiring_status(root):
         except (OSError, ValueError, TypeError, KeyError):
             blockers.append(LINK)
         result.append(dict(repo=str(project), kit_version=version,
-                           current=version == current_version, blocked_by=sorted(set(blockers))))
+                           current=version == current_version, blocked_by=sorted(set(blockers)),
+                           missing=sorted(set(missing))))
     return result
 
 
@@ -366,6 +367,8 @@ def wiring_hints(states):
         for name in state['blocked_by']:
             fix = ': ws connect codex prints the expected block' if name == '.codex/config.toml' else ''
             line += f' (first fix {name}{fix})'
+        if state.get('missing'):
+            line += f" ({len(state['missing'])} recorded file(s) missing; ws start recreates them)"
         lines.append(line)
     return lines
 
