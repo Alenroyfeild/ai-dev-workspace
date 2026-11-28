@@ -3122,7 +3122,17 @@ def validate(root):
             warnings.append(f'{path.relative_to(root)}: looks like it contains a secret; remove it')
         scanned = re.sub(r'`[^`\n]*`', '', FENCE_RE.sub('', text))  # links in code are examples, not links
         for target in re.findall(r'\[\[([^\]|#]+)', scanned):
-            if posixpath.normpath(target.strip()).casefold() not in names:
+            link = target.strip()
+            relative = link.startswith(('./', '../'))
+            if relative:
+                resolved = (path.parent / link).resolve()
+                try:
+                    key = resolved.relative_to(v.resolve()).as_posix().casefold()
+                except ValueError:  # Relative links may not escape the vault.
+                    key = ''
+            else:
+                key = posixpath.normpath(link).casefold()
+            if key not in names:
                 errors.append(f'{path.relative_to(root)}: broken link [[{target}]]')
     return {'valid': not errors, 'errors': errors, 'warnings': warnings}
 
