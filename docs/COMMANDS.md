@@ -98,7 +98,7 @@ Details:
 | Command | What it does |
 |---|---|
 | `ws search "<words>" [--category C]` | Ranked snippets from the vault notes. Team entries are included, private hits first. |
-| `ws lesson add "<what happened -> rule>" [--tag T] [--path GLOB] [--area A] [--team]` | Save a lesson. `--tag` and `--path` are repeatable. |
+| `ws lesson add "<what happened -> rule>" [--tag T] [--path GLOB] [--area A] [--team] [--always]` | Save a lesson. `--tag` and `--path` are repeatable. `--always` makes it a standing rule: shown in full near the top of every brief, whatever the task (at most 8 rules, 40 words each and 60 words in total, so the brief keeps the next action; CLI only). |
 | `ws lesson search ["<words>"]` | Search lessons. Without words, lists all of them. |
 | `ws lesson review [--days N]` | Read-only manual review of lessons dated more than N days ago (default 60), oldest first. Uses saved date stamps, not last use; counts undated/invalid dates separately. Never deletes or edits lessons or promoted rules. |
 | `ws know add "text" [--category C] [--team]` | Save a standalone knowledge note. Categories: `product`, `feature`, `domain`, `repo`, `runbook`, `other` (default). Private unless `--team`. |
