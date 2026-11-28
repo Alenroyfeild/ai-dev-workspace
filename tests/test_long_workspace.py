@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -9,6 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from fixtures import long_workspace
 from fixtures.long_workspace import EARLY_SEARCH, LATEST_DECISION, NEXT_ACTION, create
 from testutil import rmtree_owned
 from ws import core
@@ -75,6 +77,18 @@ class LongWorkspaceTests(unittest.TestCase):
         self.assertIn('Syntheticparagraphwithmissingspaces', handoff)
         self.assertEqual(len(core._list_items(core.section(text, 'Do not redo'))), 1)
 
+    def test_crlf_checkout_preserves_the_beta6_exclude_ownership_block(self):
+        templates = self.base / 'crlf-templates'
+        shutil.copytree(long_workspace.TEMPLATES, templates)
+        exclude = templates / 'git-exclude.template'
+        exclude.write_bytes(exclude.read_bytes().replace(b'\r\n', b'\n').replace(b'\n', b'\r\n'))
+        with mock.patch.object(long_workspace, 'TEMPLATES', templates):
+            workspace, repo = create(self.base / 'crlf-home')
+        state = json.loads((repo / '.ws-start.json').read_text())
+        import base64
+        self.assertIn(base64.b64decode(state['exclude_block']), (repo / '.git/info/exclude').read_bytes())
+        self.assertTrue((workspace / 'vault/Tasks/main.md').is_file())
+
     def test_synthetic_task_is_deterministic_across_disposable_homes(self):
         second_workspace, second_repo = create(self.base / 'other-home')
         first = (self.workspace / 'vault/Tasks/main.md').read_text(encoding='utf-8').replace(self.repo.as_posix(), '<repo>')
@@ -110,9 +124,8 @@ class LongWorkspaceTests(unittest.TestCase):
                 backups = list((self.workspace / '.ws/backups').glob('*/' + name))
                 self.assertTrue(any(hashlib.sha256(path.read_bytes()).hexdigest() == workspace_before[name][1] for path in backups))
 
-    @unittest.expectedFailure
     def test_upgrade_names_outdated_repo_and_fix_command(self):
-        # MIG-WIRING-HINT: current result reports a version but not the repo and repair command.
+        # MIG-WIRING-HINT is now merged; the fixture must keep this fix covered.
         result = self.ws('upgrade', '--yes')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         status = self.ws('status')

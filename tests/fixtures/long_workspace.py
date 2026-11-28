@@ -77,7 +77,8 @@ def create(home):
     for name, record in state['files'].items():
         record['sha'] = hashlib.sha256((repo / name).read_bytes()).hexdigest()
     (repo / '.ws-start.json').write_text(json.dumps(state, indent=2) + '\n', encoding='utf-8')
-    exclude = (TEMPLATES / 'git-exclude.template').read_bytes()
+    # Normalize checkout line endings before comparing with the stored LF block.
+    exclude = (TEMPLATES / 'git-exclude.template').read_text(encoding='utf-8').encode('utf-8')
     if base64.b64decode(state['exclude_block']) not in exclude:
         raise ValueError('beta.6 exclude template does not match its ownership record')
     (repo / '.git/info/exclude').write_bytes(exclude)

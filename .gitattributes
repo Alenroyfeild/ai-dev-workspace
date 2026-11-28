@@ -1,1 +1,4 @@
 CHANGELOG.md merge=union
+
+# Keep historical fixture templates byte-stable across Windows checkouts.
+tests/fixtures/beta6/** text eol=lf
