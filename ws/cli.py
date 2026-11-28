@@ -398,6 +398,9 @@ def main(argv=None):
     s.add_argument('--worker', help='label for this session (default: $USER)')
     s = t.add_parser('find', help='find tasks by ID, branch or title'); s.add_argument('ref', help='ID, branch or title text')
     s = t.add_parser('fix-status', help='rename imported status spellings (complete, in-progress, queued...) to standard ones; preview unless --yes'); s.add_argument('--yes', action='store_true')
+    s = t.add_parser('criteria', help='acceptance criteria as a fixed checklist: add items, then mark them pass/fail with evidence')
+    s.add_argument('id'); s.add_argument('step', nargs='?', default='list', choices=('list', 'add', 'pass', 'fail'))
+    s.add_argument('value', nargs='?', default='', help='criterion text (add) or number (pass/fail)'); s.add_argument('--evidence', default='')
     s = t.add_parser('sha', help='print the task record\'s current sha (pass it as --expected-sha)'); s.add_argument('id')
     s = t.add_parser('show', help='print one task record'); s.add_argument('id'); s.add_argument('--section', action='append', help='print only this section; repeat for several')
     s.add_argument('--start-here', action='store_true', help='print a human start-here page built from the saved memory (Markdown)')
@@ -897,6 +900,7 @@ def main(argv=None):
             elif a.action == 'find': out(core.task_find(root, a.ref))
             elif a.action == 'depend': out(core.task_depend(root, a.id, a.on))
             elif a.action == 'sha': out(core.task_read(root, a.id)['sha'])
+            elif a.action == 'criteria': out(core.task_criteria(root, a.id, a.step, a.value, a.evidence))
             elif a.action == 'fix-status': out(core.task_fix_status(root, a.yes))
             elif a.action == 'import':
                 res = core.task_import(root, a.file, a.prefix, a.yes); out(res)
