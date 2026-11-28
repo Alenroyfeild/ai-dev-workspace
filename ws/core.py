@@ -3004,6 +3004,41 @@ def validate(root):
     return {'valid': not errors, 'errors': errors, 'warnings': warnings}
 
 
+def stats(root):
+    """Local-only health numbers for long-lived memory. Reports IDs, counts and sizes, never memory text."""
+    from . import repo
+    tasks, warnings = [], []
+    for path in sorted((vault(root) / 'Tasks').glob('*.md')):
+        if not ID_RE.fullmatch(path.stem): continue
+        try:
+            text = read_lenient(path)
+        except OSError:
+            continue
+        meta = parse_meta(text)
+        handoff = section(text, 'Handoff') if not conflicted(text) else ''
+        row = {'id': path.stem, 'status': meta.get('status', ''), 'bytes': len(text.encode('utf-8')),
+               'checkpoints': int(meta['checkpoint_count']) if str(meta.get('checkpoint_count', '')).isdigit() else 0,
+               'handoff_words': len(handoff.split()), 'captured_blocks': text.count('<!-- ws:captured:')}
+        tasks.append(row)
+        if row['status'] not in STATUSES:
+            warnings.append(f"{row['id']}: status '{row['status']}' is not standard; run `ws task fix-status`")
+        if row['handoff_words'] > 1000:
+            warnings.append(f"{row['id']}: Handoff has {row['handoff_words']} words; the brief shows only its newest part (`ws task show {row['id']} --section Handoff` for all)")
+        if row['checkpoints'] > 100:
+            warnings.append(f"{row['id']}: {row['checkpoints']} checkpoints in one task; consider splitting it by topic")
+    tasks.sort(key=lambda t: -t['bytes'])
+    wiring = repo.wiring_status(root)
+    warnings += repo.wiring_hints(wiring)
+    workspace_version, cli_version = config(root).get('kit_version', ''), kit_meta()['version']
+    if workspace_version and workspace_version != cli_version:
+        warnings.append(f'workspace files are {workspace_version}, CLI is {cli_version}; run `ws upgrade --dry-run`')
+    return {'tasks': len(tasks), 'largest': tasks[:10], 'capture': capture_health(root),
+            'workspace_version': workspace_version, 'cli_version': cli_version,
+            'repo_wiring': [{'repo': w['repo'], 'kit_version': w['kit_version'], 'current': w['current'],
+                             'blocked_by': len(w['blocked_by']), 'missing': len(w.get('missing', []))} for w in wiring],
+            'warnings': warnings}
+
+
 def status(root):
     from . import repo
     tasks = task_list(root)
