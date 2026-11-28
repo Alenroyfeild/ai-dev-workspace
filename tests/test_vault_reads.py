@@ -63,6 +63,25 @@ class ValidateLinkTests(Base):
         notes(self.root, **{'Guide.md': '[[missing]] ![[missing.png]]'})
         self.assertEqual(len(core.validate(self.root)['errors']), 2)
 
+    def test_relative_wikilinks_resolve_from_the_linking_note(self):
+        notes(self.root, **{
+            'Projects__Plan.md': '[[../Folder/Note]]',
+            'Folder__Note.md': '# Note',
+            'Projects__Feature__Plan.md': '[[../../Runbooks/Note]]',
+            'Runbooks__Note.md': '# Note',
+        })
+        self.assertEqual(core.validate(self.root)['errors'], [])
+
+    def test_relative_wikilinks_still_report_vault_escape_and_missing_targets(self):
+        notes(self.root, **{
+            'Projects__Plan.md': '[[../../outside.md]] and [[../Missing/Note]]',
+        })
+        (self.root / 'outside.md').write_text('# Outside')
+        errors = core.validate(self.root)['errors']
+        self.assertEqual(len(errors), 2, errors)
+        self.assertIn('[[../../outside.md]]', errors[0])
+        self.assertIn('[[../Missing/Note]]', errors[1])
+
     def test_duplicate_keys_missing_dependency_and_cycles_warn(self):
         core.task_new(self.root, 'T-2', 'Second', 'x'); core.task_new(self.root, 'T-3', 'Third', 'x')
         for tid, extra in (('T-1', 'depends_on: T-2'), ('T-2', 'depends_on: T-1'), ('T-3', 'depends_on: GONE\nstatus: done')):
