@@ -2,6 +2,7 @@ import hashlib
 import json
 from pathlib import Path
 import shutil
+import unittest
 
 from test_ws import Base, KIT
 from testutil import run_ws
