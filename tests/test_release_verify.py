@@ -241,9 +241,11 @@ class FinalReleaseWordingTests(ReleaseVerifyTests):
     def test_pre_release_wording_on_main_is_stale_for_a_final_version(self):
         self.files['ROADMAP.md'] = 'The beta is usable.\n## Available in the beta'
         self.files['SETUP.md'] = "pipx install ai-dev-workspace --pip-args='--pre'"
+        self.files['TUTORIAL.md'] = 'pipx install ai-dev-workspace --pip-args="--pre"'
         problems, _ = self.verify()
+        self.assertTrue(any(p.startswith('docs/TUTORIAL.md: still says') for p in problems), problems)
         self.assertTrue(any(p.startswith('docs/ROADMAP.md: still says "in the beta"') for p in problems), problems)
-        self.assertTrue(any(p.startswith('docs/SETUP.md: still says "--pip-args=\'--pre\'"') for p in problems), problems)
+        self.assertTrue(any(p.startswith('docs/SETUP.md: still says "--pip-args=\'--pre') for p in problems), problems)
 
     def test_beta_versions_skip_the_wording_check(self):
         self.version = '0.3.0b1'

@@ -31,7 +31,7 @@ MANIFESTS = {
 DOCS = ('README.md', 'llms.txt', 'llms-full.txt')
 # For a final version, main must not still read as a pre-release (missed after 0.2.0; RELEASE-CHECKLIST section C).
 PRE_RELEASE_DOCS = DOCS + ('docs/ROADMAP.md', 'docs/SETUP.md', 'docs/TUTORIAL.md', 'docs/guides/share-memory-claude-code-codex.md')
-PRE_RELEASE_WORDING = re.compile(r"public beta|in the beta\b|--pip-args='--pre'|pip install --pre\b", re.I)
+PRE_RELEASE_WORDING = re.compile(r"""public beta|in the beta\b|--pip-args=['"]?--pre\b|pip install --pre\b""", re.I)
 LIVE_LABEL = re.compile(r'Live-checked on ((?:beta\.\d+|\d+\.\d+\.\d+)(?: \([^\n)]*\))?)', re.I)
 
 
