@@ -3390,7 +3390,10 @@ def _secret_warning_lines(text):
                     if len(value) >= 2 and value[0] in ('"', "'") and value[-1] == value[0]:
                         value = value[1:-1]
                     if value.startswith('$') or (value.startswith('<') and value.endswith('>')):
-                        continue
+                        # A quoted substitution can contain a literal provider
+                        # token which the outer assignment match consumed.
+                        if not SECRET_RE.search(value):
+                            continue
             lines.add(text.count('\n', 0, match.start()) + 1)
     return lines
 

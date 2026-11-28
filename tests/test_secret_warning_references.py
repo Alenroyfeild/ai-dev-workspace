@@ -39,6 +39,7 @@ class SecretWarningReferenceTests(Base):
             'API_TOKEN=fixtureLiteral123456789',
             'GH_TOKEN=$FIXTURE_TOKEN\nAPI_TOKEN=fixtureLiteral123456789',
             'GH_TOKEN=$(echo ' + literal + ')',
+            'GH_TOKEN="$(echo ' + literal + ')"',
             'API_TOKEN=<placeholder>fixtureLiteral123456789',
         ):
             with self.subTest(text=text):
