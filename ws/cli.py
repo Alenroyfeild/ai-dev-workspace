@@ -101,7 +101,8 @@ def text_status(report):
     for state in report.get('repo_wiring', []):
         blocked = ', '.join(state['blocked_by']) or 'none'
         lines.append(f"Repo wiring: {state['repo']}: {state['kit_version'] or 'unknown'}; "
-                     f"current: {str(state['current']).lower()}; blocked_by: {blocked}")
+                     f"current: {str(state['current']).lower()}; blocked_by: {blocked}"
+                     + (f"; missing: {', '.join(state['missing'])}" if state.get('missing') else ''))
     lines.extend(repo.wiring_hints(report.get('repo_wiring', [])))
     return '\n'.join(lines)
 
