@@ -902,6 +902,7 @@ def main(argv=None):
                 res = core.task_import(root, a.file, a.prefix, a.yes); out(res)
                 if res['errors']: return 1
             elif getattr(a, 'start_here', False):
+                if a.section: raise core.WsError('--start-here prints the whole page; drop --section, or use --section without --start-here.')
                 out(core.start_here(root, a.id).rstrip('\n'))
             else:
                 for name in a.section or ():

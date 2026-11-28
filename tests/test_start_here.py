@@ -47,6 +47,23 @@ class StartHereTests(unittest.TestCase):
         self.assertNotIn('hidden words', page)
         self.assertIn('visible', page)
 
+    def test_hand_edited_title_and_branch_are_redacted(self):
+        path = core.task_path(self.root, 'T1')
+        token = 'ghp_' + 'b' * 36
+        text = path.read_text().replace('# Cache rollout', f'# Hand title {token} <private>privtitle</private>', 1)
+        path.write_text(core.set_meta(text, {'branch': f'feat/{token}'}), encoding='utf-8')
+        page = core.start_here(self.root, 'T1')
+        self.assertNotIn(token, page)
+        self.assertNotIn('privtitle', page)
+        self.assertIn('# Start here: Hand title', page)
+
+    def test_start_here_with_section_is_refused(self):
+        env = dict(os.environ, WS_ROOT=str(self.root), WS_OFFLINE='1')
+        res = subprocess.run([sys.executable, '-m', 'ws.cli', 'task', 'show', 'T1', '--start-here', '--section', 'Evidence'],
+                             cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn('drop --section', res.stdout + res.stderr)
+
     def test_cli_flag_is_read_only(self):
         before = {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()}
         env = dict(os.environ, WS_ROOT=str(self.root), WS_OFFLINE='1')
