@@ -3016,12 +3016,14 @@ def stats(root):
             continue
         meta = parse_meta(text)
         handoff = section(text, 'Handoff') if not conflicted(text) else ''
-        row = {'id': path.stem, 'status': meta.get('status', ''), 'bytes': len(text.encode('utf-8')),
-               'checkpoints': int(meta['checkpoint_count']) if str(meta.get('checkpoint_count', '')).isdigit() else 0,
+        count = str(meta.get('checkpoint_count', ''))
+        status = meta.get('status', '')
+        row = {'id': path.stem, 'status': status if status in STATUSES else 'non-standard', 'bytes': len(text.encode('utf-8')),
+               'checkpoints': int(count) if re.fullmatch(r'[0-9]{1,9}', count) else 0,
                'handoff_words': len(handoff.split()), 'captured_blocks': text.count('<!-- ws:captured:')}
         tasks.append(row)
-        if row['status'] not in STATUSES:
-            warnings.append(f"{row['id']}: status '{row['status']}' is not standard; run `ws task fix-status`")
+        if status not in STATUSES:  # the value itself is free text from the file, so it is not echoed
+            warnings.append(f"{row['id']}: status is not standard; run `ws task fix-status`")
         if row['handoff_words'] > 1000:
             warnings.append(f"{row['id']}: Handoff has {row['handoff_words']} words; the brief shows only its newest part (`ws task show {row['id']} --section Handoff` for all)")
         if row['checkpoints'] > 100:

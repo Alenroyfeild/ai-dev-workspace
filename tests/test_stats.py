@@ -41,8 +41,20 @@ class StatsTests(unittest.TestCase):
         joined = '\n'.join(res['warnings'])
         self.assertIn('BIG: Handoff has', joined)
         self.assertIn('150 checkpoints in one task', joined)
-        self.assertIn("status 'complete' is not standard; run `ws task fix-status`", joined)
+        self.assertIn("BIG: status is not standard; run `ws task fix-status`", joined)
+        self.assertEqual(row['status'], 'non-standard')
         self.assertNotIn(secret_phrase, repr(res))
+
+    def test_odd_checkpoint_counts_and_free_text_status_do_not_crash_or_leak(self):
+        for count in ('\u00b2', 'abc', '-3', '1' * 40):
+            with self.subTest(count=count):
+                core.task_new(self.root, 'ODD', 'odd') if not core.task_path(self.root, 'ODD').exists() else None
+                path = core.task_path(self.root, 'ODD')
+                path.write_text(core.set_meta(path.read_text(), {'checkpoint_count': count, 'status': 'my private status words'}), encoding='utf-8')
+                res = core.stats(self.root)
+                row = next(t for t in res['largest'] if t['id'] == 'ODD')
+                self.assertEqual(row['checkpoints'], 0)
+                self.assertNotIn('private status words', repr(res))
 
     def test_workspace_version_mismatch_is_reported(self):
         cfg = core.config(self.root)
