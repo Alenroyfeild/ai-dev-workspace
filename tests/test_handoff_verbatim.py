@@ -61,10 +61,14 @@ class VerbatimHandoffTests(Base):
                 core.checkpoint(self.root, 'T-1', 'in_progress', 'Inspect input.',
                                 notes={'Handoff': paragraph + '.' + decision})
                 brief = core.brief(self.root)
-                self.assertIn('legacy0', brief)
-                self.assertIn('legacy299', brief)
+                self.assertIn('legacy0', brief)  # the opening label
                 if decision:
-                    self.assertIn(decision.strip(), brief)
+                    # BRIEF-INDEX: newest whole sentences after the label, no fragment of the dropped paragraph.
+                    line = next(l for l in brief.splitlines() if l.startswith('Explicit Handoff'))
+                    self.assertTrue(line.endswith(decision.strip()), line)
+                    self.assertNotIn('legacy299', line)
+                else:
+                    self.assertIn('legacy299', brief)  # one oversized sentence keeps its opening and its end
                 self.assertIn('[truncated: see task record]', brief)
                 self.assertLess(len(brief.split()), 200)
 

@@ -2081,12 +2081,23 @@ def _memory_check(root, task_id, meta, next_action):
 
 
 def _capture_words(text, limit):
-    words = redact(text).split()
-    if len(words) > limit:
-        if limit < 3: return ' '.join(words[-limit:]) if limit else ''
-        head = min(8, limit // 3)
-        words = words[:head] + ['[…]'] + words[-(limit - head - 1):]
-    return ' '.join(words)
+    """Fit text into `limit` words. Over the limit: a short opening label, then `[…]`, then the newest whole
+    sentences that fit, so the newest facts are never cut mid-sentence. One sentence longer than the whole budget
+    keeps its opening and its end around `[…]`."""
+    text = redact(text)
+    words = text.split()
+    if len(words) <= limit: return ' '.join(words)
+    if limit < 3: return ' '.join(words[-limit:]) if limit else ''
+    head = min(8, limit // 3)
+    sentences = [' '.join(s.split()) for s in re.split(r'(?<=[.!?])\s+', text.strip()) if s.strip()]
+    kept, used = [], head + 1  # label words plus the marker
+    for sentence in reversed(sentences[1:]):  # the first sentence supplies the label
+        size = len(sentence.split())
+        if used + size > limit: break
+        kept.insert(0, sentence); used += size
+    if kept:
+        return ' '.join(words[:head] + ['[…]'] + kept)
+    return ' '.join(words[:head] + ['[…]'] + words[-(limit - head - 1):])
 
 
 def _constraint_clauses(text):
