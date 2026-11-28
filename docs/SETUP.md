@@ -114,6 +114,8 @@ The assistant can check `ws notices` at session start. `ws tools` lists optional
 
 ## Upgrading
 
+For local branches without an upstream, backups and custom-hook checks, see the [existing-installation upgrade guide](UPGRADE-CHECK.md#upgrade-an-existing-installation).
+
 Short route: `ws update` (the ws software), `ws upgrade --dry-run` then `ws upgrade --yes` (managed private-workspace files), `ws start` in each repo (repo wiring). Running assistant sessions and MCP servers keep the old code until you start a new session or reload MCP connections; `ws update` and `ws upgrade --yes` print this once when they really changed something.
 
 1. `pipx upgrade ai-dev-workspace` (or `pip install -U ai-dev-workspace` in a venv install).
