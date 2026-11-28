@@ -314,6 +314,7 @@ def main(argv=None):
     s = sub.add_parser('tools', help='list local tools and load estimates'); s.add_argument('--cost', action='store_true')
     s = sub.add_parser('pack', help='plug a pack into this workspace'); s.add_argument('action', choices=['add', 'remove']); s.add_argument('name', nargs='?')
     s.add_argument('--from', dest='source', help='private pack folder (kept outside the kit)')
+    s = sub.add_parser('stats', help='local health numbers for long-lived memory: task sizes, checkpoints, capture, versions (no memory text)'); s.add_argument('--text', action='store_true', help='show a human-readable summary')
     s = sub.add_parser('status', help='workspace overview'); s.add_argument('--text', action='store_true', help='show a human-readable summary')
     s.add_argument('--json', action='store_true', help='print JSON even in a terminal')
     s = sub.add_parser('route', help='resolve an explicit role binding; PATH availability only'); s.add_argument('role', nargs='?', default='lead'); s.add_argument('--text', action='store_true', help='show a human-readable summary')
@@ -773,6 +774,17 @@ def main(argv=None):
             return 0
         if a.cmd == 'assist':
             out(assist.apply(root, a.id) if a.action == 'apply' else assist.decide(root, a.id, a.decision, a.until) if a.action == 'decide' else assist.suggestions(root)); return 0
+        if a.cmd == 'stats':
+            res = core.stats(root)
+            if a.text or human():
+                lines = [f"Tasks: {res['tasks']}; capture: {res['capture']['outcome']} ({res['capture']['reason']}); "
+                         f"workspace {res['workspace_version'] or 'unknown'}, CLI {res['cli_version']}"]
+                lines += [f"  {t['id']}: {t['status']}, {t['bytes']} bytes, {t['checkpoints']} checkpoints, Handoff {t['handoff_words']} words"
+                          for t in res['largest']]
+                lines += ['Warnings:'] + [f'  - {w}' for w in res['warnings']] if res['warnings'] else ['No warnings.']
+                out('\n'.join(lines))
+            else: out(res)
+            return 0
         if a.cmd == 'status':
             result = core.status(root)
             out(text_status(result) if not a.json and (a.text or human()) else result)
