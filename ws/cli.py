@@ -400,6 +400,7 @@ def main(argv=None):
     s = t.add_parser('fix-status', help='rename imported status spellings (complete, in-progress, queued...) to standard ones; preview unless --yes'); s.add_argument('--yes', action='store_true')
     s = t.add_parser('sha', help='print the task record\'s current sha (pass it as --expected-sha)'); s.add_argument('id')
     s = t.add_parser('show', help='print one task record'); s.add_argument('id'); s.add_argument('--section', action='append', help='print only this section; repeat for several')
+    s.add_argument('--start-here', action='store_true', help='print a human start-here page built from the saved memory (Markdown)')
     s = t.add_parser('depend', help='make a task wait for another'); s.add_argument('id'); s.add_argument('--on', required=True, metavar='OTHER')
     s = t.add_parser('import', help='create tasks from Task Master tasks.json or a Spec Kit tasks.md (preview unless --yes)')
     s.add_argument('file'); s.add_argument('--prefix', default='SPEC'); s.add_argument('--yes', action='store_true', help='write the tasks')
@@ -900,6 +901,8 @@ def main(argv=None):
             elif a.action == 'import':
                 res = core.task_import(root, a.file, a.prefix, a.yes); out(res)
                 if res['errors']: return 1
+            elif getattr(a, 'start_here', False):
+                out(core.start_here(root, a.id).rstrip('\n'))
             else:
                 for name in a.section or ():
                     if name not in core.NOTE_SECTIONS: raise core.WsError(f'Unknown section {name}. Valid sections: {", ".join(core.NOTE_SECTIONS)}.')

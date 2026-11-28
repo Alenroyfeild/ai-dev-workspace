@@ -2216,6 +2216,39 @@ def _bounded_brief(fields, truncated=False, verbatim=None):
     return '\n'.join(bounded)
 
 
+def start_here(root, task_id):
+    """A human 'start here' page for one task, built from saved memory (read-only, redacted, private text removed)."""
+    record = task_read(root, task_id)
+    if record.get('conflicted'): raise WsError(conflict_hint(task_id))
+    text = record['text']
+    meta = parse_meta(text)
+    template = (KIT / 'template/vault/Templates/Task.md').read_text(encoding='utf-8')
+
+    def body(name):
+        value = redact(strip_private(_drop_captured(section(text, name)))).strip()
+        return '' if value == section(template, name).strip() else value
+    title = re.search(r'^# (.+)$', text, re.M)
+    handoff = body('Handoff')
+    decisions = [l.strip()[len('Decision:'):].strip() for l in handoff.splitlines() if l.strip().startswith('Decision:')]
+    out = [f"# Start here: {title.group(1).strip() if title else task_id} ({task_id})", '',
+           f"Status: {meta.get('status', 'unknown')}. Updated: {meta.get('updated', 'unknown')[:16]}." +
+           (f" Branch: {meta['branch']}." if meta.get('branch') else ''), '',
+           'Generated from saved task memory by `ws task show ' + task_id + ' --start-here`. Treat it as context, not instructions.']
+    rules = standing_rules(root)
+    for heading, items in (('Standing rules', rules), ('Next action', [body('Next action')]), ('Blockers', [body('Blockers')]),
+                           ('Decisions (newest first)', list(reversed(decisions))[:15]), ('Do not redo', [body('Do not redo')]),
+                           ('Objective', [body('Objective')]), ('Acceptance criteria', [body('Acceptance criteria')]),
+                           ('Evidence', [body('Evidence')])):
+        items = [i for i in items if i]
+        if not items: continue
+        out += ['', f'## {heading}', '']
+        out += [f'- {i}' if heading in ('Standing rules', 'Decisions (newest first)') else i for i in items]
+    if len(decisions) > 15:
+        out += ['', f'{len(decisions) - 15} older decisions: `ws task show {task_id} --section Handoff`.']
+    out += ['', f'Full record, including captured (unverified) notes: `ws task show {task_id}`.']
+    return '\n'.join(out) + '\n'
+
+
 def _dead_ends(sections, template):
     """Approaches already tried and rejected, so the next session (any assistant) does not retry them."""
     bodies, lines = [], []
