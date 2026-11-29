@@ -2374,6 +2374,34 @@ def brief_and_summary(root, task_id=None):
     return _brief(root, task_id)
 
 
+def _large_task_message(checkpoint_count, handoff):
+    size = len(handoff.encode('utf-8'))
+    if checkpoint_count < 100 and size <= 20 * 1024: return ''
+    return (f'Large task ({checkpoint_count} checkpoints, {round(size / 1024)} KB): '
+            'consider topic tasks: ws task new <topic> "<title>"')
+
+
+def _large_task_hint(root, task_id, checkpoint_count, handoff):
+    hint = _large_task_message(checkpoint_count, handoff)
+    if not hint: return ''
+    path = root / '.ws/task-split-hints.json'
+    today = now()[:10]
+    try:
+        path = inside(path, [root])
+        with lock(root):
+            try:
+                state = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
+            except (OSError, ValueError):
+                state = {}
+            if not isinstance(state, dict): state = {}
+            if state.get(task_id) == today: return ''
+            state[task_id] = today
+            atomic_write(path, json.dumps(state) + '\n')
+    except (WsError, OSError, ValueError, TypeError):
+        pass  # A local reminder must not make the brief unavailable.
+    return hint
+
+
 def memory_summary(root):
     """One user-facing line saying what the brief remembered; '' when no task is selected."""
     return _brief(root)[1]
@@ -2492,6 +2520,7 @@ def _brief_once(root, task_id=None):
         (f"Task {task['id']}:", task['title'], 10),
         ('Status:', task['status'], 1)] + _standing_fields(root) + _criteria_fields(raw)
     handoff = sections['Handoff']
+    split_hint = _large_task_hint(root, task['id'], checkpoint_count, section(raw, 'Handoff'))
     capture_pattern = r'(?:<!-- ws:captured:[^\n]* -->\n)?### Captured [^\n]*\n(.*?)\n<!-- /ws:captured -->'
     captured = re.findall(capture_pattern, handoff, re.S)
     # `ws import native` blocks are unverified context, never the user's own decisions.
@@ -2575,17 +2604,20 @@ def _brief_once(root, task_id=None):
             line = f'[{number}] {date.group() if date else "undated"} {excerpt}'
             # Account for the final omitted-count pointer before accepting a line.
             pointer = f'(+{len(items)} older items: ws task show {task["id"]} --item N)'
-            if len((base + '\n' + '\n'.join(index + [line]) + '\n' + pointer).split()) > 194: break
+            tail = ('\n' + split_hint) if split_hint else ''
+            if len((base + '\n' + '\n'.join(index + [line]) + '\n' + pointer + tail).split()) > 194: break
             index.append(line)
         omitted = len(items) - len(index) - int(latest is not None)
         if omitted: index.append(f'(+{omitted} older items: ws task show {task["id"]} --item N)')
-        return ('\n'.join([base, *index]),
+        return ('\n'.join([base, *index] + ([split_hint] if split_hint else [])),
                 _summary_line(task['id'], remembered, shown_next if saved_next or hidden_next else '', saved_context, unverified_count))
-    return (_bounded_brief(fields, truncated, verbatim={
+    brief = _bounded_brief(fields, truncated, verbatim={
                 handoff_label: explicit,
                 'Next action:': next_action,
                 'Do not redo:': '',
-            }),
+            }, budget=194 - len(split_hint.split()) if split_hint else 194)
+    if split_hint: brief += '\n' + split_hint
+    return (brief,
             _summary_line(task['id'], remembered, shown_next if saved_next or hidden_next else '', saved_context, unverified_count))
 
 
@@ -3300,6 +3332,9 @@ def stats(root):
             warnings.append(f"{row['id']}: Handoff has {row['handoff_words']} words; the brief shows only its newest part (`ws task show {row['id']} --section Handoff` for all)")
         if row['checkpoints'] > 100:
             warnings.append(f"{row['id']}: {row['checkpoints']} checkpoints in one task; consider splitting it by topic")
+        if status not in ('done', 'conflicted'):
+            hint = _large_task_message(row['checkpoints'], handoff)
+            if hint: warnings.append(hint)
     tasks.sort(key=lambda t: -t['bytes'])
     wiring = repo.wiring_status(root)
     warnings += repo.wiring_hints(wiring)

@@ -161,6 +161,28 @@ class LongWorkspaceTests(unittest.TestCase):
         self.assertIn(LATEST_DECISION, result.stdout)
         self.assertIn(NEXT_ACTION, result.stdout)
 
+    def test_large_task_hint_is_daily_local_and_stats_show_the_condition(self):
+        day = '2026-11-29T12:00:00+00:00'
+        with mock.patch.object(core, 'now', return_value=day):
+            first = core.brief(self.workspace)
+            second = core.brief(self.workspace)
+        hint = 'Large task (130 checkpoints, 33 KB): consider topic tasks: ws task new <topic> "<title>"'
+        self.assertEqual(first.count(hint), 1, first)
+        self.assertLessEqual(len(first.split()), 194)
+        self.assertNotIn(hint, second)
+        state = json.loads((self.workspace / '.ws/task-split-hints.json').read_text())
+        self.assertEqual(state['main'], '2026-11-29')
+        warning = '\n'.join(core.stats(self.workspace)['warnings'])
+        self.assertIn(hint, warning)
+
+    def test_large_task_hint_shows_again_on_the_next_day(self):
+        hint = 'Large task (130 checkpoints, 33 KB): consider topic tasks: ws task new <topic> "<title>"'
+        with mock.patch.object(core, 'now', return_value='2026-11-29T12:00:00+00:00'):
+            core.brief(self.workspace)
+        with mock.patch.object(core, 'now', return_value='2026-11-30T12:00:00+00:00'):
+            brief = core.brief(self.workspace)
+        self.assertIn(hint, brief)
+
     def test_brief_does_not_cut_an_item_mid_sentence(self):
         # MEM-COMPACT: the current brief clips an over-budget item with an inline ellipsis.
         result = self.ws('brief')
@@ -227,6 +249,8 @@ class LongWorkspaceTests(unittest.TestCase):
 
     def test_small_brief_keeps_previous_bytes(self):
         path = self.workspace / 'vault/Tasks/main.md'
+        text = core.set_meta(path.read_text(encoding='utf-8'), {'checkpoint_count': '2'})
+        path.write_text(text, encoding='utf-8')
         path.write_text(core.set_section(path.read_text(encoding='utf-8'), 'Handoff',
                                          'Decision: Keep the small record.'), encoding='utf-8')
         result = self.ws('brief')
