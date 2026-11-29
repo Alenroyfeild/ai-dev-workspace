@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from unittest import mock
 
 from fixtures import long_workspace
@@ -67,6 +67,7 @@ class LongWorkspaceTests(unittest.TestCase):
         self.assertGreater(len(handoff.encode()), 28000)
         self.assertLess(len(handoff.encode()), 35000)
         self.assertEqual(core.current_branch(self.repo), 'main')
+        self.assertEqual(core.config(self.workspace)['repos'], [str(self.repo.resolve())])
         self.assertEqual(core.config(self.workspace)['kit_version'], '0.1.0-beta.6')
         state = json.loads((self.repo / '.ws-start.json').read_text())
         self.assertEqual(state['kit_version'], '0.1.0-beta.6')
@@ -76,6 +77,14 @@ class LongWorkspaceTests(unittest.TestCase):
         self.assertIn('Checkpoint 130 (2026-10-25)', handoff)
         self.assertIn('Syntheticparagraphwithmissingspaces', handoff)
         self.assertEqual(len(core._list_items(core.section(text, 'Do not redo'))), 1)
+
+    def test_workspace_repo_record_preserves_native_windows_separators(self):
+        config = self.base / 'windows-workspace.json'
+        config.write_text(json.dumps({'repos': []}), encoding='utf-8')
+        windows_repo = PureWindowsPath('C:/synthetic/non-code-repo')
+        long_workspace.set_workspace_repo(config, windows_repo)
+        self.assertEqual(json.loads(config.read_text(encoding='utf-8'))['repos'], [str(windows_repo)])
+        self.assertIn('\\', json.loads(config.read_text(encoding='utf-8'))['repos'][0])
 
     def test_crlf_checkout_preserves_the_beta6_exclude_ownership_block(self):
         templates = self.base / 'crlf-templates'

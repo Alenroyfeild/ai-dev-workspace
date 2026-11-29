@@ -29,6 +29,14 @@ def _copy_templates(source, target, replacements):
         dest.write_text(text, encoding='utf-8')
 
 
+def set_workspace_repo(config_path, repo):
+    """Store the native absolute repo spelling used by ws start's link validation."""
+    config_path = Path(config_path)
+    config = json.loads(config_path.read_text(encoding='utf-8'))
+    config['repos'] = [str(repo)]
+    config_path.write_text(json.dumps(config, indent=2) + '\n', encoding='utf-8')
+
+
 def _handoff():
     lines = []
     for number in range(1, 131):
@@ -69,6 +77,7 @@ def create(home):
     replacements = {'{{WORKSPACE}}': workspace.as_posix(), '{{REPO}}': repo.as_posix(),
                     '{{OLD_KIT}}': old_kit.as_posix(), '{{HOME}}': home.as_posix()}
     _copy_templates(TEMPLATES / 'workspace', workspace, replacements)
+    set_workspace_repo(workspace / 'workspace.json', repo)
     _copy_templates(TEMPLATES / 'repo', repo, replacements)
     state_text = (TEMPLATES / 'repo-start.json.template').read_text(encoding='utf-8')
     for marker, value in replacements.items(): state_text = state_text.replace(marker, value)
