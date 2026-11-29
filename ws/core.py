@@ -3118,7 +3118,7 @@ def validate(root):
         if path.suffix.lower() == '.md': names |= {path.stem.casefold(), rel[:-3]}
     for path in vault_notes(v):
         text, _ = decode(path)
-        if redact(text) != text:
+        if redact(text) != text and _secret_warning_lines(text):
             warnings.append(f'{path.relative_to(root)}: looks like it contains a secret; remove it')
         scanned = re.sub(r'`[^`\n]*`', '', FENCE_RE.sub('', text))  # links in code are examples, not links
         for target in re.findall(r'\[\[([^\]|#]+)', scanned):
@@ -3388,6 +3388,29 @@ def _git(root, *args):
     return subprocess.run(['git', '-C', str(root), *args], capture_output=True, encoding='utf-8', errors='replace', timeout=10)
 
 
+def _secret_warning_lines(text):
+    """Ignore assignment references in warnings while retaining literal matches."""
+    lines = set()
+    for regex in (SECRET_RE, URL_CREDENTIALS_RE):
+        for match in regex.finditer(text):
+            if regex is SECRET_RE:
+                assignment = re.match(r"""[A-Za-z_][A-Za-z0-9_]*["']?\s*[:=]\s*(.*)\Z""", match[0], re.S)
+                if assignment:
+                    value = assignment[1].strip()
+                    if len(value) >= 2 and value[0] in ('"', "'") and value[-1] == value[0]:
+                        value = value[1:-1]
+                    # A placeholder contains only short words and spaces, not
+                    # an arbitrary bracketed credential (12+ chars is suspect).
+                    placeholder = re.fullmatch(r'<[A-Za-z]{1,11}(?:[ \t]+[A-Za-z]{1,11})*>', value)
+                    if value.startswith('$') or placeholder:
+                        # A quoted substitution can contain a literal provider
+                        # token which the outer assignment match consumed.
+                        if not SECRET_RE.search(value):
+                            continue
+            lines.add(text.count('\n', 0, match.start()) + 1)
+    return lines
+
+
 def _team_checks(root):
     """Warnings for a workspace shared through git (local claims must stay local, no secrets in tracked notes); None outside a repo."""
     try:
@@ -3407,7 +3430,7 @@ def _team_checks(root):
                 text = read_text(path, [root])
             except (OSError, WsError):
                 warnings.append(f'{name}: not checked for secrets (cannot read safely).'); continue
-            lines = {text.count('\n', 0, m.start()) + 1 for rx in (SECRET_RE, URL_CREDENTIALS_RE) for m in rx.finditer(text)}
+            lines = _secret_warning_lines(text)
             found += [f'{name}:{n}' for n in sorted(lines)]
         # The index, rather than the edited working copy, is what the next commit shares.
         for name in _git(root, 'diff', '--cached', '--name-only', '-z', '--', vault(root).resolve().relative_to(root.resolve()).as_posix()).stdout.split('\0'):
@@ -3421,7 +3444,7 @@ def _team_checks(root):
             if staged.returncode:
                 warnings.append(f'{name}: staged content not checked for secrets (cannot read index).'); continue
             text = staged.stdout
-            lines = {text.count('\n', 0, m.start()) + 1 for rx in (SECRET_RE, URL_CREDENTIALS_RE) for m in rx.finditer(text)}
+            lines = _secret_warning_lines(text)
             found += [f'{name}:{n} (staged)' for n in sorted(lines)]
         warnings += [f'possible secret at {place} (value not shown); remove it and rotate the credential.' for place in found[:10]]
         if len(found) > 10: warnings.append(f'{len(found) - 10} more possible secrets in tracked vault files.')
