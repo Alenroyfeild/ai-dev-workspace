@@ -3819,7 +3819,12 @@ def notices(root):
             (root / '.ws').mkdir(exist_ok=True)
             stamp.write_text(json.dumps({'at': time.time()}), encoding='utf-8')
             from . import support
-            result = support.sync_feedback(root)
+            deadline = time.monotonic() + 6  # session-start call: bound the whole daily check, not just each request
+
+            def bounded(url):
+                if time.monotonic() > deadline: raise WsError('feedback check time budget used; it retries tomorrow')
+                return _get_json(url)
+            result = support.sync_feedback(root, fetch=bounded)
             notify = dict.fromkeys(result['closed'] + result['release_mentions'])
             for url in notify:
                 closure = result['closures'].get(url, {})
