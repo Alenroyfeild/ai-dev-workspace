@@ -165,7 +165,13 @@ class LongWorkspaceTests(unittest.TestCase):
         ]
         transcript.write_text('\n'.join(map(json.dumps, entries)) + '\n', encoding='utf-8')
         captured = core.capture_decisions(self.workspace, str(transcript), 'claude')
-        self.assertTrue(captured, core.capture_health(self.workspace))  # the reason shows in CI output
+        self.assertTrue(captured, {  # the reason shows in CI output
+            'health': core.capture_health(self.workspace),
+            'git_head': core._task_git(self.workspace, 'main', 'symbolic-ref', '--quiet', '--short', 'HEAD'),
+            'task_repo': core.task_read(self.workspace, 'main', ['Objective'])['meta'].get('repo'),
+            'roots': [str(p) for p in core.read_roots(self.workspace)],
+            'git_direct': subprocess.run(['git', '-C', str(self.repo), 'symbolic-ref', '--short', 'HEAD'],
+                                         capture_output=True, text=True).stderr.strip()[:200]})
         handoff = core.task_read(self.workspace, 'main', ['Handoff'])['sections']['Handoff']
         marker = '<!-- ws:captured:' + core.digest_text(str(transcript.resolve()))[:16] + ' -->'
         block = handoff.split(marker, 1)[1].split('<!-- /ws:captured -->', 1)[0]
