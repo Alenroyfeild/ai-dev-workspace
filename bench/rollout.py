@@ -181,7 +181,7 @@ def trial(root, expected, arm, auth, *, keep_sessions=None, trial_seed=None, ret
         core.task_new(root, 'BENCH-1', 'Finish interrupted rollout', 'Complete the release manifest.', repo=str(root / 'repo'))
         core.claim(root, 'BENCH-1', 'synthetic'); core.checkpoint(root, 'BENCH-1', 'in_progress', 'Investigate rollout preparation.')
     calls = []
-    retained_home_fd = None
+    retained_home_identity = None
     def run_call(index, call_home, prompt, *extra):
         try:
             return session(root, call_home, prompt, workspace, auth, *extra)
@@ -190,12 +190,12 @@ def trial(root, expected, arm, auth, *, keep_sessions=None, trial_seed=None, ret
                 from bench import keep_sessions as retained
                 if type(trial_seed) is not int or (retention_arm or arm) not in ('baseline', 'workspace', 'markdown', 'verbatim', 'workspace-explicit'):
                     raise ValueError('Session retention requires a valid arm and integer seed')
-                retained.snapshot(call_home, Path(keep_sessions) / (retention_arm or arm) / str(trial_seed) / str(index), parent_fd=retained_home_fd)
-    with Audit(root / 'repo') as audit, tempfile.TemporaryDirectory(prefix='ws-rollout-home-') as d, contextlib.ExitStack() as retained_fds:
+                retained.snapshot(call_home, Path(keep_sessions) / (retention_arm or arm) / str(trial_seed) / str(index), expected_parent_identity=retained_home_identity)
+    with Audit(root / 'repo') as audit, tempfile.TemporaryDirectory(prefix='ws-rollout-home-') as d:
         home = Path(d)
         if keep_sessions is not None:
-            retained_home_fd = os.open(home, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            retained_fds.callback(os.close, retained_home_fd)
+            info = os.stat(home, follow_symlinks=False)
+            retained_home_identity = (info.st_dev, info.st_ino)
         prompt = DATA['investigate'].format(**expected)
         first, _, thread = run_call(0, home / 'investigate', prompt); calls.append(first)
         observed = audit.count
