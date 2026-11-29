@@ -746,7 +746,41 @@ def wiring_diff(name, old, new):
             return json.dumps(str(Path(value).resolve())) if Path(value).is_absolute() else match[0]
         return re.sub(r'"(?:[^"\\]|\\.)*"', resolve, text)
     label = '  (symlink-only path resolution)\n' if old != new and canonical(old) == canonical(new) else ''
-    return label + ''.join(difflib.unified_diff(old.splitlines(True), new.splitlines(True), fromfile=name, tofile=name))
+    return label + _mask_preview(''.join(difflib.unified_diff(_mask_lines(old), _mask_lines(new), fromfile=name, tofile=name)))
+
+
+_SECRET_KEY = re.compile(r'(?i)(key|token|secret|pass|auth|cred|cookie|session|bearer)')
+_ASSIGN = re.compile(r'^(\s*(?:"(?:[^"\\]|\\.)*"|[A-Za-z0-9_.-]+)\s*[:=]\s*)(.+?)(,?\s*)$')
+
+
+def _mask_lines(text):
+    """Preview lines with secret-looking values and every env value masked; the files on disk are untouched."""
+    out, in_env, depth = [], False, 0
+    for line in text.splitlines(True):
+        body = line.rstrip('\r\n'); end = line[len(body):]
+        header = re.match(r'^\s*\[+([^\]]*)\]+\s*(#.*)?$', body)
+        if header:
+            in_env = header.group(1).strip().strip('"').endswith('env')
+            depth = 0; out.append(line); continue
+        if depth:
+            depth += body.count('{') - body.count('}')
+        m = _ASSIGN.match(body)
+        if m:
+            name = m.group(1).split('=')[0].split(':')[0].strip().strip('"')
+            value = m.group(2)
+            if name == 'env' and value.lstrip().startswith('{'):
+                if value.count('{') > value.count('}'): depth = value.count('{') - value.count('}')
+                value_masked = '{…}' if value.rstrip().endswith('}') and not depth else value
+                out.append(m.group(1) + value_masked + m.group(3) + end); continue
+            if in_env or depth > 0 or _SECRET_KEY.search(name):
+                out.append(m.group(1) + '"[REDACTED]"' + m.group(3) + end); continue
+        out.append(line)
+    return out
+
+
+def _mask_preview(text):
+    from . import core
+    return core.redact(text)
 
 
 def refresh(repo, root, state, yes, dry_run, keep=(), current=()):

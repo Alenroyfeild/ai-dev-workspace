@@ -60,3 +60,23 @@ class RefreshTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn('symlink-only path resolution', preview)
         self.assertEqual(target.read_bytes(), old)
+
+
+class PreviewRedactionTests(unittest.TestCase):
+    def test_preview_masks_env_values_secret_keys_and_auth_headers(self):
+        from ws import repo
+        old = (b'[mcp_servers.other.env]\nAPI_KEY = "SECRET2"\nPLAIN = "SECRET3"\n'
+               b'[mcp_servers.ai-dev-workspace]\ncommand = "/old/ws"\nTOKEN = "SECRET5"\n')
+        diff = repo.wiring_diff('.codex/config.toml', old, old.replace(b'/old/ws', b'/new/ws'))
+        hooks = (b'{"hooks": {"Stop": [{"command": "curl -H \\"Authorization: Bearer SECRET4\\" x"}]},\n'
+                 b' "env": {\n  "PASSWORD": "SECRET6",\n  "X": "SECRET7"\n }\n}\n')
+        diff += repo.wiring_diff('.codex/hooks.json', hooks, b'{}\n')
+        for secret in ('SECRET2', 'SECRET3', 'SECRET4', 'SECRET5', 'SECRET6', 'SECRET7'):
+            self.assertNotIn(secret, diff)
+        self.assertIn('+command = "/new/ws"', diff)  # ws-owned, non-secret lines still show
+
+    def test_masking_leaves_file_bytes_alone(self):
+        from ws import repo
+        old = b'[a.env]\nK = "v"\n'
+        self.assertEqual(repo._mask_lines(old.decode()), ['[a.env]\n', 'K = "[REDACTED]"\n'])
+        self.assertEqual(old, b'[a.env]\nK = "v"\n')
