@@ -405,6 +405,7 @@ def main(argv=None):
     s = t.add_parser('sha', help='print the task record\'s current sha (pass it as --expected-sha)'); s.add_argument('id')
     s = t.add_parser('show', help='print one task record'); s.add_argument('id'); s.add_argument('--section', action='append', help='print only this section; repeat for several')
     s.add_argument('--start-here', action='store_true', help='print a human start-here page built from the saved memory (Markdown)')
+    s.add_argument('--item', type=int, help='print one numbered Handoff item')
     s = t.add_parser('depend', help='make a task wait for another'); s.add_argument('id'); s.add_argument('--on', required=True, metavar='OTHER')
     s = t.add_parser('import', help='create tasks from Task Master tasks.json or a Spec Kit tasks.md (preview unless --yes)')
     s.add_argument('file'); s.add_argument('--prefix', default='SPEC'); s.add_argument('--yes', action='store_true', help='write the tasks')
@@ -928,6 +929,9 @@ def main(argv=None):
             elif a.action == 'import':
                 res = core.task_import(root, a.file, a.prefix, a.yes); out(res)
                 if res['errors']: return 1
+            elif getattr(a, 'item', None) is not None:
+                if a.section or a.start_here: raise core.WsError('--item cannot be combined with --section or --start-here.')
+                sys.stdout.buffer.write(core.task_item(root, a.id, a.item).encode('utf-8'))
             elif getattr(a, 'start_here', False):
                 if a.section: raise core.WsError('--start-here prints the whole page; drop --section, or use --section without --start-here.')
                 out(core.start_here(root, a.id).rstrip('\n'))

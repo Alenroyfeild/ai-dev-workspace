@@ -13,7 +13,7 @@ These ten core invocations cover nine command paths in the handoff loop. Flag va
 | `ws brief` | Print task memory in under 200 words: decisions, next action, blockers, matching lessons. The session-start hook runs it for you. |
 | `ws task new <ID> "<title>" [--objective T] [--branch B] [--repo R]` | Create a task record. |
 | `ws task list` | List task IDs and their saved state before choosing work. |
-| `ws task show <ID> --section "Next action"` | Read saved task text. Repeat `--section` for the evidence, blockers or full handoff. |
+| `ws task show <ID> --section "Next action"` | Read saved task text. Repeat `--section` for the evidence, blockers or full handoff. `--item N` prints the numbered decision or captured block exactly as saved; MCP `read_task` accepts `item: N`. |
 | `ws claim <ID> [--worker W]` | Take a task as `$USER`, or as `--worker`. |
 | `ws release <ID>` | Give the task back. |
 

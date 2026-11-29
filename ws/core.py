@@ -1460,6 +1460,33 @@ def task_read(root, task_id, sections=None):
             'sections': {s: section(text, s) for s in sections}, **bad}
 
 
+
+def _handoff_items(text):
+    """Return stored decision lines and captured blocks in record order."""
+    match = re.search(r'^## Handoff[ \t]*\r?\n(.*?)(?=^## |\Z)', text, re.M | re.S)
+    if not match: return []
+    body = match.group(1)
+    pattern = re.compile(r'^(?:<!-- ws:captured:[^\r\n]* -->\r?\n)?### Captured [^\r\n]*\r?\n.*?^<!-- /ws:captured -->[^\r\n]*|^[^\r\n]+', re.M | re.S)
+    items = []
+    for m in pattern.finditer(body):
+        value = m.group(0)
+        if value.startswith(('### Captured ', '<!-- ws:captured:')) or re.match(r'\s*(?:[-*]\s*)?(?:decision|decided|correction)\s*:', value, re.I):
+            items.append(value)
+    return items
+
+
+def task_items(root, task_id):
+    path = existing_task_path(root, task_id)
+    with path.open('r', encoding='utf-8', newline='') as stream:
+        return _handoff_items(stream.read())
+
+
+def task_item(root, task_id, number):
+    items = task_items(root, task_id)
+    if type(number) is not int or not 1 <= number <= len(items):
+        raise WsError(f'Item must be between 1 and {len(items)}.')
+    return items[number - 1]
+
 def claim(root, task_id, worker):
     if not re.fullmatch(r'[A-Za-z0-9._-]{1,80}', worker):
         raise WsError('Worker is a short label such as claude-main or codex-1.')
@@ -2213,9 +2240,9 @@ def _saved_lines(value, allowance):
     return '\n'.join(reversed(kept))
 
 
-def _bounded_brief(fields, truncated=False, verbatim=None):
+def _bounded_brief(fields, truncated=False, verbatim=None, budget=194):
     verbatim = verbatim or {}
-    bounded, remaining = [], 194  # four words reserved for the record pointer
+    bounded, remaining = [], budget  # four words reserved for the record pointer
     fields = sorted(fields, key=lambda f: f[0].endswith('team notes:'))  # stable: that hint goes last, so it drops first
     for prefix, value, limit in fields:
         if not value: continue
@@ -2518,6 +2545,42 @@ def _brief_once(root, task_id=None):
     lessons = relevant_lessons(root, task)
     fields += [('Lesson:', line, 25) for line in lessons[:3]]
     if len(lessons) > 3: fields.append(('Lessons:', f'{len(lessons) - 3} more (ws lesson search)', 8))
+    if len(handoff.split()) > 75 and len(task_items(root, task['id'])) >= 2:
+        items = task_items(root, task['id'])
+        visible = [(i, item) for i, item in enumerate(items, 1)
+                   if item.replace('\r\n', '\n') in safe]
+        explicit_items = [(i, item) for i, item in visible if not item.startswith(('### Captured ', '<!-- ws:captured:'))]
+        latest = explicit_items[-1] if explicit_items else None
+        # Reserve room for the index; verified decisions and saved action come first.
+        compact_fields = [field for field in fields if field[0] not in (
+            handoff_label, 'Captured last session (unverified): User constraints:', 'Captured next step (unverified):')]
+        primary = [f for f in compact_fields if f[0].startswith('Task ') or f[0] in ('Status:', 'Standing rule:')]
+        primary = compact_fields[:1] + [f for f in primary if f != compact_fields[0]]
+        if latest: primary.append((handoff_label, latest[1], 75))
+        primary += [f for f in compact_fields if f[0] in ('Next action:', 'Blockers:')]
+        primary += [f for f in compact_fields if f not in primary]
+        base = _bounded_brief(primary, verbatim={handoff_label: '',
+            'Next action:': next_action, 'Do not redo:': ''}, budget=155)
+        if latest and latest[1] not in base: latest = None
+        candidates = [(i, item) for i, item in reversed(visible) if not latest or i != latest[0]]
+        index = []
+        for number, item in candidates:
+            date = re.search(r'\b\d{4}-\d{2}-\d{2}\b', item)
+            value = re.sub(r'(?s)^.*?User constraints:\s*', '', item) if 'User constraints:' in item else item
+            value = re.sub(r'(?s)<!--.*?-->|^### Captured[^\n]*', '', value).strip(' \t\r\n-')
+            clause = re.split(r'(?<=[.!?])\s+|\n', value, maxsplit=1)[0]
+            words = redact(strip_private(clause)).split()
+            if not words: continue
+            excerpt = ' '.join(words[:8]) + ('…' if len(words) > 8 else '')
+            line = f'[{number}] {date.group() if date else "undated"} {excerpt}'
+            # Account for the final omitted-count pointer before accepting a line.
+            pointer = f'(+{len(items)} older items: ws task show {task["id"]} --item N)'
+            if len((base + '\n' + '\n'.join(index + [line]) + '\n' + pointer).split()) > 194: break
+            index.append(line)
+        omitted = len(items) - len(index) - int(latest is not None)
+        if omitted: index.append(f'(+{omitted} older items: ws task show {task["id"]} --item N)')
+        return ('\n'.join([base, *index]),
+                _summary_line(task['id'], remembered, shown_next if saved_next or hidden_next else '', saved_context, unverified_count))
     return (_bounded_brief(fields, truncated, verbatim={
                 handoff_label: explicit,
                 'Next action:': next_action,
