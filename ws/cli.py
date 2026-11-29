@@ -481,7 +481,7 @@ def main(argv=None):
         if command == 'brief': s.add_argument('--refresh', action='store_true', help='also update the current-task block in client instruction files')
         else:
             action = s.add_mutually_exclusive_group()
-            action.add_argument('--pause', action='store_true', help='pause this hook session’s checkpoint reminder for 24 hours')
+            action.add_argument('--pause', action='store_true', help='pause the checkpoint reminder for 24 hours in the session whose nudge hook runs next (within 10 minutes); with several sessions open, run it when only this one is active')
             action.add_argument('--resume', action='store_true', help='resume this hook session’s checkpoint reminder')
     s = sub.add_parser('digest', help='summarise a big log/JSON file deterministically'); s.add_argument('file')
     s.add_argument('--focus', help='show regex-matching line prefixes before the summary (bounded regex; 4096 chars/line)')
