@@ -1574,6 +1574,10 @@ def checkpoint(root, task_id, status, next_action, expected_sha=None, worker=Non
     if not next_action.strip():
         raise WsError('Next action is required: say exactly what the next person or AI should do.')
     with lock(root):
+        if not task_id:
+            open_tasks = _default_branch_open(root)
+            if open_tasks and sole_local_claim(root) not in {t['id'] for t in open_tasks}:
+                raise WsError(_open_task_claims(open_tasks, checkpoint=True))
         task_id = claimed_task_id(root, task_id, 'pass the ID: `ws checkpoint <id> --status ... --next ...`')
         worker, token = _claim_defaults(root, task_id, worker, token)
         path = existing_task_path(root, task_id)
@@ -2045,6 +2049,38 @@ def _on_current_branch(root, task):
 BRANCH_NEXT = 'Follow the current request; save the next action before stopping.'
 
 
+def _default_branch_open(root, repo=None):
+    """Open branchless work for this repo, only on its default branch."""
+    try:
+        if repo is None:
+            repos = [repo_path(root, r).resolve() for r in config(root).get('repos', [])]
+            cwd = Path.cwd().resolve()
+            repo = next((r for r in repos if r == cwd or r in cwd.parents), repos[0] if len(repos) == 1 else None)
+        if repo is None: return []
+        try: default = git_read(repo, 'symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD').strip().removeprefix('refs/remotes/origin/')
+        except (OSError, subprocess.SubprocessError): default = ''
+        current = current_branch(repo)
+        if (default and current != default) or (not default and current not in ('main', 'master', 'trunk')): return []
+        found = []
+        for task in task_list(root):
+            if task['branch'] or task['status'] != 'in_progress': continue
+            declared = task_read(root, task['id'], ['Next action'])['meta'].get('repo')
+            if declared and repo_path(root, declared).resolve() == repo.resolve(): found.append(task)
+        return sorted(found, key=lambda t: t['id'])
+    except (WsError, OSError, ValueError, TypeError, subprocess.SubprocessError):
+        return []
+
+
+def _open_task_claims(tasks, checkpoint=False):
+    if checkpoint:
+        return 'Open tasks for this repo: ' + '; '.join(
+            f'{t["id"]} ({plain_text(t["title"])}) — Claim it with `ws claim {t["id"]}`, '
+            f'then save with `ws checkpoint {t["id"]} --status in_progress --next "<exact next action>"`'
+            for t in tasks)
+    return 'Open tasks for this repo: ' + '; '.join(
+        f"{t['id']} ({plain_text(t['title'])}) — ws claim {t['id']}" for t in tasks)
+
+
 def session_task(root, cwd=None):
     """Create/claim local branch memory only; never start assistant work."""
     if not (root / 'workspace.json').is_file() or config(root).get('capture') is False: return None
@@ -2061,6 +2097,10 @@ def session_task(root, cwd=None):
     current = current_branch(repo)  # not setup.branch: importing setup is slow on the hook path
     if not current: return None
     tasks = task_list(root)
+    open_tasks = _default_branch_open(root, repo)
+    if open_tasks:
+        selected = sole_local_claim(root)
+        return selected if selected in {t['id'] for t in open_tasks} else None
     matches = [t for t in tasks if t['branch'] == current and
                (root / task_read(root, t['id'], ['Next action'])['meta'].get('repo', '')).resolve() == repo]
     if len(matches) > 1: raise WsError('Multiple tasks match this branch; choose one explicitly before continuing.')
@@ -2495,13 +2535,18 @@ def _brief(root, task_id=None, hint=False):
 def _brief_once(root, task_id=None, hint=False):
     guard = repeat_guard(root)
     task, others = current_task(root)
+    open_tasks = _default_branch_open(root) if not task_id else []
+    open_hint = ''
+    if open_tasks and sole_local_claim(root) not in {t['id'] for t in open_tasks}:
+        task = None
+        open_hint = _open_task_claims(open_tasks)
     if task_id: task = next((t for t in task_list(root) if t['id'] == task_id), None)
     def others_line(task_id=''):
         shown = [f"{t['id']} ({redact(t['claimed_by'])})" for t in others if t['id'] != task_id][:3]
         return ['Others working: ' + ', '.join(shown)] if shown else []
     if not task:
         from . import knowledge
-        fields = [('', guard or ('No in-progress task. ' + (_branch_hint(root) or f'Find or create the task before working: {NEW_TASK_STEP}.')), 194)]
+        fields = [('', guard or open_hint or ('No in-progress task. ' + (_branch_hint(root) or f'Find or create the task before working: {NEW_TASK_STEP}.')), 194)]
         user_fields = _user_standing_fields(root, include_repo=False)
         fields += ([('', 'User standing rules unavailable; run ws lesson list --user.', 10)]
                    if user_fields is False else user_fields or [])
