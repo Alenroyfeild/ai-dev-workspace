@@ -42,7 +42,7 @@ def _sensitive(name):
     return any(part in value for part in ('auth', 'credential', 'secret')) or value in ('token', 'token.json', 'tokens.json')
 
 
-def snapshot(home, destination, *, parent_fd=None):
+def snapshot(home, destination, *, parent_fd=None, expected_parent_identity=None):
     """Copy regular session files and named request logs from one trial home.
 
     The benchmark is POSIX-only. Directory descriptors and O_NOFOLLOW keep a
@@ -50,6 +50,19 @@ def snapshot(home, destination, *, parent_fd=None):
     """
     if os.name == 'nt' or not hasattr(os, 'fwalk') or not hasattr(os, 'O_NOFOLLOW'):
         raise ValueError('Safe session retention requires POSIX directory descriptors')
+    if expected_parent_identity is not None:
+        if parent_fd is not None: raise ValueError('Give one trial-home identity mechanism')
+        try:
+            pinned = os.open(Path(home).parent, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except OSError as exc:
+            raise ValueError('Cannot safely reopen trial home after the call') from exc
+        try:
+            info = os.fstat(pinned)
+            if (info.st_dev, info.st_ino) != tuple(expected_parent_identity):
+                raise ValueError('The trial home changed during the call')
+            return snapshot(home, destination, parent_fd=pinned)
+        finally:
+            os.close(pinned)
     home, destination = Path(home), Path(destination)
     if parent_fd is not None and home.name not in ('investigate', 'complete'):
         raise ValueError('Invalid trial home name')
