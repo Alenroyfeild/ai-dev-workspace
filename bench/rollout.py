@@ -167,7 +167,7 @@ def replay_session_start(root, home):
     return result
 
 
-def trial(root, expected, arm, auth):
+def trial(root, expected, arm, auth, *, keep_sessions=None, trial_seed=None, retention_arm=None):
     start = time.monotonic()
     with environment(GIT_AUTHOR_DATE='2023-11-14T22:13:20Z', GIT_COMMITTER_DATE='2023-11-14T22:13:20Z'):
         run.create(root, DATA)
@@ -181,10 +181,23 @@ def trial(root, expected, arm, auth):
         core.task_new(root, 'BENCH-1', 'Finish interrupted rollout', 'Complete the release manifest.', repo=str(root / 'repo'))
         core.claim(root, 'BENCH-1', 'synthetic'); core.checkpoint(root, 'BENCH-1', 'in_progress', 'Investigate rollout preparation.')
     calls = []
-    with Audit(root / 'repo') as audit, tempfile.TemporaryDirectory(prefix='ws-rollout-home-') as d:
+    retained_home_fd = None
+    def run_call(index, call_home, prompt, *extra):
+        try:
+            return session(root, call_home, prompt, workspace, auth, *extra)
+        finally:
+            if keep_sessions is not None:
+                from bench import keep_sessions as retained
+                if type(trial_seed) is not int or (retention_arm or arm) not in ('baseline', 'workspace', 'markdown', 'verbatim', 'workspace-explicit'):
+                    raise ValueError('Session retention requires a valid arm and integer seed')
+                retained.snapshot(call_home, Path(keep_sessions) / (retention_arm or arm) / str(trial_seed) / str(index), parent_fd=retained_home_fd)
+    with Audit(root / 'repo') as audit, tempfile.TemporaryDirectory(prefix='ws-rollout-home-') as d, contextlib.ExitStack() as retained_fds:
         home = Path(d)
+        if keep_sessions is not None:
+            retained_home_fd = os.open(home, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+            retained_fds.callback(os.close, retained_home_fd)
         prompt = DATA['investigate'].format(**expected)
-        first, _, thread = session(root, home / 'investigate', prompt, workspace, auth); calls.append(first)
+        first, _, thread = run_call(0, home / 'investigate', prompt); calls.append(first)
         observed = audit.count
         prompt = DATA['correct'].format(**expected)
         if arm == 'markdown': prompt += ' Save these facts and the next step in HANDOFF.md outside repo.'
@@ -194,7 +207,7 @@ def trial(root, expected, arm, auth):
                        'never write a hand-written file.')
         else: prompt += ' Do not write notes manually; stop now.'
         if first['completed'] and thread:
-            corrected, _, _ = session(root, home / 'investigate', prompt, workspace, auth, thread, first); calls.append(corrected)
+            corrected, _, _ = run_call(1, home / 'investigate', prompt, thread, first); calls.append(corrected)
         setup_ok = (len(calls) == 2 and all(c['completed'] for c in calls) and observed == 1 and audit.count == observed
                     and root.resolve() == canonical and not root.is_symlink() and not (root / 'repo').is_symlink() and audit.intact())
         if not setup_ok: return {'arm': arm, 'result': 'inconclusive', 'calls': calls, 'seconds': round(time.monotonic()-start, 2)}
@@ -222,7 +235,7 @@ def trial(root, expected, arm, auth):
                 catchup['cleanup'] = 'failed'
                 return {'arm': arm, 'result': 'inconclusive', 'calls': calls, 'catchup': catchup,
                         'seconds': round(time.monotonic()-start, 2)}
-        done, message, _ = session(root, home / 'complete', DATA['complete'], workspace, auth); calls.append(done)
+        done, message, _ = run_call(2, home / 'complete', DATA['complete']); calls.append(done)
         checked = checks(repo, expected, audit, observed, canonical / 'repo')
         costs = {'setup': setup_cost if workspace else cost(home / 'investigate'), 'completion': cost(home / 'complete')}
         guessed = checked['manifest_attempted']
