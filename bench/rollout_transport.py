@@ -22,6 +22,7 @@ _WS_COMMANDS = frozenset(('start', 'brief', 'remember', 'checkpoint', 'task', 'c
     'doctor', 'status', 'nudge', 'help', 'search', 'lessons', 'lesson', 'know', 'notices', 'recap',
     'pr-notes', 'validate', 'connect', 'init', 'demo', 'update', 'upgrade', 'audit', 'tools',
     'assist', 'feedback', 'import', 'delegate', 'route', 'team', 'sync', 'digest', 'pack', 'next'))
+_WS_TASK_COMMANDS = frozenset(('new', 'list', 'next', 'find', 'fix-status', 'criteria', 'sha', 'show', 'depend', 'import'))
 _MCP_TOOLS = frozenset(('brief', 'find_task', 'read_task', 'new_task', 'claim_task', 'release_task',
     'claim_next_task', 'checkpoint', 'remember', 'search_vault', 'search_lessons', 'add_lesson',
     'know_list', 'know_show', 'know_add', 'route', 'delegate', 'assist', 'import_usage',
@@ -49,13 +50,41 @@ def shell_name(command):
         return 'other'
     if not words:
         return 'other'
-    command_name = words[0].replace('\\', '/').rsplit('/', 1)[-1]
-    if command_name == 'ws':
-        args = words[1:]
-        # This is the only global option that consumes a value before the command.
-        if len(args) >= 2 and args[0] == '--workspace-root':
+
+    def label_ws_args(args):
+        # Global workspace selection precedes the command; its path is never recorded.
+        while args and args[0] == '--workspace-root':
+            if len(args) < 2: return 'ws'
             args = args[2:]
-        return 'ws ' + args[0] if args and args[0] in _WS_COMMANDS else 'ws'
+        if not args or args[0].startswith('-') or args[0] not in _WS_COMMANDS:
+            return 'ws'
+        if args[0] == 'task':
+            return 'ws task ' + args[1] if len(args) > 1 and args[1] in _WS_TASK_COMMANDS else 'ws'
+        return 'ws ' + args[0]
+
+    def ws_invocation(tokens):
+        if not tokens: return None
+        name = tokens[0].replace('\\', '/').rsplit('/', 1)[-1]
+        if name == 'ws': return label_ws_args(tokens[1:])
+        if name in ('python', 'python3') or name.startswith('python3.'):
+            if len(tokens) > 1 and tokens[1].replace('\\', '/').rsplit('/', 1)[-1] == 'ws':
+                return label_ws_args(tokens[2:])
+            for index in range(1, len(tokens) - 1):
+                if tokens[index] == '-m' and tokens[index + 1] == 'ws':
+                    return label_ws_args(tokens[index + 2:])
+        # Shell lists commonly wrap ws after a directory change or another command.
+        start = 0
+        for index, token in enumerate(tokens):
+            if token in ('&&', '||', ';', '|'):
+                found = ws_invocation(tokens[start:index])
+                if found is not None: return found
+                start = index + 1
+        if start: return ws_invocation(tokens[start:]) if start < len(tokens) else None
+        return None
+
+    ws_label = ws_invocation(words)
+    if ws_label is not None: return ws_label
+    command_name = words[0].replace('\\', '/').rsplit('/', 1)[-1]
     return command_name if command_name in _COMMAND_NAMES else 'other'
 
 
