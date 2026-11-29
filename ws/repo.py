@@ -752,6 +752,8 @@ def wiring_diff(name, old, new):
 _SECRET_KEY = re.compile(r'(?i)(key|token|secret|pass|auth|cred|cookie|session|bearer|header)')
 _WS_CMD = re.compile(r'(?:^|[\s/\\"])ws(?:\.exe|\.cmd)?(?:\s|$)|mcp[/\\]server\.py|ai-dev-workspace')
 _SAFE_KEYS = {'type', 'matcher', 'timeout', 'enabled', 'startup_timeout_sec', 'tool_timeout_sec'}
+_OWNED_KEYS = _SAFE_KEYS | {'command', 'args'}  # the only fields ws writes; anything a user added to a ws entry is masked
+_SECRET_FLAG = re.compile(r'(?i)^--?[\w-]*(key|token|secret|pass|auth|cred)[\w-]*$')
 _SECRET_SUBTREE = re.compile(r'(?i)(^env$|headers)')
 _ASSIGN = re.compile(r'^(\s*(?:"(?:[^"\\]|\\.)*"|[A-Za-z0-9_.-]+)\s*=\s*)(.+?)(\s*)$')
 _R = '[REDACTED]'
@@ -763,9 +765,12 @@ def _mask_json(value, owned=False, key=''):
         own = owned or key == 'ai-dev-workspace' or bool(_WS_CMD.search(str(value.get('command', ''))))
         return {k: (_R if _SECRET_SUBTREE.search(k) and not isinstance(v, (dict, list)) else
                     _mask_json(v, own and not _SECRET_SUBTREE.search(k), k) if isinstance(v, (dict, list)) else
-                    _mask_json(v, own and not _SECRET_KEY.search(k), k)) for k, v in value.items()}
+                    _mask_json(v, own and k in _OWNED_KEYS, k)) for k, v in value.items()}
     if isinstance(value, list):
-        return [_mask_json(v, owned, key) for v in value]
+        out = [_mask_json(v, owned, key) for v in value]
+        for i in range(1, len(value)):  # ["--token", "X"]: the value after a secret flag
+            if isinstance(value[i - 1], str) and _SECRET_FLAG.match(value[i - 1]): out[i] = _R
+        return out
     if isinstance(value, str) and not owned and key not in _SAFE_KEYS:
         return _R
     return value
@@ -802,14 +807,16 @@ def _mask_lines(text, name='x.toml'):
         if not m:
             out.append(line if owned or not body.strip() or body.lstrip().startswith('#') else _R + end); continue
         key = m.group(1).split('=')[0].strip().strip('"')
-        if owned and not _SECRET_KEY.search(key) and not _SECRET_SUBTREE.search(key):
-            out.append(line); continue
+        if owned and key in _OWNED_KEYS:
+            out.append(_SECRET_ARG.sub(lambda m: m.group(1) + '"' + _R + '"', line)); continue
         value = m.group(2)
         if value.startswith(('"""', "\'\'\'")) and value.count(value[:3]) == 1: in_string = True
         out.append(m.group(1) + ('"' + _R + '"') + m.group(3) + end)
     return out
 
 
+_SECRET_ARG = re.compile(r'(?i)("--?[\w-]*(?:key|token|secret|pass|auth|cred)[\w-]*"\s*,\s*)"(?:[^"\\\\]|\\\\.)*"')
+_USER_PASS = re.compile(r'(\s-u\s+[^\s:"]+:)[^\s"]+')
 _FLAG_EQ = re.compile(r'(?i)(--?[\w-]*(?:key|token|secret|pass|auth|cred)[\w-]*[= ])[^\s"\',\]]+')
 _URL_PASS = re.compile(r'(://[^/:@\s"]+:)[^@\s/"]+@')
 
@@ -818,6 +825,7 @@ def _mask_preview(text):
     from . import core
     text = _FLAG_EQ.sub(r'\1' + _R, text)
     text = _URL_PASS.sub(r'\1' + _R + '@', text)
+    text = _USER_PASS.sub(r'\1' + _R, text)
     return core.redact(text)
 
 

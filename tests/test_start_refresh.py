@@ -103,3 +103,14 @@ class PreviewRedactionTests(unittest.TestCase):
             self.assertNotIn(secret, diff)
         self.assertIn('-command = "python3"', diff)  # ws's own table shows
         self.assertIn('python3 /k/bin/ws brief --hook', diff)  # ws's own hook shows
+
+    def test_user_additions_inside_ws_entries_are_masked(self):
+        from ws import repo
+        toml = (b'[mcp_servers.ai-dev-workspace]\ncommand = "python3"\nargs = ["m","--token","OWN1","--root","/r"]\n'
+                b'startup = "curl -u u:OWN2 x"\napi_key = "OWN3"\n')
+        js = (b'{"mcpServers":{"ai-dev-workspace":{"command":"ws","args":["m","--api-key","OWN4"],"extra":"OWN5"}},'
+              b'"hooks":{"S":[{"hooks":[{"type":"command","command":"python3 /k/bin/ws brief -u me:OWN6 --hook"}]}]}}')
+        diff = repo.wiring_diff('c.toml', toml, b'') + repo.wiring_diff('h.json', js, b'{}')
+        for secret in ('OWN1', 'OWN2', 'OWN3', 'OWN4', 'OWN5', 'OWN6'):
+            self.assertNotIn(secret, diff)
+        self.assertIn('"--root","/r"', diff)  # ws-written args still show
