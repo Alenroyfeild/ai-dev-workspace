@@ -90,3 +90,12 @@ class CaptureOrderTests(Base):
         ]
         path.write_text('\n'.join(json.dumps(row) for row in rows), encoding='utf-8')
         return path
+
+    def test_compact_brief_does_not_repeat_labelled_captured_constraints(self):
+        long_decision = 'Decision: keep the release script as is. ' + ' '.join(f'word{i}' for i in range(90))
+        path = core.task_path(self.root, 'T-1')
+        path.write_text(core.set_section(path.read_text(encoding='utf-8'), 'Handoff', long_decision), encoding='utf-8')
+        self.assertTrue(core.capture_decisions(self.root, str(self.transcript('compact.jsonl')), 'claude'))
+        self.assertGreaterEqual(len(core.task_items(self.root, 'T-1')), 2)
+        brief = core.brief(self.root)
+        self.assertNotIn('Captured last session (unverified): User constraints', brief)

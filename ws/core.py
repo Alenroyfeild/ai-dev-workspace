@@ -2689,7 +2689,8 @@ def _brief_once(root, task_id=None, hint=False):
         latest = explicit_items[-1] if explicit_items else None
         # Reserve room for the index; verified decisions and saved action come first.
         compact_fields = [field for field in fields if field[0] not in (
-            handoff_label, 'Captured last session (unverified): User constraints:', 'Captured next step (unverified):')]
+            handoff_label, 'Captured last session (unverified): User constraints:',
+            f'Captured last session (unverified): {CAPTURE_CONSTRAINT_LABEL}', 'Captured next step (unverified):')]
         primary = [f for f in compact_fields if f[0].startswith('Task ') or f[0] in ('Status:', 'Standing rule:')]
         primary = compact_fields[:1] + [f for f in primary if f != compact_fields[0]]
         primary += [f for f in compact_fields if not f[0] and re.fullmatch(r'\+\d+ standing rules: ws lesson list', f[1])]
