@@ -7,7 +7,7 @@ from testutil import run_ws
 
 class CaptureHealthTests(Base):
     def test_capture_and_health_share_one_lock(self):
-        def capturing(*args):
+        def capturing(*args, **kwargs):
             with self.assertRaises(core.WsError), core.lock(self.root): pass
             return 'captured'
         with mock.patch.object(core, 'LOCK_WAIT', 0.05), mock.patch.object(core, '_capture_decisions', side_effect=capturing):  # contention only; the real 4 s wait adds nothing

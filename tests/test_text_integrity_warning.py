@@ -1,8 +1,10 @@
 import io
+import json
 from contextlib import redirect_stderr
 
 from test_ws import Base
 from ws import core
+from testutil import run_ws
 
 
 class TextIntegrityWarningTests(Base):
@@ -40,3 +42,24 @@ class TextIntegrityWarningTests(Base):
     def test_checkpoint_normal_and_code_paragraphs_are_silent(self):
         text = 'The normal Handoff paragraph has useful spaces.\n\n`' + 'c' * 80 + '`'
         self.assertEqual(self.capture(lambda: core.checkpoint(self.root, 'T-1', 'in_progress', 'Continue.', notes={'Handoff': text})), '')
+
+    def test_transcript_capture_keeps_hook_output_clean_and_sets_health_flag(self):
+        glued = 'Currentstatusiswaitingfortheverifiedcomparisonbeforecontinuing'
+        transcript = self.root / 'transcript.jsonl'
+        rows = [
+            {'type': 'user', 'message': {'content': 'We decided: ' + glued}},
+            {'type': 'assistant', 'message': {'content': [
+                {'type': 'tool_use', 'name': 'Read'},
+                {'type': 'text', 'text': 'Next step: verify the comparison.'},
+            ]}},
+        ]
+        transcript.write_text('\n'.join(json.dumps(row) for row in rows))
+        hook = run_ws('nudge', '--hook', cwd=self.root,
+                      input=json.dumps({'hook_event_name': 'Stop', 'transcript_path': str(transcript)}))
+        self.assertEqual(hook.returncode, 0, hook.stderr)
+        self.assertNotIn(core.SPACES_REMOVED_WARNING, hook.stdout)
+        self.assertNotIn(core.SPACES_REMOVED_WARNING, hook.stderr)
+        health = core.doctor(self.root)['capture_health']
+        self.assertTrue(health['spaces_removed_warning'])
+        handoff = core.task_read(self.root, 'T-1', ['Handoff'])['sections']['Handoff']
+        self.assertIn(glued, handoff)
