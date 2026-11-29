@@ -1106,7 +1106,7 @@ def file_lock(stream, release=False):
 
 def parse_meta(text):
     meta = {}
-    text = text.lstrip('\ufeff')  # a Windows editor's BOM
+    text = text.lstrip('\ufeff').replace('\r\n', '\n')  # a Windows editor's BOM and CRLF line endings
     if text.startswith('---\n'):
         for line in text.split('\n---', 1)[0][4:].splitlines():
             if ':' in line:
@@ -2641,7 +2641,7 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
             if not current or (task_id is None and current != task['branch']): continue
         worker, token = _claim_defaults(root, task['id'], None, None)
         path = task_path(root, task['id'])
-        text = path.read_bytes().decode('utf-8')
+        text = path.read_bytes().decode('utf-8').replace('\r\n', '\n')  # a CRLF save must not hide the claim or Handoff
         meta = parse_meta(text)
         if task['status'] != 'done' and token and worker == meta.get('claimed_by') and token == meta.get('claim_token'):
             owned.append((path, text))
