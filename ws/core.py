@@ -2709,7 +2709,44 @@ def sole_local_claim(root):
     return tasks[0]['id'] if len(tasks) == 1 else ''
 
 
-def nudge(root):
+def nudge_pause(root, session_id, paused=True):
+    """Pause the checkpoint reminder for one hook session, for at most 24 hours."""
+    if not session_id:
+        raise WsError('A hook session_id is required to pause or resume the nudge.')
+    path = root / '.ws/nudge-pauses.json'
+    with lock(root):
+        try:
+            data = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+        except (OSError, ValueError):
+            data = {}
+        if not isinstance(data, dict): data = {}
+        current = datetime.datetime.fromisoformat(now())
+        live = {}
+        for key, expiry in data.items():
+            try:
+                if datetime.datetime.fromisoformat(expiry) > current: live[key] = expiry
+            except (TypeError, ValueError): pass
+        key = digest_text(str(session_id))
+        if paused:
+            live[key] = (current + datetime.timedelta(hours=24)).isoformat()
+        else:
+            live.pop(key, None)
+        atomic_write(path, json.dumps(live) + '\n')
+    return bool(paused)
+
+
+def nudge_paused(root, session_id):
+    if not session_id: return False
+    path = root / '.ws/nudge-pauses.json'
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+        expiry = data.get(digest_text(str(session_id))) if isinstance(data, dict) else None
+        return bool(expiry and datetime.datetime.fromisoformat(expiry) > datetime.datetime.fromisoformat(now()))
+    except (OSError, ValueError, TypeError): return False
+
+
+def nudge(root, session_id=None):
+    if nudge_paused(root, session_id): return ''
     guard = repeat_guard(root)
     if guard:
         return guard

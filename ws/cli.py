@@ -479,6 +479,10 @@ def main(argv=None):
         s.add_argument('--hook', action='store_true', help='consume assistant hook input on stdin')
         s.add_argument('--client', choices=('claude', 'codex', 'cursor', 'gemini', 'vscode', 'antigravity'), default='claude')
         if command == 'brief': s.add_argument('--refresh', action='store_true', help='also update the current-task block in client instruction files')
+        else:
+            action = s.add_mutually_exclusive_group()
+            action.add_argument('--pause', action='store_true', help='pause this hook session’s checkpoint reminder for 24 hours')
+            action.add_argument('--resume', action='store_true', help='resume this hook session’s checkpoint reminder')
     s = sub.add_parser('digest', help='summarise a big log/JSON file deterministically'); s.add_argument('file')
     s.add_argument('--focus', help='show regex-matching line prefixes before the summary (bounded regex; 4096 chars/line)')
     s.add_argument('--local-summary', action='store_true', help='also use the configured local-llm pack')
@@ -809,6 +813,11 @@ def main(argv=None):
             branch_task = None
             if not isinstance(payload, dict):
                 raise core.WsError('Hook input must be a JSON object.')
+            if a.cmd == 'nudge' and (a.pause or a.resume):
+                if not a.hook: raise core.WsError('Use --hook with --pause or --resume so the current session_id is known.')
+                core.nudge_pause(root, payload.get('session_id'), paused=a.pause)
+                out({})
+                return 0
             if a.client == 'antigravity':
                 if 'transcriptPath' in payload and 'transcript_path' not in payload:
                     payload['transcript_path'] = payload.get('transcriptPath')
@@ -829,6 +838,8 @@ def main(argv=None):
             if a.hook:
                 try: assist.observe(root, payload)
                 except OSError: pass  # Optional usage metadata must not block read-only memory.
+            if a.hook and a.cmd == 'nudge' and payload.get('hook_event_name') in ('SessionEnd', 'sessionEnd', 'AfterAgent'):
+                core.nudge_pause(root, payload.get('session_id'), paused=False)
             if a.hook and a.client != 'claude':
                 if a.client == 'codex' and a.cmd == 'brief' and payload.get('hook_event_name') == 'SessionStart':
                     core.codex_catchup(root, branch_task or assist.session_task(root, payload.get('session_id')))
@@ -848,7 +859,7 @@ def main(argv=None):
                 core.capture_decisions(root, payload.get('transcript_path'), 'claude',
                                        assist.session_task(root, payload.get('session_id')))
             if a.cmd == 'brief' and a.refresh: core.refresh_native(root)
-            message, summary = core.brief_and_summary(root, branch_task) if a.cmd == 'brief' else (core.nudge(root), '')
+            message, summary = core.brief_and_summary(root, branch_task) if a.cmd == 'brief' else (core.nudge(root, payload.get('session_id') if a.hook else None), '')
             if a.hook and a.cmd == 'nudge':
                 if payload.get('hook_event_name') == 'Stop':
                     uses = claude_tool_uses(payload.get('transcript_path'))
