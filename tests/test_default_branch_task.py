@@ -2,6 +2,8 @@ import contextlib
 import io
 import json
 import os
+import re
+import shlex
 import subprocess
 import sys
 import unittest
@@ -52,6 +54,34 @@ class DefaultBranchTaskTests(unittest.TestCase):
         self.assertTrue(result['isError'])
         self.assertIn('ws claim BENCH-1', result['content'][0]['text'])
         self.assertIn('ws claim BENCH-2', result['content'][0]['text'])
+
+    def test_two_local_claims_print_commands_that_succeed_as_written(self):
+        self.git('switch', '-qc', 'main')
+        self.pending(); self.pending('BENCH-2')
+        for task in ('BENCH-1', 'BENCH-2'):
+            core.claim(self.root, task, 'fixture')
+        self.assertEqual(core.sole_local_claim(self.root), '')
+        error = io.StringIO()
+        with contextlib.redirect_stderr(error), contextlib.redirect_stdout(io.StringIO()):
+            code = cli.main(['--workspace-root', str(self.root), 'checkpoint',
+                             '--status', 'in_progress', '--next', 'Continue fixture'])
+        self.assertEqual(code, 2)
+        message = error.getvalue().strip().removeprefix('ws: ').removesuffix('. Next: run `ws checkpoint --help`.')
+        reply = server.handle(self.root, {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+            'params': {'name': 'checkpoint', 'arguments': {'status': 'in_progress', 'next': 'Continue fixture'}}})
+        self.assertTrue(reply['result']['isError'])
+        self.assertEqual(reply['result']['content'][0]['text'], 'WsError: ' + message)
+        commands = re.findall(r'`(ws [^`]+)`', message)
+        self.assertEqual(len(commands), 4, message)
+        for task, claim, checkpoint in zip(('BENCH-1', 'BENCH-2'), commands[::2], commands[1::2]):
+            self.assertEqual(claim, 'ws claim ' + task)
+            self.assertTrue(checkpoint.startswith('ws checkpoint ' + task + ' --status '))
+            for command in (claim, checkpoint):
+                with mock.patch.dict(os.environ, USER='fixture', USERNAME='fixture'), \
+                        contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                    self.assertEqual(cli.main(['--workspace-root', str(self.root), *shlex.split(command)[1:]]), 0)
+            self.assertEqual(core.sole_local_claim(self.root), '')
+            self.assertEqual(core.task_read(self.root, task, ['Next action'])['sections']['Next action'], '<exact next action>')
 
     def test_origin_head_default_and_feature_branch_compatibility(self):
         self.git('switch', '-qc', 'integration')

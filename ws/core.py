@@ -1577,7 +1577,7 @@ def checkpoint(root, task_id, status, next_action, expected_sha=None, worker=Non
         if not task_id:
             open_tasks = _default_branch_open(root)
             if open_tasks and sole_local_claim(root) not in {t['id'] for t in open_tasks}:
-                raise WsError(_open_task_claims(open_tasks))
+                raise WsError(_open_task_claims(open_tasks, checkpoint=True))
         task_id = claimed_task_id(root, task_id, 'pass the ID: `ws checkpoint <id> --status ... --next ...`')
         worker, token = _claim_defaults(root, task_id, worker, token)
         path = existing_task_path(root, task_id)
@@ -2071,7 +2071,12 @@ def _default_branch_open(root, repo=None):
         return []
 
 
-def _open_task_claims(tasks):
+def _open_task_claims(tasks, checkpoint=False):
+    if checkpoint:
+        return 'Open tasks for this repo: ' + '; '.join(
+            f'{t["id"]} ({plain_text(t["title"])}) — Claim it with `ws claim {t["id"]}`, '
+            f'then save with `ws checkpoint {t["id"]} --status in_progress --next "<exact next action>"`'
+            for t in tasks)
     return 'Open tasks for this repo: ' + '; '.join(
         f"{t['id']} ({plain_text(t['title'])}) — ws claim {t['id']}" for t in tasks)
 
