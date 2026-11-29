@@ -2557,10 +2557,11 @@ def _brief_once(root, task_id=None):
         primary = [f for f in compact_fields if f[0].startswith('Task ') or f[0] in ('Status:', 'Standing rule:')]
         primary = compact_fields[:1] + [f for f in primary if f != compact_fields[0]]
         if latest: primary.append((handoff_label, latest[1], 75))
-        primary += [f for f in compact_fields if f[0] in ('Next action:', 'Blockers:')]
+        primary += [(prefix, value, len(value.split())) for prefix, value, _ in compact_fields
+                    if prefix in ('Next action:', 'Blockers:')]
         primary += [f for f in compact_fields if f not in primary]
         base = _bounded_brief(primary, verbatim={handoff_label: '',
-            'Next action:': next_action, 'Do not redo:': ''}, budget=155)
+            'Next action:': '', 'Blockers:': '', 'Do not redo:': ''}, budget=155)
         if latest and latest[1] not in base: latest = None
         candidates = [(i, item) for i, item in reversed(visible) if not latest or i != latest[0]]
         index = []
