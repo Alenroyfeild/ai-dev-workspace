@@ -3882,9 +3882,18 @@ def notices(root):
         if linked and time.time() - last > 86400:
             (root / '.ws').mkdir(exist_ok=True)
             stamp.write_text(json.dumps({'at': time.time()}), encoding='utf-8')
-            for url in feedback_sync(root)['closed']:
-                out.append({'kind': 'fixed', 'message': f'Your reported issue was closed: {url}. Update to get the fix if it is released.',
-                            'suggest': 'ws update --check'})
+            from . import support
+            deadline = time.monotonic() + 6  # session-start call: bound the whole daily check, not just each request
+
+            def bounded(url):
+                if time.monotonic() > deadline: raise WsError('feedback check time budget used; it retries tomorrow')
+                return _get_json(url)
+            result = support.sync_feedback(root, fetch=bounded)
+            notify = dict.fromkeys(result['closed'] + result['release_mentions'])
+            for url in notify:
+                closure = result['closures'].get(url, {})
+                notice = support.feedback_notice(url, closure.get('release'))
+                if notice: out.append(notice)
     unsent = [i for i in feedback_items(root) if not i['done'] and not i['issue'] and i['kind'] != 'praise']
     if unsent:
         out.append({'kind': 'feedback', 'message': f'{len(unsent)} feedback note(s) not shared with the maintainers yet '
