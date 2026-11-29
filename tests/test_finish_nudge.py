@@ -67,6 +67,17 @@ class FinishNudgeTests(Base):
         with mock.patch.object(core, 'now', return_value=later):
             self.assertIn('T-1', self.nudge_hook('session-a')['systemMessage'])
 
+    def test_paused_session_still_gets_repeat_guard(self):
+        core.nudge_pause(self.root, 'session-a', paused=True)
+        with mock.patch.object(core, 'repeat_guard', return_value='repeat guard'):
+            self.assertEqual(core.nudge(self.root, 'session-a'), 'repeat guard')
+
+    def test_pause_with_clock_skew_beyond_24_hours_fails_open(self):
+        core.nudge_pause(self.root, 'session-a', paused=True)
+        skewed = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=30)).isoformat()
+        with mock.patch.object(core, 'now', return_value=skewed):
+            self.assertFalse(core.nudge_paused(self.root, 'session-a'))
+
     def stop(self, uses, **payload):
         path = self.root / 'session.jsonl'
         path.write_text(json.dumps({'type': 'assistant', 'message': {'content': uses}}) + '\n')

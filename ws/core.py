@@ -2757,15 +2757,17 @@ def nudge_paused(root, session_id):
         data = json.loads(path.read_text(encoding='utf-8'))
         sessions = data.get('sessions', {}) if isinstance(data, dict) else {}
         expiry = sessions.get(digest_text(str(session_id))) if isinstance(sessions, dict) else None
-        return bool(expiry and datetime.datetime.fromisoformat(expiry) > datetime.datetime.fromisoformat(now()))
+        current = datetime.datetime.fromisoformat(now())
+        expires = datetime.datetime.fromisoformat(expiry) if expiry else current
+        return bool(expiry and current < expires <= current + datetime.timedelta(hours=24))
     except (OSError, ValueError, TypeError): return False
 
 
 def nudge(root, session_id=None):
-    if nudge_paused(root, session_id): return ''
     guard = repeat_guard(root)
     if guard:
         return guard
+    if nudge_paused(root, session_id): return ''
     current = datetime.datetime.fromisoformat(now())
     for task in task_list(root):
         if not task['claimed_by']:
