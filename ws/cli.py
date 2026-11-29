@@ -331,6 +331,7 @@ def main(argv=None):
         s = w.add_parser(action); s.add_argument('id'); s.add_argument('--dry-run', action='store_true'); s.add_argument('--yes', action='store_true')
     sub.add_parser('validate', help='check task records, links and secrets')
     s = sub.add_parser('doctor', help='check which tools are installed'); s.add_argument('--mcp', action='store_true', help='run project MCP connection checks'); s.add_argument('--text', action='store_true', help='show a human-readable summary (default in a terminal)'); s.add_argument('--json', action='store_true', help='print JSON even in a terminal')
+    s.add_argument('--support', action='store_true', help='preview a local counts-only support card as JSON')
     s = sub.add_parser('audit', help="score this repo's AI assistant setup and list the top fixes (read-only)"); s.add_argument('repo', nargs='?'); s.add_argument('--text', action='store_true', help='show a human-readable summary')
     s = sub.add_parser('guard', help='guards pack: PreToolUse check that denies destructive commands, secrets and muted tests'); s.add_argument('--hook', action='store_true'); s.add_argument('--client', default='claude')
     s = sub.add_parser('digest-hint', help='digest pack: advisory hint for large tool output'); s.add_argument('--hook', action='store_true'); s.add_argument('--client', default='claude')
@@ -465,7 +466,8 @@ def main(argv=None):
     s = f.add_parser('list', help='list feedback items'); s.add_argument('--all', action='store_true', help='include items already done')
     s = f.add_parser('submit', help='turn item N into a GitHub issue (preview first)'); s.add_argument('n', type=int); s.add_argument('--yes', action='store_true')
     s = f.add_parser('link', help='record the issue URL for item N'); s.add_argument('n', type=int); s.add_argument('url')
-    f.add_parser('sync', help='tick items whose issue is closed')
+    _fs_help = 'refresh linked issues from GitHub (read-only GET; skipped with WS_OFFLINE=1): tick closed items, record closure evidence and release-note mentions in .ws/feedback-closures.json'
+    f.add_parser('sync', help=_fs_help, description=_fs_help)
     s = sub.add_parser('update', help='check for or install a new kit release'); s.add_argument('--check', action='store_true')
     sub.add_parser('version', help='print the installed kit version')
     s = sub.add_parser('upgrade', help='preview or apply managed workspace updates'); s.add_argument('--dry-run', action='store_true', help='print the changes without writing them'); s.add_argument('--diff', action='store_true', help='show the full diff of every file, not the summary'); s.add_argument('--yes', action='store_true', help='apply without asking (needed in scripts: closed input is no answer and refuses)')
@@ -585,6 +587,13 @@ def main(argv=None):
                 out(res); return 0
             done = core.update_kit(); out(done); return installed(done)
         if a.cmd == 'doctor':
+            if a.support:
+                from . import support
+                if a.mcp or a.text:
+                    raise core.WsError('Use ws doctor --support without --mcp or --text for a local JSON card.')
+                card, status = support.snapshot(a.workspace_root)
+                print(core.redact(json.dumps(card, indent=2)))  # the card is an allowlist; redact anyway so a future free-text field cannot leak
+                return status
             problem = ''
             try:
                 root = core.find_root(a.workspace_root)
@@ -987,7 +996,9 @@ def main(argv=None):
             if a.action == 'add': out(core.feedback_add(root, a.text, a.kind, a.source))
             elif a.action == 'submit': out(core.feedback_submit(root, a.n, a.yes))
             elif a.action == 'link': out(core.feedback_link(root, a.n, a.url))
-            elif a.action == 'sync': out(core.feedback_sync(root))
+            elif a.action == 'sync':
+                from . import support
+                out(support.sync_feedback(root))
             else: out([f"{i['n']}. {'[x]' if i['done'] else '[ ]'} {i['kind']}: {i['text']}" + (f" ({i['issue']})" if i['issue'] else '')
                        for i in core.feedback_items(root) if a.all or not i['done']] or 'No open feedback.')
         elif a.cmd == 'digest':
