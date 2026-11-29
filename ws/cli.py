@@ -814,8 +814,7 @@ def main(argv=None):
             if not isinstance(payload, dict):
                 raise core.WsError('Hook input must be a JSON object.')
             if a.cmd == 'nudge' and (a.pause or a.resume):
-                if not a.hook: raise core.WsError('Use --hook with --pause or --resume so the current session_id is known.')
-                core.nudge_pause(root, payload.get('session_id'), paused=a.pause)
+                core.nudge_pause(root, payload.get('session_id') if a.hook else None, paused=a.pause)
                 out({})
                 return 0
             if a.client == 'antigravity':
@@ -840,6 +839,8 @@ def main(argv=None):
                 except OSError: pass  # Optional usage metadata must not block read-only memory.
             if a.hook and a.cmd == 'nudge' and payload.get('hook_event_name') in ('SessionEnd', 'sessionEnd', 'AfterAgent'):
                 core.nudge_pause(root, payload.get('session_id'), paused=False)
+            elif a.hook and a.cmd == 'nudge':
+                core.nudge_pause(root, payload.get('session_id'))
             if a.hook and a.client != 'claude':
                 if a.client == 'codex' and a.cmd == 'brief' and payload.get('hook_event_name') == 'SessionStart':
                     core.codex_catchup(root, branch_task or assist.session_task(root, payload.get('session_id')))
