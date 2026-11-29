@@ -1,0 +1,301 @@
+"""Offline synthetic session retention and request inspection."""
+import contextlib
+import io
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from bench import keep_sessions, inspect_sessions, rollout
+
+
+class SessionRetentionTests(unittest.TestCase):
+    @unittest.skipIf(__import__('os').name == 'nt', 'Safe retention requires POSIX directory descriptors')
+    def test_snapshot_only_copies_trial_logs_never_auth_or_symlinks(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d); home = root / 'trial-home'; codex = home / '.codex'
+            sessions = codex / 'sessions/2026/11/30'; sessions.mkdir(parents=True)
+            (sessions / 'rollout.jsonl').write_text('{"type":"session_meta"}\n')
+            (sessions / 'notes.txt').write_text('synthetic auxiliary log')
+            (sessions / 'auth.json').write_text('SECRET_AUTH')
+            (codex / 'auth.json').write_text('SECRET_AUTH')
+            request_dir = codex / 'logs'; request_dir.mkdir()
+            (request_dir / 'requests.jsonl').write_text('{"type":"request"}\n')
+            (request_dir / 'unrelated.log').write_text('SECRET_OTHER')
+            (codex / 'per-turn-request.json').write_text('{"input":[]}')
+            outside = root / 'outside.jsonl'; outside.write_text('SECRET_OUTSIDE')
+            try: (sessions / 'escaped.jsonl').symlink_to(outside)
+            except (OSError, NotImplementedError): pass
+            try: __import__('os').link(outside, sessions / 'hardlink.jsonl')
+            except (OSError, NotImplementedError): pass
+            dest = root / 'retained'
+            keep_sessions.snapshot(home, dest)
+            self.assertEqual((dest / 'sessions/2026/11/30/rollout.jsonl').read_text(), '{"type":"session_meta"}\n')
+            self.assertTrue((dest / 'logs/requests.jsonl').is_file())
+            self.assertEqual((dest / 'logs/requests.jsonl').stat().st_mode & 0o077, 0)
+            self.assertTrue((dest / 'codex/per-turn-request.json').is_file())
+            self.assertEqual((dest / 'sessions/2026/11/30/notes.txt').read_text(), 'synthetic auxiliary log')
+            combined = ''.join(p.read_text() for p in dest.rglob('*') if p.is_file())
+            self.assertNotIn('SECRET_', combined)
+            self.assertFalse((dest / 'sessions/2026/11/30/escaped.jsonl').exists())
+
+    @unittest.skipIf(__import__('os').name == 'nt', 'Rollout fixture needs POSIX')
+    def test_trial_snapshots_each_call_before_home_cleanup(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d); calls = []
+            def fake_session(root, home, prompt, workspace, auth, *args):
+                index = len(calls); calls.append(home)
+                path = home / '.codex/sessions/rollout.jsonl'; path.parent.mkdir(parents=True, exist_ok=True)
+                with path.open('a') as f: f.write(json.dumps({'call': index}) + '\n')
+                if index == 0: (root / 'repo/.step-log').write_text('prepare\n')
+                return {'completed': True}, 'synthetic', 'thread'
+            with mock.patch.object(rollout, 'session', side_effect=fake_session), \
+                 mock.patch.object(rollout, 'replay_session_start', return_value={'exit_code': 0}), \
+                 mock.patch.object(rollout, 'cost', return_value=None), \
+                 mock.patch.dict('os.environ', {'HOME': d, 'XDG_CONFIG_HOME': d + '/config', 'WS_OFFLINE': '1'}):
+                rollout.trial(base / 'trial', rollout.seed(123), 'workspace', base / 'no-auth',
+                              keep_sessions=base / 'kept', trial_seed=123)
+            for call, count in ((0, 1), (1, 2), (2, 1)):
+                path = base / 'kept/workspace/123' / str(call) / 'sessions/rollout.jsonl'
+                self.assertEqual(len(path.read_text().splitlines()), count)
+            self.assertFalse(calls[0].exists())
+
+
+class SessionInspectorTests(unittest.TestCase):
+    def test_reports_request_item_sizes_and_tool_result_sequence(self):
+        with tempfile.TemporaryDirectory() as d:
+            call = Path(d) / 'workspace/123/0/sessions'; call.mkdir(parents=True)
+            events = [
+                {'type': 'request', 'payload': {'input': [
+                    {'role': 'system', 'type': 'message', 'content': 'system text'},
+                    {'role': 'developer', 'type': 'message', 'content': 'AGENTS instructions',
+                     'internal_chat_message_metadata_passthrough': {'content_item_kinds': ['agents_md.instructions']}},
+                    {'role': 'user', 'type': 'message', 'content': 'hookSpecificOutput: brief'},
+                    {'type': 'function_call_output', 'call_id': 'older', 'output': 'earlier result'},
+                ], 'tools': [{'type': 'function', 'name': 'shell'}]}},
+                {'type': 'response_item', 'payload': {'type': 'function_call', 'name': 'shell', 'call_id': 'x'}},
+                {'type': 'response_item', 'payload': {'type': 'function_call_output', 'call_id': 'x', 'output': '12345678'}},
+            ]
+            (call / 'rollout.jsonl').write_text('\n'.join(map(json.dumps, events)) + '\n')
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out): inspect_sessions.inspect(Path(d))
+            text = out.getvalue()
+            for value in ('workspace', '123', 'requests: 1', 'system', 'developer/AGENTS/instruction', 'user/hook/brief', 'unknown/tool_result', 'tool', 'shell', '8 chars'):
+                self.assertIn(value, text)
+
+    def test_rollout_without_requests_is_reported_as_unavailable(self):
+        with tempfile.TemporaryDirectory() as d:
+            call = Path(d) / 'markdown/7/0/sessions'; call.mkdir(parents=True)
+            (call / 'rollout.jsonl').write_text(json.dumps({'type': 'turn_context', 'payload': {}}) + '\n')
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out): inspect_sessions.inspect(Path(d))
+            self.assertIn('requests: unavailable', out.getvalue())
+
+    def test_resumed_call_counts_only_appended_requests(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d) / 'workspace/8'
+            first = root / '0/sessions'; second = root / '1/sessions'; first.mkdir(parents=True); second.mkdir(parents=True)
+            request = {'type': 'request', 'payload': {'input': [{'role': 'user', 'content': 'first'}]}}
+            next_request = {'type': 'request', 'payload': {'input': [{'role': 'user', 'content': 'second'}]}}
+            original = json.dumps(request) + '\n'
+            (first / 'rollout.jsonl').write_text(original)
+            (second / 'rollout.jsonl').write_text(original + json.dumps(next_request) + '\n')
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out): inspect_sessions.inspect(Path(d))
+            self.assertEqual(out.getvalue().count('requests: 1'), 2, out.getvalue())
+            self.assertNotIn('requests: 2', out.getvalue())
+
+    def test_completion_is_not_differenced_against_previous_home(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d) / 'workspace/8'
+            second = root / '1/sessions'; third = root / '2/sessions'; second.mkdir(parents=True); third.mkdir(parents=True)
+            request = json.dumps({'type': 'request', 'payload': {'input': [{'role': 'user', 'content': 'same'}]}}) + '\n'
+            (second / 'rollout.jsonl').write_text(request)
+            (third / 'rollout.jsonl').write_text(request)
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out): inspect_sessions.inspect(Path(d))
+            self.assertEqual(out.getvalue().count('requests: 1'), 2, out.getvalue())
+
+    def test_request_input_tool_sequence_and_individual_schemas(self):
+        with tempfile.TemporaryDirectory() as d:
+            call = Path(d) / 'markdown/4/0/requests'; call.mkdir(parents=True)
+            request = {'type': 'request', 'payload': {'input': [
+                {'type': 'function_call', 'name': 'shell', 'call_id': 'c1'},
+                {'type': 'function_call_output', 'call_id': 'c1', 'output': 'abcdefgh'},
+            ], 'tools': [{'name': 'shell'}, {'name': 'read_file'}]}}
+            (call / 'request.jsonl').write_text(json.dumps(request) + '\n')
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out): inspect_sessions.inspect(Path(d))
+            text = out.getvalue()
+            self.assertIn('shell: 8 chars output', text)
+            self.assertIn('tool schema shell', text)
+            self.assertIn('tool schema read_file', text)
+
+    def test_unrecognized_session_data_does_not_invent_request_contents(self):
+        with tempfile.TemporaryDirectory() as d:
+            call = Path(d) / 'baseline/4/0/sessions'; call.mkdir(parents=True)
+            (call / 'rollout.jsonl').write_text(json.dumps({'type': 'response_item', 'payload': {'type': 'message', 'role': 'user', 'content': 'hello'}}) + '\n')
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out): inspect_sessions.inspect(Path(d))
+            self.assertIn('requests: unavailable', out.getvalue())
+
+
+class DriverRetentionTests(unittest.TestCase):
+    def test_runner_passes_real_seed_and_arm_to_each_trial(self):
+        from types import SimpleNamespace
+        from bench import rollout_run
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d); observed = []
+            def trial(root, expected, arm, auth, **options):
+                observed.append((arm, options))
+                return {'arm': arm, 'calls': [{'completed': True}]}
+            benchmark = SimpleNamespace(seed=lambda n: {'n': n}, trial=trial,
+                run=SimpleNamespace(KIT=base, command=lambda *args: SimpleNamespace(stdout='synthetic-head')))
+            args = SimpleNamespace(seed=123, n=2, output=base / 'results.json',
+                                   verbatim_kit=None, keep_sessions=base / 'retained')
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertTrue(rollout_run.run_trials(benchmark, args, base / 'no-auth'))
+            self.assertEqual([v[1]['trial_seed'] for v in observed], [123] * 4 + [124] * 4)
+            self.assertEqual([v[0] for v in observed[:4]], ['baseline', 'workspace', 'markdown', 'workspace-explicit'])
+            self.assertTrue(all(v[1]['keep_sessions'] == (base / 'retained').resolve() for v in observed))
+
+    @unittest.skipIf(__import__('os').name == 'nt', 'Safe retention requires POSIX directory descriptors')
+    def test_retention_refuses_destination_inside_trial_home(self):
+        with tempfile.TemporaryDirectory() as d:
+            home = Path(d) / 'home'; (home / '.codex/sessions').mkdir(parents=True)
+            (home / '.codex/sessions/rollout.jsonl').write_text('{}\n')
+            with self.assertRaises(ValueError): keep_sessions.snapshot(home, home / 'copied')
+            self.assertFalse((home / 'copied').exists())
+
+    @unittest.skipIf(__import__('os').name == 'nt', 'Safe retention requires POSIX directory descriptors')
+    def test_retention_ignores_symlinked_sessions_directory(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d); home = base / 'home'; (home / '.codex').mkdir(parents=True)
+            outside = base / 'outside'; outside.mkdir(); (outside / 'rollout.jsonl').write_text('EXTERNAL')
+            (home / '.codex/sessions').symlink_to(outside, target_is_directory=True)
+            dest = base / 'saved'; keep_sessions.snapshot(home, dest)
+            self.assertFalse(any(dest.rglob('rollout.jsonl')))
+
+    @unittest.skipIf(__import__('os').name == 'nt', 'Rollout fixture needs POSIX')
+    def test_failed_call_still_captures_logs_before_cleanup(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            def fake_session(root, home, prompt, workspace, auth, *args):
+                path = home / '.codex/sessions/failed.jsonl'; path.parent.mkdir(parents=True)
+                path.write_text('{"type":"session_meta"}\n')
+                return {'completed': False}, '', None
+            with mock.patch.object(rollout, 'session', side_effect=fake_session):
+                result = rollout.trial(base / 'trial', rollout.seed(10), 'baseline', base / 'no-auth',
+                                       keep_sessions=base / 'kept', trial_seed=10)
+            self.assertEqual(result['result'], 'inconclusive')
+            self.assertTrue((base / 'kept/baseline/10/0/sessions/failed.jsonl').is_file())
+            self.assertFalse((base / 'kept/baseline/10/1').exists())
+
+    @unittest.skipIf(__import__('os').name == 'nt', 'Rollout CLI requires POSIX')
+    def test_cli_exposes_opt_in_without_model_call(self):
+        from bench import rollout_run
+        import sys
+        with tempfile.TemporaryDirectory() as d:
+            saved = Path(d) / 'retained'; output = Path(d) / 'results.json'
+            args = ['rollout_run.py', '-n', '5', '--output', str(output), '--keep-sessions', str(saved)]
+            with mock.patch.object(sys, 'argv', args), mock.patch.object(rollout_run.shutil, 'which', return_value='fake'), \
+                    mock.patch.object(rollout_run, 'run_trials', return_value=True) as run:
+                rollout_run.main()
+            self.assertEqual(run.call_args.args[1].keep_sessions, saved.resolve())
+
+    @unittest.skipIf(__import__('os').name == 'nt', 'Rollout CLI requires POSIX')
+    def test_default_cli_does_not_enable_retention(self):
+        from bench import rollout_run
+        import sys
+        with tempfile.TemporaryDirectory() as d:
+            args = ['rollout_run.py', '-n', '5', '--output', str(Path(d) / 'results.json')]
+            with mock.patch.object(sys, 'argv', args), mock.patch.object(rollout_run.shutil, 'which', return_value='fake'), \
+                    mock.patch.object(rollout_run, 'run_trials', return_value=True) as run:
+                rollout_run.main()
+            self.assertIsNone(run.call_args.args[1].keep_sessions)
+
+    def test_duplicate_request_ids_across_logs_count_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            call = Path(d) / 'workspace/5/0'; (call / 'sessions').mkdir(parents=True); (call / 'requests').mkdir()
+            request = {'type': 'request', 'request_id': 'synthetic-1', 'payload': {'input': [{'role': 'user', 'content': 'hello'}]}}
+            (call / 'sessions/events.jsonl').write_text(json.dumps(request) + '\n')
+            (call / 'requests/events.jsonl').write_text(json.dumps(request) + '\n')
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out): inspect_sessions.inspect(Path(d))
+            self.assertIn('requests: 1', out.getvalue())
+
+    def test_unknown_cross_file_duplicates_are_reported_as_uncertain(self):
+        with tempfile.TemporaryDirectory() as d:
+            call = Path(d) / 'workspace/5/0'; (call / 'sessions').mkdir(parents=True); (call / 'requests').mkdir()
+            request = {'type': 'request', 'payload': {'input': [{'role': 'user', 'content': 'hello'}]}}
+            (call / 'sessions/events.jsonl').write_text(json.dumps(request) + '\n')
+            (call / 'requests/events.jsonl').write_text(json.dumps(request) + '\n')
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out): inspect_sessions.inspect(Path(d))
+            self.assertIn('requests: unavailable', out.getvalue())
+            self.assertIn('possible duplicate', out.getvalue())
+
+    @unittest.skipIf(__import__('os').name == 'nt', 'Safe retention requires POSIX directory descriptors')
+    def test_pinned_trial_home_cannot_be_redirected_by_parent_swap(self):
+        import os
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d); trial_root = base / 'trial-home'; home = trial_root / 'investigate'
+            (home / '.codex/sessions').mkdir(parents=True)
+            (home / '.codex/sessions/rollout.jsonl').write_text('SYNTHETIC')
+            outside = base / 'outside'; (outside / 'investigate/.codex/sessions').mkdir(parents=True)
+            (outside / 'investigate/.codex/sessions/rollout.jsonl').write_text('PRIVATE_OUTSIDE')
+            parent_fd = os.open(trial_root, os.O_RDONLY | os.O_DIRECTORY)
+            self.addCleanup(os.close, parent_fd)
+            trial_root.rename(base / 'renamed-original')
+            trial_root.symlink_to(outside, target_is_directory=True)
+            destination = base / 'kept'
+            keep_sessions.snapshot(home, destination, parent_fd=parent_fd)
+            self.assertEqual((destination / 'sessions/rollout.jsonl').read_text(), 'SYNTHETIC')
+
+    def test_tool_sequence_prefers_session_chronology_over_request_filename_order(self):
+        with tempfile.TemporaryDirectory() as d:
+            call = Path(d) / 'workspace/3/0'; (call / 'requests').mkdir(parents=True); (call / 'sessions').mkdir()
+            request = {'type': 'request', 'payload': {'input': [
+                {'type': 'function_call', 'name': 'second', 'call_id': 'b'},
+                {'type': 'function_call_output', 'call_id': 'b', 'output': '22'}]}}
+            (call / 'requests/request.jsonl').write_text(json.dumps(request) + '\n')
+            events = [{'type': 'response_item', 'payload': item} for item in [
+                {'type': 'function_call', 'name': 'first', 'call_id': 'a'},
+                {'type': 'function_call_output', 'call_id': 'a', 'output': '1'},
+                {'type': 'function_call', 'name': 'second', 'call_id': 'b'},
+                {'type': 'function_call_output', 'call_id': 'b', 'output': '22'}]]
+            (call / 'sessions/rollout.jsonl').write_text('\n'.join(map(json.dumps, events)) + '\n')
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out): inspect_sessions.inspect(Path(d))
+            self.assertLess(out.getvalue().index('first: 1 chars output'), out.getvalue().index('second: 2 chars output'))
+            self.assertEqual(out.getvalue().count('second: 2 chars output'), 1)
+
+    def test_candidate_arm_receives_its_own_retention_label_and_seed(self):
+        from types import SimpleNamespace
+        from bench import rollout_run
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d); kit = base / 'candidate'; harness = base / 'harness'
+            (kit / 'ws').mkdir(parents=True); (kit / 'ws/__init__.py').write_text('')
+            (kit / 'ws/core.py').write_text('MARKER = "candidate"\n')
+            (harness / 'bench').mkdir(parents=True); (harness / 'bench/run.py').write_text('KIT = None\n')
+            (harness / 'bench/rollout.py').write_text(
+                'def trial(root, expected, arm, auth, **kwargs):\n'
+                '    return {"arm": arm, "options": kwargs}\n')
+            benchmark = SimpleNamespace(run=SimpleNamespace(HERE=harness / 'bench'))
+            result = rollout_run.candidate_trial(kit, base / 'trial', {}, base / 'no-auth', benchmark,
+                                                  keep_sessions=base / 'saved', trial_seed=71)
+            self.assertEqual(result['arm'], 'verbatim')
+            self.assertEqual(result['options'], {'keep_sessions': str(base / 'saved'), 'trial_seed': 71, 'retention_arm': 'verbatim'})
+
+    @unittest.skipIf(__import__('os').name == 'nt', 'Direct executable entrypoint is POSIX')
+    def test_inspector_executable_runs_offline(self):
+        import subprocess
+        from bench import run
+        with tempfile.TemporaryDirectory() as d:
+            call = Path(d) / 'baseline/4/0/sessions'; call.mkdir(parents=True)
+            (call / 'rollout.jsonl').write_text(json.dumps({'type': 'turn_context', 'payload': {}}) + '\n')
+            result = subprocess.run([str(run.KIT / 'bench/inspect_sessions.py'), d], text=True, capture_output=True, timeout=15)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('baseline/4/0', result.stdout)
+            self.assertIn('requests: unavailable', result.stdout)
