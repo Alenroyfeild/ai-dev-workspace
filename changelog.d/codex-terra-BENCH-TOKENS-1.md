@@ -1,1 +1,1 @@
-Changed: Shorten the default workspace instructions while retaining the handoff and safety workflow.
+Changed: Skip redundant session-start and handoff calls when the brief already supplies context.

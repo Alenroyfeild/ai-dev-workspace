@@ -4,7 +4,7 @@ description: Show where a workspace task stands (saved next action, blockers, ev
 compatibility: Requires ws on PATH (pipx install ai-dev-workspace) and a Git repository initialized with ws start.
 ---
 
-If a "Saved task memory" brief is already in context, do not run `ws brief` again; treat its Next action and Blockers as already read, and request only missing sections such as Evidence or Handoff. Otherwise run `ws brief`, then read `Next action`, `Blockers` and `Handoff` by default: `ws task show <ID> --section "Next action" --section Blockers --section Handoff`, or call MCP `read_task` (which selects those sections by default). Request the full record only when needed: omit `--section` for `ws task show`, or pass `sections: []` to MCP `read_task`. Do not reread the whole vault.
+If a "Saved task memory" brief is already in context, do not run `ws brief` again; treat its Next action and Blockers as already read, and request only sections needed and missing from the brief, such as Evidence or Handoff. Without an injected brief, run `ws brief`, then read `Next action`, `Blockers` and `Handoff` by default: `ws task show <ID> --section "Next action" --section Blockers --section Handoff`, or call MCP `read_task` (which selects those sections by default). Request the full record only when needed: omit `--section` for `ws task show`, or pass `sections: []` to MCP `read_task`. Do not reread the whole vault.
 
 Before continuing, compare the repository and environment state against the saved handoff to check for drift:
 - compare the current branch and working tree (`git status -sb`) with the saved handoff
