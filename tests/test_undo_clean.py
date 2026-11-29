@@ -228,18 +228,21 @@ class UndoCleanTests(unittest.TestCase):
         )
         env = dict(self.env, PYTHONPATH=str(KIT))
         with safe_delete.guard(workspace):
-            process = subprocess.Popen([sys.executable, '-c', script, str(marker), str(workspace)],
-                                       cwd=second, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            out_path, err_path = self.base / 'second.out', self.base / 'second.err'
+            # files, not pipes: start's preview can exceed a Windows pipe buffer and block before the guard
+            with open(out_path, 'w') as out_file, open(err_path, 'w') as err_file:
+                process = subprocess.Popen([sys.executable, '-c', script, str(marker), str(workspace)],
+                                           cwd=second, env=env, stdout=out_file, stderr=err_file, text=True)
             deadline = time.monotonic() + 30
             while not marker.exists() and process.poll() is None and time.monotonic() < deadline:
                 time.sleep(0.05)
             if not marker.exists() and process.poll() is not None:
-                self.fail('second start exited before its registration guard: %s' % (process.communicate()[1][-2000:],))
+                self.fail('second start exited before its registration guard: %s' % err_path.read_text()[-2000:])
             self.assertTrue(marker.exists(), 'second start did not reach its registration guard')
             self.assertIsNone(process.poll())
             self.assertFalse((second / '.ws-start.json').exists())
-        stdout, stderr = process.communicate(timeout=120)
-        self.assertEqual(process.returncode, 0, stdout + stderr)
+        process.wait(timeout=120)
+        self.assertEqual(process.returncode, 0, out_path.read_text() + err_path.read_text())
         self.assertTrue((second / '.ws-start.json').is_file())
 
     @needs_symlinks

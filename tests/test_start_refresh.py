@@ -23,7 +23,8 @@ class RefreshTests(unittest.TestCase):
     def test_refresh_patches_owned_codex_block_and_keeps_other_servers(self):
         self.start('--yes')
         target = self.repo / '.codex/config.toml'
-        old = target.read_bytes().replace(b'mcp/server.py', b'old-kit/mcp/server.py')
+        old = target.read_bytes().replace(b'server.py"', b'old-server.py"')  # separator-free: Windows writes mcp\\\\server.py
+        self.assertNotEqual(old, target.read_bytes(), 'fixture did not contain the server path')
         self.age_setup('.codex/config.toml', old)
         other = b'\n[mcp_servers.other]\ncommand = "fixture-server"\n'
         target.write_bytes(old + other)
