@@ -233,6 +233,8 @@ class UndoCleanTests(unittest.TestCase):
             deadline = time.monotonic() + 30
             while not marker.exists() and process.poll() is None and time.monotonic() < deadline:
                 time.sleep(0.05)
+            if not marker.exists() and process.poll() is not None:
+                self.fail('second start exited before its registration guard: %s' % (process.communicate()[1][-2000:],))
             self.assertTrue(marker.exists(), 'second start did not reach its registration guard')
             self.assertIsNone(process.poll())
             self.assertFalse((second / '.ws-start.json').exists())
