@@ -164,7 +164,8 @@ class LongWorkspaceTests(unittest.TestCase):
                                                          {'type': 'text', 'text': 'Next step: review synthetic amber.'}]}},
         ]
         transcript.write_text('\n'.join(map(json.dumps, entries)) + '\n', encoding='utf-8')
-        self.assertTrue(core.capture_decisions(self.workspace, str(transcript), 'claude'))
+        captured = core.capture_decisions(self.workspace, str(transcript), 'claude')
+        self.assertTrue(captured, core.capture_health(self.workspace))  # the reason shows in CI output
         handoff = core.task_read(self.workspace, 'main', ['Handoff'])['sections']['Handoff']
         marker = '<!-- ws:captured:' + core.digest_text(str(transcript.resolve()))[:16] + ' -->'
         block = handoff.split(marker, 1)[1].split('<!-- /ws:captured -->', 1)[0]
