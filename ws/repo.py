@@ -760,7 +760,8 @@ _R = '[REDACTED]'
 
 
 _WS_WORDS = {'python', 'python3', 'py', '-3', '-m', 'ws', 'ws-plugin', 'brief', 'nudge', 'paste', 'guard', 'mcp', 'capture',
-             '--hook', '--client', '--workspace-root', '--root', 'claude', 'codex', 'gemini', 'copilot', 'cursor', 'antigravity'}
+             'discipline', 'digest', 'digest-hint',
+             '--hook', '--client', '--workspace-root', '--root', 'claude', 'codex', 'gemini', 'copilot', 'cursor', 'antigravity', 'vscode'}
 _EDITED = '[user-edited]'
 
 

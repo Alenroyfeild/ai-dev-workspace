@@ -128,3 +128,5 @@ class PreviewRedactionTests(unittest.TestCase):
             self.assertNotIn(secret, diff)
         self.assertIn('python3 /k/bin/ws --workspace-root /r brief --hook --client codex', diff)
         self.assertIn('"/k/mcp/server.py", "--root", "/r"', diff)
+        for word in ('discipline', 'digest-hint'):  # pack hooks stay readable
+            self.assertIn(word, repo._owned_value('python3 /k/bin/ws --workspace-root /r %s --hook --client claude' % word))
