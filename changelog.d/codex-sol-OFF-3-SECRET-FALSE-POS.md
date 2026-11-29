@@ -1,1 +1,1 @@
-Fixed: Tracked-note secret warnings ignore assignment references and angle placeholders while retaining literal credential warnings.
+Fixed: Validation and tracked-note secret warnings share reference and short-word placeholder exemptions while retaining literal credential warnings and unchanged stored-text redaction.

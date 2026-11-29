@@ -3118,7 +3118,7 @@ def validate(root):
         if path.suffix.lower() == '.md': names |= {path.stem.casefold(), rel[:-3]}
     for path in vault_notes(v):
         text, _ = decode(path)
-        if redact(text) != text:
+        if redact(text) != text and _secret_warning_lines(text):
             warnings.append(f'{path.relative_to(root)}: looks like it contains a secret; remove it')
         scanned = re.sub(r'`[^`\n]*`', '', FENCE_RE.sub('', text))  # links in code are examples, not links
         for target in re.findall(r'\[\[([^\]|#]+)', scanned):
@@ -3389,7 +3389,10 @@ def _secret_warning_lines(text):
                     value = assignment[1].strip()
                     if len(value) >= 2 and value[0] in ('"', "'") and value[-1] == value[0]:
                         value = value[1:-1]
-                    if value.startswith('$') or (value.startswith('<') and value.endswith('>')):
+                    # A placeholder contains only short words and spaces, not
+                    # an arbitrary bracketed credential (12+ chars is suspect).
+                    placeholder = re.fullmatch(r'<[A-Za-z]{1,11}(?:[ \t]+[A-Za-z]{1,11})*>', value)
+                    if value.startswith('$') or placeholder:
                         # A quoted substitution can contain a literal provider
                         # token which the outer assignment match consumed.
                         if not SECRET_RE.search(value):
