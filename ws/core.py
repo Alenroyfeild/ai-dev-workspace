@@ -1914,13 +1914,25 @@ def _criteria_fields(text):
     return [('Acceptance:', summary, 20)]
 
 
+def _user_standing_fields(root, include_repo=True):
+    # A bad or unsafe user config must not stop a session-start brief.
+    from . import user_standing
+    try:
+        return user_standing.brief_fields(standing_rules(root) if include_repo else [])
+    except (WsError, OSError, ValueError, RuntimeError):
+        return False  # signal the unavailable user layer without hiding repo rules
+
+
 def _standing_fields(root):
     """Brief fields for standing rules within the shared total, so hand-edited extras cannot crowd out the next action."""
+    combined = _user_standing_fields(root)
+    if combined is not None and combined is not False: return combined
     fields, used = [], 0
     for rule in standing_rules(root)[:STANDING_MAX_RULES]:
         size = len(rule.split())
         if size > STANDING_MAX_WORDS or used + size > STANDING_TOTAL_WORDS: continue
         fields.append(('Standing rule:', rule, size)); used += size
+    if combined is False: fields.append(('', 'User standing rules unavailable; run ws lesson list --user.', 10))
     return fields
 
 
@@ -2490,6 +2502,9 @@ def _brief_once(root, task_id=None, hint=False):
     if not task:
         from . import knowledge
         fields = [('', guard or ('No in-progress task. ' + (_branch_hint(root) or f'Find or create the task before working: {NEW_TASK_STEP}.')), 194)]
+        user_fields = _user_standing_fields(root, include_repo=False)
+        fields += ([('', 'User standing rules unavailable; run ws lesson list --user.', 10)]
+                   if user_fields is False else user_fields or [])
         fields += [('', line, 18) for line in others_line()]
         return _bounded_brief(fields + knowledge.onboarding_fields(root)), ''
     record = task_read(root, task['id'])
@@ -2587,6 +2602,7 @@ def _brief_once(root, task_id=None, hint=False):
             handoff_label, 'Captured last session (unverified): User constraints:', 'Captured next step (unverified):')]
         primary = [f for f in compact_fields if f[0].startswith('Task ') or f[0] in ('Status:', 'Standing rule:')]
         primary = compact_fields[:1] + [f for f in primary if f != compact_fields[0]]
+        primary += [f for f in compact_fields if not f[0] and re.fullmatch(r'\+\d+ standing rules: ws lesson list', f[1])]
         if latest: primary.append((handoff_label, latest[1], 75))
         primary += [(prefix, value, len(value.split())) for prefix, value, _ in compact_fields
                     if prefix in ('Next action:', 'Blockers:')]

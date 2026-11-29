@@ -459,6 +459,9 @@ def main(argv=None):
     s.add_argument('--team', action='store_true', help='also preview sharing it with the linked team'); s.add_argument('--yes', action='store_true', help='apply the team preview without asking'); s.add_argument('--author', help='name for the team copy')
     s.add_argument('--path', action='append', default=[], help='relative repo glob; repeat for multiple paths'); s.add_argument('--area', default='')
     s.add_argument('--always', action='store_true', help='standing rule: shown in full in every brief (at most 8 rules, 40 words each, 60 words in total)')
+    s.add_argument('--user', action='store_true', help='save the standing rule in user config, not the workspace')
+    s = l.add_parser('list', help='list standing rules'); s.add_argument('--user', action='store_true', help='list only user rules')
+    s = l.add_parser('remove', help='remove a numbered user standing rule'); s.add_argument('--user', required=True, action='store_true'); s.add_argument('number', type=int)
     s = l.add_parser('search', help='find saved lessons'); s.add_argument('query', nargs='?', default='', help='words to look for (default: all)')
     s = l.add_parser('promote', help='write an inactive draft from a repeated-lesson ID'); s.add_argument('id')
     s = l.add_parser('review', help='list old lesson date stamps for manual review; never delete')
@@ -647,6 +650,18 @@ def main(argv=None):
                         raise core.WsError('Use ws sessions search <query> --root cursor=<dir> (or claude, codex, gemini).')
                     roots[client] = Path(directory).expanduser()
             out(core.session_search(a.query, roots)); return 0
+        if a.cmd == 'lesson' and getattr(a, 'user', False):
+            from . import user_standing
+            if a.action == 'add':
+                if not a.always or a.team or a.tag or a.path or a.area or a.yes or a.author:
+                    raise core.WsError('--user needs --always and cannot be combined with team or lesson metadata options.')
+                out(user_standing.add(a.text))
+            elif a.action == 'list':
+                rules = user_standing.list_rules()
+                out('\n'.join(f'{i}. {rule}' for i, rule in enumerate(rules, 1)) or 'No user standing rules.')
+            else:
+                out(user_standing.remove(a.number))
+            return 0
         try: root = core.find_root(a.workspace_root)
         except core.WsError as exc:
             if a.cmd != 'pack' or not str(exc).startswith('No workspace.json found'): raise
@@ -991,6 +1006,13 @@ def main(argv=None):
             else: out(native.import_native(root, a.client, a.task, a.yes))
         elif a.cmd == 'search': out(core.search(root, a.query, category=a.category))
         elif a.cmd == 'lesson':
+            if a.action == 'list':
+                from . import user_standing
+                user = user_standing.list_rules()
+                repo_rules = core.standing_rules(root)
+                lines = [f'User {i}. {rule}' for i, rule in enumerate(user, 1)]
+                lines += [f'Workspace {i}. {rule}' for i, rule in enumerate(repo_rules, 1)]
+                out('\n'.join(lines) or 'No standing rules.'); return 0
             if a.action == 'review':
                 out(core.lesson_review(root, a.days)); return 0
             if a.action == 'promote':
