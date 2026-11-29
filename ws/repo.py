@@ -1,5 +1,6 @@
 """Private repo wiring; workspace memory stays outside the code checkout."""
 import base64
+import difflib
 import hashlib
 import json
 import os
@@ -716,6 +717,38 @@ def codex_block_current(root, raw):
     return True
 
 
+def codex_refresh(raw, entry, root, remove=False):
+    """Patch only an exact recorded, ws-created server block; ambiguous edits stay pending."""
+    if entry.get('before') is not None and 'block_sha' not in entry: return None
+    try: text = raw.decode('utf-8')
+    except UnicodeDecodeError: return None
+    match = re.search(r'^\[mcp_servers\.ai-dev-workspace\]\r?\n.*?(?=^\[|\Z)', text, re.M | re.S)
+    if not match: return None
+    block = match[0].rstrip('\r\n') + '\n'
+    if hashlib.sha256(block.replace('\r\n', '\n').encode()).hexdigest() != entry.get('block_sha', entry['sha']): return None
+    if core.toml_mask_multiline_strings(text)[match.start():match.end()] != match[0]: return None
+    end = match.start() + len(match[0].rstrip('\r\n'))
+    rest = text[:match.start()] + text[match.end():]
+    if core._toml_has_workspace_entry(rest): return None
+    fresh = '' if remove else core.codex_mcp_config(root).rstrip('\n')
+    if '\r\n' in match[0]: fresh = fresh.replace('\n', '\r\n')
+    return (text[:match.start()] + fresh + text[end:]).encode()
+
+
+def wiring_diff(name, old, new):
+    """A text preview, with path spelling changes labeled only when the whole file agrees."""
+    old, new = old.decode('utf-8', errors='replace'), new.decode('utf-8', errors='replace')
+    def canonical(text):
+        # JSON/TOML double-quoted absolute paths, including Windows escaping.
+        def resolve(match):
+            try: value = json.loads(match[0])
+            except ValueError: return match[0]
+            return json.dumps(str(Path(value).resolve())) if Path(value).is_absolute() else match[0]
+        return re.sub(r'"(?:[^"\\]|\\.)*"', resolve, text)
+    label = '  (symlink-only path resolution)\n' if old != new and canonical(old) == canonical(new) else ''
+    return label + ''.join(difflib.unified_diff(old.splitlines(True), new.splitlines(True), fromfile=name, tofile=name))
+
+
 def refresh(repo, root, state, yes, dry_run, keep=(), current=()):
     """Bring ws-written files in line with this kit version, packs and Claude plugin: rewrite those still unchanged since ws wrote them, create ones now needed, restore ones no longer needed."""
     plugin = claude_plugin_enabled(repo, state.get('claude_config_dir', ''))
@@ -742,7 +775,12 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=()):
             basis.clear(); desired.update(render(repo, root, clients, before, plugin))
         raise core.WsError('Local file changed during confirmation; rerun ws start: ' + name)
     codex = state['files'].get('.codex/config.toml')
-    if codex and codex.get('before') is None: desired['.codex/config.toml'] = core.codex_mcp_config(root).encode()
+    if codex:
+        raw = path(repo, '.codex/config.toml').read_bytes()
+        patched = codex_refresh(raw, codex, root)
+        if patched is not None:
+            desired['.codex/config.toml'] = patched
+            keep = [n for n in keep if n != '.codex/config.toml']
     new = {n: before(n) for n in desired if n not in state['files']}  # what render() saw, to catch an edit while confirming
     changes = {n: data for n, data in desired.items() if n not in keep and (n in new or path(repo, n).read_bytes() != data)}
     gone = [n for n in WITHOUT_PLUGIN if n in state['files'] and n not in desired and n not in keep]
@@ -750,15 +788,36 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=()):
         if name not in current: print('Kept your edits, not refreshed: ' + str(repo / name), file=sys.stderr)
     if changes or gone:
         print('Refresh repo setup for this ai-dev-workspace version (saved memory is kept):', file=sys.stderr)
-        for name in changes: print('  ' + str(repo / name) + (' (new)' if name in new else ''), file=sys.stderr)
-        for name in gone: print('  ' + str(repo / name) + ' (ws entries removed)', file=sys.stderr)
+        for name, data in changes.items():
+            target = path(repo, name)
+            old = target.read_bytes() if target.exists() else b''
+            print('  ' + str(target) + (' (new)' if name in new else ''), file=sys.stderr)
+            if name in HOOK_FILES and name in state['files'] and hashlib.sha256(old).hexdigest() != state['files'][name]['sha']:
+                print('User-edited hooks will be refreshed: ' + name, file=sys.stderr)
+            print(wiring_diff(name, old, data), file=sys.stderr)
+        for name in gone:
+            print('  ' + str(repo / name) + ' (ws entries removed)', file=sys.stderr)
+            old = path(repo, name).read_bytes()
+            entry = state['files'][name]
+            original = base64.b64decode(entry['before']) if entry.get('before') else b''
+            rest = stripped(name, old, original) if name in JSON_FILES else None
+            data = (json.dumps(rest, indent=2) + '\n').encode() if rest is not None else original
+            print(wiring_diff(name, old, data), file=sys.stderr)
         tracked = subprocess.run(['git', '-C', str(repo), 'ls-files', '--', LINK, *changes, *gone], capture_output=True, encoding='utf-8', errors='replace', check=True).stdout.strip()
         if tracked: raise core.WsError('Start will not change tracked local files: ' + tracked.replace('\n', ', ') + (hint if off and set(WITHOUT_PLUGIN) & set(tracked.splitlines()) else ''))  # same rule as first setup
         if dry_run: return sorted({*changes, *gone})
         if not confirm(yes, dry_run): return None
         if any(before(n) != data for n, data in new.items() if n not in JSON_FILES): raise core.WsError('Local config changed during confirmation; review it before retrying.')
         if new: extend_exclude(repo, state, list(new))
-        for name, data in changes.items(): record_file(repo, state, name, merged(name) if name in JSON_FILES else data)  # refuses a file changed meanwhile
+        for name, data in changes.items():
+            if name == '.codex/config.toml':
+                raw = path(repo, name).read_bytes()
+                if codex_refresh(raw, codex, root) != data: raise core.WsError('Local config changed during confirmation; rerun ws start.')
+                user = codex_refresh(raw, codex, root, remove=True)
+                state['files'][name]['before'] = base64.b64encode(user).decode() if user.strip() else None
+                state['files'][name]['block_sha'] = hashlib.sha256(core.codex_mcp_config(root).encode()).hexdigest()
+                state['files'][name]['sha'] = hashlib.sha256(raw).hexdigest()
+            record_file(repo, state, name, merged(name) if name in JSON_FILES else data)
         for name in gone:
             if not restore_file(repo, state, name): raise core.WsError('Local file changed; review it before ws start: ' + name)
             core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
@@ -799,7 +858,7 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
         edited = [n for n, e in state['files'].items() if path(repo, n).is_file() and hashlib.sha256(path(repo, n).read_bytes()).hexdigest() != e['sha']
                   and not (n in JSON_FILES and stripped(n, path(repo, n).read_bytes()) is not None)]  # valid JSON is merged, not kept
         intact = [n for n in edited if n == '.codex/config.toml' and codex_block_current(root, path(repo, n).read_bytes())]  # customized, but ws's own entry is intact
-        customized = [n for n in edited if n not in intact]
+        customized = [n for n in edited if n not in intact and not (n == '.codex/config.toml' and codex_refresh(path(repo, n).read_bytes(), state['files'][n], root) is not None)]
         partial = incomplete or bool(customized)
         if incomplete: print('Setup is incomplete or local files changed; review them, then ws start --undo before retrying.', file=sys.stderr)
         for n in intact: print(f'{n}: kept your customization; its ai-dev-workspace entry is current; nothing to do.', file=sys.stderr)
@@ -835,6 +894,8 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
     print('Preview: local repo files (Git-excluded) and private workspace ' + str(root), file=sys.stderr)
     if 'copilot' in clients: print('Copilot instructions are normally shared; these stay private for local VS Code. Cloud agents require a committed copy; ask before sharing.', file=sys.stderr)
     for name in (LINK, *desired): print('  ' + str(repo / name), file=sys.stderr)
+    for name, data in desired.items():
+        print(wiring_diff(name, before[name] or b'', data), file=sys.stderr)
     print('  ' + str(exclude) + ' (local exclusions)', file=sys.stderr)
     yours = [n for n, data in before.items() if data is not None]  # existing untracked files join the exclude block
     if yours: print('Hidden from git status until ws start --undo (already yours): ' + ', '.join(yours), file=sys.stderr)

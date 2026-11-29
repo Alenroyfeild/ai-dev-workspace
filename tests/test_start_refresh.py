@@ -1,0 +1,62 @@
+import json
+from pathlib import Path
+import unittest
+import test_start
+from ws import core
+
+
+class RefreshTests(unittest.TestCase):
+    setUp = test_start.StartTests.setUp
+    start = test_start.StartTests.start
+    age_setup = test_start.StartTests.age_setup
+
+    def test_replaced_hooks_are_named_in_preview(self):
+        self.start('--yes')
+        target = self.repo / '.codex/hooks.json'
+        self.age_setup('.codex/hooks.json', target.read_bytes())
+        target.write_text(json.dumps({'hooks': {'SessionStart': [{'hooks': [{'type': 'command', 'command': 'echo custom'}]}]}}))
+        code, _, preview = self.start('--dry-run')
+        self.assertEqual(code, 0)
+        self.assertIn('User-edited hooks will be refreshed: .codex/hooks.json', preview)
+        self.assertIn('echo custom', target.read_text())
+
+    def test_refresh_patches_owned_codex_block_and_keeps_other_servers(self):
+        self.start('--yes')
+        target = self.repo / '.codex/config.toml'
+        old = target.read_bytes().replace(b'mcp/server.py', b'old-kit/mcp/server.py')
+        self.age_setup('.codex/config.toml', old)
+        other = b'\n[mcp_servers.other]\ncommand = "fixture-server"\n'
+        target.write_bytes(old + other)
+        code, _, preview = self.start('--dry-run')
+        self.assertEqual(code, 0, preview)
+        self.assertEqual(target.read_bytes(), old + other)
+        self.assertEqual(self.start('--yes')[0], 0)
+        self.assertEqual(target.read_bytes(), core.codex_mcp_config(core.find_root()).encode() + other)
+        self.assertEqual(self.start('--undo')[0], 0)
+        self.assertIn(other, target.read_bytes())
+        self.assertNotIn(b'ai-dev-workspace', target.read_bytes())
+
+    def test_refresh_preview_includes_real_diff_without_writing(self):
+        self.start('--yes')
+        self.age_setup('AGENTS.override.md', b'old fixture instruction\n')
+        target = self.repo / 'AGENTS.override.md'
+        before = target.read_bytes()
+        code, _, preview = self.start('--dry-run')
+        self.assertEqual(code, 0)
+        self.assertIn('-old fixture instruction', preview)
+        self.assertIn('+++ AGENTS.override.md', preview)
+        self.assertEqual(target.read_bytes(), before)
+
+    def test_symlink_only_change_is_labeled(self):
+        self.start('--yes')
+        root = core.find_root()
+        alias = self.home / 'workspace-alias'
+        try: alias.symlink_to(root, target_is_directory=True)
+        except OSError: self.skipTest('symlink creation unavailable')
+        target = self.repo / '.codex/config.toml'
+        old = target.read_bytes().replace(str(root).encode(), str(alias).encode())
+        self.age_setup('.codex/config.toml', old)
+        code, _, preview = self.start('--dry-run')
+        self.assertEqual(code, 0)
+        self.assertIn('symlink-only path resolution', preview)
+        self.assertEqual(target.read_bytes(), old)
