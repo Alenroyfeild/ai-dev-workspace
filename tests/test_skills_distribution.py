@@ -24,6 +24,7 @@ def skill_words(value):
 
 
 def lint_description(text):
+    text = text.lstrip('\ufeff').replace('\r\n', '\n')  # a Windows editor's BOM and CRLF must not fail the lint
     if not text.startswith('---\n') or '\n---\n' not in text[4:]:
         raise ValueError('missing frontmatter')
     description = core.parse_meta(text).get('description', '').strip()
@@ -56,6 +57,17 @@ class SkillDistributionTests(unittest.TestCase):
         for expected, request in TRIGGERS.items():
             with self.subTest(request=request):
                 self.assertEqual(trigger_winner(request, descriptions), expected)
+
+    def test_every_shipped_skill_passes_the_lint(self):
+        paths = sorted((ROOT / 'skills').glob('*/SKILL.md'))
+        self.assertGreaterEqual(len(paths), len(TRIGGERS))
+        for path in paths:
+            with self.subTest(skill=path.parent.name):
+                lint_description(path.read_text(encoding='utf-8'))
+
+    def test_lint_accepts_bom_and_crlf(self):
+        text = (ROOT / 'skills' / 'handoff' / 'SKILL.md').read_text(encoding='utf-8')
+        self.assertEqual(lint_description('\ufeff' + text.replace('\n', '\r\n')), lint_description(text))
 
     def test_lint_rejects_missing_intent_length_and_vague_descriptions(self):
         for bad in ('no frontmatter', '---\nname: x\n---\n',
