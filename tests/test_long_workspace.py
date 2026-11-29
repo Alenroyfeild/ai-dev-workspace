@@ -78,6 +78,18 @@ class LongWorkspaceTests(unittest.TestCase):
         self.assertIn('Syntheticparagraphwithmissingspaces', handoff)
         self.assertEqual(len(core._list_items(core.section(text, 'Do not redo'))), 1)
 
+    def test_task_bytes_stay_lf_when_text_writes_translate_newlines(self):
+        original = Path.write_text
+        def windows_text_write(path, data, *args, **kwargs):
+            if path.name == 'main.md':
+                data = data.replace('\n', '\r\n')
+            return original(path, data, *args, **kwargs)
+        with mock.patch.object(Path, 'write_text', windows_text_write):
+            workspace, _ = create(self.base / 'windows-newline-home')
+        data = (workspace / 'vault/Tasks/main.md').read_bytes()
+        self.assertTrue(data.startswith(b'---\n'))
+        self.assertNotIn(b'\r\n', data)
+
     def test_workspace_repo_record_preserves_native_windows_separators(self):
         config = self.base / 'windows-workspace.json'
         config.write_text(json.dumps({'repos': []}), encoding='utf-8')

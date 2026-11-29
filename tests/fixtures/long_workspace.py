@@ -106,7 +106,8 @@ def create(home):
     task = task.replace('## Next action\nRead the code involved and fill Evidence.', '## Next action\n' + NEXT_ACTION)
     task = task.replace('## Handoff\n\n## Do not redo', '## Handoff\n\n' + _handoff() + '\n\n## Do not redo\n- Do not repeat the synthetic rejected step.')
     task_path = workspace / 'vault/Tasks/main.md'; task_path.parent.mkdir(parents=True, exist_ok=True)
-    task_path.write_text(task, encoding='utf-8')
+    # beta.6's atomic writer uses newline='' and stores task records with LF on every OS.
+    task_path.write_bytes(task.encode('utf-8'))
     claims = workspace / '.ws/claims'; claims.mkdir(parents=True, exist_ok=True)
     (claims / 'main.json').write_text(json.dumps({'worker': 'fixture-worker', 'token': TOKEN}) + '\n', encoding='utf-8')
     (workspace / '.ws/lock').touch()
