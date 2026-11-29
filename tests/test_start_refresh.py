@@ -80,3 +80,15 @@ class PreviewRedactionTests(unittest.TestCase):
         old = b'[a.env]\nK = "v"\n'
         self.assertEqual(repo._mask_lines(old.decode()), ['[a.env]\n', 'K = "[REDACTED]"\n'])
         self.assertEqual(old, b'[a.env]\nK = "v"\n')
+        self.assertEqual(repo._mask_lines('  "SessionStart": [\n'), ['  "SessionStart": [\n'])  # hook structure stays readable
+
+    def test_preview_masks_minified_json_flags_and_url_passwords(self):
+        from ws import repo
+        hooks = b'{"hooks":{"S":[{"hooks":[{"type":"command","command":"x","env":{"A":"ENVSEC1"}}]}]}}'
+        diff = repo.wiring_diff('.codex/hooks.json', hooks, b'{}')
+        toml = (b'[mcp_servers.x]\nargs = ["--token", "ENVSEC2", "--api-key=ENVSEC3"]\n'
+                b'url = "https://u:ENVSEC4@host/p"\nenv = { K = "ENVSEC5" }\n')
+        diff += repo.wiring_diff('.codex/config.toml', toml, toml + b'[z]\nq = 1\n')
+        for secret in ('ENVSEC1', 'ENVSEC2', 'ENVSEC3', 'ENVSEC4', 'ENVSEC5'):
+            self.assertNotIn(secret, diff)
+        self.assertIn('"command": "x"', diff)

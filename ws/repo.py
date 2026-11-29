@@ -753,8 +753,23 @@ _SECRET_KEY = re.compile(r'(?i)(key|token|secret|pass|auth|cred|cookie|session|b
 _ASSIGN = re.compile(r'^(\s*(?:"(?:[^"\\]|\\.)*"|[A-Za-z0-9_.-]+)\s*[:=]\s*)(.+?)(,?\s*)$')
 
 
+def _mask_json(value, in_env=False):
+    if isinstance(value, dict):
+        return {k: _mask_json(v, in_env or k == 'env') if isinstance(v, (dict, list)) or not (in_env or k == 'env' or _SECRET_KEY.search(k))
+                else '[REDACTED]' for k, v in value.items()}
+    if isinstance(value, list):
+        return [_mask_json(v, in_env) for v in value]
+    return '[REDACTED]' if in_env and value is not None else value
+
+
 def _mask_lines(text):
     """Preview lines with secret-looking values and every env value masked; the files on disk are untouched."""
+    try:
+        parsed = json.loads(text) if text.strip() else None
+    except ValueError:
+        parsed = None
+    if isinstance(parsed, (dict, list)):  # JSON (even minified): mask by structure, show one key per line
+        return (json.dumps(_mask_json(parsed), indent=2) + '\n').splitlines(True)
     out, in_env, depth = [], False, 0
     for line in text.splitlines(True):
         body = line.rstrip('\r\n'); end = line[len(body):]
@@ -772,14 +787,22 @@ def _mask_lines(text):
                 if value.count('{') > value.count('}'): depth = value.count('{') - value.count('}')
                 value_masked = '{…}' if value.rstrip().endswith('}') and not depth else value
                 out.append(m.group(1) + value_masked + m.group(3) + end); continue
-            if in_env or depth > 0 or _SECRET_KEY.search(name):
+            if in_env or depth > 0 or (_SECRET_KEY.search(name) and not value.lstrip().startswith(('[', '{'))):  # a list/table opener ("SessionStart": [) is structure, not a secret
                 out.append(m.group(1) + '"[REDACTED]"' + m.group(3) + end); continue
         out.append(line)
     return out
 
 
+_FLAG_VALUE = re.compile(r'(?i)("--?[\w-]*(?:key|token|secret|pass|auth|cred)[\w-]*"\s*,\s*)"(?:[^"\\]|\\.)*"')
+_FLAG_EQ = re.compile(r'(?i)(--?[\w-]*(?:key|token|secret|pass|auth|cred)[\w-]*=)[^\s"\',\]]+')
+_URL_PASS = re.compile(r'(://[^/:@\s"]+:)[^@\s/"]+@')
+
+
 def _mask_preview(text):
     from . import core
+    text = _FLAG_VALUE.sub(r'\1"[REDACTED]"', text)
+    text = _FLAG_EQ.sub(r'\1[REDACTED]', text)
+    text = _URL_PASS.sub(r'\1[REDACTED]@', text)
     return core.redact(text)
 
 
