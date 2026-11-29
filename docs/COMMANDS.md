@@ -103,6 +103,7 @@ Details:
 | `ws search "<words>" [--category C]` | Ranked snippets from the vault notes. Team entries are included, private hits first. |
 | `ws lesson add "<what happened -> rule>" [--tag T] [--path GLOB] [--area A] [--team] [--always]` | Save a lesson. `--tag` and `--path` are repeatable. `--always` makes it a standing rule: shown in full near the top of every brief, whatever the task (at most 8 rules, 40 words each and 60 words in total, so the brief keeps the next action; CLI only). |
 | `ws lesson search ["<words>"]` | Search lessons. Without words, lists all of them. |
+| `ws lesson add --always --user "<rule>"` | Save a local user rule for every workspace. `ws lesson list --user` lists numbered rules; `ws lesson remove --user N` removes one. User rules are shown first, within the shared standing-rule budget. MCP `search_lessons` can read them with `scope: user`; MCP cannot add or remove them. |
 | `ws lesson review [--days N]` | Read-only manual review of lessons dated more than N days ago (default 60), oldest first. Uses saved date stamps, not last use; counts undated/invalid dates separately. Never deletes or edits lessons or promoted rules. |
 | `ws know add "text" [--category C] [--team]` | Save a standalone knowledge note. Categories: `product`, `feature`, `domain`, `repo`, `runbook`, `other` (default). Private unless `--team`. |
 | `ws know list [--category C] [--layer private\|team\|all]` | List knowledge entries (default layer `all`). |

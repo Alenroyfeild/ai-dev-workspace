@@ -1,0 +1,145 @@
+"""User standing rules follow the user, not a workspace."""
+import json
+import os
+from pathlib import Path
+from unittest import mock
+
+from mcp import server
+from test_ws import Base
+from testutil import run_ws
+from ws import core
+
+
+class UserStandingTests(Base):
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch.dict(os.environ, {'XDG_CONFIG_HOME': str(Path(self.tmp.name) / '_home' / '.config')})
+        patch.start(); self.addCleanup(patch.stop)
+
+    def cli(self, *args):
+        return run_ws('--workspace-root', self.root, 'lesson', *args)
+
+    def test_rule_follows_user_to_another_workspace_and_can_be_removed(self):
+        first = self.cli('add', '--always', '--user', 'Always check the synthetic boundary.')
+        self.assertEqual(first.returncode, 0, first.stderr)
+        listing = self.cli('list', '--user')
+        self.assertEqual(listing.returncode, 0, listing.stderr)
+        self.assertIn('Always check the synthetic boundary.', listing.stdout)
+        other = Path(self.tmp.name) / 'another-workspace'
+        core.init(other, 'another')
+        self.assertIn('Always check the synthetic boundary.', core.brief(other))
+        self.assertNotIn('Always check the synthetic boundary.', (core.vault(self.root) / 'Learnings.md').read_text())
+        self.assertNotIn('Always check the synthetic boundary.', (core.vault(other) / 'Learnings.md').read_text())
+        removed = self.cli('remove', '--user', '1')
+        self.assertEqual(removed.returncode, 0, removed.stderr)
+        self.assertNotIn('Always check the synthetic boundary.', core.brief(other))
+
+    def test_user_rules_win_shared_budget_and_omissions_are_counted(self):
+        core.lesson_add(self.root, ' '.join(['repo'] * 30), always=True)
+        core.lesson_add(self.root, ' '.join(['more'] * 30), always=True)
+        added = self.cli('add', '--always', '--user', ' '.join(['user'] * 30))
+        self.assertEqual(added.returncode, 0, added.stderr)
+        brief = core.brief(self.root)
+        self.assertLess(brief.index('Standing rule: user'), brief.index('Standing rule: repo'))
+        self.assertNotIn('Standing rule: more', brief)
+        self.assertIn('+1 standing rules: ws lesson list', brief)
+
+    def test_mcp_lists_user_rules_read_only(self):
+        added = self.cli('add', '--always', '--user', 'Always check the synthetic boundary.')
+        self.assertEqual(added.returncode, 0, added.stderr)
+        reply = server.handle(self.root, {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+            'params': {'name': 'search_lessons', 'arguments': {'scope': 'user'}}})
+        self.assertFalse(reply['result']['isError'])
+        self.assertIn('Always check the synthetic boundary.', reply['result']['content'][0]['text'])
+        bad = server.handle(self.root, {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call',
+            'params': {'name': 'add_lesson', 'arguments': {'text': 'Not permitted through MCP', 'user': True}}})
+        self.assertEqual(bad['error']['code'], -32602)
+
+    def test_user_rule_redacts_secrets(self):
+        secret = 'api_key=' + 'abcdefghijklmnop12345678'
+        result = self.cli('add', '--always', '--user', 'Never expose ' + secret)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn(secret, self.cli('list', '--user').stdout)
+        self.assertNotIn(secret, core.brief(self.root))
+
+    def test_user_config_refuses_a_repo_or_workspace_location(self):
+        import os
+        from unittest import mock
+        with mock.patch.dict(os.environ, {'XDG_CONFIG_HOME': str(self.root)}):
+            result = self.cli('add', '--always', '--user', 'Do not place this rule in a workspace.')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.root / 'ai-dev-workspace').exists())
+
+    def test_user_rule_limits_match_repo_rules(self):
+        result = self.cli('add', '--always', '--user', ' '.join(['word'] * 41))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('40', result.stderr)
+
+    def test_storage_rejects_symlinked_file_and_preserves_target(self):
+        import os
+        from unittest import mock
+        from ws import user_standing
+        config = Path(self.tmp.name) / 'personal-config'
+        directory = config / 'ai-dev-workspace'
+        directory.mkdir(parents=True)
+        target = Path(self.tmp.name) / 'outside.txt'
+        target.write_text('synthetic untouched', encoding='utf-8')
+        try:
+            (directory / 'standing-rules.json').symlink_to(target)
+        except (OSError, NotImplementedError):
+            self.skipTest('symlinks unavailable')
+        with mock.patch.dict(os.environ, {'XDG_CONFIG_HOME': str(config)}):
+            with self.assertRaises(core.WsError):
+                user_standing.add('Never change the synthetic outside file.')
+        self.assertEqual(target.read_text(encoding='utf-8'), 'synthetic untouched')
+
+    def test_storage_does_not_overwrite_invalid_file(self):
+        import os
+        from unittest import mock
+        from ws import user_standing
+        config = Path(self.tmp.name) / 'personal-config'
+        directory = config / 'ai-dev-workspace'
+        directory.mkdir(parents=True)
+        target = directory / 'standing-rules.json'
+        target.write_text('not JSON', encoding='utf-8')
+        with mock.patch.dict(os.environ, {'XDG_CONFIG_HOME': str(config)}):
+            with self.assertRaises(core.WsError):
+                user_standing.add('Never overwrite synthetic invalid content.')
+        self.assertEqual(target.read_text(encoding='utf-8'), 'not JSON')
+
+    def test_empty_user_layer_leaves_brief_byte_identical(self):
+        self.assertEqual(core.brief(self.root),
+            'No in-progress task. Find or create the task before working: `ws task list` to see task IDs, or `ws task new <id> "<title>"` to create one.')
+        self.assertFalse((Path(os.environ['XDG_CONFIG_HOME']) / 'ai-dev-workspace').exists())
+
+    def test_user_config_refuses_git_location(self):
+        repo = Path(self.tmp.name) / 'synthetic-repo'
+        repo.mkdir(); (repo / '.git').mkdir()
+        with mock.patch.dict(os.environ, {'XDG_CONFIG_HOME': str(repo)}):
+            result = self.cli('add', '--always', '--user', 'Keep user rules outside a git repository.')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((repo / 'ai-dev-workspace').exists())
+
+    def test_user_rule_is_redacted_before_disk_write(self):
+        from ws import user_standing
+        secret = 'api_key=' + 'abcdefghijklmnop12345678'
+        user_standing.add('Never expose ' + secret)
+        path = Path(os.environ['XDG_CONFIG_HOME']) / 'ai-dev-workspace' / 'standing-rules.json'
+        self.assertTrue(path.is_file())
+        self.assertNotIn(secret, path.read_text(encoding='utf-8'))
+
+    def test_user_rules_cannot_be_created_by_mcp(self):
+        reply = server.handle(self.root, {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+            'params': {'name': 'add_lesson', 'arguments': {'text': 'Unsafe user rule', 'scope': 'user'}}})
+        self.assertEqual(reply['error']['code'], -32602)
+        self.assertFalse((Path(os.environ['XDG_CONFIG_HOME']) / 'ai-dev-workspace').exists())
+
+    def test_shared_rule_count_budget_drops_whole_repo_rules(self):
+        for number in range(8):
+            core.lesson_add(self.root, f'Repository rule number {number}', always=True)
+        added = self.cli('add', '--always', '--user', 'Always keep the user rule first.')
+        self.assertEqual(added.returncode, 0, added.stderr)
+        brief = core.brief(self.root)
+        self.assertIn('Standing rule: Always keep the user rule first.', brief)
+        self.assertEqual(brief.count('Standing rule:'), 8)
+        self.assertIn('+1 standing rules: ws lesson list', brief)

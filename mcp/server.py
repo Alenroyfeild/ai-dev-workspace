@@ -14,7 +14,7 @@ from pathlib import Path
 
 kit = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(kit.parent if (kit / 'core.py').is_file() else kit))
-from ws import core, assist, orchestration, checkpoint_warning  # noqa: E402
+from ws import core, assist, orchestration, checkpoint_warning, user_standing  # noqa: E402
 
 PROTOCOL = '2025-06-18'
 MODERN = '2026-07-28'
@@ -87,7 +87,7 @@ TOOLS = {
     'find_task': ('Find task by ticket, branch or title, then read.',
                   S(ref=string('')),
                   lambda r, a: core.task_find(r, a['ref'])),
-    'read_task': ('Read task: resume sections; []=full.',
+    'read_task': ('Read task; []=full.',
                   S(id=string(''), sections={'type': 'array', 'items': {'type': 'string'}, 'optional': True}, item={'type': 'integer', 'optional': True}),
                   lambda r, a: core.task_item(r, a['id'], a['item']) if 'item' in a else core.task_read(r, a['id'], a.get('sections', ['Next action', 'Blockers', 'Handoff']))),
     'new_task': ('Create a task.',
@@ -100,7 +100,7 @@ TOOLS = {
                         S(worker=string('')), lambda r, a: core.claim_next(r, a['worker'])),
     'release_task': ('Release a claim.', S(id=string(''), worker=string(''), token=string('')),
                      lambda r, a: core.release(r, a['id'], a['worker'], a['token'])),
-    'checkpoint': ('Save status, exact next action and section updates.',
+    'checkpoint': ('Save status, next action and notes.',
                    S(id=string(''), status={'type': 'string', 'enum': list(core.STATUSES)},
                      next=string(''), worker=string('', True), token=string('', True),
                      expected_sha=string('Rejects stale writes', True),
@@ -115,8 +115,9 @@ TOOLS = {
                      S(query=string('', True), detail=string('', True),
                        category={'type': 'string', 'enum': list(knowledge.CATEGORIES), 'optional': True}),
                      lambda r, a: recall.search(r, a.get('query', ''), a.get('category', ''), a.get('detail', ''))),
-    'search_lessons': ('Find matching lessons; check before risky work.',
-                       S(query=string('', True)), lambda r, a: core.lesson_search(r, a.get('query', ''))),
+    'search_lessons': ('Find lessons; check first.',
+                       S(query=string('', True), scope={'type': 'string', 'enum': ['user'], 'optional': True}),
+                       lambda r, a: [rule for rule in user_standing.list_rules() if a.get('query', '').casefold() in rule.casefold()] if a.get('scope') == 'user' else core.lesson_search(r, a.get('query', ''))),
     'add_lesson': ('Save a lesson only when the user asks or approves; optional repo globs/area.',
                    S(text=string(''), paths={'type': 'array', 'items': {'type': 'string'}, 'optional': True}, area=string('', True)),
                    lambda r, a: core.lesson_add(r, a['text'], paths=a.get('paths', []), area=a.get('area', ''))),
