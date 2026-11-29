@@ -4,8 +4,8 @@ description: Use when saving verified task progress, checkpointing or handing of
 compatibility: Requires ws on PATH (pipx install ai-dev-workspace) and a Git repository initialized with ws start.
 ---
 
-Use the user's task ID, or `ws brief`; ask if the task is still ambiguous. Read `ws task show <ID> --section "Next action" --section Evidence --section Blockers`.
-From the current session's verified work, run `ws checkpoint <ID> --status <current-status> --next "<exact unfinished step>" --note "Evidence=<checklist items below>" --note "Blockers=<blockers or None>"`. If an approach was tried and failed or was rejected this session, add `--note "Do not redo=<approach: why it failed>"` so the next session, in any assistant, skips it. Preserve still-relevant evidence; never invent checks or include secrets/private identifiers.
+If a session-start brief was injected, use it and the user's task ID; ask if the task is ambiguous, then read only sections needed and missing from the brief with `ws task show <ID> --section "<section>"`. Without an injected brief, use the user's task ID or run `ws brief`; ask if ambiguous, then read `ws task show <ID> --section "Next action" --section Evidence --section Blockers`.
+For the current session, use one checkpoint per stop point. From verified work, run `ws checkpoint <ID> --status <current-status> --next "<exact unfinished step>" --note "Evidence=<checklist items below>" --note "Blockers=<blockers or None>"`. If an approach was tried and failed or was rejected this session, add `--note "Do not redo=<approach: why it failed>"` so the next session, in any assistant, skips it. Preserve still-relevant evidence; never invent checks or include secrets/private identifiers.
 
 In the Evidence note, record verified progress using this handoff checklist:
 - working tree: `git status -sb` and unpushed commits
@@ -14,4 +14,4 @@ In the Evidence note, record verified progress using this handoff checklist:
 - checks run and exact results (pass/fail counts or test names)
 - risks: remaining uncertainties, fragile assumptions, or known failure modes
 
-Read back those sections with `ws task show` and state the saved next action. This saves workspace memory only; do not commit or push.
+Read back sections with `ws task show` only if the save result is unclear; state the saved next action. This saves workspace memory only; do not commit or push.
