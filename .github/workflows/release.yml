@@ -9,6 +9,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.12"
       - name: Tag must match kit.json version
         run: |
           v=$(python3 -c "import json;print(json.load(open('kit.json'))['version'])")
@@ -21,7 +24,7 @@ jobs:
           [ -s notes.md ] || { echo "No CHANGELOG section for $v"; exit 1; }
           printf '\n### Upgrade\n- pipx: `pipx upgrade ai-dev-workspace` (or `pipx install --force git+https://github.com/%s@%s`)\n- Git clone: `ws update`\n- Then `ws upgrade --dry-run` in each workspace to see template changes.\n\nFull history: [CHANGELOG.md](https://github.com/%s/blob/%s/CHANGELOG.md)\n' \
             "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" >> notes.md
-      # Published as Latest, not pre-release: installs before beta.3 only see releases/latest.
-      - name: Publish release idempotently
+      # The maintainer publishes the draft only after verifying the PyPI artifact hashes.
+      - name: Prepare draft release idempotently
         run: bin/publish-release "$GITHUB_REF_NAME" notes.md
         env: {GH_TOKEN: "${{ github.token }}"}

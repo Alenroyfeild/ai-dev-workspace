@@ -87,6 +87,7 @@ def show(plan, summary):
 
 
 def text_status(report):
+    from . import repo
     lines = [f"Workspace: {report['workspace']}"]
     tasks = ', '.join(f'{name} {count}' for name, count in sorted(report['tasks'].items())) or 'none'
     lines.append('Tasks: ' + tasks)
@@ -97,6 +98,12 @@ def text_status(report):
                   f"Recent runs: {report['runs']['steps']}"))
     if 'codex_goals' in report:
         lines.append(f"Codex goals: {report['codex_goals']['active']} active, {report['codex_goals']['complete']} complete")
+    for state in report.get('repo_wiring', []):
+        blocked = ', '.join(state['blocked_by']) or 'none'
+        lines.append(f"Repo wiring: {state['repo']}: {state['kit_version'] or 'unknown'}; "
+                     f"current: {str(state['current']).lower()}; blocked_by: {blocked}"
+                     + (f"; missing: {', '.join(state['missing'])}" if state.get('missing') else ''))
+    lines.extend(repo.wiring_hints(report.get('repo_wiring', [])))
     return '\n'.join(lines)
 
 
@@ -307,7 +314,9 @@ def main(argv=None):
     s = sub.add_parser('tools', help='list local tools and load estimates'); s.add_argument('--cost', action='store_true')
     s = sub.add_parser('pack', help='plug a pack into this workspace'); s.add_argument('action', choices=['add', 'remove']); s.add_argument('name', nargs='?')
     s.add_argument('--from', dest='source', help='private pack folder (kept outside the kit)')
+    s = sub.add_parser('stats', help='local health numbers for long-lived memory: task sizes, checkpoints, capture, versions (no memory text)'); s.add_argument('--text', action='store_true', help='show a human-readable summary')
     s = sub.add_parser('status', help='workspace overview'); s.add_argument('--text', action='store_true', help='show a human-readable summary')
+    s.add_argument('--json', action='store_true', help='print JSON even in a terminal')
     s = sub.add_parser('route', help='resolve an explicit role binding; PATH availability only'); s.add_argument('role', nargs='?', default='lead'); s.add_argument('--text', action='store_true', help='show a human-readable summary')
     s = sub.add_parser('delegate', help='prepare bounded work or test the read-only worker'); s.add_argument('task', nargs='?'); s.add_argument('--role'); s.add_argument('--run', action='store_true')
     s.add_argument('--selftest', action='store_true'); s.add_argument('--provider', choices=('codex', 'claude'))
@@ -337,7 +346,8 @@ def main(argv=None):
     s.add_argument('--yes', action='store_true', help='apply the printed preview without prompting')
     s.add_argument('--dry-run', action='store_true', help='preview without writing anything')
     s.add_argument('--workspace', help='private workspace folder (default ~/.ai-dev-workspace/<repo-name>)')
-    s.add_argument('--undo', action='store_true', help='remove unchanged repo wiring; keep private memory')
+    s.add_argument('--undo', action='store_true', help='remove unchanged repo wiring; keep memory unless --delete-memory is also set')
+    s.add_argument('--delete-memory', action='store_true', help='with --undo, delete the recorded private workspace after confirmation')
     s.add_argument('--memory-dir', help='Claude auto-memory directory to preview for import')
     s.add_argument('--no-import', action='store_true', help='skip existing memory import')
     s = sub.add_parser('scope', help='read or change local record sharing eligibility; never publishes')
@@ -387,7 +397,13 @@ def main(argv=None):
                      'a changed token refuses the release. A token left locally before the task write grants no claim.')
     s.add_argument('--worker', help='label for this session (default: $USER)')
     s = t.add_parser('find', help='find tasks by ID, branch or title'); s.add_argument('ref', help='ID, branch or title text')
+    s = t.add_parser('fix-status', help='rename imported status spellings (complete, in-progress, queued...) to standard ones; preview unless --yes'); s.add_argument('--yes', action='store_true')
+    s = t.add_parser('criteria', help='acceptance criteria as a fixed checklist: add items, then mark them pass/fail with evidence')
+    s.add_argument('id'); s.add_argument('step', nargs='?', default='list', choices=('list', 'add', 'pass', 'fail'))
+    s.add_argument('value', nargs='?', default='', help='criterion text (add) or number (pass/fail)'); s.add_argument('--evidence', default='')
+    s = t.add_parser('sha', help='print the task record\'s current sha (pass it as --expected-sha)'); s.add_argument('id')
     s = t.add_parser('show', help='print one task record'); s.add_argument('id'); s.add_argument('--section', action='append', help='print only this section; repeat for several')
+    s.add_argument('--start-here', action='store_true', help='print a human start-here page built from the saved memory (Markdown)')
     s = t.add_parser('depend', help='make a task wait for another'); s.add_argument('id'); s.add_argument('--on', required=True, metavar='OTHER')
     s = t.add_parser('import', help='create tasks from Task Master tasks.json or a Spec Kit tasks.md (preview unless --yes)')
     s.add_argument('file'); s.add_argument('--prefix', default='SPEC'); s.add_argument('--yes', action='store_true', help='write the tasks')
@@ -439,6 +455,7 @@ def main(argv=None):
     s = l.add_parser('add', help='save a lesson: what happened -> rule'); s.add_argument('text'); s.add_argument('--tag', action='append', default=[], help='topic tag; repeatable')
     s.add_argument('--team', action='store_true', help='also preview sharing it with the linked team'); s.add_argument('--yes', action='store_true', help='apply the team preview without asking'); s.add_argument('--author', help='name for the team copy')
     s.add_argument('--path', action='append', default=[], help='relative repo glob; repeat for multiple paths'); s.add_argument('--area', default='')
+    s.add_argument('--always', action='store_true', help='standing rule: shown in full in every brief (at most 8 rules, 40 words each, 60 words in total)')
     s = l.add_parser('search', help='find saved lessons'); s.add_argument('query', nargs='?', default='', help='words to look for (default: all)')
     s = l.add_parser('promote', help='write an inactive draft from a repeated-lesson ID'); s.add_argument('id')
     s = l.add_parser('review', help='list old lesson date stamps for manual review; never delete')
@@ -462,6 +479,10 @@ def main(argv=None):
         s.add_argument('--hook', action='store_true', help='consume assistant hook input on stdin')
         s.add_argument('--client', choices=('claude', 'codex', 'cursor', 'gemini', 'vscode', 'antigravity'), default='claude')
         if command == 'brief': s.add_argument('--refresh', action='store_true', help='also update the current-task block in client instruction files')
+        else:
+            action = s.add_mutually_exclusive_group()
+            action.add_argument('--pause', action='store_true', help='pause the checkpoint reminder for 24 hours in the session whose nudge hook runs next (within 10 minutes); with several sessions open, run it when only this one is active')
+            action.add_argument('--resume', action='store_true', help='resume this hook session’s checkpoint reminder')
     s = sub.add_parser('digest', help='summarise a big log/JSON file deterministically'); s.add_argument('file')
     s.add_argument('--focus', help='show regex-matching line prefixes before the summary (bounded regex; 4096 chars/line)')
     s.add_argument('--local-summary', action='store_true', help='also use the configured local-llm pack')
@@ -508,11 +529,13 @@ def main(argv=None):
         if a.cmd == 'start':
             from . import repo
             if a.workspace_root: raise core.WsError('Run ws start inside the code repo; no --workspace-root is needed.')
-            try: result = repo.start(a.yes, a.dry_run, a.workspace, a.undo, a.memory_dir, a.no_import)
+            try: result = repo.start(a.yes, a.dry_run, a.workspace, a.undo, a.memory_dir, a.no_import, delete_memory=a.delete_memory)
             except core.WsError: raise  # already says what to do; the prefix below is for unexpected file errors
             except (OSError, ValueError) as exc: raise core.WsError('Repo setup stopped; review local files before retrying: ' + str(exc))
             if result and result.get('undone'):
-                print(('Kept edited repo wiring; ' if result.get('partial') else 'Removed repo wiring; ') + 'private memory kept at ' + result['root'])
+                message = ('Kept edited repo wiring; ' if result.get('partial') else 'Removed repo wiring; ')
+                message += ('private memory deleted at ' if result.get('memory_deleted') else 'private memory kept at ') + result['root']
+                print(message)
                 return 2 if result.get('partial') else 0
             if result:
                 print(('Partial setup: ' if result.get('partial') else 'Already set up: ' if result['already'] else 'Set up: ') + result['root'] + '; assistants: ' + (', '.join(result['assistants']) or 'none detected') + ('; Codex: ' + result.get('codex_status', 'connected')))
@@ -760,9 +783,20 @@ def main(argv=None):
             return 0
         if a.cmd == 'assist':
             out(assist.apply(root, a.id) if a.action == 'apply' else assist.decide(root, a.id, a.decision, a.until) if a.action == 'decide' else assist.suggestions(root)); return 0
+        if a.cmd == 'stats':
+            res = core.stats(root)
+            if a.text or human():
+                lines = [f"Tasks: {res['tasks']}; capture: {res['capture']['outcome']} ({res['capture']['reason']}); "
+                         f"workspace {res['workspace_version'] or 'unknown'}, CLI {res['cli_version']}"]
+                lines += [f"  {t['id']}: {t['status']}, {t['bytes']} bytes, {t['checkpoints']} checkpoints, Handoff {t['handoff_words']} words"
+                          for t in res['largest']]
+                lines += ['Warnings:'] + [f'  - {w}' for w in res['warnings']] if res['warnings'] else ['No warnings.']
+                out('\n'.join(lines))
+            else: out(res)
+            return 0
         if a.cmd == 'status':
             result = core.status(root)
-            out(text_status(result) if a.text or human() else result)
+            out(text_status(result) if not a.json and (a.text or human()) else result)
         elif a.cmd == 'map': out(core.codebase_map(root, a.repo, allow_external=bool(a.repo)))
         elif a.cmd == 'pack':
             from . import packs
@@ -779,6 +813,12 @@ def main(argv=None):
             branch_task = None
             if not isinstance(payload, dict):
                 raise core.WsError('Hook input must be a JSON object.')
+            if a.cmd == 'nudge' and (a.pause or a.resume):
+                if a.hook and not payload.get('session_id'):
+                    raise core.WsError('--pause/--resume --hook requires a non-empty session_id.')
+                core.nudge_pause(root, payload.get('session_id') if a.hook else None, paused=a.pause)
+                out({})
+                return 0
             if a.client == 'antigravity':
                 if 'transcriptPath' in payload and 'transcript_path' not in payload:
                     payload['transcript_path'] = payload.get('transcriptPath')
@@ -799,6 +839,10 @@ def main(argv=None):
             if a.hook:
                 try: assist.observe(root, payload)
                 except OSError: pass  # Optional usage metadata must not block read-only memory.
+            if a.hook and a.cmd == 'nudge' and payload.get('hook_event_name') in ('SessionEnd', 'sessionEnd'):
+                core.nudge_pause(root, payload.get('session_id'), paused=False)
+            elif a.hook and a.cmd == 'nudge':
+                core.nudge_pause(root, payload.get('session_id'))
             if a.hook and a.client != 'claude':
                 if a.client == 'codex' and a.cmd == 'brief' and payload.get('hook_event_name') == 'SessionStart':
                     core.codex_catchup(root, branch_task or assist.session_task(root, payload.get('session_id')))
@@ -818,7 +862,7 @@ def main(argv=None):
                 core.capture_decisions(root, payload.get('transcript_path'), 'claude',
                                        assist.session_task(root, payload.get('session_id')))
             if a.cmd == 'brief' and a.refresh: core.refresh_native(root)
-            message, summary = core.brief_and_summary(root, branch_task) if a.cmd == 'brief' else (core.nudge(root), '')
+            message, summary = core.brief_and_summary(root, branch_task) if a.cmd == 'brief' else (core.nudge(root, payload.get('session_id') if a.hook else None), '')
             if a.hook and a.cmd == 'nudge':
                 if payload.get('hook_event_name') == 'Stop':
                     uses = claude_tool_uses(payload.get('transcript_path'))
@@ -869,9 +913,15 @@ def main(argv=None):
                 out(core.claim_next(root, worker))
             elif a.action == 'find': out(core.task_find(root, a.ref))
             elif a.action == 'depend': out(core.task_depend(root, a.id, a.on))
+            elif a.action == 'sha': out(core.task_read(root, a.id)['sha'])
+            elif a.action == 'criteria': out(core.task_criteria(root, a.id, a.step, a.value, a.evidence))
+            elif a.action == 'fix-status': out(core.task_fix_status(root, a.yes))
             elif a.action == 'import':
                 res = core.task_import(root, a.file, a.prefix, a.yes); out(res)
                 if res['errors']: return 1
+            elif getattr(a, 'start_here', False):
+                if a.section: raise core.WsError('--start-here prints the whole page; drop --section, or use --section without --start-here.')
+                out(core.start_here(root, a.id).rstrip('\n'))
             else:
                 for name in a.section or ():
                     if name not in core.NOTE_SECTIONS: raise core.WsError(f'Unknown section {name}. Valid sections: {", ".join(core.NOTE_SECTIONS)}.')
@@ -929,7 +979,7 @@ def main(argv=None):
             if a.action == 'promote':
                 from . import lesson_rules
                 out(lesson_rules.promote(root, a.id)); return 0
-            out(core.lesson_add(root, a.text, a.tag, a.path, a.area) if a.action == 'add' else '\n'.join(core.lesson_search(root, a.query)) or 'No lessons match.')
+            out(core.lesson_add(root, a.text, a.tag, a.path, a.area, a.always) if a.action == 'add' else '\n'.join(core.lesson_search(root, a.query)) or 'No lessons match.')
             if a.action == 'add' and a.team:
                 from . import sharing
                 with saved_locally(): share_gate(sharing.standalone(root, 'lesson', a.text))

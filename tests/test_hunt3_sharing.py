@@ -1,3 +1,4 @@
+# test-parallel: serial (wall-clock limits; see bin/test-parallel)
 """Bug hunt round 3: sharing, knowledge, lessons, folder metadata and snooze dates."""
 import contextlib
 import datetime
