@@ -1145,6 +1145,21 @@ def set_section(text, name, body):
     return text.rstrip('\n') + f'\n\n## {name}\n{body}\n'
 
 
+SPACES_REMOVED_WARNING = 'this text looks like its spaces were removed; check what you pasted'
+
+
+def warn_if_spaces_look_removed(text):
+    """Warn on long glued alphabetic runs, without changing saved user text."""
+    for paragraph in re.split(r'\n\s*\n', str(text)):
+        candidate = re.sub(r'```.*?```|`[^`\n]*`', ' ', paragraph, flags=re.S)
+        candidate = re.sub(r'https?://\S+|\b(?=[A-Fa-f0-9]*[0-9])[A-Fa-f0-9]{32,}\b', ' ', candidate, flags=re.I)
+        for run in re.findall(r'(?<![A-Za-z])[A-Za-z]{40,}(?![A-Za-z])', candidate):
+            if len(run) >= 40 and len(re.findall(r'[A-Za-z]', run)) >= 30:
+                print(SPACES_REMOVED_WARNING, file=sys.stderr)
+                return True
+    return False
+
+
 def conflicted(text):
     return bool(re.search(r'^<<<<<<< ', text, re.M) and re.search(r'^>>>>>>> ', text, re.M))
 
@@ -1563,6 +1578,7 @@ def checkpoint(root, task_id, status, next_action, expected_sha=None, worker=Non
                     kept = [i for i in _list_items(old) if i.lower() not in present]
                     body = '\n'.join(['- ' + i for i in kept] + [body.strip()]) if kept else body
             if name == 'Handoff':
+                warn_if_spaces_look_removed(body)
                 # Decisions saved with `ws remember` outlive Handoff rewrites; editing the file is how to drop one.
                 outside = lambda s: re.sub(r'<!-- ws:captured:.*?<!-- /ws:captured -->', '', s, flags=re.S).splitlines()
                 present = {l.strip() for l in outside(body)}
@@ -1593,6 +1609,7 @@ def remember(root, text, task_id=None):
     """Save one explicit decision in the task's Handoff, where the brief lists decisions (before captured blocks)."""
     if re.search(r'#private\b', text, re.I) or text.lstrip().lower().startswith('/private'):
         raise WsError('Not saved: the text is marked private.')
+    warn_if_spaces_look_removed(text)
     decision = ' '.join(redact(strip_private(text)).split()).replace('<!--', '&lt;!--')
     decision = re.sub(r'^decision:\s*', '', decision, flags=re.I)  # the Handoff line adds the prefix itself
     if not decision:
