@@ -113,4 +113,18 @@ class PreviewRedactionTests(unittest.TestCase):
         diff = repo.wiring_diff('c.toml', toml, b'') + repo.wiring_diff('h.json', js, b'{}')
         for secret in ('OWN1', 'OWN2', 'OWN3', 'OWN4', 'OWN5', 'OWN6'):
             self.assertNotIn(secret, diff)
-        self.assertIn('"--root","/r"', diff)  # ws-written args still show
+        self.assertIn('"--root", "/r"', diff)  # ws-written args still show
+
+    def test_ws_entries_show_only_tokens_ws_writes(self):
+        from ws import repo
+        toml = (b'[mcp_servers.ai-dev-workspace]\ncommand = "python3"\n'
+                b'args = ["/k/mcp/server.py","--root","/r","-H","Authorization: Bearer BYP3","BYP5"]\n'
+                b'[mcp_servers.ai-dev-workspace]\nargs = [\n "--token",\n "BYP6"\n]\n')
+        js = (b'{"hooks":{"S":[{"hooks":[{"type":"command","command":"sh -c \'TOKEN=BYP7 run\'"},'
+              b'{"type":"command","command":"python3 /k/bin/ws --workspace-root /r brief --hook --client codex"}]}]},'
+              b'"mcpServers":{"ai-dev-workspace":{"command":"ws","args":["mcp","BYP8"]}}}')
+        diff = repo.wiring_diff('c.toml', toml, b'') + repo.wiring_diff('h.json', js, b'{}')
+        for secret in ('BYP3', 'BYP5', 'BYP6', 'BYP7', 'BYP8'):
+            self.assertNotIn(secret, diff)
+        self.assertIn('python3 /k/bin/ws --workspace-root /r brief --hook --client codex', diff)
+        self.assertIn('"/k/mcp/server.py", "--root", "/r"', diff)

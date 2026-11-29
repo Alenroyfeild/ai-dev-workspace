@@ -759,6 +759,31 @@ _ASSIGN = re.compile(r'^(\s*(?:"(?:[^"\\]|\\.)*"|[A-Za-z0-9_.-]+)\s*=\s*)(.+?)(\
 _R = '[REDACTED]'
 
 
+_WS_WORDS = {'python', 'python3', 'py', '-3', '-m', 'ws', 'ws-plugin', 'brief', 'nudge', 'paste', 'guard', 'mcp', 'capture',
+             '--hook', '--client', '--workspace-root', '--root', 'claude', 'codex', 'gemini', 'copilot', 'cursor', 'antigravity'}
+_EDITED = '[user-edited]'
+
+
+def _ws_token(token):
+    """True for a token ws itself writes in a hook or MCP command: a known word or flag, or a plain path."""
+    if token in _WS_WORDS or token == '__ROOT__':
+        return True
+    return bool(re.fullmatch(r'(?:[A-Za-z]:)?[\w .~/\\-]*[/\\][\w .~/\\-]*', token)) and not _SECRET_KEY.search(token)
+
+
+def _owned_value(value):
+    """A ws-entry command/args value: each token shows only if ws writes such tokens."""
+    if isinstance(value, list):
+        return [_owned_value(v) for v in value]
+    if not isinstance(value, str):
+        return value
+    try:
+        parts = shlex.split(value)
+    except ValueError:
+        return _EDITED
+    return ' '.join(p if _ws_token(p) else _EDITED for p in parts) if parts else value
+
+
 def _mask_json(value, owned=False, key=''):
     """Deny by default: keys, numbers and booleans show; strings show only inside an entry ws wrote, never env/headers."""
     if isinstance(value, dict):
@@ -771,7 +796,9 @@ def _mask_json(value, owned=False, key=''):
         for i in range(1, len(value)):  # ["--token", "X"]: the value after a secret flag
             if isinstance(value[i - 1], str) and _SECRET_FLAG.match(value[i - 1]): out[i] = _R
         return out
-    if isinstance(value, str) and not owned and key not in _SAFE_KEYS:
+    if isinstance(value, str) and owned and key in ('command', 'args'):
+        return _owned_value(value)
+    if isinstance(value, str) and not (owned or key in _SAFE_KEYS):
         return _R
     return value
 
@@ -792,9 +819,12 @@ def _mask_lines(text, name='x.toml'):
         return [_R + '\n'] if text.strip() else []  # unparseable JSON: show nothing of it
     if suffix != '.toml':
         return text.splitlines(True)  # instruction files ws writes: core.redact runs over the diff
-    out, owned, in_string = [], False, False
+    out, owned, in_string, in_array = [], False, False, False
     for line in text.splitlines(True):
         body = line.rstrip('\r\n'); end = line[len(body):]
+        if in_array:
+            if body.rstrip().endswith(']'): in_array = False
+            continue
         if in_string:  # inside a multi-line string value of a masked key
             if body.count("\"\"\"") % 2 or body.count("\'\'\'") % 2: in_string = False
             continue
@@ -808,14 +838,21 @@ def _mask_lines(text, name='x.toml'):
             out.append(line if owned or not body.strip() or body.lstrip().startswith('#') else _R + end); continue
         key = m.group(1).split('=')[0].strip().strip('"')
         if owned and key in _OWNED_KEYS:
-            out.append(_SECRET_ARG.sub(lambda m: m.group(1) + '"' + _R + '"', line)); continue
+            try:
+                parsed = json.loads(m.group(2))  # TOML basic strings and arrays of them read as JSON
+            except ValueError:
+                parsed = None
+                if m.group(2).lstrip().startswith('['): in_array = True  # multi-line array: hide it whole
+            if parsed is None:
+                out.append(m.group(1) + '"' + _EDITED + '"' + m.group(3) + end); continue
+            shown = _owned_value(parsed) if key in ('command', 'args') else parsed if not isinstance(parsed, str) else _EDITED
+            out.append(m.group(1) + json.dumps(shown) + m.group(3) + end); continue
         value = m.group(2)
         if value.startswith(('"""', "\'\'\'")) and value.count(value[:3]) == 1: in_string = True
         out.append(m.group(1) + ('"' + _R + '"') + m.group(3) + end)
     return out
 
 
-_SECRET_ARG = re.compile(r'(?i)("--?[\w-]*(?:key|token|secret|pass|auth|cred)[\w-]*"\s*,\s*)"(?:[^"\\\\]|\\\\.)*"')
 _USER_PASS = re.compile(r'(\s-u\s+[^\s:"]+:)[^\s"]+')
 _FLAG_EQ = re.compile(r'(?i)(--?[\w-]*(?:key|token|secret|pass|auth|cred)[\w-]*[= ])[^\s"\',\]]+')
 _URL_PASS = re.compile(r'(://[^/:@\s"]+:)[^@\s/"]+@')
