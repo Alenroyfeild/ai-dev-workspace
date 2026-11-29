@@ -1148,15 +1148,14 @@ def set_section(text, name, body):
 SPACES_REMOVED_WARNING = 'this text looks like its spaces were removed; check what you pasted'
 
 
-def warn_if_spaces_look_removed(text):
+def warn_if_spaces_look_removed(text, *, emit=True):
     """Warn on long glued alphabetic runs, without changing saved user text."""
     for paragraph in re.split(r'\n\s*\n', str(text)):
         candidate = re.sub(r'```.*?```|`[^`\n]*`', ' ', paragraph, flags=re.S)
         candidate = re.sub(r'https?://\S+|\b(?=[A-Fa-f0-9]*[0-9])[A-Fa-f0-9]{32,}\b', ' ', candidate, flags=re.I)
-        for run in re.findall(r'(?<![A-Za-z])[A-Za-z]{40,}(?![A-Za-z])', candidate):
-            if len(run) >= 40 and len(re.findall(r'[A-Za-z]', run)) >= 30:
-                print(SPACES_REMOVED_WARNING, file=sys.stderr)
-                return True
+        if re.search(r'(?<![A-Za-z])[A-Za-z]{40,}(?![A-Za-z])', candidate):
+            if emit: print(SPACES_REMOVED_WARNING, file=sys.stderr)
+            return True
     return False
 
 
@@ -2570,10 +2569,11 @@ def capture_decisions(root, transcript_path, client='claude', task_id=None, sess
     """Capture bounded, unverified transcript memory to a locally owned task."""
     with lock(root):
         options = {'_source': _source} if _source is not None else {}
-        reason = _capture_decisions(root, transcript_path, client, task_id, session_id, **options)
+        warning = []
+        reason = _capture_decisions(root, transcript_path, client, task_id, session_id, _warnings=warning, **options)
         outcome = reason if reason in ('captured', 'unchanged') else 'skipped'
         health = {'date': now(), 'client': client if client in ('claude', 'codex', 'cursor', 'gemini', 'vscode') else 'unsupported',
-                  'outcome': outcome, 'reason': reason}
+                  'outcome': outcome, 'reason': reason, 'spaces_removed_warning': bool(warning and warning[0])}
         try:
             atomic_write(inside(root / '.ws/capture-health.json', [root]), json.dumps(health) + '\n')
         except (WsError, OSError):
@@ -2581,7 +2581,7 @@ def capture_decisions(root, transcript_path, client='claude', task_id=None, sess
     return reason == 'captured'
 
 
-def _capture_decisions(root, transcript_path, client, task_id=None, session_id=None, *, _source=None):
+def _capture_decisions(root, transcript_path, client, task_id=None, session_id=None, *, _source=None, _warnings=None):
     if not isinstance(transcript_path, str) or not transcript_path:
         return 'missing_transcript_path'
     try:
@@ -2644,6 +2644,7 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
     # Newest corrections get the budget first; captured memory never replaces verified sections.
     body = 'User constraints:\n' + _constraint_budget(reversed(decisions), 95, multiline=True)
     body += '\nLast assistant summary / next step: ' + _capture_words(_captured_step(summary) or summary, 35)
+    if _warnings is not None: _warnings.append(warn_if_spaces_look_removed(body, emit=False))
     body = body.replace('<!--', '&lt;!--')
     # Keyed by session: the Stop hook fires every turn, so a session updates its own block instead of adding more.
     marker = '<!-- ws:captured:' + digest_text(str(Path(transcript_path).resolve()))[:16] + ' -->'
@@ -2713,7 +2714,9 @@ def capture_health(root):
                                    'ambiguous_claims', 'no_local_claim', 'missing_handoff', 'disabled_by_config'): raise ValueError
         if health['client'] not in ('claude', 'codex', 'cursor', 'gemini', 'vscode', 'unsupported'): raise ValueError
         if not re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\+00:00', health['date']): raise ValueError
-        return {key: health[key] for key in ('date', 'client', 'outcome', 'reason')}
+        warning = health.get('spaces_removed_warning', False)
+        if type(warning) is not bool: raise ValueError
+        return {key: health[key] for key in ('date', 'client', 'outcome', 'reason')} | {'spaces_removed_warning': warning}
     except (WsError, OSError, ValueError, TypeError, KeyError):
         return {'outcome': 'unknown', 'reason': 'unreadable_health'}
 

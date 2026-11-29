@@ -179,6 +179,7 @@ def text_doctor(report):
         outcome = health.get('outcome', 'unknown')
         detail = [health[k] for k in ('client', 'date') if health.get(k)] + ([health['reason']] if health.get('reason') not in (None, outcome) else [])
         lines.append('Last capture: not run yet' if outcome == 'not_run' else f'Last capture outcome: {outcome}' + (f" ({', '.join(detail)})" if detail else ''))
+        if health.get('spaces_removed_warning'): lines.append('Captured Handoff text may have lost spaces; inspect it before relying on it.')
     checks = report.get('protocol_checks', {})
     if checks:
         rendered = [f"{name}={value['status']}" + (f" ({value['step']})" if value.get('step') else '')
@@ -795,7 +796,8 @@ def main(argv=None):
         if a.cmd == 'stats':
             res = core.stats(root)
             if a.text or human():
-                lines = [f"Tasks: {res['tasks']}; capture: {res['capture']['outcome']} ({res['capture']['reason']}); "
+                capture_warning = '; captured text may have lost spaces' if res['capture'].get('spaces_removed_warning') else ''
+                lines = [f"Tasks: {res['tasks']}; capture: {res['capture']['outcome']} ({res['capture']['reason']}){capture_warning}; "
                          f"workspace {res['workspace_version'] or 'unknown'}, CLI {res['cli_version']}"]
                 lines += [f"  {t['id']}: {t['status']}, {t['bytes']} bytes, {t['checkpoints']} checkpoints, Handoff {t['handoff_words']} words"
                           for t in res['largest']]
