@@ -77,13 +77,20 @@ def brief_fields(repo_rules):
     user_rules = list_rules()
     if not user_rules: return None
     rules = user_rules + list(repo_rules)
-    fields, used = [], 0
-    for rule in rules:
-        words = len(rule.split())
-        if not words or words > core.STANDING_MAX_WORDS or used + words > core.STANDING_TOTAL_WORDS or len(fields) >= core.STANDING_MAX_RULES:
-            continue
-        fields.append(('Standing rule:', rule, words))
-        used += words
-    omitted = len(rules) - len(fields)
-    if omitted: fields.append(('', f'+{omitted} standing rules: ws lesson list', 8))
+    def select(budget):
+        fields, used = [], 0
+        for rule in rules:
+            words = len(rule.split())
+            if not words or words > core.STANDING_MAX_WORDS or used + words > budget or len(fields) >= core.STANDING_MAX_RULES:
+                continue
+            fields.append(('Standing rule:', rule, words))
+            used += words
+        return fields
+    fields = select(core.STANDING_TOTAL_WORDS)
+    if len(fields) < len(rules):
+        # Reserve the pointer inside the same shared word budget before selecting again.
+        pointer_words = len('+1 standing rules: ws lesson list'.split())
+        fields = select(core.STANDING_TOTAL_WORDS - pointer_words)
+        omitted = len(rules) - len(fields)
+        fields.append(('', f'+{omitted} standing rules: ws lesson list', pointer_words))
     return fields
