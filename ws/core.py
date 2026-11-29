@@ -2369,9 +2369,12 @@ def brief(root, task_id=None):
     return _brief(root, task_id)[0]
 
 
-def brief_and_summary(root, task_id=None):
-    """Brief text and its one-line summary from one pass, so both describe the same task."""
-    return _brief(root, task_id)
+def brief_and_summary(root, task_id=None, hint=False):
+    """Brief text and its one-line summary from one pass, so both describe the same task.
+
+    hint=True (the `ws brief` command and its hooks only) may add the once-a-day large-task line;
+    other callers, such as refresh_native under the workspace lock, never get it."""
+    return _brief(root, task_id, hint)
 
 
 def _large_task_message(checkpoint_count, handoff):
@@ -2388,15 +2391,15 @@ def _large_task_hint(root, task_id, checkpoint_count, handoff):
     today = now()[:10]
     try:
         path = inside(path, [root])
-        with lock(root):
-            try:
-                state = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
-            except (OSError, ValueError):
-                state = {}
-            if not isinstance(state, dict): state = {}
-            if state.get(task_id) == today: return ''
-            state[task_id] = today
-            atomic_write(path, json.dumps(state) + '\n')
+        # No lock: a brief must never wait on the workspace lock; a lost update only shows the hint once more.
+        try:
+            state = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
+        except (OSError, ValueError):
+            state = {}
+        if not isinstance(state, dict): state = {}
+        if state.get(task_id) == today: return ''
+        state[task_id] = today
+        atomic_write(path, json.dumps(state) + '\n')
     except (WsError, OSError, ValueError, TypeError):
         pass  # A local reminder must not make the brief unavailable.
     return hint
@@ -2470,14 +2473,14 @@ def _branch_hint(root):
     return f'Branch {name} has no task yet: run ws task new {shlex.quote(task)} {shlex.quote(name)} --branch {shlex.quote(name)} --repo {shlex.quote(str(here))}, then ws claim {shlex.quote(task)}.'
 
 
-def _brief(root, task_id=None):
-    if getattr(_BRIEF_GIT, 'memo', None) is not None: return _brief_once(root, task_id)
+def _brief(root, task_id=None, hint=False):
+    if getattr(_BRIEF_GIT, 'memo', None) is not None: return _brief_once(root, task_id, hint)
     _BRIEF_GIT.memo = {}  # one git state per brief: the same command on the same repo runs once
-    try: return _brief_once(root, task_id)
+    try: return _brief_once(root, task_id, hint)
     finally: _BRIEF_GIT.memo = None
 
 
-def _brief_once(root, task_id=None):
+def _brief_once(root, task_id=None, hint=False):
     guard = repeat_guard(root)
     task, others = current_task(root)
     if task_id: task = next((t for t in task_list(root) if t['id'] == task_id), None)
@@ -2520,7 +2523,7 @@ def _brief_once(root, task_id=None):
         (f"Task {task['id']}:", task['title'], 10),
         ('Status:', task['status'], 1)] + _standing_fields(root) + _criteria_fields(raw)
     handoff = sections['Handoff']
-    split_hint = _large_task_hint(root, task['id'], checkpoint_count, section(raw, 'Handoff'))
+    split_hint = _large_task_hint(root, task['id'], checkpoint_count, section(raw, 'Handoff')) if hint else ''
     capture_pattern = r'(?:<!-- ws:captured:[^\n]* -->\n)?### Captured [^\n]*\n(.*?)\n<!-- /ws:captured -->'
     captured = re.findall(capture_pattern, handoff, re.S)
     # `ws import native` blocks are unverified context, never the user's own decisions.

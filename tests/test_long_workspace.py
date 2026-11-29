@@ -164,8 +164,8 @@ class LongWorkspaceTests(unittest.TestCase):
     def test_large_task_hint_is_daily_local_and_stats_show_the_condition(self):
         day = '2026-11-29T12:00:00+00:00'
         with mock.patch.object(core, 'now', return_value=day):
-            first = core.brief(self.workspace)
-            second = core.brief(self.workspace)
+            first = core.brief_and_summary(self.workspace, hint=True)[0]
+            second = core.brief_and_summary(self.workspace, hint=True)[0]
         hint = 'Large task (130 checkpoints, 33 KB): consider topic tasks: ws task new <topic> "<title>"'
         self.assertEqual(first.count(hint), 1, first)
         self.assertLessEqual(len(first.split()), 194)
@@ -178,10 +178,18 @@ class LongWorkspaceTests(unittest.TestCase):
     def test_large_task_hint_shows_again_on_the_next_day(self):
         hint = 'Large task (130 checkpoints, 33 KB): consider topic tasks: ws task new <topic> "<title>"'
         with mock.patch.object(core, 'now', return_value='2026-11-29T12:00:00+00:00'):
-            core.brief(self.workspace)
+            core.brief_and_summary(self.workspace, hint=True)
         with mock.patch.object(core, 'now', return_value='2026-11-30T12:00:00+00:00'):
-            brief = core.brief(self.workspace)
+            brief = core.brief_and_summary(self.workspace, hint=True)[0]
         self.assertIn(hint, brief)
+
+    def test_large_task_hint_never_waits_on_the_lock_or_reaches_native_files(self):
+        import time as _time
+        with core.lock(self.workspace):  # as refresh_native and checkpoint hold it
+            started = _time.monotonic()
+            core.brief_and_summary(self.workspace, hint=True)
+            self.assertLess(_time.monotonic() - started, 2, 'the hint waited on the workspace lock')
+            self.assertNotIn('Large task (', core.brief(self.workspace))  # what refresh_native writes
 
     def test_brief_does_not_cut_an_item_mid_sentence(self):
         # MEM-COMPACT: the current brief clips an over-budget item with an inline ellipsis.
