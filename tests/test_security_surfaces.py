@@ -43,15 +43,49 @@ class SurfaceSecurityTests(Base):
 
     @unittest.skipIf(os.name == 'nt', 'Windows has no mkfifo')
     def test_fifo_transcript_and_digest_do_not_block(self):
-        fifo=self.root/'pipe';os.mkfifo(fifo)
-        for call in ('core.capture_decisions(r,str(p))', 'core.digest_file(p)'):
-            script='from pathlib import Path; from ws import core; r=Path('+repr(str(self.root))+');p=Path('+repr(str(fifo))+');'+call
-            try: run=subprocess.run([sys.executable,'-c',script],cwd=KIT,capture_output=True,timeout=2)
-            except subprocess.TimeoutExpired: self.fail('FIFO read blocked instead of being refused')
-            self.assertNotEqual(run.returncode, -9)
-        routing=self.root/'routing.json';routing.unlink();os.mkfifo(routing)
-        try: subprocess.run([sys.executable,'-c','from pathlib import Path; from ws import orchestration; orchestration.route(Path('+repr(str(self.root))+'))'],cwd=KIT,capture_output=True,timeout=2)
-        except subprocess.TimeoutExpired: self.fail('Routing FIFO blocked')
+        fifo = self.root / 'pipe'; os.mkfifo(fifo)
+        routing = self.root / 'routing.json'; routing.unlink(); os.mkfifo(routing)
+        # Detect a blocking open directly instead of counting interpreter startup and scheduling
+        # against a two-second deadline. A longer watchdog only protects against other hangs.
+        script = r"""
+import builtins, io, os, sys
+from pathlib import Path
+from unittest import mock
+from ws import core, orchestration
+root, fifo, routing = map(Path, sys.argv[1:])
+targets = {str(fifo.resolve()), str(routing.resolve())}
+def targeted(path):
+    return isinstance(path, (str, bytes, os.PathLike)) and os.path.realpath(os.fsdecode(path)) in targets
+real_builtin, real_io, real_os = builtins.open, io.open, os.open
+def guard_builtin(path, *args, **kwargs):
+    if targeted(path): raise AssertionError('blocking builtins.open on FIFO')
+    return real_builtin(path, *args, **kwargs)
+def guard_io(path, *args, **kwargs):
+    if targeted(path): raise AssertionError('blocking io.open on FIFO')
+    return real_io(path, *args, **kwargs)
+def guard_os(path, flags, *args, **kwargs):
+    if targeted(path) and not flags & os.O_NONBLOCK: raise AssertionError('blocking os.open on FIFO')
+    return real_os(path, flags, *args, **kwargs)
+with mock.patch.object(builtins, 'open', guard_builtin), mock.patch.object(io, 'open', guard_io), mock.patch.object(os, 'open', guard_os):
+    # Prove the guard fails immediately for each blocking open path.
+    for open_fifo in (lambda: builtins.open(fifo), lambda: io.open(fifo), lambda: os.open(fifo, os.O_RDONLY)):
+        try: open_fifo()
+        except AssertionError: pass
+        else: raise AssertionError('FIFO guard failed')
+    assert not core.capture_decisions(root, str(fifo))
+    for call in (lambda: core.digest_file(fifo), lambda: orchestration.route(root)):
+        try: call()
+        except core.WsError: pass
+        else: raise AssertionError('FIFO was not refused')
+print('FIFO safety checks passed')
+"""
+        try:
+            result = subprocess.run([sys.executable, '-c', script, str(self.root), str(fifo), str(routing)],
+                                    cwd=KIT, capture_output=True, text=True, timeout=30)
+        except subprocess.TimeoutExpired:
+            self.fail('FIFO safety subprocess hung')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('FIFO safety checks passed', result.stdout)
 
     def test_idle_malformed_gemini_tools_cannot_capture(self):
         core.claim(self.root,'T-1','synthetic');p=self.root/'bad.json'
