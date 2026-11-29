@@ -746,63 +746,78 @@ def wiring_diff(name, old, new):
             return json.dumps(str(Path(value).resolve())) if Path(value).is_absolute() else match[0]
         return re.sub(r'"(?:[^"\\]|\\.)*"', resolve, text)
     label = '  (symlink-only path resolution)\n' if old != new and canonical(old) == canonical(new) else ''
-    return label + _mask_preview(''.join(difflib.unified_diff(_mask_lines(old), _mask_lines(new), fromfile=name, tofile=name)))
+    return label + _mask_preview(''.join(difflib.unified_diff(_mask_lines(old, name), _mask_lines(new, name), fromfile=name, tofile=name, n=8)))
 
 
-_SECRET_KEY = re.compile(r'(?i)(key|token|secret|pass|auth|cred|cookie|session|bearer)')
-_ASSIGN = re.compile(r'^(\s*(?:"(?:[^"\\]|\\.)*"|[A-Za-z0-9_.-]+)\s*[:=]\s*)(.+?)(,?\s*)$')
+_SECRET_KEY = re.compile(r'(?i)(key|token|secret|pass|auth|cred|cookie|session|bearer|header)')
+_WS_CMD = re.compile(r'(?:^|[\s/\\"])ws(?:\.exe|\.cmd)?(?:\s|$)|mcp[/\\]server\.py|ai-dev-workspace')
+_SAFE_KEYS = {'type', 'matcher', 'timeout', 'enabled', 'startup_timeout_sec', 'tool_timeout_sec'}
+_SECRET_SUBTREE = re.compile(r'(?i)(^env$|headers)')
+_ASSIGN = re.compile(r'^(\s*(?:"(?:[^"\\]|\\.)*"|[A-Za-z0-9_.-]+)\s*=\s*)(.+?)(\s*)$')
+_R = '[REDACTED]'
 
 
-def _mask_json(value, in_env=False):
+def _mask_json(value, owned=False, key=''):
+    """Deny by default: keys, numbers and booleans show; strings show only inside an entry ws wrote, never env/headers."""
     if isinstance(value, dict):
-        return {k: _mask_json(v, in_env or k == 'env') if isinstance(v, (dict, list)) or not (in_env or k == 'env' or _SECRET_KEY.search(k))
-                else '[REDACTED]' for k, v in value.items()}
+        own = owned or key == 'ai-dev-workspace' or bool(_WS_CMD.search(str(value.get('command', ''))))
+        return {k: (_R if _SECRET_SUBTREE.search(k) and not isinstance(v, (dict, list)) else
+                    _mask_json(v, own and not _SECRET_SUBTREE.search(k), k) if isinstance(v, (dict, list)) else
+                    _mask_json(v, own and not _SECRET_KEY.search(k), k)) for k, v in value.items()}
     if isinstance(value, list):
-        return [_mask_json(v, in_env) for v in value]
-    return '[REDACTED]' if in_env and value is not None else value
+        return [_mask_json(v, owned, key) for v in value]
+    if isinstance(value, str) and not owned and key not in _SAFE_KEYS:
+        return _R
+    return value
 
 
-def _mask_lines(text):
-    """Preview lines with secret-looking values and every env value masked; the files on disk are untouched."""
-    try:
-        parsed = json.loads(text) if text.strip() else None
-    except ValueError:
-        parsed = None
-    if isinstance(parsed, (dict, list)):  # JSON (even minified): mask by structure, show one key per line
-        return (json.dumps(_mask_json(parsed), indent=2) + '\n').splitlines(True)
-    out, in_env, depth = [], False, 0
+def _mask_lines(text, name='x.toml'):
+    """Preview lines, deny by default; the files on disk are untouched.
+
+    JSON (even minified) is parsed and masked by structure. TOML lines show values only in the
+    ai-dev-workspace table; user tables, root keys, env and headers show key names only."""
+    suffix = Path(str(name)).suffix.lower()
+    if suffix == '.json':
+        try:
+            parsed = json.loads(text) if text.strip() else None
+        except ValueError:
+            parsed = None
+        if isinstance(parsed, (dict, list)):
+            return (json.dumps(_mask_json(parsed), indent=2) + '\n').splitlines(True)
+        return [_R + '\n'] if text.strip() else []  # unparseable JSON: show nothing of it
+    if suffix != '.toml':
+        return text.splitlines(True)  # instruction files ws writes: core.redact runs over the diff
+    out, owned, in_string = [], False, False
     for line in text.splitlines(True):
         body = line.rstrip('\r\n'); end = line[len(body):]
+        if in_string:  # inside a multi-line string value of a masked key
+            if body.count("\"\"\"") % 2 or body.count("\'\'\'") % 2: in_string = False
+            continue
         header = re.match(r'^\s*\[+([^\]]*)\]+\s*(#.*)?$', body)
         if header:
-            in_env = header.group(1).strip().strip('"').endswith('env')
-            depth = 0; out.append(line); continue
-        if depth:
-            depth += body.count('{') - body.count('}')
+            name = header.group(1)
+            owned = 'ai-dev-workspace' in name and not _SECRET_SUBTREE.search(name.rsplit('.', 1)[-1].strip('" '))
+            out.append(line); continue
         m = _ASSIGN.match(body)
-        if m:
-            name = m.group(1).split('=')[0].split(':')[0].strip().strip('"')
-            value = m.group(2)
-            if name == 'env' and value.lstrip().startswith('{'):
-                if value.count('{') > value.count('}'): depth = value.count('{') - value.count('}')
-                value_masked = '{…}' if value.rstrip().endswith('}') and not depth else value
-                out.append(m.group(1) + value_masked + m.group(3) + end); continue
-            if in_env or depth > 0 or (_SECRET_KEY.search(name) and not value.lstrip().startswith(('[', '{'))):  # a list/table opener ("SessionStart": [) is structure, not a secret
-                out.append(m.group(1) + '"[REDACTED]"' + m.group(3) + end); continue
-        out.append(line)
+        if not m:
+            out.append(line if owned or not body.strip() or body.lstrip().startswith('#') else _R + end); continue
+        key = m.group(1).split('=')[0].strip().strip('"')
+        if owned and not _SECRET_KEY.search(key) and not _SECRET_SUBTREE.search(key):
+            out.append(line); continue
+        value = m.group(2)
+        if value.startswith(('"""', "\'\'\'")) and value.count(value[:3]) == 1: in_string = True
+        out.append(m.group(1) + ('"' + _R + '"') + m.group(3) + end)
     return out
 
 
-_FLAG_VALUE = re.compile(r'(?i)("--?[\w-]*(?:key|token|secret|pass|auth|cred)[\w-]*"\s*,\s*)"(?:[^"\\]|\\.)*"')
-_FLAG_EQ = re.compile(r'(?i)(--?[\w-]*(?:key|token|secret|pass|auth|cred)[\w-]*=)[^\s"\',\]]+')
+_FLAG_EQ = re.compile(r'(?i)(--?[\w-]*(?:key|token|secret|pass|auth|cred)[\w-]*[= ])[^\s"\',\]]+')
 _URL_PASS = re.compile(r'(://[^/:@\s"]+:)[^@\s/"]+@')
 
 
 def _mask_preview(text):
     from . import core
-    text = _FLAG_VALUE.sub(r'\1"[REDACTED]"', text)
-    text = _FLAG_EQ.sub(r'\1[REDACTED]', text)
-    text = _URL_PASS.sub(r'\1[REDACTED]@', text)
+    text = _FLAG_EQ.sub(r'\1' + _R, text)
+    text = _URL_PASS.sub(r'\1' + _R + '@', text)
     return core.redact(text)
 
 

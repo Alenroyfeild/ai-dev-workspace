@@ -80,7 +80,6 @@ class PreviewRedactionTests(unittest.TestCase):
         old = b'[a.env]\nK = "v"\n'
         self.assertEqual(repo._mask_lines(old.decode()), ['[a.env]\n', 'K = "[REDACTED]"\n'])
         self.assertEqual(old, b'[a.env]\nK = "v"\n')
-        self.assertEqual(repo._mask_lines('  "SessionStart": [\n'), ['  "SessionStart": [\n'])  # hook structure stays readable
 
     def test_preview_masks_minified_json_flags_and_url_passwords(self):
         from ws import repo
@@ -91,4 +90,16 @@ class PreviewRedactionTests(unittest.TestCase):
         diff += repo.wiring_diff('.codex/config.toml', toml, toml + b'[z]\nq = 1\n')
         for secret in ('ENVSEC1', 'ENVSEC2', 'ENVSEC3', 'ENVSEC4', 'ENVSEC5'):
             self.assertNotIn(secret, diff)
-        self.assertIn('"command": "x"', diff)
+        self.assertIn('"type": "command"', diff)  # structure stays readable
+
+    def test_preview_is_deny_by_default_outside_ws_entries(self):
+        from ws import repo
+        toml = (b'[mcp_servers.z]\nheaders = { "X-Api" = "LEAK1" }\ncommand = "curl -u user:LEAK2 x"\nargs = ["-p", "LEAK3"]\n'
+                b'[mcp_servers.z.http_headers]\nX-Api = "LEAK4"\n[mcp_servers.ai-dev-workspace]\ncommand = "python3"\n')
+        js = (b'{"mcpServers":{"x":{"command":"npx","args":["--token","LEAK5"],"headers":{"X":"LEAK6"}}},'
+              b'"hooks":{"S":[{"hooks":[{"type":"command","command":"python3 /k/bin/ws brief --hook"}]}]}}')
+        diff = repo.wiring_diff('c.toml', toml, b'') + repo.wiring_diff('h.json', js, b'{}')
+        for secret in ('LEAK1', 'LEAK2', 'LEAK3', 'LEAK4', 'LEAK5', 'LEAK6'):
+            self.assertNotIn(secret, diff)
+        self.assertIn('-command = "python3"', diff)  # ws's own table shows
+        self.assertIn('python3 /k/bin/ws brief --hook', diff)  # ws's own hook shows
