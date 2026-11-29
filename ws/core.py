@@ -2255,37 +2255,6 @@ def _constraint_budget(clauses, limit, multiline=False):
 
 
 CAPTURE_CONSTRAINT_LABEL = 'User constraints (oldest first; later lines override earlier):'
-_OVERRIDE_RE = re.compile(r'\b(?:instead of|replaces?|no longer|correction)\b', re.I)
-_OVERRIDE_STOP = {'instead', 'replaces', 'replace', 'replaced', 'replacement', 'correction', 'earlier', 'previous', 'older', 'old', 'new',
-                  'no', 'longer', 'the', 'and', 'or', 'is', 'are', 'was', 'were', 'to', 'of', 'a', 'an', 'we', 'i', 'you',
-                  'this', 'that', 'it', 'for', 'as', 'with', 'on', 'in', 'by', 'from', 'at', 'then', 'after', 'before',
-                  'decided', 'use', 'only', 'must', 'never', 'always', 'valid', 'initially'}
-
-
-def _mark_superseded(clauses):
-    """Mark the best earlier topic match when a later clause explicitly overrides it."""
-    result = list(clauses)
-    for later_index, clause in enumerate(result):
-        if not _OVERRIDE_RE.search(clause): continue
-        target = re.search(r'\b(?:instead of|replaces?|no longer)\s+(?:(?:the|a|an)\s+)?(?:earlier|previous|old)\s+([A-Za-z][\w-]*)', clause, re.I)
-        topics = {target.group(1).casefold()} if target else {
-            token.casefold() for token in re.findall(r'[A-Za-z][A-Za-z0-9]*', clause)
-            if len(token) > 2 and token.casefold() not in _OVERRIDE_STOP
-        }
-        scored = []
-        for older_index in range(later_index):
-            if result[older_index].endswith(' (superseded)'): continue
-            tokens = {token.casefold() for token in re.findall(r'[A-Za-z][A-Za-z0-9]*', result[older_index])
-                      if len(token) > 2 and token.casefold() not in _OVERRIDE_STOP}
-            score = len(topics & tokens)
-            if score: scored.append((score, older_index))
-        if scored:
-            _, older_index = max(scored)
-            if not result[older_index].endswith(' (superseded)'):
-                result[older_index] += ' (superseded)'
-    return result
-
-
 def _split_capture_override_clauses(clauses):
     """Separate a late corrective clause joined by 'but' so it can survive a tight budget whole."""
     result = []
@@ -2671,7 +2640,6 @@ def _brief_once(root, task_id=None, hint=False):
             clauses = _constraint_clauses(constraints)
         if not labelled: clauses.reverse()
         clauses = _split_capture_override_clauses(clauses)
-        clauses = _mark_superseded(clauses)
         constraints = '\n'.join(clauses)
         brief_constraints = _capture_constraint_order(clauses, 70, clip=False)
         if not brief_constraints and clauses:
@@ -2879,8 +2847,7 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
     if not worked or not (decisions or summary):
         return 'no_work_or_memory'
     # Newest corrections get the budget first, but stored clauses remain chronological and explicit about overrides.
-    ordered_decisions = _mark_superseded(decisions)
-    body = CAPTURE_CONSTRAINT_LABEL + '\n' + _capture_constraint_order(ordered_decisions, 95, multiline=True)
+    body = CAPTURE_CONSTRAINT_LABEL + '\n' + _capture_constraint_order(decisions, 95, multiline=True)
     body += '\nLast assistant summary / next step: ' + _capture_words(_captured_step(summary) or summary, 35)
     if _warnings is not None: _warnings.append(warn_if_spaces_look_removed(body, emit=False))
     body = body.replace('<!--', '&lt;!--')

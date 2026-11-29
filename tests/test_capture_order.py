@@ -24,14 +24,14 @@ class CaptureOrderTests(Base):
         path.write_text('\n'.join(json.dumps(row) for row in rows), encoding='utf-8')
         return path
 
-    def test_capture_stores_oldest_first_labels_override_and_marks_old_clause(self):
+    def test_capture_stores_oldest_first_with_override_label(self):
         path = self.transcript('seed1.jsonl')
         self.assertTrue(core.capture_decisions(self.root, str(path), 'claude'))
         handoff = core.task_read(self.root, 'T-1', ['Handoff'])['sections']['Handoff']
         label = 'User constraints (oldest first; later lines override earlier):'
         self.assertIn(label, handoff)
         self.assertLess(handoff.index(self.OLD), handoff.index(self.NEW))
-        self.assertIn(self.OLD + ' (superseded)', handoff)
+        self.assertNotIn('(superseded)', handoff)
         self.assertIn(self.NEW, handoff)
 
     def test_brief_renders_seed1_order_and_label(self):
@@ -41,7 +41,7 @@ class CaptureOrderTests(Base):
         label = 'Captured last session (unverified): User constraints (oldest first; later lines override earlier):'
         self.assertIn(label, brief)
         self.assertLess(brief.index(self.OLD), brief.index(self.NEW))
-        self.assertIn(self.OLD + ' (superseded)', brief)
+        self.assertNotIn('(superseded)', brief)
 
     def test_legacy_newest_first_unlabeled_block_renders_in_chronological_order(self):
         block = ('<!-- ws:captured:legacy -->\n### Captured 2026-11-29 (unverified transcript)\n'
@@ -53,4 +53,40 @@ class CaptureOrderTests(Base):
         brief = core.brief(self.root)
         self.assertIn('User constraints (oldest first; later lines override earlier):', brief)
         self.assertLess(brief.index(self.OLD), brief.index(self.NEW))
-        self.assertIn(self.OLD + ' (superseded)', brief)
+        self.assertNotIn('(superseded)', brief)
+
+    def test_unrelated_lane_clause_is_not_marked_superseded(self):
+        older = 'We decided to use lane-5584 initially.'
+        later = 'Do not delete lane files instead of archiving them.'
+        path = self.transcript_messages('unrelated-instead.jsonl', older, later)
+        self.assertTrue(core.capture_decisions(self.root, str(path), 'claude'))
+        handoff = core.task_read(self.root, 'T-1', ['Handoff'])['sections']['Handoff']
+        self.assertIn(older, handoff)
+        self.assertIn(later, handoff)
+        self.assertNotIn('(superseded)', handoff)
+
+    def test_correction_of_footer_does_not_hide_older_rule(self):
+        older = 'Do not touch the footer.'
+        later = 'Correction: the footer has a typo.'
+        block = ('<!-- ws:captured:legacy-correction -->\n### Captured 2026-11-29 (unverified transcript)\n'
+                 + core.CAPTURE_CONSTRAINT_LABEL + '\n- ' + older + '\n- ' + later + '\n'
+                 'Last assistant summary / next step: Review the footer.\n<!-- /ws:captured -->')
+        path = core.task_path(self.root, 'T-1')
+        path.write_text(core.set_section(path.read_text(encoding='utf-8'), 'Handoff', block), encoding='utf-8')
+        brief = core.brief(self.root)
+        self.assertLess(brief.index(older), brief.index(later))
+        self.assertIn(later, brief)
+        self.assertNotIn('(superseded)', brief)
+
+    def transcript_messages(self, name, older, later):
+        path = self.root / name
+        rows = [
+            {'type': 'user', 'message': {'content': older}},
+            {'type': 'user', 'message': {'content': later}},
+            {'type': 'assistant', 'message': {'content': [
+                {'type': 'tool_use', 'name': 'Read'},
+                {'type': 'text', 'text': 'Next step: review the synthetic task.'},
+            ]}},
+        ]
+        path.write_text('\n'.join(json.dumps(row) for row in rows), encoding='utf-8')
+        return path
