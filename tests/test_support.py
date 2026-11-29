@@ -308,23 +308,3 @@ class ReleaseNoticeTests(unittest.TestCase):
         self.assertIn('Release 9.1.0 notes mention it', notice['message'])
         self.assertNotIn('ws update', notice['message'])
         self.assertEqual(notice['suggest'], url)
-
-
-class AttachmentPreviewTests(unittest.TestCase):
-    def test_digest_binds_exact_title_and_submitted_body(self):
-        card = {'counts': {'packs': 1}}
-        preview = support.attachment_preview('Title', 'Text', card)
-        self.assertIn('\n  "counts": {', preview['body'])
-        self.assertEqual(preview['support'], card)
-        self.assertEqual(preview, support.attachment_preview('Title', 'Text', card))
-        changed = (
-            support.attachment_preview('Title!', 'Text', card),
-            support.attachment_preview('Title', 'Text\n', card),
-            support.attachment_preview('Title', 'Text', {'counts': {'packs': 2}}),
-        )
-        for other in changed:
-            self.assertNotEqual(preview['preview_sha'], other['preview_sha'])
-
-
-if __name__ == '__main__':
-    unittest.main()

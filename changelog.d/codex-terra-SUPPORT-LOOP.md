@@ -1,1 +1,1 @@
-Added: `ws doctor --support` previews a counts-only card, and `ws feedback sync` reports release-note mentions.
+Added: `ws doctor --support` prints a counts-only card (no paths, task text or errors) you can paste into feedback, and `ws feedback sync` says which release notes mention a closed issue, keeping that evidence in `.ws/feedback-closures.json`.

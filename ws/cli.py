@@ -449,7 +449,8 @@ def main(argv=None):
     s = f.add_parser('list', help='list feedback items'); s.add_argument('--all', action='store_true', help='include items already done')
     s = f.add_parser('submit', help='turn item N into a GitHub issue (preview first)'); s.add_argument('n', type=int); s.add_argument('--yes', action='store_true')
     s = f.add_parser('link', help='record the issue URL for item N'); s.add_argument('n', type=int); s.add_argument('url')
-    f.add_parser('sync', help='tick items whose issue is closed')
+    _fs_help = 'refresh linked issues from GitHub (read-only GET; skipped with WS_OFFLINE=1): tick closed items, record closure evidence and release-note mentions in .ws/feedback-closures.json'
+    f.add_parser('sync', help=_fs_help, description=_fs_help)
     s = sub.add_parser('update', help='check for or install a new kit release'); s.add_argument('--check', action='store_true')
     sub.add_parser('version', help='print the installed kit version')
     s = sub.add_parser('upgrade', help='preview or apply managed workspace updates'); s.add_argument('--dry-run', action='store_true', help='print the changes without writing them'); s.add_argument('--diff', action='store_true', help='show the full diff of every file, not the summary'); s.add_argument('--yes', action='store_true', help='apply without asking (needed in scripts: closed input is no answer and refuses)')
@@ -568,7 +569,7 @@ def main(argv=None):
                 if a.mcp or a.text:
                     raise core.WsError('Use ws doctor --support without --mcp or --text for a local JSON card.')
                 card, status = support.snapshot(a.workspace_root)
-                print(json.dumps(card, indent=2))
+                print(core.redact(json.dumps(card, indent=2)))  # the card is an allowlist; redact anyway so a future free-text field cannot leak
                 return status
             problem = ''
             try:

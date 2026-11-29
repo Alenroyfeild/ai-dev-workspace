@@ -399,16 +399,6 @@ def _sync_feedback(root, fetch):
     return result
 
 
-def attachment_preview(title, body, card):
-    """Build the exact issue payload and digest from the local support card."""
-    from . import core
-
-    encoded_card = json.dumps(card, indent=2, sort_keys=True, ensure_ascii=False)
-    attached = body + '\n\n### Support snapshot\n\n```json\n' + encoded_card + '\n```\n'
-    exact = json.dumps([title, attached], ensure_ascii=False, separators=(',', ':'))
-    return {'title': title, 'body': attached, 'support': card, 'preview_sha': core.digest_text(exact)}
-
-
 def feedback_notice(url, release):
     """Show release-note evidence and the update path for this installation."""
     from . import core
