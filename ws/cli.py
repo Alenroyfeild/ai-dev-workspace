@@ -7,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import core, assist, native
+from . import core, assist, native, checkpoint_warning
 
 
 class InputTooLarge(core.WsError): pass
@@ -960,7 +960,9 @@ def main(argv=None):
             if (bad := [n for n in a.note if '=' not in n]):
                 raise core.WsError(f'--note needs SECTION=TEXT, e.g. --note "Handoff=Decision: use Postgres"; got "{bad[0]}".')
             notes = dict(n.split('=', 1) for n in a.note)
-            out(core.checkpoint(root, a.id, a.status, a.next, a.expected_sha, a.worker, a.token, notes))
+            result = core.checkpoint(root, a.id, a.status, a.next, a.expected_sha, a.worker, a.token, notes)
+            out(result)
+            if warning := checkpoint_warning.done_next_warning(result, a.next): print(warning, file=sys.stderr)
             if a.status == 'done' and (hint := native.goal_hint(root, a.id)): print(hint, file=sys.stderr)  # stderr keeps stdout JSON clean
         elif a.cmd == 'remember':
             result = core.remember(root, a.text, a.task)
