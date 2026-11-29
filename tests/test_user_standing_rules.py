@@ -143,3 +143,19 @@ class UserStandingTests(Base):
         self.assertIn('Standing rule: Always keep the user rule first.', brief)
         self.assertEqual(brief.count('Standing rule:'), 8)
         self.assertIn('+1 standing rules: ws lesson list', brief)
+
+    def test_user_rule_commands_work_outside_any_workspace(self):
+        elsewhere = Path(self.tmp.name) / 'elsewhere'; elsewhere.mkdir()
+        result = run_ws('lesson', 'add', '--always', '--user', 'Always preserve the local boundary.', cwd=elsewhere)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        listing = run_ws('lesson', 'list', '--user', cwd=elsewhere)
+        self.assertIn('Always preserve the local boundary.', listing.stdout)
+        result = run_ws('lesson', 'remove', '--user', '1', cwd=elsewhere)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_user_rule_rejects_team_and_nonstanding_modes(self):
+        for args in (('add', '--user', 'Never publish this ordinary lesson.'),
+                     ('add', '--always', '--user', '--team', 'Never share a local rule.')):
+            result = self.cli(*args)
+            self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((Path(os.environ['XDG_CONFIG_HOME']) / 'ai-dev-workspace').exists())
