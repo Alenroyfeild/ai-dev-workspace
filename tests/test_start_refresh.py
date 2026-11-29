@@ -32,7 +32,8 @@ class RefreshTests(unittest.TestCase):
         self.assertEqual(target.read_bytes(), old + other)
         self.assertEqual(self.start('--yes')[0], 0)
         self.assertEqual(target.read_bytes(), core.codex_mcp_config(core.find_root()).encode() + other)
-        self.assertEqual(self.start('--undo')[0], 0)
+        undo = self.start('--undo')
+        self.assertEqual(undo[0], 0, undo)
         self.assertIn(other, target.read_bytes())
         self.assertNotIn(b'ai-dev-workspace', target.read_bytes())
 
@@ -54,7 +55,9 @@ class RefreshTests(unittest.TestCase):
         try: alias.symlink_to(root, target_is_directory=True)
         except OSError: self.skipTest('symlink creation unavailable')
         target = self.repo / '.codex/config.toml'
-        old = target.read_bytes().replace(str(root).encode(), str(alias).encode())
+        # TOML/JSON store the path escaped (Windows backslashes doubled), so swap the escaped spelling
+        old = target.read_bytes().replace(json.dumps(str(root))[1:-1].encode(), json.dumps(str(alias))[1:-1].encode())
+        self.assertNotEqual(old, target.read_bytes(), 'fixture did not contain the workspace path')
         self.age_setup('.codex/config.toml', old)
         code, _, preview = self.start('--dry-run')
         self.assertEqual(code, 0)
