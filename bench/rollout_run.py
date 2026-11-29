@@ -71,13 +71,15 @@ def candidate_trial(kit, root, expected, auth, benchmark, *, keep_sessions=None,
 
 
 def run_trials(benchmark, args, auth):
+    retained = getattr(args, 'keep_sessions', None)
+    if retained is not None:
+        from bench import keep_sessions
+        retained = keep_sessions.validate_destination(retained)
     base_seed = args.seed if args.seed is not None else random.SystemRandom().getrandbits(64)
     claude = os.environ.get('WS_BENCH_PROVIDER') == 'claude'
     result = {'model': 'sonnet' if claude else 'gpt-6-luna', 'effort': 'default' if claude else 'high', 'seed': None, 'n': args.n,
               'kit': benchmark.run.command(['git', 'rev-parse', 'HEAD'], benchmark.run.KIT).stdout.strip(), 'runs': []}
     candidate = getattr(args, 'verbatim_kit', None)
-    retained = getattr(args, 'keep_sessions', None)
-    if retained is not None: retained = Path(retained).resolve()
     if candidate:
         result['kit_dirty'] = bool(benchmark.run.command(['git', 'status', '--porcelain'], benchmark.run.KIT).stdout.strip())
         result['verbatim_kit'] = benchmark.run.command(['git', 'rev-parse', 'HEAD'], candidate).stdout.strip()
@@ -137,7 +139,10 @@ def main():
     args = p.parse_args()
     if args.n is None: args.n = 10 if args.verbatim_kit else 5
     if args.keep_sessions and args.provider != 'codex': p.error('--keep-sessions supports Codex trials only.')
-    if args.keep_sessions is not None: args.keep_sessions = args.keep_sessions.resolve()
+    if args.keep_sessions is not None:
+        from bench import keep_sessions
+        try: args.keep_sessions = keep_sessions.validate_destination(args.keep_sessions)
+        except ValueError as exc: p.error(str(exc))
     if os.name == 'nt' or args.n < 5 or not shutil.which(args.provider): p.error('Needs POSIX process isolation, the selected CLI and n >= 5; no installs or fallback.')
     if args.verbatim_kit:
         args.verbatim_kit = args.verbatim_kit.resolve()
@@ -146,7 +151,12 @@ def main():
     os.environ['WS_BENCH_PROVIDER'] = args.provider
     from bench import rollout
     auth = Path(os.environ.get('CODEX_HOME', str(Path.home() / '.codex'))) / 'auth.json'
-    if not run_trials(rollout, args, auth): raise SystemExit(2)
+    try:
+        completed = run_trials(rollout, args, auth)
+    except ValueError as exc:
+        if args.keep_sessions is not None and isinstance(exc, keep_sessions.UnsafeDestination): p.error(str(exc))
+        raise
+    if not completed: raise SystemExit(2)
 
 
 if __name__ == '__main__': main()

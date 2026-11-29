@@ -17,7 +17,9 @@ class SessionRetentionTests(unittest.TestCase):
             root = Path(d); home = root / 'trial-home'; codex = home / '.codex'
             sessions = codex / 'sessions/2026/11/30'; sessions.mkdir(parents=True)
             (sessions / 'rollout.jsonl').write_text('{"type":"session_meta"}\n')
-            (sessions / 'notes.txt').write_text('synthetic auxiliary log')
+            (sessions / 'notes.txt').write_text('MUST_NOT_COPY')
+            (sessions / 'events.log').write_text('synthetic event log')
+            (sessions / 'data.json').write_text('{}')
             (sessions / 'auth.json').write_text('SECRET_AUTH')
             (codex / 'auth.json').write_text('SECRET_AUTH')
             request_dir = codex / 'logs'; request_dir.mkdir()
@@ -35,7 +37,9 @@ class SessionRetentionTests(unittest.TestCase):
             self.assertTrue((dest / 'logs/requests.jsonl').is_file())
             self.assertEqual((dest / 'logs/requests.jsonl').stat().st_mode & 0o077, 0)
             self.assertTrue((dest / 'codex/per-turn-request.json').is_file())
-            self.assertEqual((dest / 'sessions/2026/11/30/notes.txt').read_text(), 'synthetic auxiliary log')
+            self.assertFalse((dest / 'sessions/2026/11/30/notes.txt').exists())
+            self.assertEqual((dest / 'sessions/2026/11/30/events.log').read_text(), 'synthetic event log')
+            self.assertEqual((dest / 'sessions/2026/11/30/data.json').read_text(), '{}')
             combined = ''.join(p.read_text() for p in dest.rglob('*') if p.is_file())
             self.assertNotIn('SECRET_', combined)
             self.assertFalse((dest / 'sessions/2026/11/30/escaped.jsonl').exists())
@@ -299,3 +303,91 @@ class DriverRetentionTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn('baseline/4/0', result.stdout)
             self.assertIn('requests: unavailable', result.stdout)
+
+
+    @unittest.skipIf(__import__('os').name == 'nt', 'Rollout CLI requires POSIX')
+    def test_cli_refuses_git_ancestors_before_running_trials(self):
+        import sys
+        from bench import rollout_run
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            for marker_kind in ('directory', 'gitfile', 'dangling-link'):
+                with self.subTest(marker=marker_kind):
+                    repo = base / marker_kind; repo.mkdir()
+                    marker = repo / '.git'
+                    if marker_kind == 'directory': marker.mkdir()
+                    elif marker_kind == 'gitfile': marker.write_text('gitdir: elsewhere\n')
+                    else:
+                        try: marker.symlink_to(repo / 'missing')
+                        except (OSError, NotImplementedError): continue
+                    dest = repo / 'not-created' / 'sessions'
+                    args = ['rollout_run.py', '-n', '5', '--output', str(base / 'out.json'), '--keep-sessions', str(dest)]
+                    errors = io.StringIO()
+                    with mock.patch.object(sys, 'argv', args), mock.patch.object(rollout_run.shutil, 'which', return_value='fake'), \
+                            mock.patch.object(rollout_run, 'run_trials') as run, contextlib.redirect_stderr(errors):
+                        with self.assertRaises(SystemExit) as exit_code: rollout_run.main()
+                    self.assertEqual(exit_code.exception.code, 2)
+                    self.assertIn('.git', errors.getvalue())
+                    run.assert_not_called()
+                    self.assertFalse(dest.exists())
+
+    @unittest.skipIf(__import__('os').name == 'nt', 'Safe retention requires POSIX directory descriptors')
+    def test_snapshot_refuses_destination_under_git_even_without_cli(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d); home = base / 'home'; (home / '.codex/sessions').mkdir(parents=True)
+            (home / '.codex/sessions/rollout.jsonl').write_text('{}\n')
+            repo = base / 'repo'; repo.mkdir(); (repo / '.git').mkdir()
+            dest = repo / 'nested/copy'
+            with self.assertRaisesRegex(ValueError, r'\.git'): keep_sessions.snapshot(home, dest)
+            self.assertFalse(dest.exists())
+
+    @unittest.skipIf(__import__('os').name == 'nt', 'Rollout CLI requires POSIX')
+    def test_cli_rejects_both_lexical_and_resolved_git_ancestors(self):
+        import sys
+        from bench import rollout_run
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d); repo = base / 'repo'; repo.mkdir(); (repo / '.git').mkdir()
+            safe = base / 'safe'; safe.mkdir()
+            try:
+                (repo / 'outside-link').symlink_to(safe, target_is_directory=True)
+                (base / 'repo-link').symlink_to(repo, target_is_directory=True)
+            except (OSError, NotImplementedError): self.skipTest('symlinks unavailable')
+            for dest in (repo / 'outside-link/logs', base / 'repo-link/logs'):
+                with self.subTest(destination=str(dest)):
+                    args = ['rollout_run.py', '-n', '5', '--output', str(base / 'out.json'), '--keep-sessions', str(dest)]
+                    errors = io.StringIO()
+                    with mock.patch.object(sys, 'argv', args), mock.patch.object(rollout_run.shutil, 'which', return_value='fake'), \
+                            mock.patch.object(rollout_run, 'run_trials') as run, contextlib.redirect_stderr(errors):
+                        with self.assertRaises(SystemExit) as exit_code: rollout_run.main()
+                    self.assertEqual(exit_code.exception.code, 2)
+                    self.assertIn('.git', errors.getvalue())
+                    run.assert_not_called()
+
+    def test_programmatic_runner_rejects_git_destination_before_setup(self):
+        from types import SimpleNamespace
+        from bench import rollout_run
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d); repo = root / 'repo'; repo.mkdir(); (repo / '.git').mkdir()
+            run = SimpleNamespace(KIT=root, command=mock.Mock())
+            benchmark = SimpleNamespace(run=run, trial=mock.Mock(), seed=mock.Mock())
+            args = SimpleNamespace(seed=1, n=1, output=root / 'out.json', keep_sessions=repo / 'logs')
+            with self.assertRaisesRegex(ValueError, r'\.git'):
+                rollout_run.run_trials(benchmark, args, root / 'no-auth')
+            run.command.assert_not_called(); benchmark.trial.assert_not_called()
+
+    @unittest.skipIf(__import__('os').name == 'nt', 'Rollout CLI requires POSIX')
+    def test_cli_reports_destination_becoming_a_git_repo_during_run_as_exit_two(self):
+        import sys
+        from bench import rollout_run
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d); dest = base / 'saved'
+            args = ['rollout_run.py', '-n', '5', '--output', str(base / 'out.json'), '--keep-sessions', str(dest)]
+            def become_git(*_args):
+                base.joinpath('.git').mkdir()
+                keep_sessions.validate_destination(dest)
+            errors = io.StringIO()
+            with mock.patch.object(sys, 'argv', args), mock.patch.object(rollout_run.shutil, 'which', return_value='fake'), \
+                    mock.patch.object(rollout_run, 'run_trials', side_effect=become_git), contextlib.redirect_stderr(errors):
+                with self.assertRaises(SystemExit) as exit_code: rollout_run.main()
+            self.assertEqual(exit_code.exception.code, 2)
+            self.assertIn('.git', errors.getvalue())
