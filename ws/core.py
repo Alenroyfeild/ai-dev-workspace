@@ -2709,10 +2709,65 @@ def sole_local_claim(root):
     return tasks[0]['id'] if len(tasks) == 1 else ''
 
 
-def nudge(root):
+def nudge_pause(root, session_id=None, paused=None):
+    """Queue a 10-minute shell pause or bind/clear one hook session's 24-hour pause."""
+    path = root / '.ws/nudge-pauses.json'
+    with lock(root):
+        try:
+            data = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+        except (OSError, ValueError):
+            data = {}
+        if not isinstance(data, dict): data = {}
+        sessions = data.get('sessions', {})
+        if not isinstance(sessions, dict): sessions = {}
+        current = datetime.datetime.fromisoformat(now())
+        live = {}
+        for key, expiry in sessions.items():
+            try:
+                if datetime.datetime.fromisoformat(expiry) > current: live[key] = expiry
+            except (TypeError, ValueError): pass
+        pending = data.get('pending')
+        if isinstance(pending, dict):
+            try:
+                if datetime.datetime.fromisoformat(pending.get('expires', '')) <= current: pending = None
+            except (TypeError, ValueError): pending = None
+        if not session_id:
+            pending = {'action': 'pause' if paused else 'resume',
+                       'expires': (current + datetime.timedelta(minutes=10)).isoformat()} if paused is not None else None
+        else:
+            key = digest_text(str(session_id))
+            if pending:
+                if pending.get('action') == 'pause':
+                    live[key] = (current + datetime.timedelta(hours=24)).isoformat()
+                elif pending.get('action') == 'resume':
+                    live.pop(key, None)
+                pending = None
+            elif paused is True:
+                live[key] = (current + datetime.timedelta(hours=24)).isoformat()
+            elif paused is False:
+                live.pop(key, None)
+        atomic_write(path, json.dumps({'sessions': live, 'pending': pending}) + '\n')
+    return bool(paused)
+
+
+def nudge_paused(root, session_id):
+    if not session_id: return False
+    path = root / '.ws/nudge-pauses.json'
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+        sessions = data.get('sessions', {}) if isinstance(data, dict) else {}
+        expiry = sessions.get(digest_text(str(session_id))) if isinstance(sessions, dict) else None
+        current = datetime.datetime.fromisoformat(now())
+        expires = datetime.datetime.fromisoformat(expiry) if expiry else current
+        return bool(expiry and current < expires <= current + datetime.timedelta(hours=24))
+    except (OSError, ValueError, TypeError): return False
+
+
+def nudge(root, session_id=None):
     guard = repeat_guard(root)
     if guard:
         return guard
+    if nudge_paused(root, session_id): return ''
     current = datetime.datetime.fromisoformat(now())
     for task in task_list(root):
         if not task['claimed_by']:
