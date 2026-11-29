@@ -1,5 +1,63 @@
 # Workspace upgrade check
 
+## Upgrade an existing installation
+
+Upgrade the CLI, private workspace and each repo's wiring separately. Before changes, record `ws --version`, `ws update --check`, `ws status --text` and `ws stats`. Status reports repo wiring versions and edited blockers. Stats reports local counts, record sizes and capture health; keep the output for comparison. These are configuration checks, not live assistant or hook proof.
+
+### Back up first
+
+Replace the paths below with your private workspace, CLI source checkout and code repo. Keep the backup outside all three. Copy each additional code repo to a separate directory. For a package installation, record the version and install method instead of copying a source checkout.
+
+```sh
+umask 077
+backup="$HOME/ws-backups/$(date +%Y%m%d-%H%M%S)"
+mkdir -p "$backup"
+cp -R "/path/to/private-workspace" "$backup/workspace"
+cp -R "/path/to/cli-source-checkout" "$backup/cli-source-checkout"
+cp -R "/path/to/code-repo" "$backup/code-repo"
+```
+
+Copy complete directories, including dotfiles, Git history, ignored client settings and uncommitted work. Record the original paths beside the backup and check the copied files. The upgrader's managed-file backups do not include every repo's custom wiring.
+
+### Choose the CLI update route
+
+For pipx, run `pipx upgrade ai-dev-workspace`. For a venv, use that environment's pip and original install source. For a source installation, inspect the checkout first:
+
+```sh
+cd "/path/to/cli-source-checkout"
+git status -sb
+git remote -v
+git branch -vv
+ws update --check
+```
+
+The update check uses local refs and does not fetch. A local branch without a remote or upstream has no automatic pull target. Its local history is shown, but uniqueness against a remote is unknown. Keep local commits and custom integrations while choosing the intended upstream. Review its diff before manually merging or rebasing. You can instead use a separate checkout of the intended release while retaining the old one; verify which executable `command -v ws` selects.
+
+### Upgrade memory and refresh each repo
+
+From the private workspace:
+
+```sh
+ws upgrade --dry-run
+ws upgrade --yes
+ws status --text
+ws stats
+```
+
+For older wiring, migration output and status print `Repo wiring for <repo>: <old> -> run: cd <repo> && ws start`. From each code repo, run `ws start --dry-run`, inspect its preview, then run `ws start` and confirm. A workspace upgrade alone does not refresh repo hooks.
+
+If a message names an edited file, compare it with the backup before confirming. For `.codex/config.toml`, `ws connect codex` prints the expected ai-dev-workspace block; repair that block by hand while preserving other servers and settings, then preview again. Missing or edited files can keep setup pending.
+
+### Verify custom hooks in a fresh session
+
+Compare client settings and hook commands with the backup. Check both the interpreter and ws path, and retain unrelated hooks, server entries and permissions. Review changed hook definitions in the client again. Start a fresh assistant session or reload MCP connections, then run `ws doctor`, `ws status --text`, `ws stats` and `ws brief`.
+
+Compare the saved decision and next action with the task record. Verify custom hooks through the client's normal hook inspection; a current version label alone does not prove execution.
+
+If verification fails, stop affected sessions and keep the upgraded copies for comparison. Move them aside before restoring the matching CLI version and workspace/repo backups to their recorded original paths. Restart and repeat the checks. Avoid copying a backup into a nonempty destination, where files would be mixed.
+
+## Disposable upgrade check
+
 This check uses throwaway directories and a temporary `HOME`; no existing workspace or client config is read or changed.
 
 The old copy comes from `tests/fixtures/template-0.1.0-beta.1`. Add only synthetic user content, an unmarked Claude settings file and a schema-1 workspace record, then run `ws upgrade --dry-run` and `ws upgrade --yes`.

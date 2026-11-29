@@ -1,4 +1,6 @@
 import json
+import datetime
+from unittest import mock
 from test_ws import Base
 from ws import cli, core
 from testutil import run_ws
@@ -9,6 +11,73 @@ def use(name, **data):
 
 
 class FinishNudgeTests(Base):
+    def make_stale(self):
+        core.claim(self.root, 'T-1', 'synthetic')
+        path = core.task_path(self.root, 'T-1')
+        text = path.read_text()
+        stamp = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=31)).isoformat()
+        path.write_text(text.replace('claimed_at: ' + core.parse_meta(text)['claimed_at'], 'claimed_at: ' + stamp))
+
+    def shell_nudge(self, *args):
+        proc = run_ws('nudge', *args, cwd=self.root)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return proc.stdout
+
+    def nudge_hook(self, session_id, *args, event='PreCompact'):
+        proc = run_ws('nudge', '--hook', *args, cwd=self.root,
+                      input=json.dumps({'hook_event_name': event, 'session_id': session_id}))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return json.loads(proc.stdout) if proc.stdout.strip() else {}
+
+    def test_pause_is_scoped_to_session_and_resume_restores_its_nudge(self):
+        self.make_stale()
+        future = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=31)).isoformat()
+        with mock.patch.object(core, 'now', return_value=future):
+            self.assertEqual(self.nudge_hook('session-a', '--pause'), {})
+            self.assertEqual(self.nudge_hook('session-a'), {})
+            self.assertIn('T-1', self.nudge_hook('session-b')['systemMessage'])
+            self.assertEqual(self.nudge_hook('session-a', '--resume'), {})
+            self.assertIn('T-1', self.nudge_hook('session-a')['systemMessage'])
+
+    def test_pause_expires_after_24_hours(self):
+        self.make_stale()
+        now = datetime.datetime.now(datetime.timezone.utc)
+        with mock.patch.object(core, 'now', return_value=now.isoformat()):
+            self.nudge_hook('session-a', '--pause')
+        later = (now + datetime.timedelta(hours=24, seconds=1)).isoformat()
+        with mock.patch.object(core, 'now', return_value=later):
+            self.assertIn('T-1', self.nudge_hook('session-a')['systemMessage'])
+
+    def test_shell_pause_binds_to_first_hook_session_and_resume_clears_it(self):
+        self.make_stale()
+        future = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=31)).isoformat()
+        with mock.patch.object(core, 'now', return_value=future):
+            self.shell_nudge('--pause')
+            self.assertEqual(self.nudge_hook('session-a'), {})
+            self.assertIn('T-1', self.nudge_hook('session-b')['systemMessage'])
+            self.shell_nudge('--resume')
+            self.assertIn('T-1', self.nudge_hook('session-a')['systemMessage'])
+
+    def test_pending_pause_expires_after_10_minutes(self):
+        self.make_stale()
+        now = datetime.datetime.now(datetime.timezone.utc)
+        with mock.patch.object(core, 'now', return_value=now.isoformat()):
+            self.shell_nudge('--pause')
+        later = (now + datetime.timedelta(minutes=10, seconds=1)).isoformat()
+        with mock.patch.object(core, 'now', return_value=later):
+            self.assertIn('T-1', self.nudge_hook('session-a')['systemMessage'])
+
+    def test_paused_session_still_gets_repeat_guard(self):
+        core.nudge_pause(self.root, 'session-a', paused=True)
+        with mock.patch.object(core, 'repeat_guard', return_value='repeat guard'):
+            self.assertEqual(core.nudge(self.root, 'session-a'), 'repeat guard')
+
+    def test_pause_with_clock_skew_beyond_24_hours_fails_open(self):
+        core.nudge_pause(self.root, 'session-a', paused=True)
+        skewed = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=30)).isoformat()
+        with mock.patch.object(core, 'now', return_value=skewed):
+            self.assertFalse(core.nudge_paused(self.root, 'session-a'))
+
     def stop(self, uses, **payload):
         path = self.root / 'session.jsonl'
         path.write_text(json.dumps({'type': 'assistant', 'message': {'content': uses}}) + '\n')

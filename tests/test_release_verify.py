@@ -25,6 +25,8 @@ class ReleaseVerifyTests(unittest.TestCase):
             'llms.txt': 'published 0.1.0b7\nLive-checked on beta.5 (2026-10-22)',
             'llms-full.txt': 'published 0.1.0b7',
         }
+        for path in verify_script.PRE_RELEASE_DOCS[len(verify_script.DOCS):]:  # clean docs for the final-version wording check
+            self.files[path] = self.files[path.rsplit('/', 1)[-1]] = 'pipx install ai-dev-workspace'
         self.manifests = {
             'kit.json': {'version': '0.1.0-beta.7'},
             'server.json': {'name': 'io.github.Alenroyfeild/ai-dev-workspace', 'version': self.version,
@@ -164,6 +166,92 @@ class ReleaseVerifyTests(unittest.TestCase):
         data = {'latest': self.version, 'releases': {self.version: {'explainer': 'https://youtu.be/AAAAAAAAAAA'}}}
         problems, _ = self.run_main_videos(data, linked_block='old block\n')
         self.assertTrue(any('video links are stale' in item for item in problems), problems)
+
+
+class FinalReleaseVerifyTests(ReleaseVerifyTests):
+    """The same surface checks hold for a non-beta version such as 0.2.0 (tag v0.2.0, PyPI 0.2.0)."""
+
+    def setUp(self):
+        super().setUp()
+        import json
+        old_tag, old_pypi, new = '0.1.0-beta.7', '0.1.0b7', '0.2.0'
+        swap = lambda value: json.loads(json.dumps(value).replace(old_tag, new).replace(old_pypi, new))
+        self.version = new
+        self.pypi, self.release, self.registry = swap(self.pypi), swap(self.release), swap(self.registry)
+        self.manifests = swap(self.manifests)
+        self.files = {name: text.replace(old_tag, new).replace(old_pypi, new) for name, text in self.files.items()}
+        self.assertEqual(self.release['tag_name'], 'v0.2.0')
+
+    def test_tag_versions_for_final_and_beta_forms(self):
+        convert = verify_script.pypi_to_tag_version
+        self.assertEqual(convert('0.2.0'), '0.2.0')
+        self.assertEqual(convert('1.10.3'), '1.10.3')
+        self.assertEqual(convert('0.1.0b7'), '0.1.0-beta.7')
+        self.assertEqual(convert('0.2.0b1'), '0.2.0-beta.1')
+        for bad in ('0.2', '0.2.0rc1', '0.2.0.dev1', 'v0.2.0', '0.2.0-beta.1', '0.2.0.post1', '', 'latest'):
+            with self.subTest(version=bad), self.assertRaises(ValueError):
+                convert(bad)
+
+    def test_final_version_live_check_labels_are_informational(self):
+        self.files['README.md'] += '\nLive-checked on 0.2.0 (2026-11-20)'
+        problems, notices = self.verify()
+        self.assertEqual(problems, [])
+        self.assertTrue(any('0.2.0 (2026-11-20)' in item for item in notices), notices)
+
+    def test_beta_tag_does_not_satisfy_a_final_release(self):
+        self.release.update(tag_name='v0.1.0-beta.7')
+        problems, _ = self.verify()
+        self.assertTrue(any('GitHub Release' in item for item in problems), problems)
+        self.setUp()
+        self.files['README.md'] = 'ai-dev-workspace (v0.1.0-beta.7 on PyPI)'
+        problems, _ = self.verify()
+        self.assertTrue(any('README.md' in item for item in problems), problems)
+
+
+
+class FinalReleaseWordingTests(ReleaseVerifyTests):
+    """After 0.2.0, main still said 'public beta' and '--pre'; a final version must fail on that."""
+
+    def setUp(self):
+        super().setUp()
+        self.version = '0.2.0'
+        self.pypi = {'info': {'version': '0.2.0'}}
+        self.release = {'tag_name': 'v0.2.0', 'draft': False}
+        self.registry['server']['version'] = '0.2.0'
+        self.files = {
+            'README.md': 'ai-dev-workspace (v0.2.0 on PyPI)\npipx install ai-dev-workspace',
+            'llms.txt': 'published 0.2.0', 'llms-full.txt': 'published 0.2.0',
+            'ROADMAP.md': 'The pre-1.0 tool is usable.', 'SETUP.md': 'pipx install ai-dev-workspace',
+            'TUTORIAL.md': 'pipx install ai-dev-workspace', 'share-memory-claude-code-codex.md': 'pipx install ai-dev-workspace',
+        }
+        for path in verify_script.PRE_RELEASE_DOCS[len(verify_script.DOCS):]:
+            self.files[path] = 'pipx install ai-dev-workspace'
+        for path, data in self.manifests.items():
+            if 'plugins' in data: data['plugins'][0]['version'] = '0.2.0'
+            else: data['version'] = '0.2.0'
+        self.manifests['server.json']['packages'][0]['version'] = '0.2.0'
+
+    def test_all_release_surfaces_current_and_plugin_labels_informational(self):
+        problems, _ = self.verify()
+        self.assertEqual(problems, [])
+
+    def test_each_external_and_repository_surface_reports_stale(self):
+        pass  # covered for beta versions by the parent class
+
+    def test_pre_release_wording_on_main_is_stale_for_a_final_version(self):
+        self.files['ROADMAP.md'] = 'The beta is usable.\n## Available in the beta'
+        self.files['SETUP.md'] = "pipx install ai-dev-workspace --pip-args='--pre'"
+        self.files['TUTORIAL.md'] = 'pipx install ai-dev-workspace --pip-args="--pre"'
+        problems, _ = self.verify()
+        self.assertTrue(any(p.startswith('docs/TUTORIAL.md: still says') for p in problems), problems)
+        self.assertTrue(any(p.startswith('docs/ROADMAP.md: still says "in the beta"') for p in problems), problems)
+        self.assertTrue(any(p.startswith('docs/SETUP.md: still says "--pip-args=\'--pre') for p in problems), problems)
+
+    def test_beta_versions_skip_the_wording_check(self):
+        self.version = '0.3.0b1'
+        self.files['ROADMAP.md'] = 'public beta'
+        problems, _ = self.verify()
+        self.assertFalse(any('pre-release' in p or 'public beta' in p for p in problems))
 
 
 if __name__ == '__main__':

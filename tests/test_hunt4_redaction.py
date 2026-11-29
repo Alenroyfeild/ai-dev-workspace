@@ -1,3 +1,4 @@
+# test-parallel: serial (wall-clock limits; see bin/test-parallel)
 import json
 import time
 

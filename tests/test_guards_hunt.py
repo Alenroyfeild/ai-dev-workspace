@@ -1,3 +1,4 @@
+# test-parallel: serial (wall-clock limits; see bin/test-parallel)
 """Guards pack hardening from the 2026-10-19 bypass hunt. String-only: no candidate command is ever executed."""
 import os
 import posixpath
