@@ -14,7 +14,7 @@ from pathlib import Path
 
 kit = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(kit.parent if (kit / 'core.py').is_file() else kit))
-from ws import core, assist, orchestration  # noqa: E402
+from ws import core, assist, orchestration, checkpoint_warning  # noqa: E402
 
 PROTOCOL = '2025-06-18'
 MODERN = '2026-07-28'
@@ -105,8 +105,9 @@ TOOLS = {
                      next=string(''), worker=string('', True), token=string('', True),
                      expected_sha=string('Rejects stale writes', True),
                      notes={'type': 'object', 'additionalProperties': {'type': 'string'}, 'optional': True}),
-                   lambda r, a: core.checkpoint(r, a['id'], a['status'], a['next'], a.get('expected_sha'),
-                                                a.get('worker'), a.get('token'), a.get('notes'))),
+                   lambda r, a: checkpoint_warning.with_done_next_warning(
+                       core.checkpoint(r, a['id'], a['status'], a['next'], a.get('expected_sha'),
+                                       a.get('worker'), a.get('token'), a.get('notes')), a['next'])),
     'remember': ('Save a decision or correction the user states that must hold in later sessions.',
                  S(text=string(''), task=string('', True)),
                  lambda r, a: core.remember(r, a['text'], a.get('task'))),
