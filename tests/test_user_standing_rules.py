@@ -179,3 +179,24 @@ class UserStandingTests(Base):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('Always preserve user context.', result.stdout)
         self.assertIn('Always preserve repository context.', result.stdout)
+
+    def test_active_task_and_hook_hint_keep_user_rule_and_next_action(self):
+        core.claim(self.root, 'T-1', 'synthetic')
+        core.lesson_add(self.root, 'Always keep the repository rule.', always=True)
+        self.assertEqual(self.cli('add', '--always', '--user', 'Always keep the personal rule.').returncode, 0)
+        core.checkpoint(self.root, 'T-1', 'in_progress', 'Inspect the synthetic result.')
+        brief, _ = core.brief_and_summary(self.root, hint=True)
+        self.assertLess(brief.index('Always keep the personal rule.'), brief.index('Always keep the repository rule.'))
+        self.assertIn('Next action: Inspect the synthetic result.', brief)
+        self.assertLess(len(brief.split()), 200)
+
+    def test_bad_user_config_does_not_break_a_brief(self):
+        path = Path(os.environ['XDG_CONFIG_HOME']) / 'ai-dev-workspace' / 'standing-rules.json'
+        path.parent.mkdir(parents=True)
+        path.write_text('invalid JSON', encoding='utf-8')
+        brief = core.brief(self.root)
+        self.assertIn('No in-progress task.', brief)
+        self.assertIn('User standing rules unavailable', brief)
+        result = self.cli('list', '--user')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(path.read_text(encoding='utf-8'), 'invalid JSON')
