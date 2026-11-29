@@ -1485,7 +1485,7 @@ def task_item(root, task_id, number):
     items = task_items(root, task_id)
     if type(number) is not int or not 1 <= number <= len(items):
         raise WsError(f'Item must be between 1 and {len(items)}.')
-    return items[number - 1]
+    return redact(strip_private(items[number - 1]))  # same hygiene as every other read (CLI and MCP)
 
 def claim(root, task_id, worker):
     if not re.fullmatch(r'[A-Za-z0-9._-]{1,80}', worker):
@@ -2559,7 +2559,7 @@ def _brief_once(root, task_id=None):
         if latest: primary.append((handoff_label, latest[1], 75))
         primary += [(prefix, value, len(value.split())) for prefix, value, _ in compact_fields
                     if prefix in ('Next action:', 'Blockers:')]
-        primary += [f for f in compact_fields if f not in primary]
+        primary += [f for f in compact_fields if f[0] not in {p[0] for p in primary}]  # one line per label
         base = _bounded_brief(primary, verbatim={handoff_label: '',
             'Next action:': '', 'Blockers:': '', 'Do not redo:': ''}, budget=155)
         if latest and latest[1] not in base: latest = None

@@ -195,6 +195,28 @@ class LongWorkspaceTests(unittest.TestCase):
         for invalid in ('0', '10000'):
             self.assertNotEqual(self.ws('task', 'show', 'main', '--item', invalid).returncode, 0)
 
+    def test_item_reads_are_redacted_like_other_reads(self):
+        from mcp import server
+        path = self.workspace / 'vault/Tasks/main.md'
+        token = 'sk-ant-api03-' + 'A' * 40
+        text = path.read_text(encoding='utf-8').replace(
+            'Decision: Synthetic decision 001', 'Decision: Synthetic decision 001 key ' + token + ' <private>PRIVSECRET</private>', 1)
+        path.write_text(text, encoding='utf-8')
+        result = self.ws('task', 'show', 'main', '--item', '1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        reply = server.handle(self.workspace, {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+            'params': {'name': 'read_task', 'arguments': {'id': 'main', 'item': 1}}})
+        for shown in (result.stdout, reply['result']['content'][0]['text']):
+            self.assertNotIn(token, shown)
+            self.assertNotIn('PRIVSECRET', shown)
+            self.assertIn('Synthetic decision 001', shown)
+
+    def test_compact_brief_prints_each_label_once(self):
+        brief = self.ws('brief').stdout
+        for label in ('Next action:', 'Blockers:'):
+            lines = [line for line in brief.splitlines() if line.lstrip('- ').startswith(label)]
+            self.assertLessEqual(len(lines), 1, brief)
+
     def test_compact_brief_keeps_blocker_in_full(self):
         path = self.workspace / 'vault/Tasks/main.md'
         blocker = 'Waiting for the synthetic reviewer to approve the carefully documented migration plan.'
