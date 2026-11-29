@@ -159,3 +159,23 @@ class UserStandingTests(Base):
             result = self.cli(*args)
             self.assertNotEqual(result.returncode, 0)
         self.assertFalse((Path(os.environ['XDG_CONFIG_HOME']) / 'ai-dev-workspace').exists())
+
+    def test_combined_budget_counts_every_omitted_rule(self):
+        from ws import user_standing
+        user_standing.add(' '.join(['user'] * 30))
+        fields = user_standing.brief_fields([' '.join(['repo'] * 30), ' '.join(['later'] * 30)])
+        rules = [v for prefix, v, _ in fields if prefix == 'Standing rule:']
+        self.assertEqual(rules, [' '.join(['user'] * 30), ' '.join(['repo'] * 30)])
+        self.assertEqual(fields[-1][1], '+1 standing rules: ws lesson list')
+
+    def test_empty_user_layer_leaves_repo_rendering_unchanged(self):
+        from ws import user_standing
+        self.assertIsNone(user_standing.brief_fields(['A repo rule']))
+
+    def test_list_suggested_in_brief_shows_both_layers(self):
+        core.lesson_add(self.root, 'Always preserve repository context.', always=True)
+        self.cli('add', '--always', '--user', 'Always preserve user context.')
+        result = self.cli('list')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Always preserve user context.', result.stdout)
+        self.assertIn('Always preserve repository context.', result.stdout)

@@ -67,3 +67,23 @@ def remove(number):
         del rules[number - 1]
         core.atomic_write(directory / 'standing-rules.json', json.dumps(rules, ensure_ascii=False, indent=2) + '\n')
     return {'removed': True}
+
+
+def brief_fields(repo_rules):
+    """Select whole user-first rules within the shared brief limits.
+
+    Return None when there are no user rules so callers can keep legacy rendering.
+    """
+    user_rules = list_rules()
+    if not user_rules: return None
+    rules = user_rules + list(repo_rules)
+    fields, used = [], 0
+    for rule in rules:
+        words = len(rule.split())
+        if not words or words > core.STANDING_MAX_WORDS or used + words > core.STANDING_TOTAL_WORDS or len(fields) >= core.STANDING_MAX_RULES:
+            continue
+        fields.append(('Standing rule:', rule, words))
+        used += words
+    omitted = len(rules) - len(fields)
+    if omitted: fields.append(('', f'+{omitted} standing rules: ws lesson list', 8))
+    return fields
