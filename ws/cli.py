@@ -861,7 +861,7 @@ def main(argv=None):
                 if a.cmd == 'nudge' and payload.get('hook_event_name') in ('PreCompact', 'Stop', 'preCompact', 'stop', 'sessionEnd', 'PreCompress', 'AfterAgent', 'SessionEnd'):
                     core.capture_decisions(root, payload.get('transcript_path'), a.client,
                                            assist.session_task(root, payload.get('session_id')), payload.get('session_id'))
-                message, summary = core.brief_and_summary(root, branch_task) if a.cmd == 'brief' else ('', '')
+                message, summary = core.brief_and_summary(root, branch_task, hint=True) if a.cmd == 'brief' else ('', '')
                 if a.client == 'antigravity':
                     out({'injectSteps': [{'systemMessage': {'systemMessage': message}}]} if message else {})
                     return 0
@@ -874,7 +874,7 @@ def main(argv=None):
                 core.capture_decisions(root, payload.get('transcript_path'), 'claude',
                                        assist.session_task(root, payload.get('session_id')))
             if a.cmd == 'brief' and a.refresh: core.refresh_native(root)
-            message, summary = core.brief_and_summary(root, branch_task) if a.cmd == 'brief' else (core.nudge(root, payload.get('session_id') if a.hook else None), '')
+            message, summary = core.brief_and_summary(root, branch_task, hint=True) if a.cmd == 'brief' else (core.nudge(root, payload.get('session_id') if a.hook else None), '')
             if a.hook and a.cmd == 'nudge':
                 if payload.get('hook_event_name') == 'Stop':
                     uses = claude_tool_uses(payload.get('transcript_path'))
