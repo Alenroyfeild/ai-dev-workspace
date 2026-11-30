@@ -1,6 +1,6 @@
 ---
 name: handoff
-description: Use when handing off verified progress.
+description: Use when checkpointing or handing off verified progress.
 compatibility: Requires ws on PATH (pipx install ai-dev-workspace) and a Git repository initialized with ws start.
 ---
 

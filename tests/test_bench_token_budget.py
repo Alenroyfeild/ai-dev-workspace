@@ -6,7 +6,7 @@ from ws import core
 class WorkspaceInstructionBudgetTests(unittest.TestCase):
     def test_workspace_instructions_remain_compact_and_actionable(self):
         text = (core.KIT / 'template/AGENTS.md').read_text(encoding='utf-8')
-        self.assertLessEqual(len(text), 2150)
+        self.assertLessEqual(len(text), 1000)
         for required in ('capture:false', 'ws task find', 'Next action', 'Blockers', 'Handoff',
                          'ws task new', 'ws claim', 'foreign claim', 'stop and ask', '1 writer',
                          'ws notices', 'only after', 'ws search', 'ws lesson search',
@@ -19,7 +19,6 @@ class WorkspaceInstructionBudgetTests(unittest.TestCase):
     def test_hooked_start_uses_brief_without_unconditional_commands(self):
         text = (core.KIT / 'template/AGENTS.md').read_text(encoding='utf-8')
         start = text.split('Code:', 1)[0]
-        self.assertIn('local claim', start)
         self.assertIn('local claim', start)
         self.assertIn('skip find/show/claim', start)
         self.assertNotIn('Claim before changes: `ws claim <ID>`.', start)
