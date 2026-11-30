@@ -327,3 +327,9 @@ class LocalizeWindowsPathTests(unittest.TestCase):
         from ws import core
         for path in ('C:/Users/runneradmin/AppData/x', 'C:\\Users\\runneradmin\\AppData\\x'):
             self.assertEqual(core.localize_paths(path, '/nonexistent'), '~/AppData/x')
+
+    def test_prefixed_unix_home_paths_stay_masked(self):
+        from ws import core
+        for text in ('url file:/Users/bob/z', 'key:/home/al/x', 'a=/Users/bob/q'):
+            out = core.localize_paths(text, '/nonexistent')
+            self.assertNotIn('bob', out); self.assertNotIn('/home/al', out)
