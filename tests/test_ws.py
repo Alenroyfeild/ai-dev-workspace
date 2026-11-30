@@ -620,7 +620,7 @@ class TaskTests(Base):
         with self.assertRaises(core.WsError):
             core.checkpoint(self.root, 'T-1', 'ready', '   ')
         with self.assertRaises(core.WsError):
-            core.checkpoint(self.root, 'T-1', 'finished', 'x')
+            core.checkpoint(self.root, 'T-1', 'unknown-state', 'x')
 
     def test_secrets_redacted_on_write(self):
         core.checkpoint(self.root, 'T-1', 'ready', 'call with Bearer abcdefghijklmnop123', notes={'Evidence': 'api_key=sk-1234567890abcdef'})
