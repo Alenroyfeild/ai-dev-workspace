@@ -320,3 +320,10 @@ class LongWorkspaceTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         rows = json.loads(result.stdout)
         self.assertTrue(any('Tasks/main.md' in row['path'] and EARLY_SEARCH in ' '.join(row['lines']) for row in rows))
+
+
+class LocalizeWindowsPathTests(unittest.TestCase):
+    def test_windows_home_paths_with_either_separator_drop_the_drive(self):
+        from ws import core
+        for path in ('C:/Users/runneradmin/AppData/x', 'C:\\Users\\runneradmin\\AppData\\x'):
+            self.assertEqual(core.localize_paths(path, '/nonexistent'), '~/AppData/x')
