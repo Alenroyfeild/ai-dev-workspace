@@ -938,7 +938,9 @@ def main(argv=None):
                 worker = a.worker or os.environ.get('USER') or os.environ.get('USERNAME')
                 if not worker: raise core.WsError('Set USER (USERNAME on Windows) or pass --worker.')
                 out(core.claim_next(root, worker))
-            elif a.action == 'find': out(core.task_find(root, a.ref))
+            elif a.action == 'find':
+                from .answers import read_result
+                out(read_result(core.task_find(root, a.ref), 'ws task show <ID> --section "Next action"'))
             elif a.action == 'depend': out(core.task_depend(root, a.id, a.on))
             elif a.action == 'sha': out(core.task_read(root, a.id)['sha'])
             elif a.action == 'criteria': out(core.task_criteria(root, a.id, a.step, a.value, a.evidence))
