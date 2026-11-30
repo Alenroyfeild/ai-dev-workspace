@@ -1,6 +1,6 @@
 ---
 name: pickup
-description: Show where a workspace task stands (saved next action, blockers, evidence) when the user asks to resume or asks for status without giving a concrete task.
+description: Use when resuming saved status blockers.
 compatibility: Requires ws on PATH (pipx install ai-dev-workspace) and a Git repository initialized with ws start.
 ---
 
