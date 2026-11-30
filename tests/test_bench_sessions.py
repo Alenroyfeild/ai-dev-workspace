@@ -391,3 +391,107 @@ class DriverRetentionTests(unittest.TestCase):
                 with self.assertRaises(SystemExit) as exit_code: rollout_run.main()
             self.assertEqual(exit_code.exception.code, 2)
             self.assertIn('.git', errors.getvalue())
+
+
+@unittest.skipIf(__import__('os').name == 'nt', 'Rollout fixture requires POSIX')
+class LaunchParityTests(unittest.TestCase):
+    def test_codex_launch_and_open_fd_table_match_with_retention(self):
+        import os
+        import shutil
+        import stat
+        import subprocess
+        from bench import rollout_transport
+        from ws import core
+
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d).resolve(); trial_root = base / 'trial'; stable_home = base / 'fixed-home'
+            launches = []
+            real_temporary = tempfile.TemporaryDirectory
+            real_popen = subprocess.Popen
+
+            @contextlib.contextmanager
+            def stable_temporary(*args, **kwargs):
+                if kwargs.get('prefix') == 'ws-rollout-home-':
+                    stable_home.mkdir()
+                    try: yield str(stable_home)
+                    finally: shutil.rmtree(stable_home)
+                else:
+                    with real_temporary(*args, **kwargs) as temp:
+                        yield temp
+
+            class FakeProcess:
+                returncode = 0
+                def communicate(self, **kwargs):
+                    return ('{"type":"thread.started","thread_id":"synthetic"}\n'
+                            '{"type":"turn.completed","usage":{}}\n'), ''
+
+            def popen(args, *extra, **kwargs):
+                if args[0] != 'codex': return real_popen(args, *extra, **kwargs)
+                if len(launches) % 3 == 0:
+                    (trial_root / 'repo/.step-log').write_text('prepare\n')
+                home_stat = stable_home.stat()
+                audit_stat = (trial_root / 'repo/.step-log').stat()
+                descriptors = []
+                for entry in __import__('os').listdir('/dev/fd'):
+                    try:
+                        fd = int(entry); info = os.fstat(fd)
+                        identity = (info.st_dev, info.st_ino)
+                        target = ('trial-home' if identity == (home_stat.st_dev, home_stat.st_ino) else
+                                  'audit-file' if identity == (audit_stat.st_dev, audit_stat.st_ino) else identity)
+                        descriptors.append((fd, stat.S_IFMT(info.st_mode), os.get_inheritable(fd), target))
+                    except (ValueError, OSError): pass
+                launches.append({'args': args, 'extra_positional': extra, 'all_kwargs': dict(kwargs),
+                    'cwd': kwargs.get('cwd'), 'env': kwargs.get('env'),
+                    'stdin': kwargs.get('stdin'), 'stdout': kwargs.get('stdout'), 'stderr': kwargs.get('stderr'),
+                    'close_fds': kwargs.get('close_fds', True), 'pass_fds': kwargs.get('pass_fds', ()),
+                    'text': kwargs.get('text'), 'start_new_session': kwargs.get('start_new_session'),
+                    'fds': sorted(descriptors)})
+                return FakeProcess()
+
+            environment = {'PATH': os.environ.get('PATH', ''), 'HOME': str(base / 'parent-home'),
+                'USERPROFILE': str(base / 'parent-home'), 'XDG_CONFIG_HOME': str(base / 'config'),
+                'WS_OFFLINE': '1', 'PYTHONDONTWRITEBYTECODE': '1', 'GIT_CONFIG_NOSYSTEM': '1',
+                'GIT_CONFIG_GLOBAL': os.devnull}
+            with mock.patch.dict(os.environ, environment, clear=True), \
+                    mock.patch.object(rollout.tempfile, 'TemporaryDirectory', side_effect=stable_temporary), \
+                    mock.patch.object(rollout_transport.subprocess, 'Popen', side_effect=popen), \
+                    mock.patch.object(rollout, 'checks', return_value={'manifest_attempted': False}), \
+                    mock.patch.object(rollout, 'cost', return_value=None):
+                for retain in (False, True):
+                    if trial_root.exists(): shutil.rmtree(trial_root)
+                    kwargs = {'keep_sessions': base / 'saved', 'trial_seed': 42} if retain else {}
+                    result = rollout.trial(trial_root, rollout.seed(42), 'baseline', base / 'no-auth', **kwargs)
+                    self.assertEqual(len(result['calls']), 3)
+            self.assertEqual(len(launches), 6)
+            for index in range(3):
+                plain, retained = launches[index], launches[index + 3]
+                self.assertEqual({k: v for k, v in plain.items() if k != 'fds'},
+                                 {k: v for k, v in retained.items() if k != 'fds'})
+                self.assertEqual(plain['fds'], retained['fds'], 'retention must not hold extra descriptors at launch')
+
+    def test_snapshot_rejects_replaced_parent_using_prelaunch_identity(self):
+        import os
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d); trial_root = base / 'trial-home'; home = trial_root / 'investigate'
+            (home / '.codex/sessions').mkdir(parents=True)
+            info = trial_root.stat(); identity = (info.st_dev, info.st_ino)
+            trial_root.rename(base / 'original')
+            trial_root.mkdir(); (trial_root / 'investigate/.codex/sessions').mkdir(parents=True)
+            (trial_root / 'investigate/.codex/sessions/rollout.jsonl').write_text('OUTSIDE_REPLACEMENT')
+            with self.assertRaisesRegex(ValueError, 'trial home'):
+                keep_sessions.snapshot(home, base / 'kept', expected_parent_identity=identity)
+            self.assertFalse((base / 'kept/sessions/rollout.jsonl').exists())
+
+    def test_snapshot_rejects_symlinked_parent_after_call(self):
+        import os
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d); trial_root = base / 'trial-home'; home = trial_root / 'investigate'
+            (home / '.codex/sessions').mkdir(parents=True)
+            info = trial_root.stat(); identity = (info.st_dev, info.st_ino)
+            trial_root.rename(base / 'original')
+            outside = base / 'outside'; (outside / 'investigate/.codex/sessions').mkdir(parents=True)
+            (outside / 'investigate/.codex/sessions/rollout.jsonl').write_text('OUTSIDE')
+            trial_root.symlink_to(outside, target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, 'trial home'):
+                keep_sessions.snapshot(home, base / 'kept', expected_parent_identity=identity)
+            self.assertFalse((base / 'kept/sessions/rollout.jsonl').exists())
