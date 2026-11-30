@@ -114,7 +114,7 @@ NOTE_SECTIONS = REQUIRED + ('Findings', 'Failures', 'Risks', 'Do not redo')
 STATUSES = ('backlog', 'ready', 'in_progress', 'review', 'blocked', 'done')
 # Status spellings seen in imported vaults; `ws task fix-status` renames them (old value kept as old_status).
 STATUS_ALIASES = {'in-progress': 'in_progress', 'inprogress': 'in_progress', 'in progress': 'in_progress', 'doing': 'in_progress',
-                  'active': 'in_progress', 'delegated': 'in_progress', 'complete': 'done', 'completed': 'done', 'merged': 'done',
+                  'wip': 'in_progress', 'started': 'in_progress', 'active': 'in_progress', 'delegated': 'in_progress', 'complete': 'done', 'completed': 'done', 'merged': 'done',
                   'closed': 'done', 'finished': 'done', 'queued': 'ready', 'todo': 'ready', 'to-do': 'ready', 'open': 'ready',
                   'waiting': 'blocked', 'on-hold': 'blocked', 'on hold': 'blocked', 'in-review': 'review', 'in review': 'review',
                   'diagnosed': 'review'}
@@ -1567,12 +1567,13 @@ def release(root, task_id, worker=None, token=None):
     return {'task': task_id, 'released': True}
 
 
-def checkpoint(root, task_id, status, next_action, expected_sha=None, worker=None, token=None, notes=None):
+def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=None, token=None, notes=None):
+    status = STATUS_ALIASES.get(status.strip().lower(), status.strip().lower())
     if status not in STATUSES:
         raise WsError(f'Status must be one of: {", ".join(STATUSES)}')
     next_action = plain_text(next_action)
-    if not next_action.strip():
-        raise WsError('Next action is required: say exactly what the next person or AI should do.')
+    if status != 'done' and not next_action.strip():
+        raise WsError('Next action is required: pass --next with exactly what the next person or AI should do (optional for done).')
     with lock(root):
         if not task_id:
             open_tasks = _default_branch_open(root)

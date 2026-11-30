@@ -54,16 +54,16 @@ class CheckpointDoneNextTests(Base):
         self.assertFalse(result['isError'])
         self.assertNotIn('warning', json.loads(result['content'][0]['text']))
 
-    def test_mcp_empty_next_still_fails_without_warning(self):
+    def test_mcp_non_done_empty_next_still_fails_without_warning(self):
         reply = server.handle(self.root, {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
-            'params': {'name': 'checkpoint', 'arguments': {'id': 'T-1', 'status': 'done', 'next': ''}}})
+            'params': {'name': 'checkpoint', 'arguments': {'id': 'T-1', 'status': 'in_progress', 'next': ''}}})
         result = reply['result']
         self.assertTrue(result['isError'])
         self.assertNotIn('ws checkpoint T-1 --status in_progress', result['content'][0]['text'])
         self.assertNotEqual(core.task_read(self.root, 'T-1', ['Next action'])['meta']['status'], 'done')
 
-    def test_omitted_next_keeps_existing_validation(self):
-        result = run_ws('--workspace-root', self.root, 'checkpoint', 'T-1', '--status', 'done')
+    def test_non_done_omitted_next_keeps_existing_validation(self):
+        result = run_ws('--workspace-root', self.root, 'checkpoint', 'T-1', '--status', 'in_progress')
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('--next', result.stderr)
         self.assertNotEqual(core.task_read(self.root, 'T-1', ['Next action'])['meta']['status'], 'done')

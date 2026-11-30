@@ -417,12 +417,12 @@ def main(argv=None):
     s.add_argument('--worker', help='default: the worker that claimed it here'); s.add_argument('--token', help='default: the token saved by ws claim')
     valid_notes = ', '.join(core.NOTE_SECTIONS)
     s = sub.add_parser('checkpoint', help='save task status and next action',
-                       description='Save task status, next action, and optional notes.', formatter_class=argparse.RawDescriptionHelpFormatter,
+                       description='Save task status, next action, and optional notes. Status aliases such as complete/completed and wip/in-progress are accepted; saved statuses are canonical.', formatter_class=argparse.RawDescriptionHelpFormatter,
                        epilog='Examples:\n  ws checkpoint --status in_progress --next "Write the migration"\n'
-                              '  ws checkpoint fix-login --status done --next "Open the PR" --note "Do not redo=Session cookies break mobile"\n\n'
+                              '  ws checkpoint fix-login --status done --note "Do not redo=Session cookies break mobile"\n\n'
                               'Valid note sections: ' + valid_notes)
-    s.add_argument('id', nargs='?', help='task ID (default: your only claimed task; see ws task list)'); s.add_argument('--status', required=True, choices=core.STATUSES)
-    s.add_argument('--next', required=True, help='exactly what the next person or AI should do')
+    s.add_argument('id', nargs='?', help='task ID (default: your only claimed task; see ws task list)'); s.add_argument('--status', required=True, help='canonical statuses: ' + ', '.join(core.STATUSES) + '; common aliases accepted')
+    s.add_argument('--next', default='', help='exact next action; required unless status resolves to done')
     s.add_argument('--expected-sha', help='refuse if the task changed since you read it'); s.add_argument('--worker', help='default: the worker that claimed it here'); s.add_argument('--token', help='default: the token saved by ws claim')
     s.add_argument('--note', action='append', default=[], metavar='SECTION=TEXT', help='save text into a section, e.g. "Handoff=Decision: use Postgres"; repeatable')
 
@@ -978,7 +978,7 @@ def main(argv=None):
             result = core.checkpoint(root, a.id, a.status, a.next, a.expected_sha, a.worker, a.token, notes)
             out(result)
             if warning := checkpoint_warning.done_next_warning(result, a.next): print(warning, file=sys.stderr)
-            if a.status == 'done' and (hint := native.goal_hint(root, a.id)): print(hint, file=sys.stderr)  # stderr keeps stdout JSON clean
+            if result['status'] == 'done' and (hint := native.goal_hint(root, a.id)): print(hint, file=sys.stderr)  # stderr keeps stdout JSON clean
         elif a.cmd == 'remember':
             result = core.remember(root, a.text, a.task)
             out(f"Remembered in {result['task']}: {result['remembered']}" if human() else result)
