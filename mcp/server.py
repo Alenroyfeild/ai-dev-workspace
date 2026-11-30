@@ -42,6 +42,14 @@ def S(**props):
 
 
 # Listed by default: what a session needs to read and save memory. Every other tool stays callable by name.
+# Drill-down hints an MCP-only client can follow (no shell needed).
+MCP_MORE = {
+    'brief': 'read_task with id and sections=["Next action","Evidence"], or item=<n>',
+    'find_task': 'a narrower ref, then read_task with id',
+    'read_task': 'read_task with fewer sections, or item=<n>',
+    'search_vault': 'a narrower query, then a detail read',
+    'search_sessions': 'a narrower query',
+}
 CORE_TOOLS = ('brief', 'find_task', 'read_task', 'checkpoint', 'remember', 'search_vault', 'add_lesson')
 PLUGIN_INACTIVE = False
 ROOTS_DISCOVERY = False
@@ -249,9 +257,9 @@ def _dispatch(root, msg, root_capable=False):
             if root is None:
                 return {'jsonrpc': '2.0', 'id': mid, 'result': {'content': [{'type': 'text', 'text': NO_WORKSPACE}], 'isError': True}}
             value = TOOLS[name][2](root, args)
-            if name in ('brief', 'find_task', 'read_task', 'search_vault', 'search_sessions'):
+            if name in MCP_MORE:
                 from ws.answers import read_result
-                value = read_result(value, 'ws task show <ID> --section <name>; ws search <words>')
+                value = read_result(value, MCP_MORE[name])
             result = {'content': [{'type': 'text', 'text': json.dumps(value, ensure_ascii=False, indent=1)}], 'isError': False}
         except Exception as exc:  # a tool bug or odd argument must end this call, never the server
             result = {'content': [{'type': 'text', 'text': f'{type(exc).__name__}: {exc}'}], 'isError': True}

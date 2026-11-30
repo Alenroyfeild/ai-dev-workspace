@@ -1,3 +1,4 @@
+import unittest
 import json
 import subprocess
 import sys
@@ -42,11 +43,13 @@ class BriefAnswerTests(Base):
             self.assertFalse(result['isError'])
             text = result['content'][0]['text']
             self.assertLessEqual(len(text), 2000)
-            if name != 'brief': self.assertIn('more', json.loads(text))
+            if name != 'brief':
+                got = json.loads(text)
+                self.assertIn('more', got[-1] if isinstance(got, list) else got)
         result = run_ws('--workspace-root', self.root, 'task', 'find', 'Matching')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertLessEqual(len(result.stdout), 2000)
-        self.assertIn('more', json.loads(result.stdout))
+        self.assertIn('more', json.loads(result.stdout)[-1])
 
     def test_evidence_stays_private_and_explicit_drilldown_stays_available(self):
         core.claim(self.root, 'T-1', 'fixture')
@@ -60,3 +63,20 @@ class BriefAnswerTests(Base):
         result = run_ws('--workspace-root', self.root, 'task', 'show', 'T-1', '--section', 'Handoff')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertGreater(len(result.stdout), 2000)
+
+
+class ReadResultShapeTests(unittest.TestCase):
+    def test_long_list_stays_a_list_with_a_final_marker(self):
+        from ws.answers import read_result
+        value = [{'id': f'T-{i}', 'next': 'x' * 400} for i in range(20)]
+        out = read_result(value, 'more here')
+        self.assertIsInstance(out, list)
+        self.assertEqual(out[0]['id'], 'T-0')
+        self.assertEqual(out[-1], {'truncated': True, 'more': 'more here'})
+
+    def test_mcp_hints_need_no_shell(self):
+        import importlib.util, pathlib
+        spec = importlib.util.spec_from_file_location('srv', pathlib.Path(__file__).resolve().parents[1] / 'mcp/server.py')
+        srv = importlib.util.module_from_spec(spec); spec.loader.exec_module(srv)
+        for name, hint in srv.MCP_MORE.items():
+            self.assertNotIn('ws ', hint, name)

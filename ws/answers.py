@@ -26,6 +26,8 @@ def read_result(value, more):
         return v
     for width, count in ((500, 5), (250, 3), (125, 2), (64, 1)):
         short = shrink(value, width, count)
-        result = {**short, 'truncated': True, 'more': more} if isinstance(short, dict) else {'items': short, 'truncated': True, 'more': more}
+        # A list stays a list (callers index it); the last element marks what was cut.
+        result = {**short, 'truncated': True, 'more': more} if isinstance(short, dict) else (
+            short + [{'truncated': True, 'more': more}] if isinstance(short, list) else {'items': short, 'truncated': True, 'more': more})
         if len(encoded(result)) <= LIMIT: return result
-    return {'truncated': True, 'more': more}
+    return [{'truncated': True, 'more': more}] if isinstance(value, list) else {'truncated': True, 'more': more}
