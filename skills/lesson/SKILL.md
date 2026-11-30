@@ -1,6 +1,6 @@
 ---
 name: lesson
-description: Use when recording a requested mistake-to-rule lesson in workspace memory.
+description: Use when saving approved mistake lesson.
 compatibility: Requires ws on PATH (pipx install ai-dev-workspace) and a Git repository initialized with ws start.
 ---
 
