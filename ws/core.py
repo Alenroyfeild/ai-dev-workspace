@@ -2346,6 +2346,13 @@ def _bounded_brief(fields, truncated=False, verbatim=None, budget=194):
         if not clipped: continue
         separator = '\n' if prefix in verbatim and '\n' in clipped else ' '
         line = (prefix + separator + clipped).strip()
+        char_limits = {'Repo:': 200, 'Next action:': 400, 'Blockers:': 200,
+                       'Do not redo:': 300, 'Last evidence (saved):': 350,
+                       'Explicit Handoff (saved task record):': 650}
+        char_limit = char_limits.get(prefix, 200 if prefix.startswith('Task ') else 0)
+        if char_limit and len(line) > char_limit:
+            line = line[:char_limit // 2] + ' […] ' + line[-(char_limit // 2 - 5):]
+            truncated = True
         bounded.append(line); remaining -= len(line.split())
     if truncated: bounded.append('[truncated: see task record]')
     return '\n'.join(bounded)
@@ -2558,9 +2565,13 @@ def _branch_hint(root):
 
 
 def _brief(root, task_id=None, hint=False):
-    if getattr(_BRIEF_GIT, 'memo', None) is not None: return _brief_once(root, task_id, hint)
+    from .answers import text_limit
+    def answer():
+        text, summary = _brief_once(root, task_id, hint)
+        return text_limit(text, 'ws task show <ID> --section "Next action"'), summary
+    if getattr(_BRIEF_GIT, 'memo', None) is not None: return answer()
     _BRIEF_GIT.memo = {}  # one git state per brief: the same command on the same repo runs once
-    try: return _brief_once(root, task_id, hint)
+    try: return answer()
     finally: _BRIEF_GIT.memo = None
 
 
@@ -2590,7 +2601,7 @@ def _brief_once(root, task_id=None, hint=False):
     claim = '' if record.get('conflicted') else claim_note(root, task['id'], meta)
     safe = strip_private(raw)
     sections = {name: section(safe, name) for name in (
-        'Next action', 'Blockers', 'Handoff', 'Do not redo', 'Failures', 'Imported memory')}
+        'Next action', 'Blockers', 'Handoff', 'Do not redo', 'Failures', 'Imported memory', 'Evidence')}
     next_action = sections['Next action']
     template = (KIT / 'template/vault/Templates/Task.md').read_text(encoding='utf-8')
     try:
@@ -2669,6 +2680,17 @@ def _brief_once(root, task_id=None, hint=False):
                ('Claim:', claim, 12)]
     imported = '\n'.join(filter(None, [sections['Imported memory'], *native_lines]))
     if imported: fields.append(('Imported context (unverified):', imported, 35))
+    evidence = '\n'.join(line for line in sections['Evidence'].splitlines() if line.strip())
+    if evidence:
+        # Saved answer fields precede optional background so a long Handoff cannot starve them.
+        answer_names = ('Next action:', 'Blockers:', 'Do not redo:')
+        answers = [f for name in answer_names for f in fields if f[0] == name]
+        fields = [f for f in fields if f[0] not in answer_names]
+        at = next(i for i, f in enumerate(fields) if f[0] == handoff_label)
+        fields[at:at] = answers + [('Last evidence (saved):', '\n'.join(evidence.splitlines()[-2:]), 30)]
+    declared_repo = meta.get('repo', '')
+    if declared_repo:
+        fields.insert(3, ('Repo:', localize_paths(declared_repo, root), 8))
     fields += [('', line, 18) for line in others_line(task['id'])]
     from . import knowledge
     blockers = sections['Blockers'].strip()

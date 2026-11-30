@@ -87,7 +87,7 @@ TOOLS = {
     'find_task': ('Find task by ticket, branch or title, then read.',
                   S(ref=string('')),
                   lambda r, a: core.task_find(r, a['ref'])),
-    'read_task': ('Read task; []=full.',
+    'read_task': ('Read task (bounded).',
                   S(id=string(''), sections={'type': 'array', 'items': {'type': 'string'}, 'optional': True}, item={'type': 'integer', 'optional': True}),
                   lambda r, a: core.task_item(r, a['id'], a['item']) if 'item' in a else core.task_read(r, a['id'], a.get('sections', ['Next action', 'Blockers', 'Handoff']))),
     'new_task': ('Create a task.',
@@ -249,6 +249,9 @@ def _dispatch(root, msg, root_capable=False):
             if root is None:
                 return {'jsonrpc': '2.0', 'id': mid, 'result': {'content': [{'type': 'text', 'text': NO_WORKSPACE}], 'isError': True}}
             value = TOOLS[name][2](root, args)
+            if name in ('brief', 'find_task', 'read_task', 'search_vault', 'search_sessions'):
+                from ws.answers import read_result
+                value = read_result(value, 'ws task show <ID> --section <name>; ws search <words>')
             result = {'content': [{'type': 'text', 'text': json.dumps(value, ensure_ascii=False, indent=1)}], 'isError': False}
         except Exception as exc:  # a tool bug or odd argument must end this call, never the server
             result = {'content': [{'type': 'text', 'text': f'{type(exc).__name__}: {exc}'}], 'isError': True}
