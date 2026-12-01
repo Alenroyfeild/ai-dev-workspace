@@ -29,6 +29,33 @@ class StartTests(unittest.TestCase):
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(preview): result = cli.main(['start', *args])
         return result, output.getvalue(), preview.getvalue().replace(os.sep, '/')
 
+    def test_start_selects_assistants_and_undo_after_narrower_run(self):
+        code, _, preview = self.start('--yes', '--assistants', 'claude')
+        self.assertEqual(code, 0, preview)
+        self.assertTrue((self.repo / '.claude/settings.local.json').exists())
+        self.assertFalse((self.repo / '.codex/hooks.json').exists())
+        self.assertNotIn('.codex/hooks.json', preview)
+        self.assertEqual(self.start('--undo', '--yes')[0], 0)
+        self.assertEqual(self.start('--yes', '--assistants', 'claude,codex')[0], 0)
+        self.assertEqual(self.start('--yes', '--assistants', 'claude')[0], 0)
+        self.assertEqual(self.start('--undo', '--yes')[0], 0)
+        self.assertFalse((self.repo / '.codex/hooks.json').exists())
+        self.assertFalse((self.repo / '.claude/settings.local.json').exists())
+
+    def test_default_start_keeps_claude_and_codex_wiring(self):
+        code, _, preview = self.start('--yes')
+        self.assertEqual(code, 0, preview)
+        self.assertTrue((self.repo / '.claude/settings.local.json').exists())
+        self.assertTrue((self.repo / '.codex/hooks.json').exists())
+
+    def test_unknown_start_assistant_has_valid_names(self):
+        code, _, err = self.start('--yes', '--assistants', 'imaginary')
+        self.assertEqual(code, 2)
+        self.assertIn('imaginary', err)
+        self.assertIn('claude', err)
+        self.assertIn('codex', err)
+        self.assertEqual(len(err.strip().splitlines()), 1)
+
     def test_start_refusals_are_not_mislabeled_as_file_errors(self):
         code, _, err = self.start('--undo')
         self.assertEqual(code, 2)

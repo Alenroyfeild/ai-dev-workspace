@@ -610,6 +610,7 @@ def render(repo, root, clients, prior, plugin=False):
     instructions = memory_instructions(root, command)
     desired = {}
     for name, prefix in (('CLAUDE.local.md', '@AGENTS.md\n' if (repo / 'AGENTS.md').is_file() else ''), ('AGENTS.override.md', 'Read AGENTS.md for repo rules when it exists.\n')):
+        if (name == 'CLAUDE.local.md' and 'claude' not in clients) or (name == 'AGENTS.override.md' and 'codex' not in clients): continue
         desired[name] = (prior(name) or b'') + ('\n' + prefix + instructions).encode()
     for client, name in (('cursor', '.cursor/rules/ws-current-task.mdc'), ('copilot', '.github/copilot-instructions.md'), ('gemini', 'GEMINI.md'), ('antigravity', 'GEMINI.md')):
         if client not in clients: continue
@@ -950,9 +951,16 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=()):
     return sorted({*changes, *gone})
 
 
-def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=None, no_import=False, delete_memory=False):
+def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=None, no_import=False, delete_memory=False, assistants=None):
     if delete_memory and not remove: raise core.WsError('Use --delete-memory only with --undo.')
     if remove and dry_run: raise core.WsError('Use --undo or --dry-run separately.')
+    selected = None
+    if assistants is not None:
+        selected = list(dict.fromkeys(name.strip().lower() for name in assistants.split(',')))
+        valid = ('claude', 'codex', 'cursor', 'copilot', 'vscode', 'gemini', 'antigravity')
+        invalid = next((name for name in selected if name not in valid), None)
+        if invalid is not None: raise core.WsError(f'Unknown assistant {invalid!r}. Choose from: {", ".join(valid)}.')
+        selected = ['copilot' if name == 'vscode' else name for name in selected]
     try: result = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, encoding='utf-8', errors='replace', timeout=10)
     except (OSError, subprocess.SubprocessError) as exc: raise core.WsError('Cannot inspect this Git repo; check git and retry ws start: ' + str(exc))
     if result.returncode: raise core.WsError('Run ws start inside a git code repository.')
@@ -990,7 +998,7 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
         # Files the user edited are kept; the rest still refresh, so one edited file does not leave hooks stale.
         refreshed = refresh(repo, root, state, yes, dry_run, keep=edited, current=intact) if not incomplete and not newer and (state.get('kit_version') != core.kit_meta()['version'] or state.get('hook_packs', []) != hook_packs(root) or state.get('plugin', False) != claude_plugin_enabled(repo, state.get('claude_config_dir', '')) or (claude_dir() and state.get('claude_config_dir', '') != claude_dir()) or customized or _stale_here(root, repo)) else []
         if refreshed is None: return None
-        if not partial and not newer and '.codex/config.toml' not in state['files']:  # a newer setup is never changed
+        if not partial and not newer and 'codex' in state.get('assistants', ['claude', 'codex']) and '.codex/config.toml' not in state['files']:  # a newer setup is never changed
             if not upgrade_codex(repo, root, state, yes, dry_run): return None
         return dict(root=str(root), repo=str(repo), already=True, partial=partial, refreshed=refreshed, assistants=state.get('assistants', ['claude', 'codex']), task=task, branch=current, codex_status=state.get('codex_status', 'connected'))
     if remove: raise core.WsError('No repo setup to undo; run ws start first.')
@@ -1000,9 +1008,10 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
         raise core.WsError('Workspace belongs elsewhere or is not a workspace; choose ws start --workspace <dir>.')
     task = branch_task(root, repo, current)
     clients = ['claude', 'codex'] + [d['assistant'] for d in setup.detect() if d['assistant'] in ('cursor', 'copilot', 'gemini', 'antigravity') and (d['cli_available'] or d['apps'])]
+    if selected is not None: clients = selected
     plugin = claude_plugin_enabled(repo)  # the plugin brings Claude's memory hooks and MCP server; pack hooks stay
     desired = render(repo, root, clients, lambda n: path(repo, n).read_bytes() if path(repo, n).exists() else None, plugin)
-    desired.update(codex_files(repo, root))
+    if 'codex' in clients: desired.update(codex_files(repo, root))
     tracked = subprocess.run(['git', '-C', str(repo), 'ls-files', '--', LINK, *desired], capture_output=True, encoding='utf-8', errors='replace', check=True).stdout.strip()
     if tracked: raise core.WsError('Start will not change tracked local files: ' + tracked.replace('\n', ', '))
     exclude = repo / subprocess.check_output(['git', '-C', str(repo), 'rev-parse', '--git-path', 'info/exclude'], encoding='utf-8', errors='replace').strip()  # root-anchored; absolute output wins
@@ -1026,7 +1035,7 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
     imports = [] if no_import else memory_import.preview(repo, memory_dir, dry_run=dry_run)
     if not confirm(yes, dry_run, bool(imports)): return None
     memory_import.verify(imports)
-    if '.codex/config.toml' not in desired and not core.client_connected(root, 'codex', global_only=True) and not path(repo, '.codex/config.toml').is_file(): raise core.WsError('Codex config disappeared during confirmation; retry ws start.')
+    if 'codex' in clients and '.codex/config.toml' not in desired and not core.client_connected(root, 'codex', global_only=True) and not path(repo, '.codex/config.toml').is_file(): raise core.WsError('Codex config disappeared during confirmation; retry ws start.')
     if path(repo, LINK).exists(): raise core.WsError('Setup record appeared during confirmation; keep it safe and review before ws start.')
     if any((path(repo, n).read_bytes() if path(repo, n).exists() else None) != data for n, data in before.items()): raise core.WsError('Local config changed during confirmation; review it before retrying.')
     tracked = subprocess.run(['git', '-C', str(repo), 'ls-files', '--', LINK, *desired], capture_output=True, encoding='utf-8', errors='replace', check=True).stdout.strip()
