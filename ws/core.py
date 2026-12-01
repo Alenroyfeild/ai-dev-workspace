@@ -219,7 +219,7 @@ def plain_text(text, keep_capture=False):
 
 def redacted_line(value, field):
     if not isinstance(value, str) or LINE_BREAK_RE.search(value):
-        raise WsError(f'{field} must be one line of text.')
+        raise WsError(f'{field} must be one line of text; remove the line breaks and retry.')
     return redact(value)
 
 
@@ -244,7 +244,7 @@ def find_root(start=None):
                 if not isinstance(target, str) or not Path(target).is_absolute(): raise ValueError('Invalid workspace path')
                 root = Path(target).resolve()
                 if root == candidate or candidate in root.parents:
-                    raise WsError('Repo memory link must point outside this Git checkout.')
+                    raise WsError('Repo memory link must point outside this Git checkout; review .ws-start.json.')
                 cfg = config(root)
                 repos = cfg.get('repos', []) if isinstance(cfg, dict) else None
                 if not isinstance(repos, list) or str(candidate) not in repos:
@@ -452,7 +452,7 @@ def init(target, name, packs=(), repos=(), clients=None):
     if target in shared:
         raise WsError(f'Refusing to create a workspace in {target}: every folder below it would use it. Try `ws init ~/work/<name>-ws`, or run `ws start` inside a repo.')
     if (target / 'workspace.json').exists():
-        raise WsError(f'{target} is already a workspace.')
+        raise WsError(f'{target} is already a workspace; run ws doctor there, or choose an empty folder.')
     for pack in packs:
         pack_manifest(pack)
     target.mkdir(parents=True, exist_ok=True)
@@ -920,7 +920,7 @@ def link_skills(client, root):
                     kept.append(source.name)
                     if state == 'edited': edited.append(source.name)
     except OSError as exc:
-        raise WsError(f'Could not link skills into {directory}: {exc}. Existing names were kept.')
+        raise WsError(f'Could not link skills into {directory}: {exc}. Existing names were kept; check that folder\'s permissions, then retry.')
     return {'directory': str(directory), 'linked': linked, 'copied': copied, 'refreshed': refreshed, 'edited': edited, 'kept': kept, 'skipped': skipped}
 
 
@@ -980,7 +980,7 @@ def _connect_gemini(root):
 
 def _connect_config(root, client, write=False):
     if client not in ('claude', 'codex', 'cursor', 'vscode', 'gemini', 'antigravity'):
-        raise WsError('Client must be claude, codex, cursor, vscode, gemini or antigravity.')
+        raise WsError('Client must be claude, codex, cursor, vscode, gemini or antigravity; use one of those names.')
     if write and client != 'codex':
         raise WsError('--write applies only to the Codex global configuration.')
     server = mcp_command(root)
@@ -1057,7 +1057,7 @@ def atomic_write(path, text):
         except OSError: head = b''
         front = head.decode('utf-8', 'replace').lstrip('\ufeff').replace('\r\n', '\n')  # CRLF and BOM files still show their frontmatter
         if len(head) > MAX_FRONTMATTER and front.startswith('---\n') and '\n---' not in front[4:]:
-            raise WsError(f'Task {path.stem} has frontmatter over {MAX_FRONTMATTER // 1024} KiB; not rewriting it.')
+            raise WsError(f'Task {path.stem} has frontmatter over {MAX_FRONTMATTER // 1024} KiB; not rewriting it. Trim the frontmatter by hand, then run ws doctor.')
         number = task_format(parse_meta(front))  # the same parser readers use, over the whole frontmatter
         if number > TASK_FORMAT: raise WsError(newer_format_message(f'Task {path.stem}', number))
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -1119,12 +1119,12 @@ def parse_meta(text):
 def set_meta(text, values):
     text = text.lstrip('\ufeff')  # saving drops the BOM
     if not text.startswith('---\n') or '\n---' not in text[4:]:
-        raise WsError('Task file has no frontmatter.')
+        raise WsError('Task file has no frontmatter; restore its leading --- block from git, then retry.')
     head, body = text[4:].split('\n---', 1)
     for key, value in values.items():
         value = str(value)
         if LINE_BREAK_RE.search(value):
-            raise WsError('Metadata values must be one line.')
+            raise WsError('Metadata values must be one line; remove the line breaks and retry.')
         if re.search(rf'^{re.escape(key)}:', head, re.M):
             head = re.sub(rf'^{re.escape(key)}:.*$', lambda m: f'{key}: {value}', head, flags=re.M)
         else:
@@ -1236,14 +1236,14 @@ def task_new(root, task_id, title, objective='', branch='', repo=''):
     if RESERVED_RE.fullmatch(task_id):  # only new tasks: existing aux.md etc. must stay readable
         raise WsError(f'{task_id} is a reserved device name on Windows; choose another task ID (e.g. {task_id}-1).')
     if path.exists():
-        raise WsError(f'Task {task_id} already exists: {path.relative_to(root)}')
+        raise WsError(f'Task {task_id} already exists: {path.relative_to(root)}; use ws claim {task_id}, or choose another ID.')
     template = (vault(root) / 'Templates' / 'Task.md').read_text(encoding='utf-8')
     text = template.replace('{{id}}', task_id).replace('{{title}}', title).replace('{{date}}', now()[:10])
     text = set_meta(text, {'format': TASK_FORMAT, 'branch': branch, 'repo': repo, 'scope': 'private'})
     if objective:
         text = set_section(text, 'Objective', plain_text(objective))
     with lock(root):
-        if path.exists(): raise WsError(f'Task {task_id} already exists: {path.relative_to(root)}')
+        if path.exists(): raise WsError(f'Task {task_id} already exists: {path.relative_to(root)}; use ws claim {task_id}, or choose another ID.')
         atomic_write(path, text)
     return {'task': task_id, 'path': path.relative_to(root).as_posix()}
 
@@ -1309,7 +1309,7 @@ def task_depend(root, task_id, other):
         if not task_path(root, ref).is_file():
             raise WsError(f'No task {ref}. Create it with `ws task new {ref} "<title>"`.')
     if task_id == other:
-        raise WsError(f'{task_id} cannot depend on itself.')
+        raise WsError(f'{task_id} cannot depend on itself; remove it from --depends-on.')
     with lock(root):
         graph = {t['id']: t['depends_on'] for t in task_list(root)}
         deps = graph.get(task_id, [])
@@ -1349,14 +1349,14 @@ def _parse_import(path):
     items, ignored = [], 0
     if Path(path).suffix.lower() == '.json':
         try: data = json.loads(text)
-        except ValueError as exc: raise WsError(f'{path} is not valid JSON: {exc}')
+        except ValueError as exc: raise WsError(f'{path} is not valid JSON: {exc}; fix that line, then retry.')
         if isinstance(data, dict) and isinstance(data.get('master'), dict): data = data['master']
         if isinstance(data, dict): data = data.get('tasks')
         if not isinstance(data, list):
-            raise WsError('Expected a Task Master tasks.json: a "tasks" list or {"master": {"tasks": [...]}}.')
+            raise WsError('Expected a Task Master tasks.json: a "tasks" list or {"master": {"tasks": [...]}}; check the file, then retry.')
         for raw in data:
             if not isinstance(raw, dict) or raw.get('id') in (None, '') or not raw.get('title'):
-                raise WsError('Every task needs an id and a title.')
+                raise WsError('Every task needs an id and a title; add the missing fields and retry.')
             ignored += len(raw.get('subtasks') or [])
             items.append({'key': str(raw['id']), 'title': ' '.join(str(raw['title']).split()),
                           'objective': str(raw.get('description') or ''),
@@ -1376,7 +1376,7 @@ def _parse_import(path):
             items.append({'key': key, 'title': ' '.join(rest.split()) or key, 'objective': '',
                           'status': 'done' if mark in 'xX' else 'ready', 'deps': deps})
     if not items:
-        raise WsError(f'No tasks found in {path}.')
+        raise WsError(f'No tasks found in {path}; check the file format (ws import --help), then retry.')
     return items, ignored
 
 
@@ -1484,12 +1484,12 @@ def task_items(root, task_id):
 def task_item(root, task_id, number):
     items = task_items(root, task_id)
     if type(number) is not int or not 1 <= number <= len(items):
-        raise WsError(f'Item must be between 1 and {len(items)}.')
+        raise WsError(f'Item must be between 1 and {len(items)}; pass --item with a number in that range.')
     return redact(strip_private(items[number - 1]))  # same hygiene as every other read (CLI and MCP)
 
 def claim(root, task_id, worker):
     if not re.fullmatch(r'[A-Za-z0-9._-]{1,80}', worker):
-        raise WsError('Worker is a short label such as claude-main or codex-1.')
+        raise WsError('Worker is a short label such as claude-main or codex-1; pass --worker with one.')
     with lock(root):
         return _claim_locked(root, task_id, worker)
 
@@ -1530,7 +1530,7 @@ def _claim_locked(root, task_id, worker):
 def claim_next(root, worker):
     """Select and claim the first eligible task as one locked operation."""
     if not isinstance(worker, str) or not re.fullmatch(r'[A-Za-z0-9._-]{1,80}', worker):
-        raise WsError('Worker is a short label such as claude-main or codex-1.')
+        raise WsError('Worker is a short label such as claude-main or codex-1; pass --worker with one.')
     with lock(root):
         # A write decision must use canonical filenames, not task_list's
         # display IDs: stray frontmatter must not shadow another task.
@@ -1551,7 +1551,7 @@ def claim_next(root, worker):
             if any(tasks.get(d, {}).get('status') != 'done' for d in _deps(tasks[task_id])):
                 continue
             return _claim_locked(root, task_id, worker)
-        raise WsError('No eligible unclaimed tasks.')
+        raise WsError('No eligible unclaimed tasks; run ws task list to see claims and dependencies.')
 
 
 def release(root, task_id, worker=None, token=None):
@@ -1640,7 +1640,7 @@ def claimed_task_id(root, task_id=None, how='pass --task <id>'):
 def remember(root, text, task_id=None):
     """Save one explicit decision in the task's Handoff, where the brief lists decisions (before captured blocks)."""
     if re.search(r'#private\b', text, re.I) or text.lstrip().lower().startswith('/private'):
-        raise WsError('Not saved: the text is marked private.')
+        raise WsError('Not saved: the text is marked private; remove #private to save it.')
     warn_if_spaces_look_removed(text)
     decision = ' '.join(redact(strip_private(text)).split()).replace('<!--', '&lt;!--')
     decision = re.sub(r'^decision:\s*', '', decision, flags=re.I)  # the Handoff line adds the prefix itself
@@ -1779,7 +1779,7 @@ def search(root, query, limit=20, category=''):
         return knowledge.search(root, query, category)[:limit]
     words = list(dict.fromkeys(w.lower() for w in re.findall(r'\w{3,}', query)))[:MAX_QUERY_WORDS]  # work grows with words x lines
     if not words:
-        raise WsError('Search needs at least one word of 3+ letters.')
+        raise WsError('Search needs at least one word of 3+ letters; add a longer word and retry.')
     hits, paths = [], []
     for path in vault_notes(vault(root)):
         if 'Runs' not in path.parts:
@@ -1856,7 +1856,7 @@ def _search_session_records(stream, tool):
 def session_search(query, roots=None, hide_private=False):
     """Search bounded local transcripts; return redacted conversation snippets."""
     query = ' '.join(query.split())
-    if not query: raise WsError('Session search needs words to find.')
+    if not query: raise WsError('Session search needs words to find; pass at least one search word.')
     roots = roots if roots is not None else {'claude': Path.home() / '.claude/projects', 'codex': Path.home() / '.codex/sessions',
                                            'cursor': Path.home() / '.cursor/projects', 'gemini': Path.home() / '.gemini/tmp'}
     hits = []
@@ -1948,17 +1948,17 @@ def lesson_add(root, text, tags=(), paths=(), area='', always=False):
         raise WsError('Write the lesson as: what happened → rule.')
     if always:
         if len(text.split()) > STANDING_MAX_WORDS:
-            raise WsError(f'A standing rule must fit in {STANDING_MAX_WORDS} words, since every brief shows it in full.')
+            raise WsError(f'A standing rule must fit in {STANDING_MAX_WORDS} words, since every brief shows it in full; shorten it and retry.')
         existing = standing_rules(root)
         if len(existing) >= STANDING_MAX_RULES:
             raise WsError(f'At most {STANDING_MAX_RULES} standing rules; remove one from Learnings.md (its line has "always": true) first.')
         if sum(len(r.split()) for r in existing) + len(text.split()) > STANDING_TOTAL_WORDS:
             raise WsError(f'Standing rules share {STANDING_TOTAL_WORDS} words so the brief keeps the next action; shorten this rule or remove one from Learnings.md.')
     tag = ' '.join(f'#{redacted_line(t, "Tag")}' for t in tags)
-    if not isinstance(paths, (list, tuple)): raise WsError('Paths must be relative globs.')
+    if not isinstance(paths, (list, tuple)): raise WsError('Paths must be relative globs such as src/**/*.py; remove leading / or ~.')
     patterns = [redacted_line(p, 'Path').replace('\\', '/') for p in paths]
     if any(not p or p.startswith('/') or re.match(r'^[A-Za-z]:', p) or '..' in p.split('/') for p in patterns):
-        raise WsError('Lesson paths must be relative repo globs without traversal.')
+        raise WsError('Lesson paths must be relative repo globs without traversal; use a glob such as src/**/*.py.')
     metadata = {'format': LESSON_FORMAT, 'paths': patterns, 'area': redacted_line(area, 'Area')}
     if always: metadata['always'] = True
     suffix = ' <!-- ws:lesson ' + json.dumps(metadata).replace('<', '\\u003c').replace('>', '\\u003e') + ' -->' if patterns or area or always else ''
@@ -1977,7 +1977,7 @@ def _words(text):
 def lesson_search(root, query):
     path = vault(root) / 'Learnings.md'
     words = list(dict.fromkeys(w.lower() for w in re.findall(r'\w{3,}', query)))[:MAX_QUERY_WORDS]
-    if query.strip() and not words: raise WsError('Search needs at least one word of 3+ letters.')
+    if query.strip() and not words: raise WsError('Search needs at least one word of 3+ letters; add a longer word and retry.')
     lines = [l for l in read_lenient(path).splitlines() if l.startswith('- ')] if path.exists() else []
     # Match the lesson text, not the hidden paths/area metadata comment.
     return [l for l in lines if any(w in LESSON_META_RE.sub('', l.rstrip()).lower() for w in words)] if words else lines
@@ -2087,7 +2087,7 @@ def session_task(root, cwd=None):
     """Create/claim local branch memory only; never start assistant work."""
     if not (root / 'workspace.json').is_file() or config(root).get('capture') is False: return None
     if cwd is not None and (not isinstance(cwd, str) or not Path(cwd).is_absolute()):
-        raise WsError('Hook cwd must be an absolute directory path.')
+        raise WsError('Hook cwd must be an absolute directory path; check the hook payload sent by the client.')
     repos = config(root).get('repos', [])
     location = repos[0] if (not cwd or Path(cwd).resolve() == root.resolve()) and isinstance(repos, list) and len(repos) == 1 else cwd or root
     location = inside(root / Path(location), read_roots(root))
@@ -2387,13 +2387,13 @@ def task_criteria(root, task_id, action='list', value='', evidence=''):
         if action == 'add':
             item = ' '.join(redact(strip_private(value)).split()).replace('<!--', '&lt;!--')
             if len(item) < 5: raise WsError('Write the criterion as a checkable outcome, e.g. "ws brief shows the decision in a new session".')
-            if ' — evidence: ' in item or ' — failed: ' in item: raise WsError('A criterion cannot contain " — evidence: " or " — failed: ".')
+            if ' — evidence: ' in item or ' — failed: ' in item: raise WsError('A criterion cannot contain " — evidence: " or " — failed: "; rephrase the criterion.')
             all_lines.append(f'- [ ] {item}')
         elif action in ('pass', 'fail'):
             if not str(value).isdigit() or not 1 <= int(value) <= len(lines):
                 raise WsError(f'Criterion number must be 1-{len(lines)}; see `ws task criteria {task_id}`.' if lines else f'No criteria yet: `ws task criteria {task_id} add "<outcome>"`.')
             note = ' '.join(redact(strip_private(evidence)).split()).replace('<!--', '&lt;!--')
-            if not note: raise WsError('Evidence is required: the command and its result, a PR, or what failed.')
+            if not note: raise WsError('Evidence is required: pass the command and its result, a PR, or what failed.')
             item = CRITERION_RE.match(lines[int(value) - 1]).group(2)
             all_lines[slots[int(value) - 1]] = f"- [{'x' if action == 'pass' else ' '}] {item} — {'evidence' if action == 'pass' else 'failed'}: {note}"
         else:
@@ -2760,7 +2760,7 @@ def _codex_cursor(root, task_id, value=None):
     existing_task_path(root, task_id)
     path = root / '.ws/codex-capture' / (task_id + '.json')
     if any(unsafe(p) for p in (root / '.ws', path.parent, path)) or (path.exists() and not path.is_file()):
-        raise WsError('Unsafe capture state.')
+        raise WsError('Unsafe capture state: .ws/codex-capture contains a link or a non-file; run ws doctor.')
     path = inside(path, [root])
     if value is not None:
         atomic_write(path, json.dumps(value) + '\n'); return value
@@ -2771,7 +2771,7 @@ def _codex_cursor(root, task_id, value=None):
             or value['client'] != 'codex' or not isinstance(value['session_id'], str)
             or type(value['size']) is not int or not 0 < value['size'] <= 50 * 1024 * 1024
             or not isinstance(value['sha256'], str) or not re.fullmatch('[0-9a-f]{64}', value['sha256'])):
-        raise WsError('Invalid capture state.')
+        raise WsError('Invalid capture state in .ws/codex-capture; run ws doctor.')
     if 'started' in value:
         if not isinstance(value['started'], str) or datetime.datetime.fromisoformat(value['started'].replace('Z', '+00:00')).tzinfo is None:
             raise WsError('Invalid capture start stamp.')
@@ -3071,11 +3071,11 @@ ERR_RE = re.compile(r'\b(error|fatal|failed|failure|exception|warning|denied|pan
 def _focus_pattern(source):
     """Compile a deliberately small regex subset with predictable matching cost."""
     if len(source) > 256:
-        raise WsError('Focus regular expressions are limited to 256 characters.')
+        raise WsError('Focus regular expressions are limited to 256 characters; shorten the pattern.')
     try:
         parsed = sre_parse.parse(source)
     except re.error as exc:
-        raise WsError(f'Invalid focus regular expression: {exc}')
+        raise WsError(f'Invalid focus regular expression (fix the pattern): {exc}')
     repeats = [0]
     simple = {sre_parse.LITERAL, sre_parse.NOT_LITERAL, sre_parse.ANY,
               sre_parse.IN, sre_parse.CATEGORY}
@@ -3089,11 +3089,11 @@ def _focus_pattern(source):
                 _, maximum, child = arg
                 repeats[0] += 1
                 if repeats[0] > 1 or maximum == sre_parse.MAXREPEAT or maximum > 64 or any(inner not in simple for inner, _ in child):
-                    raise WsError('Focus supports simple regular expressions only (one bounded repetition, up to 64 characters).')
+                    raise WsError('Focus supports simple regular expressions only (one bounded repetition, up to 64 characters); simplify the pattern.')
             elif op == sre_parse.SUBPATTERN:
                 check(arg[-1])
             elif op not in simple and op != sre_parse.AT:
-                raise WsError('Focus supports simple regular expressions only.')
+                raise WsError('Focus supports simple regular expressions only; simplify the pattern.')
     check(parsed)
     return re.compile(source)
 
@@ -3179,10 +3179,10 @@ def clipboard_text():
 
 
 def paste_save(root, text):
-    if not isinstance(text, str): raise WsError('Paste input must be text.')
+    if not isinstance(text, str): raise WsError('Paste input must be text; pass a text file or pipe text on stdin.')
     text = redact(text)
     try: size = len(text.encode('utf-8'))
-    except UnicodeEncodeError: raise WsError('Paste contains text that cannot be saved as UTF-8.')
+    except UnicodeEncodeError: raise WsError('Paste contains text that cannot be saved as UTF-8; remove the bad characters and retry.')
     if size > MAX_READ_BYTES: raise WsError('Paste exceeds 50 MB; save it to a file and run `ws digest` instead.')
     inbox = inside(root / '.ws/inbox', [root])
     with lock(root):
@@ -3213,19 +3213,19 @@ def run_log(root, task_id, step, provider, model='', tokens_in=0, tokens_out=0, 
     """Append one orchestration step (who did what, cost, outcome) to vault/Runs/<task>.jsonl."""
     existing_task_path(root, task_id)
     for key, value in (('tokens_in', tokens_in), ('tokens_out', tokens_out), ('seconds', seconds)):
-        if not 0 <= value <= 10**12: raise WsError(f'{key} must be a number from 0 to 10**12.')
+        if not 0 <= value <= 10**12: raise WsError(f'{key} must be a number from 0 to 10**12; pass a whole number in that range.')
     if result not in ('ok', 'failed', 'rejected', 'accepted', 'skipped'):
-        raise WsError('result is ok, failed, rejected, accepted or skipped.')
+        raise WsError('result is ok, failed, rejected, accepted or skipped; use one of those values.')
     entry = {'at': at or now(), 'task': task_id, 'step': redacted_line(step, 'Step'),
              'provider': redacted_line(provider, 'Provider'), 'model': redacted_line(model, 'Model'),
              'tokens_in': int(tokens_in), 'tokens_out': int(tokens_out), 'seconds': float(seconds),
              'result': result, 'note': plain_text(note)[:300]}
     if verdict not in ('', 'accepted', 'changes', 'rejected'):
-        raise WsError('verdict is accepted, changes or rejected.')
+        raise WsError('verdict is accepted, changes or rejected; use one of those values.')
     for key, value in (('files', files), ('findings', findings)):
         if value is not None:
             if type(value) is not int or value < 0:
-                raise WsError(f'{key} must be a nonnegative integer.')
+                raise WsError(f'{key} must be a nonnegative integer; pass 0 or more.')
             entry[key] = value
     for key, value in (('worker_role', worker_role), ('effort', effort), ('verdict', verdict)):
         if value:
@@ -3242,7 +3242,7 @@ def run_log(root, task_id, step, provider, model='', tokens_in=0, tokens_out=0, 
     with lock(root):
         if source:
             if source != 'codeburn' or not re.fullmatch(r'[a-f0-9]{64}', import_id):
-                raise WsError('Imported usage requires a Codeburn source and stable import ID.')
+                raise WsError('Imported usage requires a Codeburn source and stable import ID; use ws run import codeburn.')
             entry.update(source=source, import_id=import_id)
             if path.is_file():
                 lines = read_exact(path).splitlines(keepends=True)
@@ -3968,7 +3968,7 @@ def feedback_submit(root, n, yes=False, use_gh=None):
     if not item:
         raise WsError(f'No feedback item {n}; see `ws feedback list --all`.')
     if item['issue']:
-        raise WsError(f'Already submitted: {item["issue"]}')
+        raise WsError(f'Already submitted: {item["issue"]}; see ws feedback list --all.')
     title = f'[{item["kind"]}] {localize_paths(issue_text(item["text"]), root)[:70]}'
     body = localize_paths(issue_text(f'{item["text"]}\n\n- kind: {item["kind"]}\n- recorded: {item["date"]}\n'
                   f'- kit version: {kit_meta()["version"]}\n- packs: {", ".join(config(root).get("packs", []))}\n'), root)
@@ -4003,7 +4003,7 @@ def feedback_link(root, n, url):
         path, lines = _feedback_lines(root, exact=True)
         item = next((i for i in feedback_items(root) if i['n'] == n), None)
         if not item:
-            raise WsError(f'No feedback item {n}.')
+            raise WsError(f'No feedback item {n}; see ws feedback list --all.')
         lines[item['line']] = lines[item['line']].split(' — issue: ')[0] + f' — issue: {url}'
         atomic_write(path, '\n'.join(lines) + '\n')
     return {'linked': url}
