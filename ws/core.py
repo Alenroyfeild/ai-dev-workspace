@@ -2677,8 +2677,7 @@ def _brief_once(root, task_id=None, hint=False):
                ('Do not redo:', _dead_ends(sections, template), 32),
                ('', plan_warning, 11),
                ('Captured next step (unverified):', captured_step, 16),
-               ('', _memory_check(root, task['id'], meta, next_action + '\n' + '\n'.join(decisions)), 18),
-               ('Claim:', claim, 12)]
+               ('', _memory_check(root, task['id'], meta, next_action + '\n' + '\n'.join(decisions)), 18)]
     imported = '\n'.join(filter(None, [sections['Imported memory'], *native_lines]))
     if imported: fields.append(('Imported context (unverified):', imported, 35))
     evidence = '\n'.join(line for line in sections['Evidence'].splitlines() if line.strip())
@@ -2692,6 +2691,9 @@ def _brief_once(root, task_id=None, hint=False):
     declared_repo = meta.get('repo', '')
     if declared_repo:
         fields.insert(3, ('Repo:', localize_paths(declared_repo, root), 8))
+    if claim:
+        status_at = next(i for i, field in enumerate(fields) if field[0] == 'Status:')
+        fields.insert(status_at + 1, ('Claim:', claim, 12))
     fields += [('', line, 18) for line in others_line(task['id'])]
     from . import knowledge
     blockers = sections['Blockers'].strip()
@@ -2715,7 +2717,7 @@ def _brief_once(root, task_id=None, hint=False):
         compact_fields = [field for field in fields if field[0] not in (
             handoff_label, 'Captured last session (unverified): User constraints:',
             f'Captured last session (unverified): {CAPTURE_CONSTRAINT_LABEL}', 'Captured next step (unverified):')]
-        primary = [f for f in compact_fields if f[0].startswith('Task ') or f[0] in ('Status:', 'Standing rule:')]
+        primary = [f for f in compact_fields if f[0].startswith('Task ') or f[0] in ('Status:', 'Claim:', 'Standing rule:')]
         primary = compact_fields[:1] + [f for f in primary if f != compact_fields[0]]
         primary += [f for f in compact_fields if not f[0] and re.fullmatch(r'\+\d+ standing rules: ws lesson list', f[1])]
         if latest: primary.append((handoff_label, latest[1], 75))
