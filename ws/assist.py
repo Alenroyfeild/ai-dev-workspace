@@ -143,7 +143,9 @@ def observe(root, payload):
             current = core.sole_local_claim(root)
             bindings = data.setdefault('session_tasks', {}); sid = core.digest_text(str(payload['session_id']))
             previous = bindings.pop(sid, current)
-            bindings[sid] = current if previous == current else ''
+            from . import closed_followup
+            keep_closed = not current and closed_followup.is_closing_session(root, previous, payload.get('client'), payload['session_id'])
+            bindings[sid] = previous if keep_closed else current if previous == current else ''
             while len(bindings) > 200:
                 del bindings[next(iter(bindings))]
             for task in core.task_list(root):

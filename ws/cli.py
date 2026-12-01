@@ -868,10 +868,10 @@ def main(argv=None):
                 from . import team_auto
                 update = team_auto.maybe_pull(root)
                 if update and update.get('warning'): print(update['warning'], file=sys.stderr)
-                try: branch_task = core.session_task(root, payload.get('cwd'))
+                try: branch_task = core.session_task(root, payload.get('cwd'), session_id=payload.get('session_id'), client=a.client)
                 except core.WsError: branch_task = None  # a bad cwd must not hide the brief
             if a.hook:
-                try: assist.observe(root, payload)
+                try: assist.observe(root, {**payload, 'client': a.client})
                 except OSError: pass  # Optional usage metadata must not block read-only memory.
             if a.hook and a.cmd == 'nudge' and payload.get('hook_event_name') in ('SessionEnd', 'sessionEnd'):
                 core.nudge_pause(root, payload.get('session_id'), paused=False)

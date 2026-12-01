@@ -74,9 +74,11 @@ class BranchTaskTests(unittest.TestCase):
         self.assertEqual(core.task_path(self.root, 'T-1').read_bytes(), first)
         self.assertEqual(core.task_path(self.root, 'T-2').read_bytes(), second)
 
-    def test_done_branchless_task_is_not_selected(self):
+    def test_done_branchless_task_without_followup_is_not_selected(self):
         before = self.branchless_task('DONE', status='done')
-        self.assertNotIn('Continue DONE', self.hook())
+        brief = self.hook()
+        self.assertNotIn('Continue DONE', brief)
+        self.assertNotIn('Recently closed:', brief)
         self.assertTrue(any(t['id'].startswith('BR-') for t in core.task_list(self.root)))
         self.assertEqual(core.task_path(self.root, 'DONE').read_bytes(), before)
 

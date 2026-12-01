@@ -1618,6 +1618,8 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
                 body = '\n'.join(kept + [body.strip()]) if kept else body
             text = set_section(text, name, plain_text(body, keep_capture=True))
         atomic_write(path, text)
+        from . import closed_followup
+        closed_followup.checkpointed(root, task_id, parse_meta(text))
         refresh_native(root, locked=True)
     result = {'task': task_id, 'status': status, 'sha': digest_text(text)}
     from . import team_auto
@@ -2083,7 +2085,7 @@ def _open_task_claims(tasks, checkpoint=False):
         f"{t['id']} ({plain_text(t['title'])}) — ws claim {t['id']}" for t in tasks)
 
 
-def session_task(root, cwd=None):
+def session_task(root, cwd=None, *, session_id=None, client=None):
     """Create/claim local branch memory only; never start assistant work."""
     if not (root / 'workspace.json').is_file() or config(root).get('capture') is False: return None
     if cwd is not None and (not isinstance(cwd, str) or not Path(cwd).is_absolute()):
@@ -2098,6 +2100,12 @@ def session_task(root, cwd=None):
     repo = inside(Path(result.stdout.strip()), read_roots(root))
     current = current_branch(repo)  # not setup.branch: importing setup is slow on the hook path
     if not current: return None
+    from . import closed_followup
+    closed_followup.catchup(root, repo)
+    if closed_followup.recent(root, repo): return None
+    if current_task(root)[0] is None and session_id:
+        from . import assist
+        if closed_followup.is_closing_session(root, assist.session_task(root, session_id), client, session_id): return None
     tasks = task_list(root)
     open_tasks = _default_branch_open(root, repo)
     if open_tasks:
@@ -2589,7 +2597,12 @@ def _brief_once(root, task_id=None, hint=False):
         shown = [f"{t['id']} ({redact(t['claimed_by'])})" for t in others if t['id'] != task_id][:3]
         return ['Others working: ' + ', '.join(shown)] if shown else []
     if not task:
-        from . import knowledge
+        from . import knowledge, closed_followup
+        closed = closed_followup.recent(root) if not task_id else None
+        if closed:
+            user = _user_standing_fields(root, include_repo=False)
+            rules = [('', 'User standing rules unavailable; run ws lesson list --user.', 10)] if user is False else user or []
+            return closed_followup.render(closed, _bounded_brief(rules, budget=100)), ''
         fields = [('', guard or open_hint or ('No in-progress task. ' + (_branch_hint(root) or f'Find or create the task before working: {NEW_TASK_STEP}.')), 194)]
         user_fields = _user_standing_fields(root, include_repo=False)
         fields += ([('', 'User standing rules unavailable; run ws lesson list --user.', 10)]
@@ -2821,6 +2834,7 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
         pass  # Unreadable config keeps the default: capture on.
     decisions, summary, worked, recognized = [], '', False, False
     source = None
+    followup = None
     try:
         path = Path(transcript_path)
         if client == 'codex' and session_id is not None:
@@ -2833,7 +2847,13 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
         if path.stat().st_size > 50 * 1024 * 1024:
             return 'transcript_too_large'
         # ponytail: scan at most 50 MB per hook; add incremental reads if sessions outgrow this.
-        with io.StringIO(source[1].decode('utf-8') if source else read_text(path, errors='strict')) as stream:
+        data = source[1].decode('utf-8') if source else read_text(path, errors='strict')
+        if task_id and task_read(root, task_id, ['Objective'])['meta'].get('status') == 'done':
+            from . import closed_followup
+            followup = closed_followup.authorize(root, task_id, task_read(root, task_id, ['Objective'])['meta'], client, session_id, source)
+            if not followup: return 'no_local_claim'
+            data = source[1][followup['size']:].decode('utf-8')
+        with io.StringIO(data) as stream:
             from .transcripts import records
             for line in stream if client == 'claude' else records(stream, client):
                 try:
@@ -2860,7 +2880,8 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
                     # Session mechanics ("in this session only investigate") are not product decisions;
                     # numbered decisions in one sentence become separate items so none is clipped away.
                     decisions.extend(item for sentence in _split_capture_override_clauses(_constraint_clauses(text))
-                                     if re.search(r'\b(must|do not|decided|only|always|never)\b', sentence, re.I)
+                                     if (re.search(r'\b(must|do not|decided|only|always|never)\b', sentence, re.I)
+                                         or followup and re.search(r'^(?:Correction|Actually|Next (?:step|action))\b|\binstead\b', sentence, re.I))
                                      and not re.search(r'\bsession\b', sentence, re.I)
                                      for item in re.split(r';?\s+(?=\(\d+\)\s)', sentence))
     except WsError:
@@ -2869,7 +2890,7 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
         return 'unreadable_transcript'
     if not recognized:
         return 'unsupported_transcript'
-    if not worked or not (decisions or summary):
+    if (followup and not decisions) or (not worked and not (followup and decisions)) or not (decisions or summary):
         return 'no_work_or_memory'
     # Newest corrections get the budget first, but stored clauses remain chronological and explicit about overrides.
     body = CAPTURE_CONSTRAINT_LABEL + '\n' + _capture_constraint_order(decisions, 95, multiline=True)
@@ -2891,7 +2912,7 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
         path = task_path(root, task['id'])
         text = path.read_bytes().decode('utf-8').replace('\r\n', '\n')  # a CRLF save must not hide the claim or Handoff
         meta = parse_meta(text)
-        if task['status'] != 'done' and token and worker == meta.get('claimed_by') and token == meta.get('claim_token'):
+        if (task['status'] != 'done' or followup) and token and worker == meta.get('claimed_by') and token == meta.get('claim_token'):
             owned.append((path, text))
     on_branch = [(path, text) for path, text in owned if parse_meta(text).get('branch') and
                  parse_meta(text)['branch'] == _task_git(root, path.stem, 'symbolic-ref', '--quiet', '--short', 'HEAD').strip()]
@@ -2899,7 +2920,7 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
     if len(owned) != 1:
         return 'ambiguous_claims' if owned else 'no_local_claim'
     path, original = owned[0]
-    if client == 'codex':
+    if client == 'codex' and not followup:
         try:
             previous = _codex_cursor(root, path.stem)
             if previous and source is None: return 'unchanged'  # Legacy callbacks cannot displace a tracked session.
@@ -2910,6 +2931,9 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
                 elif 'started' in previous:
                     if source[2] <= datetime.datetime.fromisoformat(previous['started'].replace('Z', '+00:00')): return 'unchanged'
         except (WsError, OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError): return 'unchanged'
+    if followup:
+        changed = closed_followup.store(root, path.stem, original, body, followup, source)
+        return 'captured' if changed else 'unchanged'
     text = original
     match = re.search(r'^## Handoff[ \t]*\n.*?(?=^## |\Z)', text, re.M | re.S)
     if not match:
