@@ -1264,7 +1264,11 @@ def claim_note(root, task_id, meta):
         return 'claimed in this workspace: continue; ws claim resumes it'
     if not meta.get('claimed_by'):
         return ''
-    return f"claimed elsewhere by {meta['claimed_by']}: ask before taking over"
+    worker = ' '.join(plain_text(meta['claimed_by']).split()) or '[hidden]'
+    # Reserve the fixed ownership warning within the brief's 12-word allowance.
+    shown = ' '.join(worker.split()[:5])[:31].rstrip()
+    if shown != worker: shown += '…'
+    return f"claimed elsewhere by {shown}: ask before taking over"
 
 
 def task_list(root):
@@ -2570,7 +2574,7 @@ def _branch_hint(root):
         task = repo_mod.branch_task(root, here, name)
     except (WsError, OSError, ValueError, subprocess.SubprocessError, TypeError): return ''
     if task_path(root, task).exists(): return f'Branch {name} has task {task}: run ws claim {task}.'
-    return f'Branch {name} has no task yet: run ws task new {shlex.quote(task)} {shlex.quote(name)} --branch {shlex.quote(name)} --repo {shlex.quote(str(here))}, then ws claim {shlex.quote(task)}.'
+    return f'Branch {name} has no task yet: run ws task new {shlex.quote(task)} {shlex.quote(name)} --branch {shlex.quote(name)} --repo {shlex.quote(str(here))}, then ws claim {shlex.quote(task)}. Or create a branch with git switch -c my-task and start a new session; the branch becomes the task.'
 
 
 def _brief(root, task_id=None, hint=False):
