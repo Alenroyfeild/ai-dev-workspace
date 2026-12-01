@@ -88,6 +88,12 @@ def present_suggestions(root):
     return [item for item in items if item['id'] not in learn_ids or item['id'] in accepted]
 
 
+def mcp_suggestions(root):
+    """present_suggestions for MCP clients: a lesson review names the assist tool, not a shell command."""
+    return [dict(item, command=f'assist tool with {{"id": "{item["id"]}"}}')
+            if LEARN_PROPOSAL_ID.fullmatch(item.get('id', '')) else item for item in present_suggestions(root)]
+
+
 def review(root, identifier):
     from . import learn_propose
     proposal = learn_propose.review(root, identifier)

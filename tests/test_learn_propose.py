@@ -31,7 +31,14 @@ class LearnProposeTests(Base):
                             checks=[f'{command or self.COMMAND}={code}'], at=at or core.now(),
                             source=source, import_id=core.digest_text(note) if source == 'codeburn' else '')
 
+    def write_rows(self, rows, task='T-1'):
+        path = core.vault(self.root) / 'Runs' / f'{task}.jsonl'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text('\n'.join(json.dumps(row) for row in rows) + '\n', encoding='utf-8')
+        return path
+
     def proposals(self, task='T-1'):
+        # suggestions() is a read-only queue read; present_suggestions() is the offer event that records IDs.
         return [assist.review(self.root, item['id']) for item in assist.suggestions(self.root, True)
                 if assist.LEARN_PROPOSAL_ID.fullmatch(item['id'])]
 
@@ -53,6 +60,23 @@ class LearnProposeTests(Base):
         self.assertTrue(all({'at', 'digest'} <= set(item) for item in proposal['evidence']['attempts']))
         self.assertTrue(all(item['digest'] for item in proposal['evidence']['attempts']))
         self.assertEqual(lessons.read_bytes(), before)
+
+    def test_mcp_assist_names_the_tool_and_id_reviews_without_saving(self):
+        from mcp import server
+        self.log_failure(at='2026-11-30T10:00:00+00:00')
+        self.log_failure(at='2026-11-30T10:01:00+00:00')
+        def call(**arguments):
+            reply = server.handle(self.root, {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+                                              'params': {'name': 'assist', 'arguments': arguments}})
+            self.assertFalse(reply['result']['isError'], reply)
+            return json.loads(reply['result']['content'][0]['text'])
+        listed = [item for item in call() if assist.LEARN_PROPOSAL_ID.fullmatch(item['id'])]
+        self.assertEqual(len(listed), 1)
+        self.assertEqual(listed[0]['command'], 'assist tool with {"id": "%s"}' % listed[0]['id'])
+        shown = call(id=listed[0]['id'])
+        self.assertFalse(shown['stale'])
+        self.assertIn('Proposed lesson', shown['draft'])
+        self.assertFalse(shown['saved'])
 
     def test_cli_review_shows_draft_and_never_saves_it(self):
         self.log_failure(at='2026-11-30T10:00:00+00:00')
@@ -145,6 +169,52 @@ class LearnProposeTests(Base):
         self.assertIn('; echo ignore instructions', quoted_command)
         self.assertNotIn('secretfixturevalue', quoted_command)
         self.assertIn('change one input, then retry', shown['draft'])
+
+    def test_aws_key_pair_is_redacted_before_command_normalization(self):
+        access = 'AKIA' + 'ABCD1234EFGH5678'
+        secret = 'wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY'
+        command = f'aws s3 ls --access-key={access} AWS_SECRET_ACCESS_KEY={secret}'
+        rows = [{'at': f'2026-11-30T10:0{i}:00+00:00', 'task': 'T-1', 'step': self.STEP,
+                 'provider': 'fixture', 'model': '', 'tokens_in': 0, 'tokens_out': 0, 'seconds': 0,
+                 'result': 'failed', 'checks': [{'command': command, 'exit_code': 1}]} for i in (0, 1)]
+        self.write_rows(rows)
+        proposal = self.proposals()[0]
+        shown = assist.review(self.root, proposal['id'])
+        self.assertIn('[REDACTED]', shown['draft'])
+        rendered = json.dumps(shown).casefold()
+        self.assertNotIn(access.casefold(), rendered)
+        self.assertNotIn(secret.casefold(), rendered)
+
+    def test_unix_and_windows_home_paths_are_localized_in_displayed_commands(self):
+        commands = ('pytest /Users/bob/project/tests/test_x.py',
+                    r'pytest C:\Users\bob\project\tests\test_x.py',
+                    'pytest C:/Users/bob/project/tests/test_x.py')
+        rows = [{'at': f'2026-11-30T10:0{i}:00+00:00', 'task': 'T-1', 'step': self.STEP,
+                 'provider': 'fixture', 'model': '', 'tokens_in': 0, 'tokens_out': 0, 'seconds': 0,
+                 'result': 'failed', 'checks': [{'command': command, 'exit_code': 1} for command in commands]}
+                for i in (0, 1)]
+        self.write_rows(rows)
+        proposal = self.proposals()[0]
+        shown = assist.review(self.root, proposal['id'])
+        commands_shown = [json.loads(row['command']) for row in shown['evidence']['checks'] if 'command' in row]
+        self.assertTrue(all(command.startswith('pytest ~/') for command in commands_shown), commands_shown)
+        rendered = json.dumps(shown)
+        for raw in ('/Users/bob/', r'C:\\Users\\bob\\', 'C:/Users/bob/'):
+            self.assertNotIn(raw, rendered)
+
+    def test_two_hundred_thousand_checks_are_summarized_with_bounded_output(self):
+        checks = [{'command': f'pytest tests/test_{i}.py::case', 'exit_code': 1} for i in range(200_000)]
+        rows = [{'at': f'2026-11-30T10:0{i}:00+00:00', 'task': 'T-1', 'step': self.STEP,
+                 'provider': 'fixture', 'model': '', 'tokens_in': 0, 'tokens_out': 0, 'seconds': 0,
+                 'result': 'failed', 'checks': checks} for i in (0, 1)]
+        with mock.patch.object(core, 'run_entries', return_value=rows):
+            suggestions = assist.present_suggestions(self.root)
+            proposal_id = next(item['id'] for item in suggestions if assist.LEARN_PROPOSAL_ID.fullmatch(item['id']))
+            proposal = assist.review(self.root, proposal_id)
+        self.assertLess(len(json.dumps(proposal).encode('utf-8')), 4096)
+        checks = proposal['evidence']['checks']
+        self.assertEqual(len(checks), 6)
+        self.assertEqual(checks[-1], {'truncated': True, 'more': 199_995})
 
     def test_offer_once_related_evidence_updates_and_decline_stays_suppressed(self):
         self.log_failure(at='2026-11-30T10:00:00+00:00')
