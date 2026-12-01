@@ -1,0 +1,1 @@
+Changed: README quickstart is one copy-paste block that works on a stock Mac or Linux (venv install, PATH line) and shows the full loop: remember, checkpoint, then `ws brief` in a new session. It also says the branch is the task.

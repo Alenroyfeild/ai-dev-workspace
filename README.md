@@ -10,11 +10,17 @@
 ## Quick start
 
 ```bash
-pipx install ai-dev-workspace
-cd ~/code/myapp && ws start
+python3 -m venv ~/.ws && ~/.ws/bin/pip install ai-dev-workspace
+export PATH="$HOME/.ws/bin:$PATH"   # add this line to ~/.zshrc or ~/.bashrc to keep it
+cd ~/code/myapp && git switch -c my-first-task   # any git repo; the branch is the task
+ws start --yes                             # wire this repo to private memory outside it
+ws remember "Use the retry wrapper, not raw requests"
+ws checkpoint --status in_progress --next "Add the retry test in tests/test_api.py"
+# new terminal or new AI session:
+ws brief                                   # prints the decision and the exact next step
 ```
 
-`ws start` previews every file and writes nothing until you confirm. No pipx? `brew install pipx`, or `python3 -m venv ~/.ws && ~/.ws/bin/pip install ai-dev-workspace`; put its `bin` directory on `PATH` first. Follow the [5-minute tutorial](docs/TUTORIAL.md).
+The branch is the task: create a branch first. On `main` or any branch without a task, `ws brief` says "No in-progress task". `ws start` without `--yes` previews every file and writes nothing until you confirm; run `ws start --dry-run` to look first. Prefer pipx? `pipx install ai-dev-workspace` works too (`brew install pipx` if you lack it). Follow the [5-minute tutorial](docs/TUTORIAL.md).
 
 ## The 5 commands
 
@@ -44,7 +50,6 @@ Measured in [`bench/README.md`](bench/README.md) across independent paired inves
 On November 18 the handoff-as-written arm also used 1.6x the plain Markdown arm's input tokens (339,168 against 208,720 per trial). That cohort stopped after 29 of 40 scheduled trials (two consecutive transport failures at a usage limit); the remaining trials cannot change the order against plain Markdown. [Raw results](bench/results/2026-11-18-ARM4-n10-codex.json).
 
 **Automatic capture does not yet produce a reliable handoff.** Save the handoff explicitly with `ws checkpoint` and `ws remember`; those are deterministic. The win for the workspace is structure, cross-assistant handoff, and avoiding manual file management, not automatic memory. Details and earlier runs: [bench/README.md](bench/README.md) and [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md).
-
 
 ## Compatibility
 
