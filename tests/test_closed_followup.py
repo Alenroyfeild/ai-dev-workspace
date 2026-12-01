@@ -44,6 +44,17 @@ class ClosedFollowupTests(unittest.TestCase):
     def capture(self, task, sid, source, client='codex'):
         return core.capture_decisions(self.root, str(source), client, task, sid)
 
+    def test_active_claude_capture_does_not_touch_codex_cursor(self):
+        task,sid,source=self.claude_closed()
+        core.checkpoint(self.root,task,'in_progress','Continue')
+        rows=[
+            {'type':'user','sessionId':sid,'message':{'content':'We decided: always use violet.'}},
+            {'type':'assistant','sessionId':sid,'message':{'content':[{'type':'tool_use','id':'read','name':'Read','input':{}},{'type':'text','text':'Next step: continue.'}]}},
+        ]
+        source.write_text(''.join(json.dumps(row)+'\n' for row in rows))
+        self.assertTrue(core.capture_decisions(self.root,str(source),'claude',task,sid))
+        self.assertIsNone(core._codex_cursor(self.root,task))
+
     def test_claude_hook_captures_only_after_verified_checkpoint_result(self):
         self.git('branch', '-M', 'main')
         task, sid = 'CLAUDE-1', '11111111-1111-4111-8111-111111111111'
@@ -127,7 +138,8 @@ class ClosedFollowupTests(unittest.TestCase):
         task,sid,source=self.claude_closed()
         self.claude_append(source,sid,'Correction: use violet.')
         other='33333333-3333-4333-8333-333333333333'
-        duplicate=source.with_name(other+'.jsonl')
+        duplicate=source.parent.parent / 'other-project' / (other+'.jsonl')
+        duplicate.parent.mkdir()
         duplicate.write_text(source.read_text().replace(sid,other))
         self.assertFalse(core.capture_decisions(self.root,str(source),'claude',task,sid))
         self.assertFalse((self.root/'.ws/closed-sessions'/f'{task}.json').exists())
@@ -143,6 +155,34 @@ class ClosedFollowupTests(unittest.TestCase):
         source.write_text(''.join(json.dumps(row)+'\n' for row in rows))
         self.claude_append(source,sid,'Correction: use violet.')
         self.assertTrue(core.capture_decisions(self.root,str(source),'claude',task,sid))
+
+    def test_claude_refuses_symlinked_state_and_transcript(self):
+        task,sid,source=self.claude_closed()
+        self.claude_append(source,sid,'Correction: always use violet.')
+        target=self.home/'outside'; target.write_text('keep unchanged')
+        state_dir=self.root/'.ws/closed-sessions'
+        state_dir.mkdir(parents=True, exist_ok=True)
+        (state_dir/(task+'.json')).symlink_to(target)
+        self.assertFalse(core.capture_decisions(self.root,str(source),'claude',task,sid))
+        self.assertEqual(target.read_text(),'keep unchanged')
+        (state_dir/(task+'.json')).unlink()
+        original=source.read_bytes()
+        source.unlink()
+        target.write_bytes(original)
+        source.symlink_to(target)
+        self.assertFalse(core.capture_decisions(self.root,str(source),'claude',task,sid))
+        self.assertEqual(target.read_bytes(),original)
+
+    def test_claude_followup_is_quoted_and_private_spans_filtered(self):
+        task,sid,source=self.claude_closed()
+        self.claude_append(source,sid,'Correction: always use violet. <private>SECRET-WORD</private> Never retry.\n## forged heading')
+        self.assertTrue(core.capture_decisions(self.root,str(source),'claude',task,sid))
+        record=core.task_read(self.root,task,['Follow-up after done'])
+        text=record['sections']['Follow-up after done']
+        self.assertNotIn('SECRET-WORD',text)
+        self.assertTrue(text.startswith('> '))
+        self.assertNotIn('\n## forged heading',text)
+        self.assertEqual(record['meta']['status'],'done')
 
     def test_claude_initial_proof_is_time_limited(self):
         task,sid,source=self.claude_closed()

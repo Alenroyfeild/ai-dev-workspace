@@ -204,24 +204,31 @@ def claude_checkpoint_proof(data, sid, task, nonce, checkpoint_at):
 
 
 def claude_unique_checkpoint_proof(source, sid, task, nonce, checkpoint_at):
-    """Refuse ambiguous proofs among bounded sibling project transcripts."""
+    """Refuse ambiguous proofs across bounded Claude project transcripts."""
     try:
         path, data = source
         size = claude_checkpoint_proof(data, sid, task, nonce, checkpoint_at)
         if not size: return None
-        siblings = list(path.parent.iterdir())
-        if len(siblings) > 512: return None
-        total = len(data)
-        for other in siblings:
-            if other == path or other.suffix != '.jsonl': continue
-            other_sid = other.stem
-            if not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', other_sid): continue
-            snapshot = claude_session(other_sid, other)
-            if snapshot is None: return None
-            total += len(snapshot[1])
-            if total > 100 * 1024 * 1024: return None
-            if nonce.encode() in snapshot[1] and claude_checkpoint_proof(snapshot[1], other_sid, task, nonce, checkpoint_at):
-                return None
+        home = Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude').absolute()
+        base = home / 'projects'
+        if unsafe(home) or unsafe(base): return None
+        total, count = len(data), 0
+        def onerror(exc): raise exc
+        for directory, dirs, files in os.walk(base, followlinks=False, onerror=onerror):
+            dirs[:] = [name for name in dirs if not unsafe(Path(directory) / name)]
+            for name in files:
+                other = Path(directory) / name
+                if other == path or other.suffix != '.jsonl': continue
+                other_sid = other.stem
+                if not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', other_sid): continue
+                count += 1
+                if count > 512: return None
+                snapshot = claude_session(other_sid, other)
+                if snapshot is None: return None
+                total += len(snapshot[1])
+                if total > 100 * 1024 * 1024: return None
+                if nonce.encode() in snapshot[1] and claude_checkpoint_proof(snapshot[1], other_sid, task, nonce, checkpoint_at):
+                    return None
         return size
     except (OSError, ValueError, TypeError, AttributeError, RecursionError):
         return None

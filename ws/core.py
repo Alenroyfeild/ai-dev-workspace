@@ -2967,7 +2967,7 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
         section_text = section_text.rstrip('\n') + '\n\n' + block
     text = text[:match.start()] + section_text + text[match.end():]
     if text != original: atomic_write(path, text)
-    if source:
+    if source and client == 'codex':
         try:
             _codex_cursor(root, path.stem, {'client': 'codex', 'session_id': session_id,
                                           'size': len(source[1]), 'sha256': hashlib.sha256(source[1]).hexdigest(),
