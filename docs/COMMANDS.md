@@ -293,8 +293,11 @@ Details:
 | `ws run report [task]` | Report logged steps. |
 | `ws run import codeburn [--since YYYY-MM-DD] [--task ID]` | Import local usage records from CodeBurn. |
 | `ws trace <task>` | Print a read-only Markdown timeline with reported checks, verdicts and total tokens. Redirect stdout to save it. |
+| `ws assist review <id>` | Coming next (LEARN-PROPOSE): show quoted repeated-failure evidence and an editable, unsaved lesson draft. |
 
 `ws assist` offers up to two local workspace suggestions and asks before applying. Use `ws assist apply <id>` or `ws assist decide <id> accepted|declined|snoozed|always [--until YYYY-MM-DD]` to act on one. Tool installation suggestions come only from the explicit `ws tools` catalog.
+
+Coming next (LEARN-PROPOSE): after two consecutive failures with the same normalized check command and exit code on the same step, `ws assist` may offer a local lesson draft. `ws assist review <id>` shows quoted evidence and the editable draft. Nothing is saved until you edit it and run `ws lesson add "<approved text>"` yourself. Declined proposal IDs stay suppressed; review is the explicit replay. The offer history is capped at 50 IDs; when full, new proposals stop until you clean `.ws/assist.json`.
 
 `ws run import codeburn` re-imports a grown session into its existing entry. Run logs omit raw exports and project paths. CodeBurn defaults to 30 days; `--since` widens it.
 

@@ -479,7 +479,7 @@ def main(argv=None):
     s.add_argument('--json', action='store_true', help='print JSON instead of human-readable text')
     sub.add_parser('notices', help='updates, fixed issues and unshared feedback worth mentioning')
     s = sub.add_parser('assist', help='suggest improvements; apply only after explicit permission')
-    s.add_argument('action', nargs='?', choices=('apply', 'decide')); s.add_argument('id', nargs='?')
+    s.add_argument('action', nargs='?', choices=('apply', 'decide', 'review')); s.add_argument('id', nargs='?')
     s.add_argument('decision', nargs='?', choices=('accepted', 'declined', 'snoozed', 'always')); s.add_argument('--until')
     for command in ('brief', 'nudge'):
         s = sub.add_parser(command, help='local task memory for assistant sessions')
@@ -808,7 +808,9 @@ def main(argv=None):
             if not a.dry_run and result['changes']: print(RELOAD_NOTE, file=sys.stderr)  # only when files were written
             return 0
         if a.cmd == 'assist':
-            out(assist.apply(root, a.id) if a.action == 'apply' else assist.decide(root, a.id, a.decision, a.until) if a.action == 'decide' else assist.suggestions(root)); return 0
+            out(assist.apply(root, a.id) if a.action == 'apply' else
+                assist.decide(root, a.id, a.decision, a.until) if a.action == 'decide' else
+                assist.review(root, a.id) if a.action == 'review' else assist.present_suggestions(root)); return 0
         if a.cmd == 'stats':
             res = core.stats(root)
             if a.text or human():
