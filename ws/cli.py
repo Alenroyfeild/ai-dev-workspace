@@ -276,6 +276,13 @@ UNDO_GUESSES = ('undo', 'uninstall', 'remove')  # not commands; `ws start --undo
 
 class WsParser(argparse.ArgumentParser):
     """Subparsers inherit this class: a mistyped command gets a short hint, not argparse's list of every name."""
+    def format_help(self):
+        if not getattr(self, '_full_help', False):
+            from .help_pages import compact
+            page = compact(self, DAILY_COMMANDS)
+            if page is not None: return page
+        return super().format_help()
+
     def error(self, message):
         bad = re.search(r"invalid choice: '(.*?)' \(choose from (.*)\)$", message)
         if not bad: return super().error(message)
@@ -511,12 +518,12 @@ def main(argv=None):
     s = sub.add_parser('trace', help='read-only Markdown timeline of reported orchestration steps'); s.add_argument('task')
 
     args = sys.argv[1:] if argv is None else argv
-    if len(args) > 1 and args[0] == 'help' and args != ['help', 'all']:  # `ws help X` is `ws X --help`
-        args = argv = [*args[1:], '--help']
-    if args == ['help', 'all']:
-        p.formatter_class = argparse.HelpFormatter
-        p.print_help()
+    if args[:2] == ['help', 'all']:
+        from .help_pages import full
+        full(p, args[2:]).print_help()
         return 0
+    if len(args) > 1 and args[0] == 'help':  # `ws help X` is `ws X --help`
+        args = argv = [*args[1:], '--help']
     if args in (['--help'], ['-h'], ['help']):
         p.usage = '%(prog)s [options] {' + ','.join(DAILY_COMMANDS) + '}'
     if args == ['help']:
