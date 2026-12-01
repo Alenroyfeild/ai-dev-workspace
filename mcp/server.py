@@ -80,7 +80,7 @@ TOOLS = {
     'know_add': ('Save private knowledge only; never publishes to the team.', S(text=string(''), category={'type': 'string', 'enum': list(knowledge.CATEGORIES), 'optional': True}), lambda r, a: {'saved': knowledge.add(r, a['text'], a.get('category', 'other'))}),
     'route': ('Resolve role/model and CLI availability; no fallback or credential reads.', S(role=string('', True)), lambda r, a: orchestration.route(r, a.get('role', 'lead'))),
     'delegate': ('Prepare unverified bounded work (reviewer: git range); never execute.', S(task=string(''), role=string(''), diff=string('', True)), lambda r, a: orchestration.delegate(r, a['task'], a['role'], diff=a.get('diff'))),
-    'assist': ('Two local suggestions; id reviews one. Ask before applying; no installs.', S(id=string('', True)),
+    'assist': ('Two suggestions; id reviews one. Ask before applying.', S(id=string('', True)),
                lambda r, a: assist.review(r, a['id']) if a.get('id') else assist.mcp_suggestions(r)),
     'import_usage': ('Import Codeburn usage; skip ambiguous matches and duplicates.',
                      S(since=string('YYYY-MM-DD', True), task=string('', True)), lambda r, a: core.import_codeburn(r, a.get('since'), a.get('task'))),

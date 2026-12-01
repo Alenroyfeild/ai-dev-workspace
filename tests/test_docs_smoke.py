@@ -79,10 +79,16 @@ os.execv({shutil.which('git')!r}, [{shutil.which('git')!r}, *args])
                 (KIT / 'docs/SETUP.md', '## 2. Create a workspace', base),
             )
             for document, heading, cwd in commands:
-                result = subprocess.run(['/bin/bash', '-e', '-c', code_block(document, heading)], cwd=cwd,
+                block = code_block(document, heading)
+                if document.name == 'README.md':  # the real install needs the network; ws is already on PATH here
+                    block = '\n'.join(l for l in block.splitlines() if not l.startswith(('python3 -m venv', 'export PATH')))
+                    block = block.replace('~/code/myapp', str(home / 'code/myapp'))
+                result = subprocess.run(['/bin/bash', '-e', '-c', block], cwd=cwd,
                                         env=env, input='y\n', text=True, capture_output=True, timeout=30)
                 self.assertEqual(result.returncode, 0, f'{document.name} {heading}: {result.stderr}')
-            self.assertTrue((base / 'pipx.log').is_file())  # fake pipx records the documented install; no install runs
+                if document.name == 'README.md':  # the new session's brief shows what the first session saved
+                    self.assertIn('retry wrapper', result.stdout)
+                    self.assertIn('retry test', result.stdout)
             workspace = base / 'my-workspace'
             core.init(workspace, 'team-smoke')
             core.task_new(workspace, 'T-1', 'Synthetic task')
