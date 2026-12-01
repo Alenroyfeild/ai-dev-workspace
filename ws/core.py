@@ -2102,7 +2102,6 @@ def session_task(root, cwd=None, *, session_id=None, client=None):
     if not current: return None
     from . import closed_followup
     closed_followup.catchup(root, repo)
-    if closed_followup.recent(root, repo): return None
     if current_task(root)[0] is None and session_id:
         from . import assist
         if closed_followup.is_closing_session(root, assist.session_task(root, session_id), client, session_id): return None
@@ -2596,13 +2595,17 @@ def _brief_once(root, task_id=None, hint=False):
     def others_line(task_id=''):
         shown = [f"{t['id']} ({redact(t['claimed_by'])})" for t in others if t['id'] != task_id][:3]
         return ['Others working: ' + ', '.join(shown)] if shown else []
+    from . import closed_followup
+    placeholder = task and closed_followup.empty_branch(root, task)
+    closed = None
+    if placeholder or (not task and not task_id):
+        closed = closed_followup.recent(root, ignore_task=task['id'] if placeholder else None)
+    if closed:
+        user = _user_standing_fields(root, include_repo=False)
+        rules = [('', 'User standing rules unavailable; run ws lesson list --user.', 10)] if user is False else user or []
+        return closed_followup.render(closed, _bounded_brief(rules, budget=100)), ''
     if not task:
-        from . import knowledge, closed_followup
-        closed = closed_followup.recent(root) if not task_id else None
-        if closed:
-            user = _user_standing_fields(root, include_repo=False)
-            rules = [('', 'User standing rules unavailable; run ws lesson list --user.', 10)] if user is False else user or []
-            return closed_followup.render(closed, _bounded_brief(rules, budget=100)), ''
+        from . import knowledge
         fields = [('', guard or open_hint or ('No in-progress task. ' + (_branch_hint(root) or f'Find or create the task before working: {NEW_TASK_STEP}.')), 194)]
         user_fields = _user_standing_fields(root, include_repo=False)
         fields += ([('', 'User standing rules unavailable; run ws lesson list --user.', 10)]

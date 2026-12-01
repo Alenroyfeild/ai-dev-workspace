@@ -115,9 +115,23 @@ def store(root, task, original, body, state, source):
     return True
 
 
-def recent(root, repo=None):
-    """Read one locally owned recent follow-up only when no open task is active."""
-    if core.current_task(root)[0] is not None: return None
+def empty_branch(root, task):
+    """Presentation may replace only the untouched automatic branch placeholder."""
+    if task['status'] != 'in_progress' or not task['id'].startswith('BR-'): return False
+    record = core.task_read(root, task['id'])
+    text = record['text']; meta = core.parse_meta(text)
+    if record.get('conflicted') or core.task_format(meta) > core.TASK_FORMAT: return False
+    if not meta.get('branch') or task['title'] != meta['branch'] or not core._local_claim_matches(root, task['id'], meta): return False
+    if meta.get('checkpoint_count') != '1' or core.section(text, 'Next action') != core.BRANCH_NEXT: return False
+    template = (core.vault(root) / 'Templates/Task.md').read_text(encoding='utf-8')
+    sections = {line[3:].strip() for line in (text + '\n' + template).splitlines() if line.startswith('## ')} - {'Next action'}
+    return all(core.section(text, name) == core.section(template, name) for name in sections)
+
+
+def recent(root, repo=None, *, ignore_task=None):
+    """Read one recent follow-up; presentation may ignore its untouched branch placeholder."""
+    active = core.current_task(root)[0]
+    if active is not None and active['id'] != ignore_task: return None
     if repo is None:
         try:
             repos = [core.repo_path(root, r).resolve() for r in core.config(root).get('repos', [])]
@@ -127,13 +141,14 @@ def recent(root, repo=None):
         except (core.WsError, OSError, ValueError, TypeError): return None
     tasks = core.task_list(root)
     for task in tasks:
-        if task['status'] != 'in_progress' or not core._on_current_branch(root, task): continue
+        if task['id'] == ignore_task or task['status'] != 'in_progress' or not core._on_current_branch(root, task): continue
         meta = core.task_read(root, task['id'], ['Objective'])['meta']
         if repo is None or meta.get('repo') and core.repo_path(root, meta['repo']).resolve() == repo.resolve(): return None
     found = []
     for task in tasks:
         if task['status'] != 'done': continue
         try:
+            if not _path(root, task['id']).is_file(): continue
             record = core.task_read(root, task['id'], [SECTION, 'Evidence'])
             meta = record['meta']
             if repo is not None and (not meta.get('repo') or core.repo_path(root, meta['repo']).resolve() != repo.resolve()): continue
@@ -170,6 +185,7 @@ def catchup(root, repo):
     for task in core.task_list(root):
         if task['status'] != 'done': continue
         try:
+            if not _path(root, task['id']).is_file(): continue
             meta = core.task_read(root, task['id'], ['Objective'])['meta']
             if not meta.get('repo') or core.repo_path(root, meta['repo']).resolve() != repo.resolve(): continue
             state = _state(root, task['id'], meta, capture=True)
