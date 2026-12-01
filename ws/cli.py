@@ -398,7 +398,11 @@ def main(argv=None):
 
     t = sub.add_parser('task', help='task records', formatter_class=argparse.RawDescriptionHelpFormatter,
                        epilog='Examples:\n  ws task new fix-login "Fix login redirect"\n  ws task list\n  ws task show fix-login').add_subparsers(dest='action', required=True)
-    s = t.add_parser('new', help='create a task record'); s.add_argument('id', help='short ID such as JIRA-123 or fix-login'); s.add_argument('title')
+    s = t.add_parser('new', help='create a task record', formatter_class=argparse.RawDescriptionHelpFormatter,
+                     description='Create a record; this does not claim it. Claim it, then use its ID when saving.',
+                     epilog='Examples:\n  ws task new RETRY-1 "Add retry coverage"\n  ws claim RETRY-1\n'
+                            '  ws checkpoint RETRY-1 --status in_progress --next "<exact next step>"')
+    s.add_argument('id', help='short ID such as JIRA-123 or fix-login'); s.add_argument('title')
     s.add_argument('--objective', default='', help='one-line goal'); s.add_argument('--branch', default='', help='Git branch the task belongs to'); s.add_argument('--repo', default='', help='repo path the task belongs to')
     t.add_parser('list', help='list tasks with status, claim and next action')
     s = t.add_parser('next', help='select and claim the next eligible task',
@@ -953,7 +957,11 @@ def main(argv=None):
         elif a.cmd == 'validate':
             res = core.validate(root); out(res); return 0 if res['valid'] else 1
         elif a.cmd == 'task':
-            if a.action == 'new': out(core.task_new(root, a.id, a.title, a.objective, a.branch, a.repo))
+            if a.action == 'new':
+                result = core.task_new(root, a.id, a.title, a.objective, a.branch, a.repo)
+                result['note'] = 'Created, not claimed. Use this ID when saving; no-ID commands may use an existing branch task.'
+                result['next'] = [f'ws claim {a.id}', f'ws checkpoint {a.id} --status in_progress --next "<exact next step>"']
+                out(result)
             elif a.action == 'list': out(core.task_list(root))
             elif a.action == 'next':
                 worker = a.worker or os.environ.get('USER') or os.environ.get('USERNAME')
