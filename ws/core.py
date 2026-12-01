@@ -2607,7 +2607,10 @@ def _brief_once(root, task_id=None, hint=False):
     if closed:
         user = _user_standing_fields(root, include_repo=False)
         rules = [('', 'User standing rules unavailable; run ws lesson list --user.', 10)] if user is False else user or []
-        return closed_followup.render(closed, _bounded_brief(rules, budget=100)), ''
+        if placeholder:
+            rules = [(f"Task {task['id']}:", task['title'], 10),
+                     ('Status:', task['status'], 1), ('Claim:', task['claim'], 12)] + rules
+        return closed_followup.render(closed, _bounded_brief(rules, budget=120)), ''
     if not task:
         from . import knowledge
         fields = [('', guard or open_hint or ('No in-progress task. ' + (_branch_hint(root) or f'Find or create the task before working: {NEW_TASK_STEP}.')), 194)]

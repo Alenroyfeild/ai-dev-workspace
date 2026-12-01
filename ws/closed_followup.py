@@ -123,7 +123,8 @@ def empty_branch(root, task):
     if record.get('conflicted') or core.task_format(meta) > core.TASK_FORMAT: return False
     if not meta.get('branch') or task['title'] != meta['branch'] or not core._local_claim_matches(root, task['id'], meta): return False
     if meta.get('checkpoint_count') != '1' or core.section(text, 'Next action') != core.BRANCH_NEXT: return False
-    template = (core.vault(root) / 'Templates/Task.md').read_text(encoding='utf-8')
+    try: template = (core.vault(root) / 'Templates/Task.md').read_text(encoding='utf-8')
+    except (OSError, UnicodeError): return False
     sections = {line[3:].strip() for line in (text + '\n' + template).splitlines() if line.startswith('## ')} - {'Next action'}
     return all(core.section(text, name) == core.section(template, name) for name in sections)
 

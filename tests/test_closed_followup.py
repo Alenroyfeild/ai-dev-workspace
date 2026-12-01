@@ -290,6 +290,9 @@ class ClosedFollowupTests(unittest.TestCase):
         self.assertEqual(core.task_read(self.root,selected,['Objective'])['meta']['branch'],'feature/fresh-pickup')
         brief=core.brief(self.root,selected)
         self.assertIn('Recently closed: '+task,brief)
+        self.assertIn(selected,brief)
+        lines=brief.splitlines()
+        self.assertEqual(lines[lines.index('Status: in_progress')+1], 'Claim: claimed in this workspace: continue; ws claim resumes it')
         self.assertIn('violet',brief)
         self.assertEqual(core.task_path(self.root,task).read_bytes(),before)
         # Real work must take precedence over the presentation fallback.
