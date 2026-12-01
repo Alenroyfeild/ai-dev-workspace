@@ -43,3 +43,13 @@ class WorkspaceInstructionBudgetTests(unittest.TestCase):
         self.assertIn('ask if the task is ambiguous', handoff)
         self.assertIn('only sections needed and missing from the brief', pickup)
         self.assertIn('Without an injected brief', pickup)
+
+    def test_stop_rule_chains_one_checkpoint_only_after_changes(self):
+        text = (core.KIT / 'template/AGENTS.md').read_text(encoding='utf-8')
+        self.assertIn('nothing new: skip', text)
+        self.assertIn('unless asked this turn', text)
+        self.assertIn('install/apply only after yes', text)
+        self.assertIn('<last>; ws checkpoint --status wip --next "..."', text)
+        self.assertNotIn('&& ws checkpoint', text)
+        self.assertIn('; not &&; also if failed/decisions only);done:', text)
+        self.assertIn('done: --status done, no --next', text)
