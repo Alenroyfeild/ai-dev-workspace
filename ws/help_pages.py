@@ -7,7 +7,7 @@ def compact(parser, daily):
     if parser.prog == 'ws':
         choices = next(a.choices for a in parser._actions if isinstance(a, argparse._SubParsersAction))
         actions = next(a._choices_actions for a in parser._actions if isinstance(a, argparse._SubParsersAction))
-        descriptions = {a.dest: ' '.join(a.help.split()[:5]) for a in actions}
+        descriptions = {a.dest: a.help for a in actions}
         rows = ''.join(f'    {name:<12}{descriptions[name]}\n' for name in daily if name in choices)
         return ('Examples:\n'
                 '  ws start --dry-run\n'
@@ -17,6 +17,7 @@ def compact(parser, daily):
                 '  ws checkpoint T-1 --status done\n\n'
                 'usage: ws [options] {' + ','.join(daily) + '}\n\nDaily:\n' + rows + '\n'
                 'Options: --workspace-root DIR selects memory; --version prints version; -h shows help.\n'
+                'Updating? `ws update`, then `ws upgrade --dry-run`, `ws upgrade --yes`, then `ws start` in each repo.\n'
                 'More: `ws help all` lists every command; `ws COMMAND --help` shows options.\n')
     if parser.prog == 'ws task':
         return ('Examples:\n'
