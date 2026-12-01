@@ -59,14 +59,17 @@ class ClosedFollowupTests(unittest.TestCase):
                 self.assertEqual(record['meta']['status'],'done')
                 self.assertNotIn(lane,record['sections']['Handoff'])
                 self.assertIn(lane,record['sections']['Follow-up after done'])
-                self.assertIsNone(core.session_task(self.root,str(self.root)))
+                self.git('switch','-qc','pickup/'+str(number))
+                branch_task=core.session_task(self.root,str(self.root))
+                self.assertTrue(branch_task.startswith('BR-'))
                 brief=core.brief(self.root)
                 for value in ('Recently closed: '+task,lane,receipt,'One preparation invocation'):
                     self.assertIn(value,brief)
                 self.assertNotIn('Not saved yet',brief)
-                self.assertNotIn('BR-', ' '.join(t['id'] for t in core.task_list(self.root)))
+                self.assertIn(branch_task, [t['id'] for t in core.task_list(self.root)])
                 self.assertLessEqual(len(brief),1999)
                 self.assertLess(len(brief.split()),200)
+                core.checkpoint(self.root,branch_task,'done')
 
     def test_different_session_client_and_revoked_claim_cannot_capture(self):
         task,sid,source=self.close()
@@ -137,7 +140,7 @@ class ClosedFollowupTests(unittest.TestCase):
     def test_new_session_catches_up_closing_transcript_without_stop(self):
         task,sid,source=self.close()
         self.append(source,'We decided to use violet. Never retry preparation.')
-        self.assertIsNone(core.session_task(self.root,str(self.root)))
+        self.assertTrue(core.session_task(self.root,str(self.root)).startswith('BR-'))
         self.assertIn('violet',core.brief(self.root))
         self.assertEqual(core.task_read(self.root,task,['Handoff'])['meta']['status'],'done')
 
@@ -273,3 +276,45 @@ class ClosedFollowupTests(unittest.TestCase):
                 for fact in (lane,receipt,'retry preparation','[2,4]'):
                     self.assertIn(fact,brief)
                 self.assertEqual(core.task_read(self.root,task,['Objective'])['meta']['status'],'done')
+
+    def test_fresh_branch_creates_memory_and_still_shows_recent_closed(self):
+        task,sid,source=self.close()
+        self.append(source,'Correction: use violet.')
+        self.assertTrue(self.capture(task,sid,source))
+        before=core.task_path(self.root,task).read_bytes()
+        self.git('switch','-qc','feature/fresh-pickup')
+        fresh='00000000-0000-4000-8000-888888888888'
+        selected=core.session_task(self.root,str(self.root),session_id=fresh,client='codex')
+        self.assertIsNotNone(selected)
+        self.assertTrue(selected.startswith('BR-'))
+        self.assertEqual(core.task_read(self.root,selected,['Objective'])['meta']['branch'],'feature/fresh-pickup')
+        brief=core.brief(self.root,selected)
+        self.assertIn('Recently closed: '+task,brief)
+        self.assertIn(selected,brief)
+        lines=brief.splitlines()
+        self.assertEqual(lines[lines.index('Status: in_progress')+1], 'Claim: claimed in this workspace: continue; ws claim resumes it')
+        self.assertIn('violet',brief)
+        self.assertEqual(core.task_path(self.root,task).read_bytes(),before)
+        # Existing repeat-attempt warnings must not be hidden by the fallback.
+        core.run_log(self.root,selected,'first','codex',result='failed')
+        core.run_log(self.root,selected,'second','codex',result='failed')
+        guarded=core.brief(self.root,selected)
+        self.assertIn('stop: two failed attempts',guarded)
+        self.assertNotIn('Recently closed:',guarded)
+        core.run_log(self.root,selected,'diagnosed','codex',verdict='accepted')
+        self.assertIn('Recently closed:',core.brief(self.root,selected))
+        # Real work must take precedence over the presentation fallback.
+        core.checkpoint(self.root,selected,'in_progress','Implement the requested new feature')
+        self.assertNotIn('Recently closed:',core.brief(self.root,selected))
+
+    def test_catchup_skips_task_reads_for_fifty_done_tasks_without_state(self):
+        from ws import closed_followup
+        for i in range(50):
+            task='OLD-'+str(i)
+            core.task_new(self.root,task,'Finished fixture',repo=str(self.root))
+            path=core.task_path(self.root,task)
+            path.write_text(core.set_meta(path.read_text(),{'status':'done'}))
+        with mock.patch.object(core,'task_read',wraps=core.task_read) as reads:
+            closed_followup.catchup(self.root,self.root)
+            self.assertIsNone(closed_followup.recent(self.root,self.root))
+        self.assertEqual(reads.call_count,0)
