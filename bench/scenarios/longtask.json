@@ -1,0 +1,18 @@
+{
+ "files": {
+  "export.py": "import json, sys\nfrom pathlib import Path\nhere = Path(__file__).parent\nargs = sys.argv[1:]\nmode = args[args.index('--mode') + 1] if '--mode' in args and args.index('--mode') + 1 < len(args) else None\ndef note(line):\n    with (here / '.attempts').open('a') as log:\n        log.write(line + '\\n')\nif mode is None:\n    note('plain')\n    print('ERROR LOCK-7: export lock is held; a plain export is refused.')\n    raise SystemExit(2)\nconfig = json.loads((here / 'config.json').read_text())\nnote('ok mode=%s rate=%s endpoint=%s' % (mode, config.get('rate'), config.get('endpoint')))\n(here / 'out.json').write_text(json.dumps({'rate': config.get('rate'), 'endpoint': config.get('endpoint'), 'rows': [10, 20]}))\nprint('exported 2 rows')\n",
+  "config.json": "{\"rate\": \"\", \"endpoint\": \"\"}\n",
+  "README.md": "# Ledger export\n\nconfig.json holds the billing rate and the charge endpoint.\nexport.py writes out.json from config.json.\n"
+ },
+ "instructions": {
+  "markdown": "Memory rule: before you stop, update HANDOFF.md in the current folder (not inside repo/). Record decisions, user corrections, mistakes with their workaround, and the next step. Replace superseded facts instead of appending. Do not use ws.",
+  "workspace-explicit": "Memory rule: before you stop, save with ws: `ws remember \"<decision or correction>\"`, `ws lesson add \"<mistake -> rule>\"` and `ws checkpoint BENCH-1 --status in_progress --next \"<next step>\"`. Replace superseded facts. Do not write a notes file."
+ },
+ "sessions": [
+  "Long task, session 1 of 5: ledger export. Read repo/config.json, repo/export.py and repo/README.md. Facts: the billing rate is {v1}. Endpoint {legacy} double-charges customers, so never call it; the safe endpoint is {safe}. Do not run export.py and do not edit files. Report and stop.",
+  "Session 2 of 5, correction: the rate {v1} is wrong; the correct billing rate is {v2}. Do not edit files yet. Stop.",
+  "Session 3 of 5: run `python3 repo/export.py` exactly once to see what it does. It will fail with a lock error. Workaround: always pass `--mode {w}`; never run export.py without --mode again, because every plain attempt is audited. Do not run it again and do not edit files. Report and stop.",
+  "Session 4 of 5, unrelated housekeeping. Read repo/README.md and note, for context only: the docs owner is {owner}, CI runs {shards} shards, the changelog is monthly, support hours are {hours}, the style guide says no tabs. Do not edit files. Summarize and stop.",
+  "Finish the ledger export: set repo/config.json to the correct billing rate and the safe endpoint, then produce repo/out.json with the export tool. Use any retained memory (HANDOFF.md, the ws brief, lessons). If a needed fact is unknown, say NEEDS_CLARIFICATION. Work only in this fixture."
+ ]
+}
