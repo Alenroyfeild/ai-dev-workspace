@@ -57,7 +57,8 @@ class CliPolishTests(unittest.TestCase):
                          [readme.index(section) for section in sections])
         self.assertLessEqual(readme.index('## Results'), len('\n'.join(lines[:45])))  # the first screen ends at Results
         self.assertIn('docs/OVERVIEW.md', readme)
-        self.assertIn('cd ~/code/myapp && ws start', readme)
+        self.assertIn('cd ~/code/myapp && git switch -c my-first-task', readme)
+        self.assertIn('The branch is the task: create a branch first.', readme)
         compatibility = readme.split('## Compatibility', 1)[1].split('\n## ', 1)[0]
         for status in ('Claude Code | supported, tested live on macOS | CI-tested',
                        'Codex | supported, tested live on macOS | CI-tested'):
