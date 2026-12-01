@@ -43,7 +43,10 @@ def fixture(repo):
 
 def fresh_repo(root):
     """Replace the repo (code, git history, audit log) with the pristine fixture."""
-    shutil.rmtree(root / 'repo')
+    def writable(function, path, error):  # git object files are read-only; make writable and retry
+        if not isinstance(error[1], PermissionError): raise error[1]
+        os.chmod(path, 0o700); function(path)
+    shutil.rmtree(root / 'repo', onerror=writable)
     with rollout.environment(**_ENV):
         run.create(root, DATA)
     fixture(root / 'repo'); (root / 'repo' / '.attempts').write_text('')

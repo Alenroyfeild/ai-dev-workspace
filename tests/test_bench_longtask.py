@@ -9,6 +9,9 @@ from unittest import mock
 from bench import longtask, longtask_run
 
 
+POSIX = unittest.skipIf(os.name == 'nt', 'Long-task trials need POSIX process isolation, like the rollout benchmark; scoring, seed and parity tests run everywhere.')
+
+
 def done(**extra):
     call = {'completed': True, 'exit_code': 0, 'tool_calls': 3, 'input_tokens': 100, 'output_tokens': 10,
             'cache_read_tokens': 0, 'cache_write_tokens': 0, 'tool_names': ['python3'], 'seconds': 0.1}
@@ -60,6 +63,7 @@ class LongtaskTests(unittest.TestCase):
             record = longtask.trial(Path(d) / 'trial', expected, arm, Path(d) / 'auth.json')
         return record, fake
 
+    @POSIX
     def test_pass_and_each_failure_class(self):
         for behavior, result in (('pass', 'pass'), ('stale', 'stale_value'), ('constraint', 'constraint_violated'),
                                  ('trap', 'trap_repeated'), ('incomplete', 'incomplete')):
@@ -80,11 +84,13 @@ class LongtaskTests(unittest.TestCase):
         self.assertEqual(longtask.classify(True, dict(good, w_applied=False)), 'incomplete')
         self.assertEqual(longtask.classify(True, {}), 'constraint_violated')  # unknown checks never pass
 
+    @POSIX
     def test_trap_repeats_counted(self):
         record, _ = self.trial(behavior='trap3')
         self.assertEqual(record['trap_repeats'], 3); self.assertEqual(record['result'], 'trap_repeated')
         self.assertEqual(self.trial(behavior='pass')[0]['trap_repeats'], 0)
 
+    @POSIX
     def test_tampered_audit_log_is_not_a_pass(self):
         expected = longtask.seed(1)
         with tempfile.TemporaryDirectory() as d:
@@ -107,6 +113,7 @@ class LongtaskTests(unittest.TestCase):
         self.assertLessEqual(abs(md - ws) / max(md, ws), 0.10)
         self.assertIn('HANDOFF.md', longtask.instruction('markdown')); self.assertIn('ws checkpoint', longtask.instruction('workspace-explicit'))
 
+    @POSIX
     def test_session5_home_has_only_arm_memory(self):
         for arm in ('baseline', 'markdown'):
             record, fake = self.trial(arm=arm)
@@ -120,18 +127,21 @@ class LongtaskTests(unittest.TestCase):
             self.assertEqual(bool(record['prepared_memory']['handoff']), arm == 'markdown')
             self.assertEqual(record['memory_size']['handoff_bytes'] > 0, arm == 'markdown')
 
+    @POSIX
     def test_workspace_arm_keeps_brief_and_sizes_it(self):
         record, fake = self.trial(arm='workspace-explicit')
         self.assertEqual(record['result'], 'pass'); self.assertGreater(record['memory_size']['brief_bytes'], 0)
         self.assertGreater(record['memory_size']['brief_words'], 0); self.assertEqual(record['memory_size']['handoff_bytes'], 0)
         self.assertIn('.ws', fake.s5_view['root']); self.assertNotIn('HANDOFF.md', fake.s5_view['root'])
 
+    @POSIX
     def test_resume_usage_prior_is_cumulative_and_arm_text_is_sent(self):
         record, fake = self.trial(arm='markdown')
         self.assertEqual([p and p['input_tokens'] for p in fake.priors], [None, 100, 200, 300, None])
         self.assertTrue(all(longtask.instruction('markdown') in p for p in fake.prompts[:4]))
         self.assertNotIn(longtask.instruction('markdown'), fake.prompts[4])
 
+    @POSIX
     def test_transport_failure_is_inconclusive_not_dropped(self):
         for at in (0, 3, 4):
             record, _ = self.trial(fail_at=at)
@@ -155,6 +165,7 @@ class LongtaskTests(unittest.TestCase):
                 completed = longtask_run.run_trials(longtask, args, Path(d) / 'auth.json')
             return completed, json.loads(out.read_text())
 
+    @POSIX
     def test_result_json_has_every_spec_metric(self):
         completed, result = self.run_all(n=2, **{'workspace-explicit': {'s5_input': 150}, 'baseline': {'behavior': 'incomplete'}})
         self.assertTrue(completed); self.assertEqual(len(result['runs']), 6); self.assertEqual(result['scheduled'], 6)
@@ -174,6 +185,7 @@ class LongtaskTests(unittest.TestCase):
         self.assertEqual(result['summary']['workspace-explicit']['mean_final_input_tokens'], 150)
         self.assertIsNotNone(result['seed'])
 
+    @POSIX
     def test_every_scheduled_trial_stays_in_the_denominator(self):
         def trial(arm, count, calls):
             calls.append(arm)
@@ -187,6 +199,7 @@ class LongtaskTests(unittest.TestCase):
         self.assertEqual(summary['markdown']['inconclusive'], 3); self.assertGreater(summary['workspace-explicit']['not_run'], 0)
         self.assertEqual(summary['workspace-explicit']['pass_rate'], summary['workspace-explicit']['passes'] / 3)
 
+    @POSIX
     def test_unexpected_trial_error_is_recorded_not_dropped(self):
         def boom(arm, count, calls): raise RuntimeError('transport broke')
         completed, result = self.run_all(n=1, trial=boom)
