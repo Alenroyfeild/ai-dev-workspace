@@ -44,6 +44,140 @@ class ClosedFollowupTests(unittest.TestCase):
     def capture(self, task, sid, source, client='codex'):
         return core.capture_decisions(self.root, str(source), client, task, sid)
 
+    def test_claude_hook_captures_only_after_verified_checkpoint_result(self):
+        self.git('branch', '-M', 'main')
+        task, sid = 'CLAUDE-1', '11111111-1111-4111-8111-111111111111'
+        core.task_new(self.root, task, 'Claude task', repo=str(self.root))
+        core.claim(self.root, task, 'fixture')
+        assist.observe(self.root, {'hook_event_name':'SessionStart', 'session_id':sid, 'client':'claude'})
+        result = core.checkpoint(self.root, task, 'done')
+        self.assertTrue(result.get('closing_nonce'))
+        source = self.home / '.claude/projects/example' / (sid + '.jsonl')
+        source.parent.mkdir(parents=True)
+        rows = [
+            {'type':'assistant', 'sessionId':sid, 'message':{'content':[{'type':'tool_use','id':'tool-1','name':'Bash','input':{'command':'ws checkpoint CLAUDE-1 --status done'}}]}},
+            {'type':'user', 'sessionId':sid, 'timestamp':core.now(), 'message':{'content':[{'type':'tool_result','tool_use_id':'tool-1','content':json.dumps(result)}]}},
+            {'type':'user', 'sessionId':sid, 'message':{'content':'Correction: always use violet instead.'}},
+        ]
+        source.write_text(''.join(json.dumps(row)+'\n' for row in rows))
+        payload={'hook_event_name':'Stop', 'session_id':sid, 'transcript_path':str(source)}
+        with mock.patch('sys.stdin',io.StringIO(json.dumps(payload))), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(['--workspace-root',str(self.root),'nudge','--hook','--client','claude']),0)
+        section=core.task_read(self.root,task,['Follow-up after done'])['sections']['Follow-up after done']
+        self.assertIn('violet', section)
+
+    def claude_closed(self):
+        self.git('branch', '-M', 'main')
+        task, sid = 'CLAUDE-2', '22222222-2222-4222-8222-222222222222'
+        core.task_new(self.root, task, 'Claude task', repo=str(self.root))
+        core.claim(self.root, task, 'fixture')
+        assist.observe(self.root, {'hook_event_name':'SessionStart', 'session_id':sid, 'client':'claude'})
+        result = core.checkpoint(self.root, task, 'done')
+        source = self.home / '.claude/projects/example' / (sid + '.jsonl')
+        source.parent.mkdir(parents=True, exist_ok=True)
+        rows = [
+            {'type':'assistant', 'sessionId':sid, 'message':{'content':[{'type':'tool_use','id':'tool-1','name':'Bash','input':{'command':'ws checkpoint CLAUDE-2 --status done'}}]}},
+            {'type':'user', 'sessionId':sid, 'timestamp':core.now(), 'message':{'content':[{'type':'tool_result','tool_use_id':'tool-1','content':json.dumps(result)}]}},
+        ]
+        source.write_text(''.join(json.dumps(row)+'\n' for row in rows))
+        return task, sid, source
+
+    def claude_append(self, source, sid, text):
+        with source.open('a') as f:
+            f.write(json.dumps({'type':'user','sessionId':sid,'message':{'content':text}})+'\n')
+
+    def test_claude_proof_rejects_wrong_session_client_and_command(self):
+        task,sid,source = self.claude_closed()
+        self.claude_append(source,sid,'Correction: always use violet.')
+        before=core.task_path(self.root,task).read_bytes()
+        other='33333333-3333-4333-8333-333333333333'
+        self.assertFalse(core.capture_decisions(self.root,str(source),'claude',task,other))
+        self.assertFalse(core.capture_decisions(self.root,str(source),'codex',task,sid))
+        original=source.read_text()
+        source.write_text(original.replace('checkpoint CLAUDE-2', 'checkpoint OTHER'))
+        self.assertFalse(core.capture_decisions(self.root,str(source),'claude',task,sid))
+        source.write_text(original.replace('tool-1', 'tool-2', 1))
+        self.assertFalse(core.capture_decisions(self.root,str(source),'claude',task,sid))
+        self.assertEqual(core.task_path(self.root,task).read_bytes(),before)
+
+    def test_claude_proof_requires_success_nonce_time_and_session(self):
+        task,sid,source=self.claude_closed()
+        self.claude_append(source,sid,'Correction: always use violet.')
+        original=source.read_text()
+        lines=original.splitlines()
+        for variant in ('nonce', 'failed', 'timestamp', 'session', 'missing', 'extra_id'):
+            with self.subTest(variant=variant):
+                rows=[json.loads(line) for line in lines]
+                if variant == 'nonce':
+                    result=json.loads(rows[1]['message']['content'][0]['content'])
+                    result['closing_nonce']='a'*32
+                    rows[1]['message']['content'][0]['content']=json.dumps(result)
+                elif variant == 'failed': rows[1]['message']['content'][0]['is_error']=True
+                elif variant == 'timestamp': rows[1]['timestamp']='2020-01-01T00:00:00+00:00'
+                elif variant == 'session': rows[1]['sessionId']='33333333-3333-4333-8333-333333333333'
+                elif variant == 'missing': rows.pop(1)
+                elif variant == 'extra_id': rows[0]['message']['content'][0]['input']['command']='ws checkpoint OTHER --status done'
+                source.write_text(''.join(json.dumps(row)+'\n' for row in rows))
+                self.assertFalse(core.capture_decisions(self.root,str(source),'claude',task,sid))
+                self.assertFalse((self.root/'.ws/closed-sessions'/f'{task}.json').exists())
+        source.write_text(original)
+        self.assertTrue(core.capture_decisions(self.root,str(source),'claude',task,sid))
+
+    def test_claude_ambiguous_duplicate_transcript_cannot_claim(self):
+        task,sid,source=self.claude_closed()
+        self.claude_append(source,sid,'Correction: use violet.')
+        other='33333333-3333-4333-8333-333333333333'
+        duplicate=source.with_name(other+'.jsonl')
+        duplicate.write_text(source.read_text().replace(sid,other))
+        self.assertFalse(core.capture_decisions(self.root,str(source),'claude',task,sid))
+        self.assertFalse((self.root/'.ws/closed-sessions'/f'{task}.json').exists())
+        duplicate.unlink()
+        self.assertTrue(core.capture_decisions(self.root,str(source),'claude',task,sid))
+
+    def test_claude_proof_accepts_snapshot_events_and_text_block_result(self):
+        task,sid,source=self.claude_closed()
+        rows=[json.loads(line) for line in source.read_text().splitlines()]
+        result=rows[1]['message']['content'][0]['content']
+        rows[1]['message']['content'][0]['content']=[{'type':'text','text':result}]
+        rows.insert(0,{'type':'file-history-snapshot','snapshot':{}})
+        source.write_text(''.join(json.dumps(row)+'\n' for row in rows))
+        self.claude_append(source,sid,'Correction: use violet.')
+        self.assertTrue(core.capture_decisions(self.root,str(source),'claude',task,sid))
+
+    def test_claude_initial_proof_is_time_limited(self):
+        task,sid,source=self.claude_closed()
+        self.claude_append(source,sid,'Correction: use violet.')
+        later=(datetime.datetime.fromisoformat(core.now())+datetime.timedelta(hours=24,seconds=2)).isoformat()
+        with mock.patch.object(core,'now',return_value=later):
+            self.assertFalse(core.capture_decisions(self.root,str(source),'claude',task,sid))
+        self.assertFalse((self.root/'.ws/closed-sessions'/f'{task}.json').exists())
+
+    def test_claude_quarantine_rejects_replacement_expiry_and_conflict(self):
+        task,sid,source=self.claude_closed()
+        token=core.task_read(self.root,task,['Objective'])['meta']['claim_token']
+        encoded=''.join('&#%d;' % ord(c) if i%3==0 else c for i,c in enumerate(token))
+        self.claude_append(source,sid,'Correction: only '+encoded+' is valid; never retry.')
+        self.assertTrue(core.capture_decisions(self.root,str(source),'claude',task,sid))
+        section=core.task_read(self.root,task,['Follow-up after done'])['sections']['Follow-up after done']
+        self.assertNotIn(token,section)
+        self.assertIn('[REDACTED]',section)
+        before=core.task_path(self.root,task).read_bytes(); original=source.read_bytes()
+        source.write_bytes(original[:30])
+        self.assertFalse(core.capture_decisions(self.root,str(source),'claude',task,sid))
+        source.write_bytes(original.replace(b'checkpoint CLAUDE-2',b'checkpoint CLAUDE-3'))
+        self.assertFalse(core.capture_decisions(self.root,str(source),'claude',task,sid))
+        source.write_bytes(original)
+        self.claude_append(source,sid,'Correction: use amber instead.')
+        later=(datetime.datetime.fromisoformat(core.now())+datetime.timedelta(hours=24,seconds=2)).isoformat()
+        with mock.patch.object(core,'now',return_value=later):
+            self.assertFalse(core.capture_decisions(self.root,str(source),'claude',task,sid))
+        self.assertEqual(core.task_path(self.root,task).read_bytes(),before)
+        path=core.task_path(self.root,task)
+        path.write_bytes(before+b'\n<<<<<<< HEAD\nconflict\n=======\nother\n>>>>>>> branch\n')
+        conflict=path.read_bytes()
+        self.assertFalse(core.capture_decisions(self.root,str(source),'claude',task,sid))
+        self.assertEqual(path.read_bytes(),conflict)
+
     def test_three_offline_miss_replays_keep_done_and_show_quarantine(self):
         for number,lane in enumerate(('lane-1824','lane-6339','lane-6421'),1):
             with self.subTest(lane=lane):

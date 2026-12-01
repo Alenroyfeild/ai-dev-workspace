@@ -36,7 +36,7 @@ def _state(root, task, meta, capture=False):
         if (meta.get('status') != 'done' or not token or worker != meta.get('claimed_by')
                 or token != meta.get('claim_token') or state['token'] != core.digest_text(token)
                 or state['checkpoint'] != meta.get('checkpoint_at')
-                or state['count'] != meta.get('checkpoint_count') or state['client'] != 'codex'
+                or state['count'] != meta.get('checkpoint_count') or state['client'] not in ('codex', 'claude')
                 or state['repo'] != meta.get('repo', '') or state['branch'] != meta.get('branch', '')):
             return None
         age = _age(state['checkpoint'])
@@ -66,6 +66,25 @@ def checkpointed(root, task, meta):
         return  # Missing/ambiguous identity must never grant capture authority.
 
 
+def claim_claude(root, task, meta, sid, source):
+    # Only the hook's own verified transcript may prove the exact completed checkpoint.
+    try:
+        path = _path(root, task)
+        if path.exists() or meta.get('status') != 'done' or not core._local_claim_matches(root, task, meta): return
+        age = _age(meta['checkpoint_at'])
+        if age < 0 or age > 86400 or core.conflicted(core.read_exact(core.task_path(root, task))): return
+        from . import assist, transcripts
+        if assist.session_task(root, sid) != task: return
+        size = transcripts.claude_unique_checkpoint_proof(source, sid, task, meta['closing_nonce'], meta['checkpoint_at'])
+        if not size: return
+        state = dict(client='claude', session=sid, checkpoint=meta['checkpoint_at'], count=meta['checkpoint_count'],
+                     token=core.digest_text(meta['claim_token']), repo=meta.get('repo', ''), branch=meta.get('branch', ''),
+                     size=size, prefix=hashlib.sha256(source[1][:size]).hexdigest(), transcript=str(source[0]))
+        core.atomic_write(path, json.dumps(state) + '\n')
+    except (core.WsError, OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        return
+
+
 def is_closing_session(root, task, client, sid):
     if not task or not sid: return False
     try:
@@ -78,6 +97,7 @@ def is_closing_session(root, task, client, sid):
 def authorize(root, task, meta, client, sid, source):
     state = _state(root, task, meta, capture=True)
     if not state or client != state['client'] or sid != state['session'] or source is None: return None
+    if client == 'claude' and state.get('transcript') != str(source[0]): return None
     from . import assist
     if assist.session_task(root, sid) != task: return None
     size = state['size']
@@ -190,7 +210,7 @@ def catchup(root, repo):
             meta = core.task_read(root, task['id'], ['Objective'])['meta']
             if not meta.get('repo') or core.repo_path(root, meta['repo']).resolve() != repo.resolve(): continue
             state = _state(root, task['id'], meta, capture=True)
-            if not state: continue
+            if not state or state['client'] != 'codex': continue
             source = transcripts.codex_session(state['session'])
             if source: core.capture_decisions(root, str(source[0]), 'codex', task['id'], state['session'], _source=source)
         except (core.WsError, OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError): continue

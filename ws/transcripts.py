@@ -120,3 +120,108 @@ def records(stream, client):
             yield {'type': 'assistant' if entry.get('type') == 'gemini' else 'user', 'timestamp': entry.get('timestamp'), 'message': {'content': blocks}}
         else:
             yield dict(entry, type=entry.get('type', entry.get('role')))  # Cursor and Codex chat transcripts are Claude-shaped.
+
+
+def claude_session(session_id, transcript_path):
+    """Read exactly the hook session's regular Claude project transcript."""
+    try:
+        if not isinstance(session_id, str) or not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', session_id): return None
+        home = Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude').absolute()
+        base = home / 'projects'
+        path = Path(transcript_path)
+        if not path.is_absolute() or path.name != session_id + '.jsonl': return None
+        if not path.is_relative_to(base) or any(unsafe(p) for p in (path, *path.parents) if p == home or home in p.parents): return None
+        before = path.stat()
+        limit = 50 * 1024 * 1024
+        if not stat.S_ISREG(before.st_mode) or before.st_size > limit: return None
+        with os.fdopen(os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)), 'rb') as stream:
+            opened = os.fstat(stream.fileno()); data = stream.read(limit + 1)
+        after = path.stat()
+        identity = lambda s: (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns)
+        if identity(before) != identity(opened) or identity(before) != identity(after) or len(data) > limit: return None
+        if any(unsafe(p) for p in (path, *path.parents) if p == home or home in p.parents): return None
+        return path, data
+    except (OSError, ValueError, TypeError, AttributeError, RecursionError):
+        return None
+
+
+def claude_checkpoint_proof(data, sid, task, nonce, checkpoint_at):
+    """Find one successful checkpoint tool result, and return its byte boundary."""
+    import shlex
+    try:
+        if not re.fullmatch(r'[0-9a-f]{32}', nonce): return None
+        at = datetime.datetime.fromisoformat(checkpoint_at.replace('Z', '+00:00'))
+        if at.tzinfo is None: return None
+        calls, matches, offset = {}, [], 0
+        for line in data.splitlines(keepends=True):
+            offset += len(line)
+            entry = json.loads(line)
+            if not isinstance(entry, dict): return None
+            if entry.get('type') not in ('assistant', 'user'): continue
+            if entry.get('sessionId') != sid: return None
+            message = entry.get('message', {})
+            blocks = message.get('content', []) if isinstance(message, dict) else []
+            if not isinstance(blocks, list): continue
+            for block in blocks:
+                if not isinstance(block, dict): continue
+                if entry.get('type') == 'assistant' and block.get('type') == 'tool_use' and block.get('name') == 'Bash':
+                    cmd = block.get('input', {}).get('command', '')
+                    if not isinstance(cmd, str): continue
+                    lexer = shlex.shlex(cmd, posix=True, punctuation_chars=True); lexer.whitespace_split = True; lexer.commenters = ''
+                    words = list(lexer)
+                    if any(w in (';', '&&', '||', '|', '&', '>', '>>', '<', '(', ')') for w in words): continue
+                    if len(words) < 4 or Path(words[0]).name != 'ws' or words[1] != 'checkpoint': continue
+                    args = words[2:]
+                    positional, statuses, i = [], [], 0
+                    options = {'--status', '--next', '--note', '--expected-sha', '--worker', '--token'}
+                    while i < len(args):
+                        arg = args[i]
+                        if arg.startswith('--'):
+                            option, equal, value = arg.partition('=')
+                            if option not in options: break
+                            if not equal:
+                                i += 1
+                                if i >= len(args): break
+                                value = args[i]
+                            if option == '--status': statuses.append(value)
+                        else: positional.append(arg)
+                        i += 1
+                    if i != len(args) or statuses != ['done'] or len(positional) > 1 or (positional and positional[0] != task): continue
+                    call_id = block.get('id')
+                    if not isinstance(call_id, str) or not call_id or call_id in calls: return None
+                    calls[call_id] = True
+                elif entry.get('type') == 'user' and block.get('type') == 'tool_result' and block.get('tool_use_id') in calls and not block.get('is_error'):
+                    stamp = datetime.datetime.fromisoformat(entry['timestamp'].replace('Z', '+00:00'))
+                    if stamp.tzinfo is None or stamp < at: continue
+                    content = block.get('content', '')
+                    if isinstance(content, list) and len(content) == 1 and isinstance(content[0], dict) and content[0].get('type') == 'text': content = content[0].get('text', '')
+                    result = json.loads(content)
+                    if isinstance(result, dict) and result.get('task') == task and result.get('status') == 'done' and result.get('closing_nonce') == nonce:
+                        matches.append(offset)
+        return matches[0] if len(matches) == 1 else None
+    except (ValueError, TypeError, KeyError, AttributeError, UnicodeError, RecursionError):
+        return None
+
+
+def claude_unique_checkpoint_proof(source, sid, task, nonce, checkpoint_at):
+    """Refuse ambiguous proofs among bounded sibling project transcripts."""
+    try:
+        path, data = source
+        size = claude_checkpoint_proof(data, sid, task, nonce, checkpoint_at)
+        if not size: return None
+        siblings = list(path.parent.iterdir())
+        if len(siblings) > 512: return None
+        total = len(data)
+        for other in siblings:
+            if other == path or other.suffix != '.jsonl': continue
+            other_sid = other.stem
+            if not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', other_sid): continue
+            snapshot = claude_session(other_sid, other)
+            if snapshot is None: return None
+            total += len(snapshot[1])
+            if total > 100 * 1024 * 1024: return None
+            if nonce.encode() in snapshot[1] and claude_checkpoint_proof(snapshot[1], other_sid, task, nonce, checkpoint_at):
+                return None
+        return size
+    except (OSError, ValueError, TypeError, AttributeError, RecursionError):
+        return None

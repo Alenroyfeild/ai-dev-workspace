@@ -1597,6 +1597,8 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
         if expected_sha and expected_sha != digest_text(text):
             raise WsError(f'Task changed since you read it; get the current sha with `ws task sha {task_id}` (and re-read what changed) before checkpointing.')
         values = {'status': status, 'updated': now(), 'checkpoint_at': now(), 'checkpoint_count': int(meta.get('checkpoint_count', 0)) + 1}
+        nonce = uuid.uuid4().hex if status == 'done' else ''
+        if nonce: values['closing_nonce'] = nonce
         head = _task_git(root, task_id, 'rev-parse', 'HEAD').strip()
         if re.fullmatch(r'[0-9a-f]{40,64}', head): values['checkpoint_commit'] = head  # lets brief spot stale memory
         if 'checkpoint_commit' in values:  # uncommitted edits at checkpoint, so brief can tell when they vanish
@@ -1626,6 +1628,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
         closed_followup.checkpointed(root, task_id, parse_meta(text))
         refresh_native(root, locked=True)
     result = {'task': task_id, 'status': status, 'sha': digest_text(text)}
+    if nonce: result['closing_nonce'] = nonce
     from . import team_auto
     update = team_auto.maybe_pull(root)
     if update is not None: result['team_update'] = update
@@ -2856,13 +2859,19 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
                 source = _source if _source is not None else codex_session(session_id)
                 if source and (unsafe(path) or path.resolve() != source[0].resolve()): source = None
             except (OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError): pass
+        if client == 'claude' and session_id is not None:
+            from .transcripts import claude_session
+            source = claude_session(session_id, path)
         if path.stat().st_size > 50 * 1024 * 1024:
             return 'transcript_too_large'
         # ponytail: scan at most 50 MB per hook; add incremental reads if sessions outgrow this.
         data = source[1].decode('utf-8') if source else read_text(path, errors='strict')
         if task_id and task_read(root, task_id, ['Objective'])['meta'].get('status') == 'done':
             from . import closed_followup
-            followup = closed_followup.authorize(root, task_id, task_read(root, task_id, ['Objective'])['meta'], client, session_id, source)
+            meta = task_read(root, task_id, ['Objective'])['meta']
+            if client == 'claude' and source is not None:
+                closed_followup.claim_claude(root, task_id, meta, session_id, source)
+            followup = closed_followup.authorize(root, task_id, meta, client, session_id, source)
             if not followup: return 'no_local_claim'
             data = source[1][followup['size']:].decode('utf-8')
         with io.StringIO(data) as stream:
