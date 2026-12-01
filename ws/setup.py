@@ -42,11 +42,15 @@ def selection_json(text, values):
     return text
 
 
+def assistant_names():
+    return json.loads((core.KIT / 'template/routing.json').read_text(encoding='utf-8'))['_ws_managed']['providers']
+
+
 def validate_assistants(assistants):
     if not isinstance(assistants, list) or not assistants or any(not isinstance(name, str) for name in assistants):
         raise core.WsError('Choose assistants with --assistants a,b.')
     assistants = list(dict.fromkeys('copilot' if name == 'vscode' else name for name in assistants))
-    known = json.loads((core.KIT / 'template/routing.json').read_text(encoding='utf-8'))['_ws_managed']['providers']
+    known = assistant_names()
     if (bad := [name for name in assistants if name not in known and name != 'vscode']):
         raise core.WsError(f'Unknown assistant {bad[0]}. Choose from: {", ".join(known)}.')
     return assistants

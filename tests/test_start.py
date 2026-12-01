@@ -86,6 +86,48 @@ class StartTests(unittest.TestCase):
         self.assertIn('codex', err)
         self.assertEqual(len(err.strip().splitlines()), 1)
 
+    def test_widen_explicitly_after_narrow_start_and_undo(self):
+        self.assertEqual(self.start('--yes', '--assistants', 'claude')[0], 0)
+        code, output, _ = self.start('--yes')
+        self.assertEqual(code, 0)
+        self.assertIn('ws start --assistants claude,codex', output)
+        self.assertFalse((self.repo / '.codex/hooks.json').exists())
+        code, _, preview = self.start('--yes', '--assistants', 'claude,codex')
+        self.assertEqual(code, 0, preview)
+        self.assertTrue((self.repo / '.codex/hooks.json').is_file())
+        self.assertTrue((self.repo / '.codex/config.toml').is_file())
+        state = json.loads((self.repo / '.ws-start.json').read_text())
+        self.assertIn('codex', state['assistants'])
+        self.assertIn('.codex/hooks.json', state['files'])
+        self.assertIn('.codex/config.toml', state['files'])
+        self.assertEqual(self.start('--undo', '--yes')[0], 0)
+        for name in state['files']:
+            self.assertFalse((self.repo / name).exists(), name)
+
+    def test_widen_preview_and_decline_do_not_change_existing_wiring(self):
+        self.assertEqual(self.start('--yes', '--assistants', 'claude')[0], 0)
+        link = self.repo / '.ws-start.json'
+        before = link.read_bytes()
+        code, _, preview = self.start('--dry-run', '--assistants', 'claude,codex')
+        self.assertEqual(code, 0, preview)
+        self.assertIn('.codex/hooks.json', preview)
+        self.assertIn('.codex/config.toml', preview)
+        self.assertEqual(link.read_bytes(), before)
+        self.assertFalse((self.repo / '.codex/hooks.json').exists())
+        with mock.patch('builtins.input', return_value='n'):
+            self.start('--assistants', 'claude,codex')
+        self.assertEqual(link.read_bytes(), before)
+        self.assertFalse((self.repo / '.codex/hooks.json').exists())
+        self.assertEqual(self.start('--undo', '--yes')[0], 0)
+
+    def test_empty_assistants_explains_valid_names(self):
+        code, _, err = self.start('--yes', '--assistants', '')
+        self.assertEqual(code, 2)
+        self.assertIn('no assistants given', err.lower())
+        self.assertIn('claude', err)
+        self.assertIn('codex', err)
+        self.assertEqual(len(err.strip().splitlines()), 1)
+
     def test_start_refusals_are_not_mislabeled_as_file_errors(self):
         code, _, err = self.start('--undo')
         self.assertEqual(code, 2)
