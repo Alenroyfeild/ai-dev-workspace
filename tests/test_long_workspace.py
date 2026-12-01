@@ -13,7 +13,7 @@ from unittest import mock
 from fixtures import long_workspace
 from fixtures.long_workspace import EARLY_SEARCH, LATEST_DECISION, NEXT_ACTION, create
 from testutil import rmtree_owned
-from ws import core
+from ws import core, resume
 
 KIT = Path(__file__).resolve().parents[1]
 
@@ -270,8 +270,8 @@ class LongWorkspaceTests(unittest.TestCase):
             'Next action: Review the synthetic handoff before continuing.\nBlockers: None yet.\n'
             'Do not redo: - Do not repeat the synthetic rejected step.\n'
             'Claim: claimed in this workspace: continue; ws claim resumes it\n'
-            "Checkpoint: ws checkpoint main --status in_progress --next 'Review the synthetic handoff before continuing.'\n"
-            'Checkpoint: ws checkpoint main --status done\n')
+            + ''.join(f'Checkpoint: {line}\n' for line in resume.checkpoint_commands(  # platform quoting
+                'main', 'Review the synthetic handoff before continuing.')))
 
     def test_index_never_exposes_private_items(self):
         path = self.workspace / 'vault/Tasks/main.md'

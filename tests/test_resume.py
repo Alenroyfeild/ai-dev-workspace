@@ -1,5 +1,6 @@
 """One bounded, private-safe resume result for CLI and existing MCP brief."""
 import json
+import unittest
 from unittest import mock
 
 from mcp import server
@@ -89,6 +90,13 @@ class ResumeTests(Base):
         self.assertNotIn('--status in_progress --next', result)
         self.assertIn('exact command unavailable', result)
 
+    def test_windows_quote_characters_fall_back_to_the_done_line(self):
+        with mock.patch.object(core, 'WINDOWS', True):
+            self.assertEqual(resume.checkpoint_commands('T-1', "keep the user's quote"), ['ws checkpoint T-1 --status done'])
+            self.assertEqual(resume.checkpoint_commands('T-1', 'Write the migration'),
+                             ['ws checkpoint T-1 --status in_progress --next "Write the migration"', 'ws checkpoint T-1 --status done'])
+
+    @unittest.skipIf(core.WINDOWS, 'Windows renders quote characters as the done line only (test above)')
     def test_ready_checkpoint_command_preserves_the_exact_action(self):
         import shlex
         from ws import resume

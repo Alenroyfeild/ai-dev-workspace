@@ -1,7 +1,7 @@
 import json
 
 from test_ws import Base
-from ws import core
+from ws import core, resume
 from testutil import run_ws
 
 
@@ -77,8 +77,8 @@ class VisibleMemoryTests(Base):
             data = self.hook(*client)
             self.assertEqual(data['systemMessage'], 'Remembered: 1 decision · next: Write the migration')
             self.assertEqual(data['hookSpecificOutput']['hookEventName'], 'SessionStart')
-            expected = (core.brief(self.root) + "\nCheckpoint: ws checkpoint T-1 --status in_progress --next 'Write the migration'"
-                        + '\nCheckpoint: ws checkpoint T-1 --status done')
+            expected = core.brief(self.root) + ''.join(  # platform quoting
+                '\nCheckpoint: ' + line for line in resume.checkpoint_commands('T-1', 'Write the migration'))
             self.assertEqual(data['hookSpecificOutput']['additionalContext'], expected)
             self.assertIn('ws checkpoint T-1 --status in_progress --next', expected)
             self.assertIn('ws checkpoint T-1 --status done', expected)
