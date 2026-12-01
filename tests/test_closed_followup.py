@@ -116,7 +116,7 @@ class ClosedFollowupTests(unittest.TestCase):
         self.claude_append(source,sid,'Correction: always use violet.')
         original=source.read_text()
         lines=original.splitlines()
-        for variant in ('nonce', 'failed', 'timestamp', 'session', 'missing', 'extra_id'):
+        for variant in ('nonce', 'failed', 'timestamp', 'session', 'missing', 'extra_id', 'or_chain'):
             with self.subTest(variant=variant):
                 rows=[json.loads(line) for line in lines]
                 if variant == 'nonce':
@@ -128,6 +128,7 @@ class ClosedFollowupTests(unittest.TestCase):
                 elif variant == 'session': rows[1]['sessionId']='33333333-3333-4333-8333-333333333333'
                 elif variant == 'missing': rows.pop(1)
                 elif variant == 'extra_id': rows[0]['message']['content'][0]['input']['command']='ws checkpoint OTHER --status done'
+                elif variant == 'or_chain': rows[0]['message']['content'][0]['input']['command']='false || ws checkpoint CLAUDE-2 --status done'
                 source.write_text(''.join(json.dumps(row)+'\n' for row in rows))
                 self.assertFalse(core.capture_decisions(self.root,str(source),'claude',task,sid))
                 self.assertFalse((self.root/'.ws/closed-sessions'/f'{task}.json').exists())
@@ -194,6 +195,44 @@ class ClosedFollowupTests(unittest.TestCase):
             self.assertEqual(cli.main(['--workspace-root',str(self.root),'nudge','--hook','--client','claude']),0)
         text=core.task_read(self.root,task,['Follow-up after done'])['sections']['Follow-up after done']
         self.assertIn('violet',text)
+
+    def test_claude_accepts_final_checkpoint_chained_after_a_check(self):
+        task,sid,source=self.claude_closed()
+        rows=[json.loads(line) for line in source.read_text().splitlines()]
+        rows[0]['message']['content'][0]['input']['command']='true && ws checkpoint CLAUDE-2 --status done'
+        output=rows[1]['message']['content'][0]['content']
+        rows[1]['message']['content'][0]['content']='check passed\n'+output
+        source.write_text(''.join(json.dumps(row)+'\n' for row in rows))
+        self.claude_append(source,sid,'Correction: always use violet.')
+        self.assertTrue(core.capture_decisions(self.root,str(source),'claude',task,sid))
+
+    def test_claude_mcp_checkpoint_nonce_proves_same_session(self):
+        task,sid,source=self.claude_closed()
+        rows=[json.loads(line) for line in source.read_text().splitlines()]
+        call=rows[0]['message']['content'][0]
+        call['name']='mcp__ai-dev-workspace__checkpoint'
+        call['input']={'id':task,'status':'done'}
+        output=rows[1]['message']['content'][0]['content']
+        rows[1]['message']['content'][0]['content']=json.dumps({'content':[{'type':'text','text':output}],'isError':False})
+        source.write_text(''.join(json.dumps(row)+'\n' for row in rows))
+        self.claude_append(source,sid,'Correction: always use violet.')
+        self.assertTrue(core.capture_decisions(self.root,str(source),'claude',task,sid))
+
+    def test_claude_rejects_forged_mcp_server_and_wrong_task(self):
+        task,sid,source=self.claude_closed()
+        rows=[json.loads(line) for line in source.read_text().splitlines()]
+        call=rows[0]['message']['content'][0]
+        call['name']='mcp__other__checkpoint'
+        call['input']={'id':task,'status':'done'}
+        source.write_text(''.join(json.dumps(row)+'\n' for row in rows))
+        self.claude_append(source,sid,'Correction: always use violet.')
+        self.assertFalse(core.capture_decisions(self.root,str(source),'claude',task,sid))
+        call['name']='mcp__ai-dev-workspace__checkpoint'
+        call['input']['id']='OTHER'
+        source.write_text(''.join(json.dumps(row)+'\n' for row in rows))
+        self.claude_append(source,sid,'Correction: always use violet.')
+        self.assertFalse(core.capture_decisions(self.root,str(source),'claude',task,sid))
+        self.assertFalse((self.root/'.ws/closed-sessions'/f'{task}.json').exists())
 
     def test_claude_initial_proof_is_time_limited(self):
         task,sid,source=self.claude_closed()

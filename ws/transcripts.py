@@ -164,12 +164,24 @@ def claude_checkpoint_proof(data, sid, task, nonce, checkpoint_at):
             if not isinstance(blocks, list): continue
             for block in blocks:
                 if not isinstance(block, dict): continue
-                if entry.get('type') == 'assistant' and block.get('type') == 'tool_use' and block.get('name') == 'Bash':
+                if entry.get('type') == 'assistant' and block.get('type') == 'tool_use' and block.get('name') == 'mcp__ai-dev-workspace__checkpoint':
+                    arguments = block.get('input')
+                    if not isinstance(arguments, dict) or arguments.get('status') != 'done' or arguments.get('id') not in (None, task): continue
+                    call_id = block.get('id')
+                    if not isinstance(call_id, str) or not call_id or call_id in calls: return None
+                    calls[call_id] = True
+                elif entry.get('type') == 'assistant' and block.get('type') == 'tool_use' and block.get('name') == 'Bash':
                     cmd = block.get('input', {}).get('command', '')
                     if not isinstance(cmd, str): continue
                     lexer = shlex.shlex(cmd, posix=True, punctuation_chars=True); lexer.whitespace_split = True; lexer.commenters = ''
                     words = list(lexer)
-                    if any(w in (';', '&&', '||', '|', '&', '>', '>>', '<', '(', ')') for w in words): continue
+                    if any(w in (';', '||', '|', '&', '>', '>>', '<', '(', ')') or '$(' in w or chr(96) in w for w in words): continue
+                    # Only a direct checkpoint or the final command after successful && checks.
+                    if '&&' in words:
+                        segments = ' '.join('x' if word != '&&' else '&&' for word in words).split('&&')
+                        if any(not segment.strip() for segment in segments): continue
+                        last_and = len(words) - 1 - words[::-1].index('&&')
+                        words = words[last_and + 1:]
                     if len(words) < 4 or Path(words[0]).name != 'ws' or words[1] != 'checkpoint': continue
                     args = words[2:]
                     positional, statuses, i = [], [], 0
@@ -195,7 +207,20 @@ def claude_checkpoint_proof(data, sid, task, nonce, checkpoint_at):
                     if stamp.tzinfo is None or stamp < at: continue
                     content = block.get('content', '')
                     if isinstance(content, list) and len(content) == 1 and isinstance(content[0], dict) and content[0].get('type') == 'text': content = content[0].get('text', '')
-                    result = json.loads(content)
+                    if not isinstance(content, str) or len(content) > 65536 or content.count('{') > 256: continue
+                    decoder = json.JSONDecoder()
+                    results = []
+                    for index, char in enumerate(content):
+                        if char != '{': continue
+                        try: value, end = decoder.raw_decode(content[index:])
+                        except ValueError: continue
+                        if not content[index + end:].strip() and isinstance(value, dict): results.append(value)
+                    if len(results) != 1: continue
+                    result = results[0]
+                    if 'content' in result:
+                        wrapped = result['content']
+                        if result.get('isError') is not False or not isinstance(wrapped, list) or len(wrapped) != 1 or not isinstance(wrapped[0], dict) or wrapped[0].get('type') != 'text': continue
+                        result = json.loads(wrapped[0].get('text', ''))
                     if isinstance(result, dict) and result.get('task') == task and result.get('status') == 'done' and result.get('closing_nonce') == nonce:
                         matches.append(offset)
         return matches[0] if len(matches) == 1 else None
