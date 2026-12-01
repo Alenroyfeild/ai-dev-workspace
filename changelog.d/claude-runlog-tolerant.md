@@ -1,0 +1,1 @@
+Changed: `ws run log` accepts natural values: result aliases (pass, success, done, fail, error), `--files` as a count or a path list (only the count is stored), `--findings` as a count or free text (stored as a count plus a redacted note). A bare `--check cmd` now shows an example of the right form.
