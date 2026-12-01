@@ -14,7 +14,7 @@ from pathlib import Path
 
 kit = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(kit.parent if (kit / 'core.py').is_file() else kit))
-from ws import core, assist, orchestration, checkpoint_warning, user_standing  # noqa: E402
+from ws import core, assist, orchestration, checkpoint_warning, user_standing, resume  # noqa: E402
 
 PROTOCOL = '2025-06-18'
 MODERN = '2026-07-28'
@@ -87,7 +87,7 @@ TOOLS = {
                         S(query=string('')), lambda r, a: core.session_search(a['query'], hide_private=True)),
     'codebase_map': ('Map configured or supplied repo.',
                      S(repo=string('', True)), lambda r, a: core.codebase_map(r, a.get('repo'))),
-    'brief': ('Show local task memory.', S(), lambda r, a: core.brief(r)),
+    'brief': ('Task state and notices.', S(id=string('', True)), lambda r, a: resume.build(r, a.get('id'))),
     'nudge': ('Remind claims stale 30+ min.', S(), lambda r, a: core.nudge(r)),
     'connect_client': ('Write project config; Codex global config is preview-only.',
                        S(client={'type': 'string', 'enum': ['claude', 'codex', 'cursor']}),

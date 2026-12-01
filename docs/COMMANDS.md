@@ -36,6 +36,7 @@ Most commands run from inside a workspace folder, or with `WS_ROOT` set. `ws dem
 | `ws demo` | Try remembered decisions in a throwaway workspace, from any folder, with no assistant or network: saves a sample decision, reads its brief in a fresh process, then removes the demo files. Your own workspace and assistant settings are not touched. |
 | `ws nudge` | Print the checkpoint reminder for unrecorded work. Use `ws nudge --pause` to pause the current session's reminder, then `ws nudge --resume` to resume it. The Stop and pre-compact hooks run it (`--hook`, `--client` as for `ws brief`). |
 | `ws status` | Workspace overview. `--text` gives a readable summary. |
+| `ws resume [ID]` | Read bounded task state, next action, blockers, latest checkpoint, matching lessons and local notices in one result; MCP `brief` returns the same view. The result shows checkpoint commands when safe. Notices are local and read-only; `ws notices` refreshes them. |
 | `ws audit [repo] [--text]` | Score a repo's AI assistant setup (instruction files and size, references to missing files, memory, hooks, MCP server count, stale tasks) and list the top 3 fixes. Read-only, offline, safe to paste. `--text` forces the readable summary. |
 | `ws doctor` | Show what is installed, which assistants are connected and what is missing. `--mcp` runs the MCP connection checks. In a terminal it prints a short text summary starting with an `OK:` or `Needs attention:` line (`--text` forces it); piped output and scripts get JSON, and `--json` forces JSON in a terminal. |
 

@@ -39,7 +39,7 @@ def _block_prompt(client, reason):
     return 0
 
 
-DAILY_COMMANDS = ('demo', 'start', 'status', 'task', 'claim', 'checkpoint', 'remember', 'search', 'lesson', 'doctor')
+DAILY_COMMANDS = ('demo', 'start', 'status', 'resume', 'task', 'claim', 'checkpoint', 'remember', 'search', 'lesson', 'doctor')
 
 
 class GroupedHelpFormatter(argparse.HelpFormatter):
@@ -477,6 +477,7 @@ def main(argv=None):
     sub.add_parser('version', help='print the installed kit version')
     s = sub.add_parser('upgrade', help='preview or apply managed workspace updates'); s.add_argument('--dry-run', action='store_true', help='print the changes without writing them'); s.add_argument('--diff', action='store_true', help='show the full diff of every file, not the summary'); s.add_argument('--yes', action='store_true', help='apply without asking (needed in scripts: closed input is no answer and refuses)')
     s.add_argument('--json', action='store_true', help='print JSON instead of human-readable text')
+    s = sub.add_parser('resume', help='one bounded read of task state, context and local notices'); s.add_argument('id', nargs='?', help='task ID; default current task')
     sub.add_parser('notices', help='updates, fixed issues and unshared feedback worth mentioning')
     s = sub.add_parser('assist', help='suggest improvements; apply only after explicit permission')
     s.add_argument('action', nargs='?', choices=('apply', 'decide')); s.add_argument('id', nargs='?')
@@ -667,6 +668,10 @@ def main(argv=None):
             if a.cmd != 'pack' or not str(exc).startswith('No workspace.json found'): raise
             name = a.name or '<name>'  # a pack needs a workspace, which `ws start` creates
             raise core.WsError(f'No workspace.json found here or above. In a git repo run `ws start` first, then `ws pack {a.action} {name}` and `ws start` again to wire it; otherwise `ws init <dir>`, or set WS_ROOT.')
+        def brief_with_commands(task_id):
+            from . import resume
+            message, summary = core.brief_and_summary(root, task_id, hint=True)
+            return resume.brief_with_commands(root, message), summary
         @core.contextlib.contextmanager
         def saved_locally():  # the record is already saved; say so when sharing it cannot go ahead
             try: yield
@@ -876,7 +881,7 @@ def main(argv=None):
                 if a.cmd == 'nudge' and payload.get('hook_event_name') in ('PreCompact', 'Stop', 'preCompact', 'stop', 'sessionEnd', 'PreCompress', 'AfterAgent', 'SessionEnd'):
                     core.capture_decisions(root, payload.get('transcript_path'), a.client,
                                            assist.session_task(root, payload.get('session_id')), payload.get('session_id'))
-                message, summary = core.brief_and_summary(root, branch_task, hint=True) if a.cmd == 'brief' else ('', '')
+                message, summary = brief_with_commands(branch_task) if a.cmd == 'brief' else ('', '')
                 if a.client == 'antigravity':
                     out({'injectSteps': [{'systemMessage': {'systemMessage': message}}]} if message else {})
                     return 0
@@ -889,7 +894,7 @@ def main(argv=None):
                 core.capture_decisions(root, payload.get('transcript_path'), 'claude',
                                        assist.session_task(root, payload.get('session_id')))
             if a.cmd == 'brief' and a.refresh: core.refresh_native(root)
-            message, summary = core.brief_and_summary(root, branch_task, hint=True) if a.cmd == 'brief' else (core.nudge(root, payload.get('session_id') if a.hook else None), '')
+            message, summary = brief_with_commands(branch_task) if a.cmd == 'brief' else (core.nudge(root, payload.get('session_id') if a.hook else None), '')
             if a.hook and a.cmd == 'nudge':
                 if payload.get('hook_event_name') == 'Stop':
                     uses = claude_tool_uses(payload.get('transcript_path'))
@@ -927,6 +932,9 @@ def main(argv=None):
                 else:
                     print('Codex MCP config: preview only; not applied. To apply it, run `ws connect codex --write` (an existing config is backed up).', file=sys.stderr)
             out(result['config'] if a.client == 'codex' and not a.write else result)
+        elif a.cmd == 'resume':
+            from . import resume
+            out(resume.build(root, a.id))
         elif a.cmd == 'notices':
             out('\n'.join(f"- {n['message']} → {n['suggest']}" for n in core.notices(root)) or 'Nothing to report.')
         elif a.cmd == 'validate':

@@ -269,7 +269,9 @@ class LongWorkspaceTests(unittest.TestCase):
             'Explicit Handoff (saved task record): Decision: Keep the small record.\n'
             'Next action: Review the synthetic handoff before continuing.\nBlockers: None yet.\n'
             'Do not redo: - Do not repeat the synthetic rejected step.\n'
-            'Claim: claimed in this workspace: continue; ws claim resumes it\n')
+            'Claim: claimed in this workspace: continue; ws claim resumes it\n'
+            "Checkpoint: ws checkpoint main --status in_progress --next 'Review the synthetic handoff before continuing.'\n"
+            'Checkpoint: ws checkpoint main --status done\n')
 
     def test_index_never_exposes_private_items(self):
         path = self.workspace / 'vault/Tasks/main.md'
