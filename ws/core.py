@@ -2574,7 +2574,7 @@ def _branch_hint(root):
         task = repo_mod.branch_task(root, here, name)
     except (WsError, OSError, ValueError, subprocess.SubprocessError, TypeError): return ''
     if task_path(root, task).exists(): return f'Branch {name} has task {task}: run ws claim {task}.'
-    return f'Branch {name} has no task yet: run ws task new {shlex.quote(task)} {shlex.quote(name)} --branch {shlex.quote(name)} --repo {shlex.quote(str(here))}, then ws claim {shlex.quote(task)}.'
+    return f'Branch {name} has no task yet: run ws task new {shlex.quote(task)} {shlex.quote(name)} --branch {shlex.quote(name)} --repo {shlex.quote(str(here))}, then ws claim {shlex.quote(task)}. Or create a branch with git switch -c my-task and start a new session; the branch becomes the task.'
 
 
 def _brief(root, task_id=None, hint=False):
