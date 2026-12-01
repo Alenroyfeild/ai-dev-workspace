@@ -157,7 +157,7 @@ def load_json(text, name, fix='restore it from a backup or fix the JSON by hand'
     try:
         return json.loads(text)
     except (ValueError, RecursionError) as exc:
-        raise WsError(f'{name} is damaged ({exc}). Next: keep a copy of it, then {fix}, and run the command again.') from None
+        raise WsError(f'{name} is damaged ({exc}). Next: run the command again after you keep a copy of it and {fix}.') from None
 
 
 def now():
@@ -1185,7 +1185,7 @@ RESERVED_RE = re.compile(r'(?i)(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\..*)?')  #
 
 def task_path(root, task_id):
     if not ID_RE.fullmatch(task_id or ''):
-        raise WsError('Task IDs use letters, digits, dot, dash or underscore (e.g. JIRA-123, fix-login).')
+        raise WsError('Use letters, digits, dot, dash or underscore in task IDs (e.g. JIRA-123, fix-login).')
     return inside(vault(root) / 'Tasks' / f'{task_id}.md', [root])
 
 
@@ -1198,7 +1198,7 @@ def existing_task_path(root, task_id):
 
 def _local_claim_path(root, task_id):
     if not ID_RE.fullmatch(task_id or ''):
-        raise WsError('Task IDs use letters, digits, dot, dash or underscore (e.g. JIRA-123, fix-login).')
+        raise WsError('Use letters, digits, dot, dash or underscore in task IDs (e.g. JIRA-123, fix-login).')
     return inside(root / '.ws' / 'claims' / f'{task_id}.json', [root])
 
 
@@ -1315,7 +1315,7 @@ def task_depend(root, task_id, other):
         deps = graph.get(task_id, [])
         if other not in deps:
             if _cycle_through({**graph, task_id: deps + [other]}, task_id):
-                raise WsError(f'{task_id} -> {other} would create a dependency cycle.')
+                raise WsError(f'{task_id} -> {other} would create a dependency cycle; remove one of the dependencies.')
             deps = deps + [other]
             path = task_path(root, task_id)
             atomic_write(path, set_meta(read_exact(path), {'depends_on': ', '.join(deps)}))
@@ -1376,7 +1376,7 @@ def _parse_import(path):
             items.append({'key': key, 'title': ' '.join(rest.split()) or key, 'objective': '',
                           'status': 'done' if mark in 'xX' else 'ready', 'deps': deps})
     if not items:
-        raise WsError(f'No tasks found in {path}; check the file format (ws import --help), then retry.')
+        raise WsError(f'No tasks found in {path}; check the file format (ws task import --help), then retry.')
     return items, ignored
 
 
@@ -1562,7 +1562,7 @@ def release(root, task_id, worker=None, token=None):
         if conflicted(text): raise WsError(conflict_hint(task_id))
         meta = parse_meta(text)
         if meta.get('claimed_by') != worker or meta.get('claim_token') != token:
-            raise WsError('Worker/token do not match the claim; nothing changed.')
+            raise WsError('Worker/token do not match the claim; nothing changed. Use the worker and token from the claim.')
         atomic_write(path, set_meta(text, {'claimed_by': '', 'claim_token': '', 'claimed_at': ''}))
         _local_claim_path(root, task_id).unlink(missing_ok=True)
     return {'task': task_id, 'released': True}
@@ -1945,7 +1945,7 @@ def _standing_fields(root):
 def lesson_add(root, text, tags=(), paths=(), area='', always=False):
     text = ' '.join(plain_text(text).split())
     if len(text) < 10:
-        raise WsError('Write the lesson as: what happened → rule.')
+        raise WsError('Rephrase the lesson as: what happened → rule.')
     if always:
         if len(text.split()) > STANDING_MAX_WORDS:
             raise WsError(f'A standing rule must fit in {STANDING_MAX_WORDS} words, since every brief shows it in full; shorten it and retry.')
@@ -1986,10 +1986,10 @@ def lesson_search(root, query):
 def lesson_review(root, days=60):
     """Read-only aging by saved lesson date, never inferred last-use history."""
     if isinstance(days, bool) or not isinstance(days, int) or days < 0:
-        raise WsError('Lesson review days must be a non-negative integer.')
+        raise WsError('Lesson review days must be a non-negative integer; pass --days 0 or more.')
     today = datetime.date.fromisoformat(now()[:10])
     try: cutoff = today - datetime.timedelta(days=days)
-    except OverflowError: raise WsError('Lesson review days exceeds the calendar range.') from None
+    except OverflowError: raise WsError('Lesson review days exceeds the calendar range; pass a smaller --days value.') from None
     path = inside(vault(root) / 'Learnings.md', [root])
     raw = strip_private(read_lenient(path)) if path.exists() else ''
     rows, undated = [], 0
@@ -2774,7 +2774,7 @@ def _codex_cursor(root, task_id, value=None):
         raise WsError('Invalid capture state in .ws/codex-capture; run ws doctor.')
     if 'started' in value:
         if not isinstance(value['started'], str) or datetime.datetime.fromisoformat(value['started'].replace('Z', '+00:00')).tzinfo is None:
-            raise WsError('Invalid capture start stamp.')
+            raise WsError('Invalid capture start stamp; run ws doctor.')
     return value
 
 
@@ -3075,7 +3075,7 @@ def _focus_pattern(source):
     try:
         parsed = sre_parse.parse(source)
     except re.error as exc:
-        raise WsError(f'Invalid focus regular expression (fix the pattern): {exc}')
+        raise WsError(f'Invalid focus regular expression; fix the pattern: {exc}')
     repeats = [0]
     simple = {sre_parse.LITERAL, sre_parse.NOT_LITERAL, sre_parse.ANY,
               sre_parse.IN, sre_parse.CATEGORY}
@@ -3234,7 +3234,7 @@ def run_log(root, task_id, step, provider, model='', tokens_in=0, tokens_out=0, 
     for check in checks:
         command, separator, code = redacted_line(check, 'Check').rpartition('=')
         if not separator or not command.strip() or not re.fullmatch(r'-?\d+', code):
-            raise WsError('Check must be <command>=<integer exit code>; commands are recorded, not executed.')
+            raise WsError('Check must be <command>=<integer exit code>; use that form (commands are recorded, not executed).')
         parsed.append({'command': command, 'exit_code': int(code)})
     if parsed:
         entry['checks'] = parsed
@@ -3931,7 +3931,7 @@ def update_kit():
     if os.environ.get('WS_OFFLINE') == '1':
         return _offline('kit updates')
     if not (KIT / '.git').exists():
-        raise WsError(f'{KIT} is not a git clone; download the new release from GitHub instead.')
+        raise WsError(f'{KIT} is not a git clone; use the new release from GitHub instead.')
     dirty = subprocess.run(['git', '-C', str(KIT), 'status', '--porcelain'], capture_output=True, encoding='utf-8', errors='replace').stdout.strip()
     if dirty:
         raise WsError('The kit has local changes; commit or stash them first. Nothing was changed.')
@@ -4055,7 +4055,7 @@ def notices(root):
             deadline = time.monotonic() + 6  # session-start call: bound the whole daily check, not just each request
 
             def bounded(url):
-                if time.monotonic() > deadline: raise WsError('feedback check time budget used; it retries tomorrow')
+                if time.monotonic() > deadline: raise WsError('feedback check time budget used; retry tomorrow')
                 return _get_json(url)
             result = support.sync_feedback(root, fetch=bounded)
             notify = dict.fromkeys(result['closed'] + result['release_mentions'])

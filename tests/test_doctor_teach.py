@@ -48,10 +48,12 @@ class CardDiagnosticTests(Base):
 
 # Modules whose error literals are audited; add a module here once its messages all state a fix.
 AUDITED = ('core.py', 'cli.py', 'cards.py', 'claude_mem.py')
-ACTION = re.compile(r'(?i)\b(use|run|see|try|pass|set|choose|remove|shorten|claim|release|reopen|commit|stash|review|retry|fix|'
-                    r'write|add|check|create|delete|rename|install|download|ask|give|edit|replace|split|move|clean|reduce|wait|'
-                    r'start|open|restore|enable|disable|select|provide|rephrase|simplify|re-save|trim)\b|\bws\s|`|'
-                    r'Available:|Valid (?:note )?sections:|must be one of|is one of|Expected .* like')  # listing valid values is a fix
+_VERBS = (r'use|run|pass|choose|remove|shorten|claim|release|reopen|commit|stash|review|retry|fix|rephrase|simplify|re-save|'
+          r'trim|add|set|check|see|restore|delete|rename|create|edit|ask')
+# A message states a fix when it has a ws command, a backtick or --flag; an imperative verb opening a clause after ; . or :
+# (or the whole message); or an explicit list of valid values.
+ACTION = re.compile(r'(?i)\bws\s|`|(?<![\w-])--[a-z]|^(?:use|run|pass|choose|remove|shorten|retry|rephrase|simplify|trim|claim|release|reopen|commit|stash)\b|[;.:]\s+(?:' + _VERBS + r')\b|'
+                    r'Available:|Valid (?:note )?sections:|must be one of|is one of|Expected .* like')
 
 
 def _literal(node):
@@ -160,3 +162,16 @@ class ImportDiagnosticTests(Base):
                 self.assertRegex(message, r'(?i)\b(?:use|run)\b|\bws\s')
                 self.assertEqual(len(message.splitlines()), 1)
                 self.assertLess(len(message), 200)
+
+
+class ActionRuleTests(Base):
+    def test_descriptions_of_a_problem_do_not_count_as_a_fix(self):
+        for text in ('Cannot open file.', 'Invalid capture state.', 'Check failed.', 'Unable to set the value.',
+                     'Could not start the task.', 'Open failed.'):
+            with self.subTest(text=text):
+                self.assertIsNone(ACTION.search(text))
+
+    def test_statements_of_a_fix_count(self):
+        for text in ('Task not found. Run ws task list to see ids.', 'Title too long; shorten it.', 'Pass --status with a valid value.'):
+            with self.subTest(text=text):
+                self.assertIsNotNone(ACTION.search(text))
