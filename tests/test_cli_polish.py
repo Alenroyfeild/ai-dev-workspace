@@ -22,7 +22,7 @@ class CliPolishTests(unittest.TestCase):
     def test_short_help_only_shows_daily_commands_and_all_help_keeps_rest(self):
         short = self.run_ws('--help')
         self.assertEqual(short.returncode, 0, short.stderr)
-        usage = short.stdout.splitlines()[0]
+        usage = next(line for line in short.stdout.splitlines() if line.startswith('usage:'))
         self.assertIn('{demo,start,status,resume,brief,task,claim,checkpoint,remember,search,lesson,doctor}', usage)
         self.assertNotIn('init', usage)
         for command in ('start', 'status', 'task', 'claim', 'checkpoint', 'search', 'lesson', 'doctor'):
