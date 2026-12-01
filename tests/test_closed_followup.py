@@ -184,6 +184,15 @@ class ClosedFollowupTests(unittest.TestCase):
         self.assertNotIn('\n## forged heading',text)
         self.assertEqual(record['meta']['status'],'done')
 
+    def test_claude_session_end_hook_captures_verified_followup(self):
+        task,sid,source=self.claude_closed()
+        self.claude_append(source,sid,'Correction: always use violet.')
+        payload={'hook_event_name':'SessionEnd','session_id':sid,'transcript_path':str(source)}
+        with mock.patch('sys.stdin',io.StringIO(json.dumps(payload))), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(['--workspace-root',str(self.root),'nudge','--hook','--client','claude']),0)
+        text=core.task_read(self.root,task,['Follow-up after done'])['sections']['Follow-up after done']
+        self.assertIn('violet',text)
+
     def test_claude_initial_proof_is_time_limited(self):
         task,sid,source=self.claude_closed()
         self.claude_append(source,sid,'Correction: use violet.')
