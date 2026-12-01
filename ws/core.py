@@ -2862,14 +2862,16 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
         if client == 'claude' and session_id is not None:
             from .transcripts import claude_session
             source = claude_session(session_id, path)
+        meta = task_read(root, task_id, ['Objective'])['meta'] if task_id else None
+        closed = bool(meta and meta.get('status') == 'done')
+        if closed and source is None: return 'no_local_claim'
         if path.stat().st_size > 50 * 1024 * 1024:
             return 'transcript_too_large'
         # ponytail: scan at most 50 MB per hook; add incremental reads if sessions outgrow this.
         data = source[1].decode('utf-8') if source else read_text(path, errors='strict')
-        if task_id and task_read(root, task_id, ['Objective'])['meta'].get('status') == 'done':
+        if closed:
             from . import closed_followup
-            meta = task_read(root, task_id, ['Objective'])['meta']
-            if client == 'claude' and source is not None:
+            if client == 'claude':
                 closed_followup.claim_claude(root, task_id, meta, session_id, source)
             followup = closed_followup.authorize(root, task_id, meta, client, session_id, source)
             if not followup: return 'no_local_claim'

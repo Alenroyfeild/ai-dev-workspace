@@ -170,7 +170,9 @@ class ClosedFollowupTests(unittest.TestCase):
         source.unlink()
         target.write_bytes(original)
         source.symlink_to(target)
-        self.assertFalse(core.capture_decisions(self.root,str(source),'claude',task,sid))
+        with mock.patch.object(core,'read_text',wraps=core.read_text) as reader:
+            self.assertFalse(core.capture_decisions(self.root,str(source),'claude',task,sid))
+        self.assertFalse(any(Path(call.args[0]) == source for call in reader.call_args_list))
         self.assertEqual(target.read_bytes(),original)
 
     def test_claude_followup_is_quoted_and_private_spans_filtered(self):
