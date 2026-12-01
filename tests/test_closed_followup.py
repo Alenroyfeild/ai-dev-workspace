@@ -94,6 +94,17 @@ class ClosedFollowupTests(unittest.TestCase):
             self.assertNotIn('Recently closed:',core.brief(self.root))
         self.assertEqual(core.task_path(self.root,task).read_bytes(),before)
 
+    def test_entity_encoded_claim_token_is_redacted_after_decoding(self):
+        task,sid,source=self.close()
+        token=core.task_read(self.root,task,['Objective'])['meta']['claim_token']
+        encoded=''.join(f'&#{ord(c)};' if i%3==0 else c for i,c in enumerate(token))
+        self.append(source,f'We decided: only {encoded} is valid. never retry')
+        self.assertTrue(self.capture(task,sid,source))
+        section=core.task_read(self.root,task,['Follow-up after done'])['sections']['Follow-up after done']
+        self.assertNotIn(token,section)
+        self.assertIn('[REDACTED]',section)
+        self.assertNotIn(token,core.brief(self.root))
+
     def test_hostile_followup_is_redacted_and_quoted_as_data(self):
         task,sid,source=self.close()
         token='gh'+'p_'+'A7b9'*10
