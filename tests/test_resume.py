@@ -36,7 +36,11 @@ class ResumeTests(Base):
             with self.subTest(value=value): self.assertIn(value, result.stdout)
         self.assertLessEqual(len(result.stdout), 3000)
         decoded = json.loads(self.mcp(id='T-1')['result']['content'][0]['text'])
-        self.assertEqual(decoded.rstrip('\n'), result.stdout.rstrip('\n'))
+        # MCP names tools, not shell commands (#464); otherwise the same fields as the CLI.
+        cli = [l.split(':', 1)[0] for l in result.stdout.rstrip('\n').splitlines()]
+        self.assertEqual([l.split(':', 1)[0] for l in decoded.rstrip('\n').splitlines()], cli)
+        self.assertNotIn('ws ', '\n'.join(l for l in decoded.splitlines() if l.startswith(('Checkpoint:', 'Notices:'))))
+        self.assertIn('checkpoint tool with {"id": "T-1", "status": "done"}', decoded)
         names = [item['name'] for item in server.handle(self.root,
             {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})['result']['tools']]
         self.assertEqual(len(names), 7)
@@ -144,7 +148,7 @@ class ResumeTests(Base):
     def test_mcp_brief_is_the_same_bounded_resume_result(self):
         from ws import resume
         notice = [{'kind': 'fixture', 'message': 'A synthetic notice exists.', 'suggest': 'ws status'}]
-        expected = resume.build(self.root, 'T-1', notices=notice)
+        expected = resume.build(self.root, 'T-1', notices=notice, mcp=True)
         reply = self.mcp(id='T-1')
         self.assertNotIn('error', reply)
         self.assertFalse(reply['result']['isError'])
@@ -327,6 +331,23 @@ class ResumeTests(Base):
         self.assertIn('Next action: Not saved', text)
         self.assertNotIn('--status in_progress --next', text)
         self.assertIn('ws checkpoint T-2 --status done', text)
+
+    def test_unsaved_next_action_says_what_to_do(self):
+        core.task_new(self.root, 'T-2', 'Unstarted task')
+        core.claim(self.root, 'T-2', 'synthetic')
+        for text in (resume.build(self.root, 'T-2'), resume.build(self.root, 'T-2', mcp=True)):
+            self.assertIn('no next action saved yet', text)
+            self.assertNotIn('review the saved next action', text)
+
+    def test_mcp_names_tools_with_the_exact_saved_action(self):
+        action = 'run tests; $(echo x) "quoted"'
+        core.checkpoint(self.root, 'T-1', 'in_progress', action)
+        text = resume.build(self.root, 'T-1', mcp=True)
+        if not core.WINDOWS:
+            self.assertIn('checkpoint tool with ' + json.dumps({'id': 'T-1', 'status': 'in_progress', 'next': action}), text)
+        self.assertIn('the notices tool refreshes', text)
+        self.assertIn('(suggested: see the notices tool; ask first)', text)
+        self.assertNotIn('ws ', '\n'.join(l for l in text.splitlines() if l.startswith(('Checkpoint:', 'Notices:'))))
 
     def test_full_brief_with_unverified_capture_keeps_checkpoint_commands(self):
         core.lesson_add(self.root, ' '.join(['alpha'] * 40), always=True)

@@ -92,12 +92,13 @@ def _visible_lessons(root, task):
             if lesson.removeprefix('(paths gone) ') in visible][:3]
 
 
-def _notice_text(notices):
+def _notice_text(notices, mcp=False):
     result = []
     for notice in notices[:3]:
         if not isinstance(notice, dict): continue
         message = _clean(notice.get('message', ''), 120)
         suggestion = _clean(notice.get('suggest', ''), 80)
+        if mcp and suggestion: suggestion = 'see the notices tool'  # MCP-only clients may have no shell
         if message: result.append(message + (f' (suggested: {suggestion}; ask first)' if suggestion else ''))
     return '; '.join(result) or 'None'
 
@@ -152,8 +153,18 @@ def _standing(root, user_only=False):
     return lines
 
 
-def build(root, task_id=None, *, notices=None):
-    """Return a fixed-size result; callers supply notices and own their side effects."""
+def _mcp_command(command):
+    """Name the MCP checkpoint tool instead of a shell command (#464: MCP hints never need a shell)."""
+    parts = shlex.split(command)
+    args = {'id': parts[2], 'status': parts[parts.index('--status') + 1]}
+    if '--next' in parts: args['next'] = parts[parts.index('--next') + 1]
+    return 'checkpoint tool with ' + json.dumps(args, ensure_ascii=False)
+
+
+def build(root, task_id=None, *, notices=None, mcp=False):
+    """Return a fixed-size result; callers supply notices and own their side effects.
+    mcp=True names MCP tools instead of shell commands."""
+    refresh = ' (local; the notices tool refreshes)' if mcp else ' (local; ws notices refreshes)'
     if notices is None: notices = local_notices(root)
     task = _task(root, task_id)
     if not task:
@@ -162,7 +173,7 @@ def build(root, task_id=None, *, notices=None):
                       for prefix, value, _ in knowledge.onboarding_fields(root)[:3]]
         output = [SAFETY, 'Task: No task selected. No in-progress task; run ws task list and claim the intended task.']
         output += _standing(root, user_only=True) + onboarding
-        output.append('Notices: ' + _notice_text(notices) + ' (local; ws notices refreshes)')
+        output.append('Notices: ' + _notice_text(notices, mcp) + refresh)
         return '\n'.join(output)
     record = core.task_read(root, task['id'])
     raw = core.keep_ours(record['text']) if record.get('conflicted') else record['text']
@@ -181,7 +192,7 @@ def build(root, task_id=None, *, notices=None):
     handoff = core.section(safe, 'Handoff')
     evidence = core.section(safe, 'Evidence')
     lessons = _visible_lessons(root, safe_task)
-    notice_text = _notice_text(notices)
+    notice_text = _notice_text(notices, mcp)
     team = _team_context(root, safe_title, action, handoff)
     lines = [SAFETY, f'Task: {_clean(task["id"], 100)} — {_clean(safe_title, 120)}',
              f'State: {_clean(status, 30)}; {_clean(claim, 120) or "unclaimed"}'] + _standing(root) + [
@@ -192,12 +203,16 @@ def build(root, task_id=None, *, notices=None):
              f'Evidence: {_clean(evidence, 200) or "None"}',
              'Matching lessons: ' + ('; '.join(_clean(lesson, 120) for lesson in lessons) or 'None'),
              f'Team context: {team}',
-             f'Notices: {notice_text} (local; ws notices refreshes)']
+             f'Notices: {notice_text}{refresh}']
     eligible = not record.get('conflicted') and (not meta.get('claimed_by') or core._local_claim_matches(root, task['id'], meta))
     commands = checkpoint_commands(task['id'], original_action if saved_action and action == original_action else '') if eligible else []
+    if mcp and not core.WINDOWS: commands = [_mcp_command(command) for command in commands]
+    elif mcp: commands = [_mcp_command(command) if '--next' not in command else 'checkpoint tool with the saved next action' for command in commands]
     lines += ['Checkpoint: ' + command for command in commands]
     if not eligible:
         lines.append('Checkpoint: unavailable until the task conflict or claim is resolved.')
+    elif len(commands) < 2 and not saved_action:
+        lines.append('Checkpoint: no next action saved yet; checkpoint status in_progress with the real next step before stopping.')
     elif len(commands) < 2:
         lines.append('Checkpoint: exact command unavailable; review the saved next action first.')
     output = '\n'.join(lines)
@@ -207,7 +222,7 @@ def build(root, task_id=None, *, notices=None):
             for i, line in enumerate(lines):
                 if line.startswith(prefix):
                     value = line[len(prefix):]
-                    suffix = ' (local; ws notices refreshes)' if prefix == 'Notices: ' else ''
+                    suffix = refresh if prefix == 'Notices: ' else ''
                     if suffix and value.endswith(suffix): value = value[:-len(suffix)]
                     lines[i] = prefix + _clean(value, 80) + suffix
                     break
