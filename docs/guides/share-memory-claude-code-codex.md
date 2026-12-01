@@ -44,7 +44,7 @@ Task main: main
 Explicit Handoff (saved task record): Decision: Session tokens expire in 15m; renew via /v1/auth/refresh
 Next action: Add unit test for refresh failure in tests/test_auth.py
 Blockers: None yet.
-Claim: claimed in this workspace: continue; ws claim resumes it
+Claim: claimed in this workspace: continue
 ```
 
 Work as normal. When pausing work, update the next step:

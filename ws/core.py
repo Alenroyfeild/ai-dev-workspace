@@ -1261,7 +1261,7 @@ def _local_claim_matches(root, task_id, meta):
 def claim_note(root, task_id, meta):
     """Tell readers whether a claim was made from this workspace (local claim file matches)."""
     if _local_claim_matches(root, task_id, meta):
-        return 'claimed in this workspace: continue; ws claim resumes it'
+        return 'claimed in this workspace: continue'
     if not meta.get('claimed_by'):
         return ''
     worker = ' '.join(plain_text(meta['claimed_by']).split()) or '[hidden]'

@@ -187,7 +187,6 @@ def build(root, task_id=None, *, notices=None, mcp=False):
     safe_task = dict(task, title=safe_title)
     status = 'conflicted' if record.get('conflicted') else meta.get('status', 'unknown')
     claim = '' if record.get('conflicted') else core.claim_note(root, task['id'], meta)
-    if mcp and claim == 'claimed in this workspace: continue; ws claim resumes it': claim = 'claimed in this workspace: continue; claim_task resumes it'
     action = core.section(safe, 'Next action')
     original_action = core.section(raw, 'Next action')
     saved_action = _saved_action(action, meta)

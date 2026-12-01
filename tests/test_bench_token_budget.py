@@ -18,7 +18,7 @@ class WorkspaceInstructionBudgetTests(unittest.TestCase):
 
     def test_hooked_start_uses_brief_without_unconditional_commands(self):
         text = (core.KIT / 'template/AGENTS.md').read_text(encoding='utf-8')
-        start = text.split('Code:', 1)[0]
+        start = text.split('Nontrivial code:', 1)[0]
         self.assertIn('local claim', start)
         self.assertIn('skip find/show/claim', start)
         self.assertNotIn('Claim before changes: `ws claim <ID>`.', start)

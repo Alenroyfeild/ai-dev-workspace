@@ -355,8 +355,8 @@ class ResumeTests(Base):
         self.assertIn('use find_task, then claim_task', no_task)
         self.assertIn('use the search_lessons tool', no_task)
         self.assertIn('see the search_lessons tool]', resume.build(self.root, 'T-1', mcp=True))
-        self.assertIn('claim_task resumes it', resume.build(self.root, 'T-1', mcp=True))
-        self.assertIn('ws claim resumes it', resume.build(self.root, 'T-1'))  # the CLI keeps shell wording
+        for mcp in (True, False):  # a local claim suggests no command in either wording
+            self.assertIn('claimed in this workspace: continue\n', resume.build(self.root, 'T-1', mcp=mcp) + '\n')
 
     def test_unsaved_next_action_says_what_to_do(self):
         core.task_new(self.root, 'T-2', 'Unstarted task')
