@@ -956,6 +956,7 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
     if remove and dry_run: raise core.WsError('Use --undo or --dry-run separately.')
     selected = None
     if assistants is not None:
+        if not assistants.strip(): raise core.WsError('No assistants given; valid: ' + ', '.join(setup.assistant_names()) + '.')
         selected = setup.validate_assistants([name.strip().lower() for name in assistants.split(',')])
         if 'ollama' in selected: raise core.WsError('Ollama has no repo wiring; choose another assistant for ws start.')
     try: result = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, encoding='utf-8', errors='replace', timeout=10)
@@ -993,9 +994,14 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
         if state.get('plugin') and state.get('claude_config_dir') and not claude_dir() and claude_plugin_enabled(repo, state['claude_config_dir']):
             print('Plugin mode kept: checked the Claude config dir saved at the last ws start (' + state['claude_config_dir'] + ') because CLAUDE_CONFIG_DIR is unset here. To leave plugin mode, disable the plugin there.', file=sys.stderr)
         # Files the user edited are kept; the rest still refresh, so one edited file does not leave hooks stale.
-        refreshed = refresh(repo, root, state, yes, dry_run, keep=edited, current=intact, selected=selected) if not incomplete and not newer and (state.get('kit_version') != core.kit_meta()['version'] or state.get('hook_packs', []) != hook_packs(root) or state.get('plugin', False) != claude_plugin_enabled(repo, state.get('claude_config_dir', '')) or (claude_dir() and state.get('claude_config_dir', '') != claude_dir()) or customized or _stale_here(root, repo)) else []
+        previous_clients = state.get('assistants', ['claude', 'codex'])
+        additions = [client for client in (selected or []) if client not in previous_clients]
+        refreshed = refresh(repo, root, state, yes, dry_run, keep=edited, current=intact, selected=selected) if not incomplete and not newer and (state.get('kit_version') != core.kit_meta()['version'] or state.get('hook_packs', []) != hook_packs(root) or state.get('plugin', False) != claude_plugin_enabled(repo, state.get('claude_config_dir', '')) or (claude_dir() and state.get('claude_config_dir', '') != claude_dir()) or customized or additions or _stale_here(root, repo)) else []
         if refreshed is None: return None
-        if not partial and not newer and (selected is None or 'codex' in selected) and 'codex' in state.get('assistants', ['claude', 'codex']) and '.codex/config.toml' not in state['files']:  # a newer setup is never changed
+        if additions and not dry_run:
+            state['assistants'] = list(dict.fromkeys(previous_clients + additions))
+            core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
+        if not partial and not newer and (selected is None or 'codex' in selected) and ('codex' in state.get('assistants', ['claude', 'codex']) or 'codex' in additions) and '.codex/config.toml' not in state['files']:  # a newer setup is never changed
             if not upgrade_codex(repo, root, state, yes, dry_run): return None
         return dict(root=str(root), repo=str(repo), already=True, partial=partial, refreshed=refreshed, assistants=state.get('assistants', ['claude', 'codex']), task=task, branch=current, codex_status=state.get('codex_status', 'connected'))
     if remove: raise core.WsError('No repo setup to undo; run ws start first.')
