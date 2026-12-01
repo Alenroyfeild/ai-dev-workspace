@@ -766,6 +766,33 @@ class KnowledgeTests(Base):
             with self.subTest(options=options), self.assertRaises(core.WsError):
                 core.run_log(self.root, 'T-1', 'invalid', 'codex', **options)
 
+    def test_run_log_accepts_natural_values(self):
+        path = core.vault(self.root) / 'Runs/T-1.jsonl'
+        old = core.run_log(self.root, 'T-1', 'old', 'codex', files=2, findings=3, checks=['probe=0'])
+        before = path.read_bytes()
+        for alias, want in (('pass', 'ok'), ('Passed', 'ok'), ('success', 'ok'), ('done', 'ok'), ('fail', 'failed'), ('error', 'failed')):
+            self.assertEqual(core.run_log(self.root, 'T-1', alias, 'codex', result=alias)['result'], want)
+        with self.assertRaisesRegex(core.WsError, 'ok, failed, rejected'):
+            core.run_log(self.root, 'T-1', 'x', 'codex', result='great')
+        e = core.run_log(self.root, 'T-1', 'f', 'codex', files='repo/a.py,repo/b.py c.py', findings='Executed once; no issue')
+        self.assertEqual((e['files'], e['findings']), (3, 2))
+        self.assertNotIn('a.py', json.dumps(e))
+        self.assertIn('findings: Executed once; no issue', e['note'])
+        self.assertEqual(core.run_log(self.root, 'T-1', 'n', 'codex', files='4', findings='2')['findings'], 2)
+        e = core.run_log(self.root, 'T-1', 'n2', 'codex', note='base', findings='one thing')
+        self.assertEqual((e['findings'], e['note']), (1, 'base findings: one thing'))
+        secret = core.run_log(self.root, 'T-1', 's', 'codex', findings='leak ' + '/Users/someone/x token=sk-abcdefghijklmnopqrstuvwxyz123456 ' + 'y' * 400)
+        self.assertNotIn('someone', secret['note'])
+        self.assertNotIn('sk-abcdefghijklmnop', secret['note'])
+        self.assertLessEqual(len(secret['note']), len('findings: ') + 200)
+        with self.assertRaisesRegex(core.WsError, 'use e.g.'):
+            core.run_log(self.root, 'T-1', 'c', 'codex', checks=['pytest -q'])
+        self.assertTrue(path.read_bytes().startswith(before))
+        self.assertEqual(json.loads(path.read_text().splitlines()[0]), old)
+        self.assertEqual(old['files'], 2)
+        self.assertEqual(core.run_report(self.root, 'T-1')['steps'], 11)
+        self.assertIn('files: 3; findings: 2', core.trace(self.root, 'T-1'))
+
     def test_repeat_guard_is_per_task_and_clears_after_success(self):
         core.checkpoint(self.root, 'T-1', 'in_progress', 'Inspect the synthetic guard')
         core.task_new(self.root, 'T-2', 'Other task')

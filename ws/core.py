@@ -3233,6 +3233,27 @@ def prompt_is_large(prompt):
 
 # --- orchestration run tracking ---------------------------------------------------
 
+RUN_RESULT_ALIASES = {'pass': 'ok', 'passed': 'ok', 'success': 'ok', 'succeeded': 'ok', 'done': 'ok',
+                      'fail': 'failed', 'error': 'failed'}
+
+
+def _run_files_count(value):
+    """--files: an integer, or a comma/space-separated path list. Only the count is stored: paths may be private."""
+    value = value.strip()
+    if re.fullmatch(r'\d+', value): return int(value)
+    return len([part for part in re.split(r'[,\s]+', value) if part])
+
+
+def _run_findings_count(value, root=None):
+    """--findings: an integer, or free text. Text counts as 1 or its ';'-separated items; returns (count, redacted text <= 200 chars)."""
+    value = value.strip()
+    if re.fullmatch(r'\d+', value): return int(value), ''
+    text = plain_text(value)
+    text = ' '.join((localize_paths(text, root) if root else text).split())
+    count = len([part for part in value.split(';') if part.strip()]) or 1
+    return count, text[:200]
+
+
 def run_log(root, task_id, step, provider, model='', tokens_in=0, tokens_out=0, seconds=0.0,
             result='ok', note='', worker_role='', effort='', checks=(), files=None, verdict='', findings=None,
             source='', import_id='', at=None):
@@ -3240,12 +3261,19 @@ def run_log(root, task_id, step, provider, model='', tokens_in=0, tokens_out=0, 
     existing_task_path(root, task_id)
     for key, value in (('tokens_in', tokens_in), ('tokens_out', tokens_out), ('seconds', seconds)):
         if not 0 <= value <= 10**12: raise WsError(f'{key} must be a number from 0 to 10**12; pass a whole number in that range.')
+    result = RUN_RESULT_ALIASES.get(result.strip().lower(), result) if isinstance(result, str) else result
     if result not in ('ok', 'failed', 'rejected', 'accepted', 'skipped'):
-        raise WsError('result is ok, failed, rejected, accepted or skipped; use one of those values.')
+        raise WsError('result is ok, failed, rejected, accepted or skipped (also pass/success/done, fail/error); use one of those values.')
+    note = plain_text(note)[:300]
+    if isinstance(files, str):
+        files = _run_files_count(files)
+    if isinstance(findings, str):
+        findings, text = _run_findings_count(findings, root)
+        if text: note = (note + ' ' if note else '') + 'findings: ' + text
     entry = {'at': at or now(), 'task': task_id, 'step': redacted_line(step, 'Step'),
              'provider': redacted_line(provider, 'Provider'), 'model': redacted_line(model, 'Model'),
              'tokens_in': int(tokens_in), 'tokens_out': int(tokens_out), 'seconds': float(seconds),
-             'result': result, 'note': plain_text(note)[:300]}
+             'result': result, 'note': note}
     if verdict not in ('', 'accepted', 'changes', 'rejected'):
         raise WsError('verdict is accepted, changes or rejected; use one of those values.')
     for key, value in (('files', files), ('findings', findings)):
@@ -3260,7 +3288,7 @@ def run_log(root, task_id, step, provider, model='', tokens_in=0, tokens_out=0, 
     for check in checks:
         command, separator, code = redacted_line(check, 'Check').rpartition('=')
         if not separator or not command.strip() or not re.fullmatch(r'-?\d+', code):
-            raise WsError('Check must be <command>=<integer exit code>; use that form (commands are recorded, not executed).')
+            raise WsError('Check must be <command>=<integer exit code>; use e.g. `pytest -q=0` (commands are recorded, not executed).')
         parsed.append({'command': command, 'exit_code': int(code)})
     if parsed:
         entry['checks'] = parsed
