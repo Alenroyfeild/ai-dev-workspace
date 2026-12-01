@@ -142,13 +142,14 @@ def _team_context(root, task_title, action, handoff):
     return '; '.join(_clean(prefix + ' ' + value, 160) for prefix, value, _ in fields[:3]) or 'None'
 
 
-def _standing(root, user_only=False):
+def _standing(root, user_only=False, mcp=False):
     lines = []
     fields = core._user_standing_fields(root, include_repo=False) if user_only else core._standing_fields(root)
-    if fields is False: return ['User standing rules unavailable; run ws lesson list --user.']
+    lessons = 'the search_lessons tool' if mcp else 'ws lesson list'  # MCP hints never need a shell (#464)
+    if fields is False: return [f"User standing rules unavailable; {'use' if mcp else 'run'} {lessons}{'' if mcp else ' --user'}."]
     for prefix, value, _ in fields or ():
         value = core.redact(core.strip_private(value))
-        if len(value) > 200: value = '[rule too long for resume; see ws lesson list]'
+        if len(value) > 200: value = f'[rule too long for resume; see {lessons}]'
         lines.append((prefix + ' ' + value).strip())
     return lines
 
@@ -169,10 +170,12 @@ def build(root, task_id=None, *, notices=None, mcp=False):
     task = _task(root, task_id)
     if not task:
         from . import knowledge
-        onboarding = [(prefix + ' ' + _clean(value, 160)).strip()
+        team_warning = 'Unreadable, unsafe or conflicted entries excluded; use ws know list.'
+        onboarding = [(prefix + ' ' + _clean(value.replace('ws know list', 'the know_list tool') if mcp and value == team_warning else value, 160)).strip()
                       for prefix, value, _ in knowledge.onboarding_fields(root)[:3]]
-        output = [SAFETY, 'Task: No task selected. No in-progress task; run ws task list and claim the intended task.']
-        output += _standing(root, user_only=True) + onboarding
+        pick = 'use find_task, then claim_task for the intended task' if mcp else 'run ws task list and claim the intended task'
+        output = [SAFETY, f'Task: No task selected. No in-progress task; {pick}.']
+        output += _standing(root, user_only=True, mcp=mcp) + onboarding
         output.append('Notices: ' + _notice_text(notices, mcp) + refresh)
         return '\n'.join(output)
     record = core.task_read(root, task['id'])
@@ -184,6 +187,7 @@ def build(root, task_id=None, *, notices=None, mcp=False):
     safe_task = dict(task, title=safe_title)
     status = 'conflicted' if record.get('conflicted') else meta.get('status', 'unknown')
     claim = '' if record.get('conflicted') else core.claim_note(root, task['id'], meta)
+    if mcp and claim == 'claimed in this workspace: continue; ws claim resumes it': claim = 'claimed in this workspace: continue; claim_task resumes it'
     action = core.section(safe, 'Next action')
     original_action = core.section(raw, 'Next action')
     saved_action = _saved_action(action, meta)
@@ -195,7 +199,7 @@ def build(root, task_id=None, *, notices=None, mcp=False):
     notice_text = _notice_text(notices, mcp)
     team = _team_context(root, safe_title, action, handoff)
     lines = [SAFETY, f'Task: {_clean(task["id"], 100)} — {_clean(safe_title, 120)}',
-             f'State: {_clean(status, 30)}; {_clean(claim, 120) or "unclaimed"}'] + _standing(root) + [
+             f'State: {_clean(status, 30)}; {_clean(claim, 120) or "unclaimed"}'] + _standing(root, mcp=mcp) + [
              f'Next action: {_clean(action, 240) if saved_action else "Not saved yet"}',
              f'Blockers: {_clean(core.section(safe, "Blockers"), 240) or "None"}',
              f'Last checkpoint: {checkpoint} (count {count})',

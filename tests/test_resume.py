@@ -340,6 +340,24 @@ class ResumeTests(Base):
         self.assertNotIn('--status in_progress --next', text)
         self.assertIn('ws checkpoint T-2 --status done', text)
 
+    def test_mcp_brief_names_no_shell_command_outside_saved_text(self):
+        import re
+        from pathlib import Path
+        saved = ('Next action:', 'Handoff:', 'Evidence:', 'Matching lessons:', 'Team context:', 'Task: T-1')
+        empty = Path(self.tmp.name) / 'empty-workspace'; core.init(empty, 'fixture')
+        with mock.patch.object(core, '_user_standing_fields', return_value=False):
+            no_task = resume.build(empty, mcp=True)
+        core.lesson_add(self.root, ' '.join(['longstandingruleword'] * 12), always=True)  # over 200 chars
+        for text in (resume.build(self.root, 'T-1', mcp=True), no_task):
+            product = [line for line in text.splitlines() if not line.startswith(saved)]
+            with self.subTest(text=text[:60]):
+                self.assertEqual([line for line in product if re.search(r'\bws [a-z]', line)], [])
+        self.assertIn('use find_task, then claim_task', no_task)
+        self.assertIn('use the search_lessons tool', no_task)
+        self.assertIn('see the search_lessons tool]', resume.build(self.root, 'T-1', mcp=True))
+        self.assertIn('claim_task resumes it', resume.build(self.root, 'T-1', mcp=True))
+        self.assertIn('ws claim resumes it', resume.build(self.root, 'T-1'))  # the CLI keeps shell wording
+
     def test_unsaved_next_action_says_what_to_do(self):
         core.task_new(self.root, 'T-2', 'Unstarted task')
         core.claim(self.root, 'T-2', 'synthetic')
