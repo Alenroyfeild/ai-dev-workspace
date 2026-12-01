@@ -1,6 +1,6 @@
 ---
 name: pickup
-description: Use when resuming or asking status/blockers without a task.
+description: Use when resuming saved work or asking status or blockers without a task.
 compatibility: Requires ws on PATH (pipx install ai-dev-workspace) and a Git repository initialized with ws start.
 ---
 

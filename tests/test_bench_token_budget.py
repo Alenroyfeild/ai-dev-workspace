@@ -47,6 +47,6 @@ class WorkspaceInstructionBudgetTests(unittest.TestCase):
     def test_stop_rule_chains_one_checkpoint_only_after_changes(self):
         text = (core.KIT / 'template/AGENTS.md').read_text(encoding='utf-8')
         self.assertIn('no-change/read-only: skip', text)
-        self.assertIn('` once; done:', text)
+        self.assertIn('` once;done:', text)
         self.assertIn('<last> && ws checkpoint --status wip --next "..."', text)
         self.assertIn('done: --status done, no --next', text)
