@@ -74,7 +74,9 @@ class RunLogHintTests(unittest.TestCase):
 
     def test_run_log_example_types(self):
         ns = parse_only(['run', 'log', 'T-1', 'build', '--provider', 'codex', '--result', 'ok', '--check', 'pytest=0', '--files', '3'])
-        self.assertEqual((ns.files, ns.check), (3, ['pytest=0']))
+        self.assertEqual((ns.files, ns.check), ('3', ['pytest=0']))
+        from ws import core
+        self.assertEqual(core._run_files_count(ns.files), 3)  # stored count
 
 
 if __name__ == '__main__':
