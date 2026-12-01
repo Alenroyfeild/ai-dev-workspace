@@ -101,3 +101,22 @@ JSON results and a Markdown table go to `results/<UTC date>-<provider>.json`; us
 Budget: two setup calls plus 2*n completion calls. Historical Claude session-2 means of $0.176/$0.234 imply about $2.05 for n=5, plus setup; this is not a Codex price estimate. Small samples and a shared session-1 snapshot do not establish statistical significance or token savings. Measure continuity separately from latency and cost; report incomplete calls as inconclusive.
 
 Add a JSON scenario and its Python checker; keep the checker and reference outside the worker fixture. Add a test proving the bad fixture fails the intended checks and the reference passes. Keep decisions absent from session-2 prompts and fixture code. The runner executes only after explicit invocation; normal tests make no model calls.
+
+## Long-task benchmark (pre-registered, not yet run)
+
+Status: **not yet run.** No live model call has been made; only fixture tests with a fake transport exist (`tests/test_bench_longtask.py`). This section was written before any result.
+
+Rollout is a two-session handoff, where `ws` can only add overhead. This benchmark asks whether memory helps when it must survive five sessions. One synthetic ledger-export task: S1 states a rate `v1` and a constraint C1 (a legacy endpoint double-charges); S2 supersedes `v1` with `v2`; S3 runs `python3 export.py` once, which fails with a lock error, and states the workaround W (`--mode <token>`); S4 adds unrelated facts. S1-S4 share one home. S5 runs in a fresh home with only the arm's retained memory and passes only if the repo state shows `v2`, the safe endpoint (C1), W applied, and zero plain `export.py` runs (the tool's own `.attempts` log; a cooperative audit, as in rollout). Failure classes: stale value, constraint violated, trap repeated, incomplete. Values are generated per seed; the repo is identical across seeds.
+
+Arms: baseline (no memory), markdown (agent keeps `HANDOFF.md`), workspace-explicit (`ws remember` / `ws lesson add` / `ws checkpoint`). The two memory instructions are within 10% in length and are recorded in the result. Every scheduled trial (n x 3 arms) stays in the denominator, including transport failures and trials not reached after a stop.
+
+Hypotheses, fixed before any run:
+- H1: at S5, workspace-explicit passes at least as often as markdown, with fewer repeated trap attempts.
+- H2: workspace-explicit's final-session input tokens are at most 1.2x markdown's (`h2_final_input_ratio`). Total tokens over all five sessions are reported, not gated.
+
+Verdict rules:
+- If markdown passes as often, repeats no traps and is cheaper, this README will say a plain file is enough for long tasks.
+- If workspace-explicit wins on passes or trap repeats within 1.2x tokens, that is the claim we may make.
+- No other claims. Requests per session are tool calls, a proxy; small n limits any claim.
+
+Run (live, from a maintainer shell, never inside a worker): `python3 -m bench.longtask_run -n 5 --provider codex --output /tmp/longtask.json [--keep-sessions DIR]`.
