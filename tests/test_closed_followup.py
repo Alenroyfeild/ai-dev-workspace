@@ -234,6 +234,24 @@ class ClosedFollowupTests(unittest.TestCase):
         self.assertFalse(core.capture_decisions(self.root,str(source),'claude',task,sid))
         self.assertFalse((self.root/'.ws/closed-sessions'/f'{task}.json').exists())
 
+    def test_concurrent_task_bound_claude_session_without_proof_cannot_claim(self):
+        task,sid,source=self.claude_closed()
+        other='33333333-3333-4333-8333-333333333333'
+        state=assist.state(self.root)
+        state['session_tasks'][core.digest_text(other)]=task
+        assist.save(self.root,state)
+        foreign=source.with_name(other+'.jsonl')
+        self.claude_append(foreign,other,'Correction: always use amber.')
+        before=core.task_path(self.root,task).read_bytes()
+        self.assertFalse(core.capture_decisions(self.root,str(foreign),'claude',task,other))
+        self.assertEqual(core.task_path(self.root,task).read_bytes(),before)
+        self.assertFalse((self.root/'.ws/closed-sessions'/f'{task}.json').exists())
+        self.claude_append(source,sid,'Correction: always use violet.')
+        self.assertTrue(core.capture_decisions(self.root,str(source),'claude',task,sid))
+        record=core.task_read(self.root,task,['Follow-up after done'])
+        self.assertIn('violet',record['sections']['Follow-up after done'])
+        self.assertNotIn('amber',record['sections']['Follow-up after done'])
+
     def test_claude_initial_proof_is_time_limited(self):
         task,sid,source=self.claude_closed()
         self.claude_append(source,sid,'Correction: use violet.')
