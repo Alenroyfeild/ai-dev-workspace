@@ -2600,7 +2600,7 @@ def _brief_once(root, task_id=None, hint=False):
         shown = [f"{t['id']} ({redact(t['claimed_by'])})" for t in others if t['id'] != task_id][:3]
         return ['Others working: ' + ', '.join(shown)] if shown else []
     from . import closed_followup
-    placeholder = task and closed_followup.empty_branch(root, task)
+    placeholder = task and not guard and closed_followup.empty_branch(root, task)
     closed = None
     if placeholder or (not task and not task_id):
         closed = closed_followup.recent(root, ignore_task=task['id'] if placeholder else None)

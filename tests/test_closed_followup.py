@@ -295,6 +295,14 @@ class ClosedFollowupTests(unittest.TestCase):
         self.assertEqual(lines[lines.index('Status: in_progress')+1], 'Claim: claimed in this workspace: continue; ws claim resumes it')
         self.assertIn('violet',brief)
         self.assertEqual(core.task_path(self.root,task).read_bytes(),before)
+        # Existing repeat-attempt warnings must not be hidden by the fallback.
+        core.run_log(self.root,selected,'first','codex',result='failed')
+        core.run_log(self.root,selected,'second','codex',result='failed')
+        guarded=core.brief(self.root,selected)
+        self.assertIn('stop: two failed attempts',guarded)
+        self.assertNotIn('Recently closed:',guarded)
+        core.run_log(self.root,selected,'diagnosed','codex',verdict='accepted')
+        self.assertIn('Recently closed:',core.brief(self.root,selected))
         # Real work must take precedence over the presentation fallback.
         core.checkpoint(self.root,selected,'in_progress','Implement the requested new feature')
         self.assertNotIn('Recently closed:',core.brief(self.root,selected))
