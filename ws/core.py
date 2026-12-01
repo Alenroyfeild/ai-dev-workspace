@@ -1264,7 +1264,11 @@ def claim_note(root, task_id, meta):
         return 'claimed in this workspace: continue; ws claim resumes it'
     if not meta.get('claimed_by'):
         return ''
-    return f"claimed elsewhere by {meta['claimed_by']}: ask before taking over"
+    worker = ' '.join(plain_text(meta['claimed_by']).split()) or '[hidden]'
+    # Reserve the fixed ownership warning within the brief's 12-word allowance.
+    shown = ' '.join(worker.split()[:5])[:31].rstrip()
+    if shown != worker: shown += '…'
+    return f"claimed elsewhere by {shown}: ask before taking over"
 
 
 def task_list(root):
