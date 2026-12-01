@@ -21,10 +21,10 @@ def _read_limited_stdin():
         if len(raw) > limit:
             raise InputTooLarge('Input exceeds 50 MB.')
         try: return raw.decode('utf-8')
-        except UnicodeDecodeError: raise core.WsError('Paste input must be UTF-8 text.')
+        except UnicodeDecodeError: raise core.WsError('Paste input must be UTF-8 text; re-save the input as UTF-8.')
     text = sys.stdin.read(limit + 1)
     try: size = len(text.encode('utf-8'))
-    except UnicodeEncodeError: raise core.WsError('Paste contains text that cannot be saved as UTF-8.')
+    except UnicodeEncodeError: raise core.WsError('Paste contains text that cannot be saved as UTF-8; remove the bad characters and retry.')
     if len(text) > limit or size > limit:
         raise InputTooLarge('Input exceeds 50 MB.')
     return text
@@ -529,7 +529,7 @@ def main(argv=None):
             for text in (value if isinstance(value, list) else [value]):
                 if isinstance(text, str):
                     try: text.encode('utf-8')
-                    except UnicodeEncodeError: raise core.WsError('Text must be valid UTF-8.')
+                    except UnicodeEncodeError: raise core.WsError('Text must be valid UTF-8; re-save it as UTF-8 and retry.')
         if a.cmd == 'demo':
             from . import demo
             if a.workspace_root: raise core.WsError('ws demo uses its own disposable workspace; omit --workspace-root.')
@@ -555,7 +555,7 @@ def main(argv=None):
             return 2 if result and result.get('partial') else 0
         if a.cmd == 'setup' and a.detect:
             from . import setup
-            if a.assistants is not None or a.preset: raise core.WsError('--detect cannot configure assistants.')
+            if a.assistants is not None or a.preset: raise core.WsError('--detect cannot configure assistants; run ws setup --detect alone, then ws setup --assistants a,b.')
             out(setup.detect()); return 0
         if a.cmd == 'init':
             cfg = core.init(a.dir, a.name or Path(a.dir).expanduser().resolve().name, a.pack, a.repo)
@@ -655,7 +655,7 @@ def main(argv=None):
             from . import user_standing
             if a.action == 'add':
                 if not a.always or a.team or a.tag or a.path or a.area or a.yes or a.author:
-                    raise core.WsError('--user needs --always and cannot be combined with team or lesson metadata options.')
+                    raise core.WsError('--user needs --always and cannot be combined with team or lesson metadata options; use ws lesson add --user --always "text".')
                 out(user_standing.add(a.text))
             elif a.action == 'list':
                 rules = user_standing.list_rules()
@@ -675,7 +675,7 @@ def main(argv=None):
         @core.contextlib.contextmanager
         def saved_locally():  # the record is already saved; say so when sharing it cannot go ahead
             try: yield
-            except (core.WsError, ValueError, OSError) as exc: raise core.WsError(f'Saved locally, not shared: {exc}') from None
+            except (core.WsError, ValueError, OSError) as exc: raise core.WsError(f'Saved locally, not shared: {exc}; fix that, then share again.') from None
         def share_gate(item, remove=False):
             from . import sharing
             author = getattr(a, 'author', None)
@@ -694,7 +694,7 @@ def main(argv=None):
             out(scope.record(root, a.item, a.value, a.expected_sha)); return 0
         if a.cmd == 'sync':
             from . import team_sync, team_auto
-            if a.automatic and not a.pull_only: raise core.WsError('--automatic requires --pull-only.')
+            if a.automatic and not a.pull_only: raise core.WsError('--automatic requires --pull-only; add --pull-only.')
             if a.pull_only:
                 if a.dry_run: raise core.WsError('--pull-only cannot combine with --dry-run; omit --dry-run for a read-only pull.')
                 out(team_auto.pull(root, a.automatic)); return 0
@@ -762,7 +762,7 @@ def main(argv=None):
                 detected = [item['assistant'] for item in setup.detect() if item['cli_available'] or item['apps']]
                 print('Detected: ' + (', '.join(detected) or 'none') + '. Login/model access is not checked.', file=sys.stderr)
                 selected = [name.strip().lower() for name in input('Which assistants do you use? (comma-separated names): ').split(',')]
-            else: raise core.WsError('Non-interactive setup needs --assistants a,b or --preset NAME.')
+            else: raise core.WsError('Non-interactive setup needs --assistants a,b or --preset NAME; pass one of them.')
             result = setup.configure(root, selected, a.preset, dry_run=not a.apply)
             out(result); return 2 if result.get('partial') else 0
         if a.cmd == 'route':
@@ -788,7 +788,7 @@ def main(argv=None):
                 binding = orchestration.route(root, 'explorer', a.provider)
                 result = orchestration.selftest(root, a.provider, run=binding['provider'] != 'claude' or a.run)
                 out(result); return result['exit_code']
-            if not a.task or not a.role or a.provider: raise core.WsError('Delegate requires task and --role; --provider is selftest-only.')
+            if not a.task or not a.role or a.provider: raise core.WsError('Delegate requires task and --role; pass both (--provider is selftest-only).')
             result = orchestration.delegate(root, a.task, a.role, a.run, a.diff); out(result); return 0 if result.get('exit_code', 0) == 0 else 2
         if a.cmd == 'upgrade':
             from . import upgrade
@@ -843,13 +843,13 @@ def main(argv=None):
         elif a.cmd in ('brief', 'nudge'):
             if a.hook: core.memo_git(True)  # session_task, observe and the brief share one git state
             try: payload = core.stdin_json() if a.hook else {}
-            except ValueError: raise core.WsError('Hook input must be a JSON object; stdin was empty or not JSON.')
+            except ValueError: raise core.WsError('Hook input must be a JSON object; stdin was empty or not JSON. Check the client hook config (ws connect).')
             branch_task = None
             if not isinstance(payload, dict):
-                raise core.WsError('Hook input must be a JSON object.')
+                raise core.WsError('Hook input must be a JSON object; check the client hook config (ws connect).')
             if a.cmd == 'nudge' and (a.pause or a.resume):
                 if a.hook and not payload.get('session_id'):
-                    raise core.WsError('--pause/--resume --hook requires a non-empty session_id.')
+                    raise core.WsError('--pause/--resume --hook requires a non-empty session_id; check the client hook config (ws connect).')
                 core.nudge_pause(root, payload.get('session_id') if a.hook else None, paused=a.pause)
                 out({})
                 return 0

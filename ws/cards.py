@@ -9,14 +9,14 @@ FIELDS = ('key', 'id', 'layer', 'category', 'summary', 'author', 'source_sha', '
 
 def managed(root, path, body, public=False):
     path = sharing._safe(root, path)
-    if path.exists() and path.stat().st_size > 1024 * 1024: raise core.WsError('Index artifact exceeds 1 MiB.')
+    if path.exists() and path.stat().st_size > 1024 * 1024: raise core.WsError('Index artifact exceeds 1 MiB. Use a backup and move the oversized index aside before retrying.')
     old = sharing._text(path)
     checked = old.replace(HEAD, '').replace(TAIL, '').replace('\r\n', '\n')
     if public and sharing.portable(root, checked) != checked.strip():
-        raise core.WsError('Shared index contains nonportable/private text; review it locally first.')
+        raise core.WsError('Shared index contains nonportable or private text. Use a redacted, portable index before retrying.')
     if old:
         if old.count(HEAD) != 1 or old.count(TAIL) != 1 or old.index(HEAD) > old.index(TAIL):
-            raise core.WsError('Unmanaged or malformed index/card; preserve it and move it before rebuilding.')
+            raise core.WsError('Unmanaged or malformed index/card. Use a backup and move it aside before rebuilding.')
         start, end = old.index(HEAD), old.index(TAIL) + len(TAIL)
         text = old[:start] + (HEAD + '\n' + body + '\n' + TAIL if body is not None else '') + old[end:]
     else: text = HEAD + '\n' + body + '\n' + TAIL + '\n' if body is not None else ''
@@ -59,7 +59,7 @@ def plan(root, layer, replacements=None, warnings=None):
     for name, base, team_id in knowledge._bases(root, layer):
         paths = {p for p in base.glob('*.md') if p.name != 'INDEX.md' and not p.name.endswith('.index.md') and not p.stem.lower().endswith('.local')}
         paths.update(overrides)
-        if len(paths) > 1000: raise core.WsError('Index generation is limited to 1000 sources per layer.')
+        if len(paths) > 1000: raise core.WsError('Index generation is limited to 1000 sources per layer. Use fewer sources per layer and retry.')
         rows = []
         for path in sorted(paths):
             if not core.ID_RE.fullmatch(path.stem): continue
@@ -81,7 +81,7 @@ def plan(root, layer, replacements=None, warnings=None):
                 size = len(overrides[path].encode()) if path in overrides else path.stat().st_size
                 payload = {'schema': 1, 'source_bytes': size, 'row': {k: row[k] for k in FIELDS}, 'counts': counts}
                 encoded = json.dumps(payload, sort_keys=True, indent=2).replace('<', '\\u003c').replace('>', '\\u003e')
-                if len(encoded.encode()) > 16000: raise core.WsError('Card exceeds its bounded size; shorten source metadata.')
+                if len(encoded.encode()) > 16000: raise core.WsError('Card exceeds its bounded size. Use shorter source metadata and rebuild.')
                 text = managed(root, card, encoded, public)
             if text != (sharing._text(card) if card.exists() else None): changes[card] = text
         index = base.parent/'INDEX.md' if public else base/'INDEX.md'
@@ -103,4 +103,4 @@ def write(root, changes):
             sharing._safe(root,p)
             if old[p] is None: p.unlink(missing_ok=True)
             else: core.atomic_write(p,old[p])
-        raise core.WsError('Index/copy write failed; prior files restored. Preview again.')
+        raise core.WsError('Index/copy write failed; prior files restored. Run the preview again after checking destination and free space.')
