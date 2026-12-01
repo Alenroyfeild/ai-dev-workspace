@@ -108,25 +108,41 @@ class ImportDiagnosticTests(Base):
                          'Use an existing SQLite file of at most 256 MiB and an exact source project.')
 
     def test_unknown_schema_names_a_specific_recovery(self):
+        import contextlib
         import sqlite3
         from ws import claude_mem
         path = self.root / 'empty.db'
-        with sqlite3.connect(path): pass
+        with contextlib.closing(sqlite3.connect(path)): pass
         with self.assertRaises(core.WsError) as caught:
             claude_mem.preview(path, 'synthetic')
         self.assertEqual(str(caught.exception),
                          'Unrecognized claude-mem observations schema. Use a supported SQLite export; nothing imported.')
 
     def test_missing_text_fields_lists_supported_columns(self):
+        import contextlib
         import sqlite3
         from ws import claude_mem
         path = self.root / 'no-text.db'
-        with sqlite3.connect(path) as db:
+        with contextlib.closing(sqlite3.connect(path)) as db, db:
             db.execute('CREATE TABLE observations(id INTEGER, project TEXT, type TEXT, created_at TEXT)')
         with self.assertRaises(core.WsError) as caught:
             claude_mem.preview(path, 'synthetic')
         self.assertEqual(str(caught.exception),
                          'No supported observation text columns. Use an export with title, subtitle, narrative, facts or text.')
+
+    def test_preview_releases_the_file_after_a_refusal(self):
+        import contextlib
+        import os
+        import sqlite3
+        from ws import claude_mem
+        path = self.root / 'locked.db'
+        with contextlib.closing(sqlite3.connect(path)) as db, db:
+            db.execute('CREATE TABLE observations(id INTEGER, project TEXT, type TEXT, created_at TEXT)')
+        with self.assertRaises(core.WsError):
+            claude_mem.preview(path, 'synthetic')
+        # On Windows an open connection makes this fail; on POSIX it passes anyway.
+        os.replace(path, self.root / 'moved.db')
+        (self.root / 'moved.db').unlink()
 
     def test_unreadable_database_names_a_specific_recovery(self):
         from ws import claude_mem
