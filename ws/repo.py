@@ -868,7 +868,7 @@ def _mask_preview(text):
     return core.redact(text)
 
 
-def refresh(repo, root, state, yes, dry_run, keep=(), current=()):
+def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None):
     """Bring ws-written files in line with this kit version, packs and Claude plugin: rewrite those still unchanged since ws wrote them, create ones now needed, restore ones no longer needed."""
     plugin = claude_plugin_enabled(repo, state.get('claude_config_dir', ''))
     basis = {}  # the exact bytes (None: no file) each merged JSON file was built from
@@ -882,7 +882,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=()):
         return base64.b64decode(entry['before']) if entry.get('before') else None
     off = bool(state.get('plugin')) and not plugin  # the plugin was switched off since ws start: its Claude files must come back
     hint = ' The Claude plugin is no longer enabled, so ws must restore its Claude hooks and MCP entry: enable the plugin again, or move your file aside (or run ws start --undo) and rerun ws start.'
-    clients = state.get('assistants', ['claude', 'codex'])
+    clients = selected if selected is not None else state.get('assistants', ['claude', 'codex'])
     try: desired = render(repo, root, clients, before, plugin)
     except core.WsError as exc: raise core.WsError(str(exc) + (hint if off else ''))
     def merged(name):
@@ -894,7 +894,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=()):
             basis.clear(); desired.update(render(repo, root, clients, before, plugin))
         raise core.WsError('Local file changed during confirmation; rerun ws start: ' + name)
     codex = state['files'].get('.codex/config.toml')
-    if codex:
+    if codex and 'codex' in clients:
         raw = path(repo, '.codex/config.toml').read_bytes()
         patched = codex_refresh(raw, codex, root)
         if patched is not None:
@@ -902,7 +902,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=()):
             keep = [n for n in keep if n != '.codex/config.toml']
     new = {n: before(n) for n in desired if n not in state['files']}  # what render() saw, to catch an edit while confirming
     changes = {n: data for n, data in desired.items() if n not in keep and (n in new or path(repo, n).read_bytes() != data)}
-    gone = [n for n in WITHOUT_PLUGIN if n in state['files'] and n not in desired and n not in keep]
+    gone = [n for n in WITHOUT_PLUGIN if 'claude' in clients and n in state['files'] and n not in desired and n not in keep]
     for name in keep:
         if name not in current: print('Kept your edits, not refreshed: ' + str(repo / name), file=sys.stderr)
     if changes or gone:
@@ -944,8 +944,8 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=()):
     if dry_run: return sorted({*changes, *gone})
     # Kept (user-edited) files stay pending unless customized-but-current: the version moves only once every recorded file is current. Packs and plugin describe the hook/MCP files only,
     # so they move as soon as none of those is kept; otherwise a stale value would hide a later flip back (the rest was already rewritten).
-    if not set(keep) - set(current): state['kit_version'] = core.kit_meta()['version']
-    if not {*HOOK_FILES, '.mcp.json'} & set(keep): state['hook_packs'] = hook_packs(root); state['plugin'] = plugin
+    if selected is None and not set(keep) - set(current): state['kit_version'] = core.kit_meta()['version']
+    if selected is None and not {*HOOK_FILES, '.mcp.json'} & set(keep): state['hook_packs'] = hook_packs(root); state['plugin'] = plugin
     if claude_dir(): state['claude_config_dir'] = claude_dir()  # kept when a later shell lacks CLAUDE_CONFIG_DIR
     core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
     return sorted({*changes, *gone})
@@ -956,11 +956,8 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
     if remove and dry_run: raise core.WsError('Use --undo or --dry-run separately.')
     selected = None
     if assistants is not None:
-        selected = list(dict.fromkeys(name.strip().lower() for name in assistants.split(',')))
-        valid = ('claude', 'codex', 'cursor', 'copilot', 'vscode', 'gemini', 'antigravity')
-        invalid = next((name for name in selected if name not in valid), None)
-        if invalid is not None: raise core.WsError(f'Unknown assistant {invalid!r}. Choose from: {", ".join(valid)}.')
-        selected = ['copilot' if name == 'vscode' else name for name in selected]
+        selected = setup.validate_assistants([name.strip().lower() for name in assistants.split(',')])
+        if 'ollama' in selected: raise core.WsError('Ollama has no repo wiring; choose another assistant for ws start.')
     try: result = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, encoding='utf-8', errors='replace', timeout=10)
     except (OSError, subprocess.SubprocessError) as exc: raise core.WsError('Cannot inspect this Git repo; check git and retry ws start: ' + str(exc))
     if result.returncode: raise core.WsError('Run ws start inside a git code repository.')
@@ -996,9 +993,9 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
         if state.get('plugin') and state.get('claude_config_dir') and not claude_dir() and claude_plugin_enabled(repo, state['claude_config_dir']):
             print('Plugin mode kept: checked the Claude config dir saved at the last ws start (' + state['claude_config_dir'] + ') because CLAUDE_CONFIG_DIR is unset here. To leave plugin mode, disable the plugin there.', file=sys.stderr)
         # Files the user edited are kept; the rest still refresh, so one edited file does not leave hooks stale.
-        refreshed = refresh(repo, root, state, yes, dry_run, keep=edited, current=intact) if not incomplete and not newer and (state.get('kit_version') != core.kit_meta()['version'] or state.get('hook_packs', []) != hook_packs(root) or state.get('plugin', False) != claude_plugin_enabled(repo, state.get('claude_config_dir', '')) or (claude_dir() and state.get('claude_config_dir', '') != claude_dir()) or customized or _stale_here(root, repo)) else []
+        refreshed = refresh(repo, root, state, yes, dry_run, keep=edited, current=intact, selected=selected) if not incomplete and not newer and (state.get('kit_version') != core.kit_meta()['version'] or state.get('hook_packs', []) != hook_packs(root) or state.get('plugin', False) != claude_plugin_enabled(repo, state.get('claude_config_dir', '')) or (claude_dir() and state.get('claude_config_dir', '') != claude_dir()) or customized or _stale_here(root, repo)) else []
         if refreshed is None: return None
-        if not partial and not newer and 'codex' in state.get('assistants', ['claude', 'codex']) and '.codex/config.toml' not in state['files']:  # a newer setup is never changed
+        if not partial and not newer and (selected is None or 'codex' in selected) and 'codex' in state.get('assistants', ['claude', 'codex']) and '.codex/config.toml' not in state['files']:  # a newer setup is never changed
             if not upgrade_codex(repo, root, state, yes, dry_run): return None
         return dict(root=str(root), repo=str(repo), already=True, partial=partial, refreshed=refreshed, assistants=state.get('assistants', ['claude', 'codex']), task=task, branch=current, codex_status=state.get('codex_status', 'connected'))
     if remove: raise core.WsError('No repo setup to undo; run ws start first.')
@@ -1019,7 +1016,7 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
     block = ('\n# ws:start:' + core.digest_text(str(repo))[:12] + '\n' + '\n'.join('/' + n for n in (LINK, *desired)) + '\n# /ws:start\n').encode()
     before = {n: path(repo, n).read_bytes() if path(repo, n).exists() else None for n in desired}
     print('Preview: local repo files (Git-excluded) and private workspace ' + str(root), file=sys.stderr)
-    print('Assistant files: Claude and Codex by default, plus detected assistants; ws start cannot limit this selection.', file=sys.stderr)
+    print('Assistant files: Claude and Codex by default, plus detected assistants; use ws start --assistants to select.', file=sys.stderr)
     if 'copilot' in clients: print('Copilot instructions are normally shared; these stay private for local VS Code. Cloud agents require a committed copy; ask before sharing.', file=sys.stderr)
     for name in (LINK, *desired): print('  ' + str(repo / name), file=sys.stderr)
     for name, data in desired.items():

@@ -48,6 +48,36 @@ class StartTests(unittest.TestCase):
         self.assertTrue((self.repo / '.claude/settings.local.json').exists())
         self.assertTrue((self.repo / '.codex/hooks.json').exists())
 
+    def test_narrow_refresh_preserves_earlier_wiring_and_undo(self):
+        self.assertEqual(self.start('--yes')[0], 0)
+        link = self.repo / '.ws-start.json'
+        state = json.loads(link.read_text())
+        before = {name: (self.repo / name).read_bytes() for name in state['files']}
+        state['kit_version'] = '0.0.1'
+        link.write_text(json.dumps(state))
+        code, _, preview = self.start('--yes', '--assistants', 'claude')
+        self.assertEqual(code, 0, preview)
+        after = json.loads(link.read_text())
+        self.assertEqual(set(before), set(after['files']))
+        for name in before:
+            if name.startswith('.codex/') or name == 'AGENTS.override.md':
+                self.assertEqual((self.repo / name).read_bytes(), before[name])
+                self.assertNotIn(str(self.repo / name), preview)
+        self.assertEqual(self.start('--undo', '--yes')[0], 0)
+        for name in before:
+            self.assertFalse((self.repo / name).exists(), name)
+
+    def test_default_preview_matches_explicit_detected_clients(self):
+        default = self.start('--dry-run')
+        explicit = self.start('--dry-run', '--assistants', 'claude,codex')
+        self.assertEqual(default, explicit)
+        self.assertEqual(self.start('--yes')[0], 0)
+        state = json.loads((self.repo / '.ws-start.json').read_text())
+        files = {name: (self.repo / name).read_bytes() for name in state['files']}
+        self.assertEqual(self.start('--undo', '--yes')[0], 0)
+        self.assertEqual(self.start('--yes', '--assistants', 'claude,codex')[0], 0)
+        self.assertEqual({name: (self.repo / name).read_bytes() for name in files}, files)
+
     def test_unknown_start_assistant_has_valid_names(self):
         code, _, err = self.start('--yes', '--assistants', 'imaginary')
         self.assertEqual(code, 2)
@@ -95,7 +125,7 @@ class StartTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn('Claude and Codex', preview)
         self.assertIn('detected assistants', preview)
-        self.assertIn('cannot limit', preview)
+        self.assertIn('ws start --assistants', preview)
 
     def test_confirmed_start_summarizes_private_files_and_dry_run_lists_them(self):
         listed = self.start('--dry-run')[2]
