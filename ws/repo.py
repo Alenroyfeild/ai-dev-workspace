@@ -956,7 +956,7 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
     if remove and dry_run: raise core.WsError('Use --undo or --dry-run separately.')
     selected = None
     if assistants is not None:
-        if not assistants.strip(): raise core.WsError('No assistants given; valid: ' + ', '.join(setup.assistant_names()) + '.')
+        if not assistants.strip(): raise core.WsError('No assistants given; valid: ' + ', '.join(name for name in setup.assistant_names() if name != 'ollama') + '.')
         selected = setup.validate_assistants([name.strip().lower() for name in assistants.split(',')])
         if 'ollama' in selected: raise core.WsError('Ollama has no repo wiring; choose another assistant for ws start.')
     try: result = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, encoding='utf-8', errors='replace', timeout=10)
