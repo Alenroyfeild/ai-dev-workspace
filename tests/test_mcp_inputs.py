@@ -84,7 +84,8 @@ class StdioLoopTests(Base):
             self.assertIsNone(server.serve(self.root, json.dumps({'jsonrpc': '2.0', 'method': 'tools/list'}).encode(), None))
 
     def test_tool_bug_is_an_error_result_not_a_dead_server(self):
-        with mock.patch.object(core, 'brief', side_effect=AttributeError('oops')):
+        from ws import resume
+        with mock.patch.object(resume, 'build', side_effect=AttributeError('oops')):
             self.assertIn('AttributeError', self.fails('brief', {}))
 
 
