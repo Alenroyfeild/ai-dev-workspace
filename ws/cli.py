@@ -39,7 +39,7 @@ def _block_prompt(client, reason):
     return 0
 
 
-DAILY_COMMANDS = ('demo', 'start', 'status', 'resume', 'task', 'claim', 'checkpoint', 'remember', 'search', 'lesson', 'doctor')
+DAILY_COMMANDS = ('demo', 'start', 'status', 'resume', 'brief', 'task', 'claim', 'checkpoint', 'remember', 'search', 'lesson', 'doctor')
 
 
 class GroupedHelpFormatter(argparse.HelpFormatter):
@@ -499,12 +499,14 @@ def main(argv=None):
     s.add_argument('--hook', action='store_true', help=argparse.SUPPRESS)
     s.add_argument('--client', choices=('claude', 'codex', 'cursor', 'gemini'), default='claude')
     r = sub.add_parser('run', help='orchestration step tracking').add_subparsers(dest='action', required=True)
-    s = r.add_parser('log'); s.add_argument('task'); s.add_argument('step'); s.add_argument('--provider', required=True)
+    s = r.add_parser('log', help='record one delegated worker step (skip for solo work)', formatter_class=argparse.RawDescriptionHelpFormatter,
+                     epilog='Example:\n  ws run log T-1 build --provider codex --result ok --check "pytest=0" --files 3')
+    s.add_argument('task'); s.add_argument('step'); s.add_argument('--provider', required=True)
     s.add_argument('--model', default=''); s.add_argument('--tokens-in', type=int, default=0); s.add_argument('--tokens-out', type=int, default=0)
     s.add_argument('--seconds', type=float, default=0); s.add_argument('--result', default='ok'); s.add_argument('--note', default='')
     s.add_argument('--worker-role', default=''); s.add_argument('--effort', default='')
-    s.add_argument('--check', action='append', default=[]); s.add_argument('--files', type=int)
-    s.add_argument('--verdict', choices=('accepted', 'changes', 'rejected'), default=''); s.add_argument('--findings', type=int)
+    s.add_argument('--check', action='append', default=[]); s.add_argument('--files', help='count, or a comma/space-separated path list (only the count is stored)')
+    s.add_argument('--verdict', choices=('accepted', 'changes', 'rejected'), default=''); s.add_argument('--findings', help='count, or free text (stores a count; text goes into the note)')
     s = r.add_parser('report'); s.add_argument('task', nargs='?')
     s = r.add_parser('import'); s.add_argument('source', choices=('codeburn',)); s.add_argument('--since'); s.add_argument('--task')
     s = sub.add_parser('trace', help='read-only Markdown timeline of reported orchestration steps'); s.add_argument('task')

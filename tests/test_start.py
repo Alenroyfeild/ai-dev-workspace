@@ -90,6 +90,13 @@ class StartTests(unittest.TestCase):
             self.assertEqual(cli.main(['status']), 2)
         self.assertIn('In a git repo run `ws start`', err.getvalue())
 
+    def test_preview_explains_why_assistant_files_are_selected(self):
+        code, _, preview = self.start('--dry-run')
+        self.assertEqual(code, 0)
+        self.assertIn('Claude and Codex', preview)
+        self.assertIn('detected assistants', preview)
+        self.assertIn('cannot limit', preview)
+
     def test_confirmed_start_summarizes_private_files_and_dry_run_lists_them(self):
         listed = self.start('--dry-run')[2]
         self.assertIn('vault/Templates/Task.md', listed)
@@ -450,6 +457,16 @@ class StartTests(unittest.TestCase):
         current = next(t for t in tasks if t['branch'] == 'feature/synthetic')
         self.assertRegex(current['id'], r'^feature-synthetic-[0-9a-f]{8}$')
         self.assertEqual(before, core.task_path(root, 'feature-synthetic').read_bytes())
+
+    def test_brief_without_branch_task_teaches_branch_or_explicit_task(self):
+        self.assertEqual(self.start('--yes')[0], 0)
+        root = core.find_root()
+        subprocess.run(['git', '-C', str(self.repo), 'switch', '-q', '-c', 'unstarted'], check=True)
+        brief = core.brief(root)
+        self.assertIn('No in-progress task', brief)
+        self.assertIn('git switch -c', brief)
+        self.assertIn('ws task new', brief)
+        self.assertIn('session', brief.lower())
 
     def test_start_and_session_hook_share_one_task_per_repo_and_branch(self):
         from ws import repo as repo_mod
