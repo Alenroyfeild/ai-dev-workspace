@@ -47,7 +47,7 @@ class CardDiagnosticTests(Base):
 
 
 # Modules whose error literals are audited; add a module here once its messages all state a fix.
-AUDITED = ('core.py', 'cli.py', 'cards.py', 'claude_mem.py')
+AUDITED = ('core.py', 'cli.py', 'cards.py', 'claude_mem.py', 'repo.py', 'setup.py')
 _VERBS = (r'use|run|pass|choose|remove|shorten|claim|release|reopen|commit|stash|review|retry|fix|rephrase|simplify|re-save|'
           r'trim|add|set|check|see|restore|delete|rename|create|edit|ask')
 # A message states a fix when it has a ws command, a backtick or --flag; an imperative verb opening a clause after ; . or :
@@ -77,6 +77,8 @@ class ErrorSourceAuditTests(Base):
                 if text is None: continue
                 examined += 1
                 if not ACTION.search(text) or '\n' in text: failures.append(f'{name}:{node.lineno}: {text}')
+                if name in ('repo.py', 'setup.py') and len(text) >= 200:
+                    failures.append(f'{name}:{node.lineno}: message is {len(text)} chars')
         self.assertGreater(examined, 150)  # guards against the walk silently finding nothing
         self.assertEqual(failures, [])
 

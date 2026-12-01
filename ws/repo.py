@@ -155,7 +155,7 @@ def _memory_deletion_details(repo, state):
     kit = core.KIT.resolve()
     if (root == home or root in home.parents or root == Path(root.anchor) or root == repo
             or root in repo.parents or repo in root.parents or root == kit or root in kit.parents):
-        raise core.WsError('The recorded workspace is not a dedicated memory directory.')
+        raise core.WsError('Recorded workspace is not a dedicated memory directory. Choose one with `ws start --workspace <dir>`.')
     contents, identity, entries = safe_delete.inspect(root)
     try:
         config = core.json_loads(contents.decode('utf-8'))
@@ -166,7 +166,7 @@ def _memory_deletion_details(repo, state):
         raise core.WsError('The workspace repo list is invalid; restore it before deleting memory.')
     roots = [core.repo_path(root, item) for item in repos]
     if repo not in roots:
-        raise core.WsError('This repo is not listed in the recorded workspace; memory was kept.')
+        raise core.WsError('Repo is not listed in the recorded workspace; memory was kept. Add it to workspace.json, then retry `ws start --undo --delete-memory`.')
     blocker = None
     for other in roots:
         if other == repo:
@@ -196,11 +196,11 @@ def _memory_deletion_details(repo, state):
                 break
     vault = config.get('vault', 'vault')
     if not isinstance(vault, str) or Path(vault).is_absolute() or '..' in Path(vault).parts:
-        raise core.WsError('The workspace vault path is invalid; memory was kept.')
+        raise core.WsError('Workspace vault path is invalid; memory was kept. Fix `workspace.json`, then retry `ws start --undo --delete-memory`.')
     tasks = (Path(vault) / 'Tasks').as_posix()
     task_directory = next((item for item in entries if item[0] == tasks), None)
     if task_directory and not stat.S_ISDIR(task_directory[3]):
-        raise core.WsError('The task directory cannot be inspected; memory was kept.')
+        raise core.WsError('Task directory cannot be inspected; memory was kept. Restore `vault/Tasks`, then retry `ws start --undo --delete-memory`.')
     count = sum(1 for item in entries
                 if Path(item[0]).parent.as_posix() == tasks and item[0].endswith('.md') and stat.S_ISREG(item[3]))
     return root, count, contents, identity, entries, blocker
@@ -222,11 +222,11 @@ def _undo_and_delete_memory(repo, state, yes):
             print(file=sys.stderr)
             answer = ''
         if answer not in ('y', 'yes'):
-            raise core.WsError('No confirmation; repo wiring and private memory were kept.')
+            raise core.WsError('No confirmation; rerun `ws start --undo --delete-memory --yes`.')
 
     def checked_undo():
         if _memory_deletion_details(repo, state) != preview or record_path.read_bytes() != recorded:
-            raise core.WsError('Repo wiring or workspace changed during confirmation; nothing was undone.')
+            raise core.WsError('Repo wiring or workspace changed; nothing was undone. Review both, then retry `ws start --undo --delete-memory`.')
         return undo(repo, state)
 
     with safe_delete.guard(root, protect_lock=True) as pinned:
@@ -240,12 +240,12 @@ def _undo_and_delete_memory(repo, state, yes):
         try:
             if os.name == 'nt':
                 if _memory_deletion_details(repo, state) != preview:
-                    raise core.WsError(f'Repo wiring was removed; workspace changed and was kept at {root}.')
+                    raise core.WsError('Repo wiring was removed; workspace changed and was kept. Review the workspace, then retry `ws start --undo --delete-memory`.')
                 pinned.close()  # The mutex remains held while deletion reopens and pins the path.
             safe_delete.remove(root, identity, entries)
         except OSError as exc:
             reason = exc.strerror or str(exc) or type(exc).__name__
-            raise core.WsError(f'Repo wiring was removed; workspace deletion was incomplete at {root}: {reason}.') from None
+            raise core.WsError(f'Repo wiring was removed; workspace deletion incomplete ({reason}). Fix the OS error, then retry `ws start --undo --delete-memory`.') from None
     result['memory_deleted'] = True
     return result
 
@@ -510,12 +510,12 @@ def upgrade_codex(repo, root, state, yes, dry_run):
         if not path(repo, '.codex/config.toml').is_file(): raise core.WsError('Codex config disappeared during confirmation; retry ws start.')
         state['codex_status'] = 'manual step pending'
         if not dry_run:
-            if subprocess.check_output(['git', '-C', str(repo), 'ls-files', '--', LINK], encoding='utf-8', errors='replace').strip(): raise core.WsError('Start will not change its tracked setup record.')
+            if subprocess.check_output(['git', '-C', str(repo), 'ls-files', '--', LINK], encoding='utf-8', errors='replace').strip(): raise core.WsError('Start will not change tracked `.ws-start.json`; untrack it, then rerun `ws start`.')
             core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
         return True
     exclude, block = exclusions(repo, state)
     record = path(repo, LINK); record_before = record.read_bytes()
-    if subprocess.check_output(['git', '-C', str(repo), 'ls-files', '--', LINK, *desired], encoding='utf-8', errors='replace').strip(): raise core.WsError('Start will not change tracked local files or its setup record.')
+    if subprocess.check_output(['git', '-C', str(repo), 'ls-files', '--', LINK, *desired], encoding='utf-8', errors='replace').strip(): raise core.WsError('Start will not change tracked files; untrack them, then rerun `ws start`.')
     before = {n: path(repo, n).read_bytes() if path(repo, n).exists() else None for n in desired}
     print('Create Codex MCP locally; no global config writes:', file=sys.stderr)
     for name in (LINK, *desired): print('  ' + str(repo / name), file=sys.stderr)
@@ -523,7 +523,7 @@ def upgrade_codex(repo, root, state, yes, dry_run):
     if not confirm(yes, dry_run): return False
     if not record.is_file() or record.read_bytes() != record_before: raise core.WsError('Setup record changed during confirmation; review it before retrying ws start.')
     if any((path(repo, n).read_bytes() if path(repo, n).exists() else None) != data for n, data in before.items()): raise core.WsError('Local config changed during confirmation; review it before retrying.')
-    if subprocess.check_output(['git', '-C', str(repo), 'ls-files', '--', LINK, *desired], encoding='utf-8', errors='replace').strip(): raise core.WsError('Start will not change tracked local files or its setup record.')
+    if subprocess.check_output(['git', '-C', str(repo), 'ls-files', '--', LINK, *desired], encoding='utf-8', errors='replace').strip(): raise core.WsError('Start will not change tracked files; untrack them, then rerun `ws start`.')
     exclude, block = exclusions(repo, state)
     updated = block.replace(b'# /ws:start', ('\n'.join('/' + n for n in desired) + '\n# /ws:start').encode())
     state['files'].update({n: dict(before=base64.b64encode(data).decode() if data is not None else None, sha=hashlib.sha256(data or b'').hexdigest()) for n, data in before.items()})
@@ -1006,7 +1006,7 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
     tracked = subprocess.run(['git', '-C', str(repo), 'ls-files', '--', LINK, *desired], capture_output=True, encoding='utf-8', errors='replace', check=True).stdout.strip()
     if tracked: raise core.WsError('Start will not change tracked local files: ' + tracked.replace('\n', ', '))
     exclude = repo / subprocess.check_output(['git', '-C', str(repo), 'rev-parse', '--git-path', 'info/exclude'], encoding='utf-8', errors='replace').strip()  # root-anchored; absolute output wins
-    if exclude.is_symlink(): raise core.WsError('Start refuses a symlinked Git exclude file.')
+    if exclude.is_symlink(): raise core.WsError('Start refuses a symlinked Git exclude file. Replace it with a plain file, then rerun `ws start`.')
     block = ('\n# ws:start:' + core.digest_text(str(repo))[:12] + '\n' + '\n'.join('/' + n for n in (LINK, *desired)) + '\n# /ws:start\n').encode()
     before = {n: path(repo, n).read_bytes() if path(repo, n).exists() else None for n in desired}
     print('Preview: local repo files (Git-excluded) and private workspace ' + str(root), file=sys.stderr)

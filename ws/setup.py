@@ -21,14 +21,14 @@ def branch(repo):
 def selection_json(text, values):
     """Replace selected top-level values, keeping every other byte intact."""
     decoder = json.JSONDecoder(); data = json.loads(text)
-    if not isinstance(data, dict): raise core.WsError('Routing configuration must be an object.')
+    if not isinstance(data, dict): raise core.WsError('Routing configuration must be an object. Edit `routing.json`, then retry `ws setup --apply`.')
     def skip(at):
         while at < len(text) and text[at].isspace(): at += 1
         return at
     at = skip(0) + 1; edits = []; seen = set()
     while text[skip(at)] != '}':
         key, at = decoder.raw_decode(text, skip(at))
-        if key in seen: raise core.WsError('Ambiguous duplicate routing key.')
+        if key in seen: raise core.WsError('Duplicate routing key. Remove it from `routing.json`, then retry `ws setup --apply`.')
         seen.add(key); start = skip(skip(at) + 1); _, at = decoder.raw_decode(text, start)
         if key in values: edits.append((start, at, json.dumps(values[key], ensure_ascii=False)))
         at = skip(at)
@@ -55,7 +55,7 @@ def configure(root, assistants, preset=None, dry_run=False):
     candidate = orchestration.routing_template(preset, assistants)
     path = root / 'routing.json'
     for target in (path, root / 'workspace.json', root / '.ws', root / '.ws/backups'):
-        if core.is_link(target): raise core.WsError('Setup refuses symlinked configuration/backups.')
+        if core.is_link(target): raise core.WsError('Setup refuses symlinked configuration/backups. Replace the symlink, then preview with `ws setup --dry-run`.')
     clients = ['vscode' if name == 'copilot' else name for name in assistants]
     config_paths = ['routing.json', 'workspace.json']
     hook_paths = {'codex': '.codex/hooks.json', 'cursor': '.cursor/hooks.json', 'vscode': '.github/hooks/ai-dev-workspace.json'}
