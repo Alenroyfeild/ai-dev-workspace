@@ -1646,6 +1646,18 @@ def claimed_task_id(root, task_id=None, how='pass --task <id>'):
     return task_id
 
 
+def other_task_note(root, used, command):
+    """One line for a no-ID save when this checkout also holds a local claim on a different unfinished task ('' otherwise)."""
+    claimed = []
+    for t in task_list(root):
+        if t['id'] == used or t['status'] in ('done', 'conflicted'): continue
+        meta = task_read(root, t['id'], ['Next action'])['meta']
+        if _local_claim_matches(root, t['id'], meta): claimed.append((str(meta.get('claimed_at', '')), t['id']))
+    if not claimed: return ''
+    other = max(claimed, key=lambda c: (c[0], [-ord(ch) for ch in c[1]]))[1]
+    return f"Saved to {used} (this branch's task). You also claimed {other}; to save there: {command.format(id=other)}"
+
+
 def remember(root, text, task_id=None):
     """Save one explicit decision in the task's Handoff, where the brief lists decisions (before captured blocks)."""
     if re.search(r'#private\b', text, re.I) or text.lstrip().lower().startswith('/private'):
