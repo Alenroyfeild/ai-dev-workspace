@@ -17,7 +17,7 @@ class BriefClaimLineTests(Base):
                                        'Do not redo': 'Never repeat the rejected preparation step or add a dependency.'})
                 before = core.task_path(self.root, 'T-1').read_bytes()
                 brief = core.brief(self.root)
-                expected = 'Claim: claimed in this workspace: continue; ws claim resumes it'
+                expected = 'Claim: claimed in this workspace: continue'
                 self.assertIn(expected, brief)
                 lines = brief.splitlines()
                 self.assertEqual(lines[lines.index('Status: in_progress') + 1], expected)

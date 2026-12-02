@@ -121,7 +121,7 @@ Explicit Handoff (saved task record): Decision: Use argon2 for password hashing,
 Next action: Add the rate limit to /login, then run the auth tests
 Blockers: None yet.
 Do not redo: Session cookies were tried; they break the mobile app
-Claim: claimed in this workspace: continue; ws claim resumes it
+Claim: claimed in this workspace: continue
 ```
 
 The hook form also prints a one-line summary to you:
