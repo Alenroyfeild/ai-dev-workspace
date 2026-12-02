@@ -155,7 +155,7 @@ def _memory_deletion_details(repo, state):
     kit = core.KIT.resolve()
     if (root == home or root in home.parents or root == Path(root.anchor) or root == repo
             or root in repo.parents or repo in root.parents or root == kit or root in kit.parents):
-        raise core.WsError('Recorded workspace is not a dedicated memory directory. Choose one with `ws start --workspace <dir>`.')
+        raise core.WsError('Recorded workspace is not a dedicated memory directory. Fix `workspace` in `.ws-start.json`, or run `ws start --undo` to keep memory.')
     contents, identity, entries = safe_delete.inspect(root)
     try:
         config = core.json_loads(contents.decode('utf-8'))
@@ -222,7 +222,7 @@ def _undo_and_delete_memory(repo, state, yes):
             print(file=sys.stderr)
             answer = ''
         if answer not in ('y', 'yes'):
-            raise core.WsError('No confirmation; rerun `ws start --undo --delete-memory --yes`.')
+            raise core.WsError('Nothing was changed; rerun `ws start --undo --delete-memory --yes` to confirm.')
 
     def checked_undo():
         if _memory_deletion_details(repo, state) != preview or record_path.read_bytes() != recorded:
@@ -240,12 +240,12 @@ def _undo_and_delete_memory(repo, state, yes):
         try:
             if os.name == 'nt':
                 if _memory_deletion_details(repo, state) != preview:
-                    raise core.WsError('Repo wiring was removed; workspace changed and was kept. Review the workspace, then retry `ws start --undo --delete-memory`.')
+                    raise core.WsError(f'Repo wiring was removed; workspace changed and was kept at {root}. Review it, then delete that directory yourself.')
                 pinned.close()  # The mutex remains held while deletion reopens and pins the path.
             safe_delete.remove(root, identity, entries)
         except OSError as exc:
             reason = exc.strerror or str(exc) or type(exc).__name__
-            raise core.WsError(f'Repo wiring was removed; workspace deletion incomplete ({reason}). Fix the OS error, then retry `ws start --undo --delete-memory`.') from None
+            raise core.WsError(f'Repo wiring was removed; workspace deletion incomplete at {root} ({reason}). Review and delete that directory yourself.') from None
     result['memory_deleted'] = True
     return result
 
