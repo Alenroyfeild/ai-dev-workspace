@@ -736,6 +736,21 @@ def codex_refresh(raw, entry, root, remove=False):
     return (text[:match.start()] + fresh + text[end:]).encode()
 
 
+def wiring_summary(name, old, new):
+    """One line per file for a --yes run: the same masked diff, counted instead of printed."""
+    lines = wiring_diff(name, old, new).splitlines()
+    added = sum(1 for l in lines if l.startswith('+') and not l.startswith('+++'))
+    removed = sum(1 for l in lines if l.startswith('-') and not l.startswith('---'))
+    return f'  {name}: +{added} -{removed}'
+
+
+QUIET_HINT = 'Full diff: ws start --dry-run (before applying), or ws start --yes --diff.'
+
+
+def show_wiring(name, old, new, quiet):
+    print(wiring_summary(name, old, new) if quiet else wiring_diff(name, old, new), file=sys.stderr)
+
+
 def wiring_diff(name, old, new):
     """A text preview, with path spelling changes labeled only when the whole file agrees."""
     old, new = old.decode('utf-8', errors='replace'), new.decode('utf-8', errors='replace')
@@ -868,7 +883,7 @@ def _mask_preview(text):
     return core.redact(text)
 
 
-def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None):
+def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None, diff=False):
     """Bring ws-written files in line with this kit version, packs and Claude plugin: rewrite those still unchanged since ws wrote them, create ones now needed, restore ones no longer needed."""
     plugin = claude_plugin_enabled(repo, state.get('claude_config_dir', ''))
     basis = {}  # the exact bytes (None: no file) each merged JSON file was built from
@@ -905,6 +920,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None)
     gone = [n for n in WITHOUT_PLUGIN if 'claude' in clients and n in state['files'] and n not in desired and n not in keep]
     for name in keep:
         if name not in current: print('Kept your edits, not refreshed: ' + str(repo / name), file=sys.stderr)
+    quiet = yes and not dry_run and not diff
     if changes or gone:
         print('Refresh repo setup for this ai-dev-workspace version (saved memory is kept):', file=sys.stderr)
         for name, data in changes.items():
@@ -913,7 +929,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None)
             print('  ' + str(target) + (' (new)' if name in new else ''), file=sys.stderr)
             if name in HOOK_FILES and name in state['files'] and hashlib.sha256(old).hexdigest() != state['files'][name]['sha']:
                 print('User-edited hooks will be refreshed: ' + name, file=sys.stderr)
-            print(wiring_diff(name, old, data), file=sys.stderr)
+            show_wiring(name, old, data, quiet)
         for name in gone:
             print('  ' + str(repo / name) + ' (ws entries removed)', file=sys.stderr)
             old = path(repo, name).read_bytes()
@@ -921,7 +937,8 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None)
             original = base64.b64decode(entry['before']) if entry.get('before') else b''
             rest = stripped(name, old, original) if name in JSON_FILES else None
             data = (json.dumps(rest, indent=2) + '\n').encode() if rest is not None else original
-            print(wiring_diff(name, old, data), file=sys.stderr)
+            show_wiring(name, old, data, quiet)
+        if quiet: print(QUIET_HINT, file=sys.stderr)
         tracked = subprocess.run(['git', '-C', str(repo), 'ls-files', '--', LINK, *changes, *gone], capture_output=True, encoding='utf-8', errors='replace', check=True).stdout.strip()
         if tracked: raise core.WsError('Start will not change tracked local files: ' + tracked.replace('\n', ', ') + (hint if off and set(WITHOUT_PLUGIN) & set(tracked.splitlines()) else ''))  # same rule as first setup
         if dry_run: return sorted({*changes, *gone})
@@ -951,7 +968,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None)
     return sorted({*changes, *gone})
 
 
-def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=None, no_import=False, delete_memory=False, assistants=None):
+def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=None, no_import=False, delete_memory=False, assistants=None, diff=False):
     if delete_memory and not remove: raise core.WsError('Use --delete-memory only with --undo.')
     if remove and dry_run: raise core.WsError('Use --undo or --dry-run separately.')
     selected = None
@@ -996,7 +1013,7 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
         # Files the user edited are kept; the rest still refresh, so one edited file does not leave hooks stale.
         previous_clients = state.get('assistants', ['claude', 'codex'])
         additions = [client for client in (selected or []) if client not in previous_clients]
-        refreshed = refresh(repo, root, state, yes, dry_run, keep=edited, current=intact, selected=selected) if not incomplete and not newer and (state.get('kit_version') != core.kit_meta()['version'] or state.get('hook_packs', []) != hook_packs(root) or state.get('plugin', False) != claude_plugin_enabled(repo, state.get('claude_config_dir', '')) or (claude_dir() and state.get('claude_config_dir', '') != claude_dir()) or customized or additions or _stale_here(root, repo)) else []
+        refreshed = refresh(repo, root, state, yes, dry_run, keep=edited, current=intact, selected=selected, diff=diff) if not incomplete and not newer and (state.get('kit_version') != core.kit_meta()['version'] or state.get('hook_packs', []) != hook_packs(root) or state.get('plugin', False) != claude_plugin_enabled(repo, state.get('claude_config_dir', '')) or (claude_dir() and state.get('claude_config_dir', '') != claude_dir()) or customized or additions or _stale_here(root, repo)) else []
         if refreshed is None: return None
         if additions and not dry_run:
             state['assistants'] = list(dict.fromkeys(previous_clients + additions))
@@ -1024,9 +1041,11 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
     print('Preview: local repo files (Git-excluded) and private workspace ' + str(root), file=sys.stderr)
     print('Assistant files: Claude and Codex by default, plus detected assistants; use ws start --assistants to select.', file=sys.stderr)
     if 'copilot' in clients: print('Copilot instructions are normally shared; these stay private for local VS Code. Cloud agents require a committed copy; ask before sharing.', file=sys.stderr)
+    quiet = yes and not dry_run and not diff
     for name in (LINK, *desired): print('  ' + str(repo / name), file=sys.stderr)
     for name, data in desired.items():
-        print(wiring_diff(name, before[name] or b'', data), file=sys.stderr)
+        show_wiring(name, before[name] or b'', data, quiet)
+    if quiet: print(QUIET_HINT, file=sys.stderr)
     print('  ' + str(exclude) + ' (local exclusions)', file=sys.stderr)
     yours = [n for n, data in before.items() if data is not None]  # existing untracked files join the exclude block
     if yours: print('Hidden from git status until ws start --undo (already yours): ' + ', '.join(yours), file=sys.stderr)

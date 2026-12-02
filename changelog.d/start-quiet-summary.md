@@ -1,0 +1,1 @@
+Changed: `ws start --yes` now prints a one-line summary per file (lines added and removed) and how to see the full diff, instead of about 11,000 characters of diff; `ws start --dry-run`, the confirm prompt and `ws start --yes --diff` still show the full diff. What is written is unchanged.
