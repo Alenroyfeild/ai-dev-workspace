@@ -388,7 +388,10 @@ def main(argv=None):
     pulls = s.add_mutually_exclusive_group()
     pulls.add_argument('--auto-pull', dest='auto_pull', action='store_true', default=None)
     pulls.add_argument('--no-auto-pull', dest='auto_pull', action='store_false')
-    s = sub.add_parser('setup', help='choose assistants and configure project connections')
+    s = sub.add_parser('setup', help='choose assistants and configure project connections',
+                       description='Configure assistant routing and project connections for an existing workspace. '
+                                   'Before setup, run `ws start` in a Git repo or `ws init <dir>`; '
+                                   '`--detect` is read-only and needs no workspace.')
     s.add_argument('--assistants', help='comma-separated assistants; no client is launched')
     s.add_argument('--preset', help='routing preset name')
     s.add_argument('--detect', action='store_true', help='read-only CLI/app detection, no workspace needed')
