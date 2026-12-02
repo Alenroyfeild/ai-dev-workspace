@@ -19,6 +19,12 @@ class CliPolishTests(unittest.TestCase):
         return subprocess.run([sys.executable, str(CLI), *args], cwd=cwd, env=env,
                               text=True, capture_output=True)
 
+    def test_setup_help_explains_workspace_prerequisite(self):
+        result = self.run_ws('setup', '--help')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for phrase in ('existing workspace', 'ws start', 'ws init <dir>', '--detect'):
+            with self.subTest(phrase=phrase): self.assertIn(phrase, result.stdout)
+
     def test_short_help_only_shows_daily_commands_and_all_help_keeps_rest(self):
         short = self.run_ws('--help')
         self.assertEqual(short.returncode, 0, short.stderr)
