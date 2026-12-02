@@ -2206,6 +2206,18 @@ def relevant_lessons(root, task):
     return [line for _, _, line in ranked]
 
 
+def _repo_state(root, task_id):
+    """A checked working-tree snapshot, not a statement that saved memory is current."""
+    status = _task_git(root, task_id, '--no-optional-locks', 'status', '--porcelain=v2', '--branch', '--untracked-files=normal').splitlines()
+    # One read supplies both HEAD/branch and changes; missing headers are unknown, not clean.
+    head = next((line[13:] for line in status if line.startswith('# branch.oid ')), '')
+    branch = next((line[14:] for line in status if line.startswith('# branch.head ')), '')
+    if not re.fullmatch(r'[0-9a-f]{40,64}', head) or not branch: return ''
+    if len(branch) > 60: branch = branch[:59] + '…'
+    state = 'changes present; inspect before edits' if any(line and not line.startswith('# ') for line in status) else 'working tree clean'
+    return f'{branch}@{head[:7]}; {state} (ws checked).'
+
+
 def _memory_check(root, task_id, meta, next_action):
     """One line when the repo moved on from (or behind) the commit the checkpoint was written at; '' if unknown."""
     saved = meta.get('checkpoint_commit', '')
@@ -2708,6 +2720,7 @@ def _brief_once(root, task_id=None, hint=False):
                 plan_warning = 'Captured plan differs from saved checkpoint; verify before replacing.'
     from . import lesson_rules
     handoff_label = 'Explicit Handoff (saved task record):'
+    memory_check = _memory_check(root, task['id'], meta, next_action + '\n' + '\n'.join(decisions))
     fields += [(handoff_label, explicit, 75),
                ('Next action:', shown_next, 45),
                ('Repeated lesson:', lesson_rules.hint(root), 8),
@@ -2715,7 +2728,7 @@ def _brief_once(root, task_id=None, hint=False):
                ('Do not redo:', _dead_ends(sections, template), 32),
                ('', plan_warning, 11),
                ('Captured next step (unverified):', captured_step, 16),
-               ('', _memory_check(root, task['id'], meta, next_action + '\n' + '\n'.join(decisions)), 18)]
+               ('', memory_check, 18)]
     imported = '\n'.join(filter(None, [sections['Imported memory'], *native_lines]))
     if imported: fields.append(('Imported context (unverified):', imported, 35))
     evidence = '\n'.join(line for line in sections['Evidence'].splitlines() if line.strip())
@@ -2729,6 +2742,7 @@ def _brief_once(root, task_id=None, hint=False):
     declared_repo = meta.get('repo', '')
     if declared_repo:
         fields.insert(3, ('Repo:', localize_paths(declared_repo, root), 8))
+        if not memory_check: fields.insert(4, ('Repo state:', _repo_state(root, task['id']), 16))
     if claim:
         status_at = next(i for i, field in enumerate(fields) if field[0] == 'Status:')
         fields.insert(status_at + 1, ('Claim:', claim, 12))
