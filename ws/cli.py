@@ -908,9 +908,9 @@ def main(argv=None):
                     {'systemMessage': summary, 'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': message}} if summary else
                     {'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': message}} if message else {})
                 return 0
-            if a.hook and a.cmd == 'nudge' and payload.get('hook_event_name') in ('PreCompact', 'Stop'):
+            if a.hook and a.cmd == 'nudge' and payload.get('hook_event_name') in ('PreCompact', 'Stop', 'SessionEnd'):
                 core.capture_decisions(root, payload.get('transcript_path'), 'claude',
-                                       assist.session_task(root, payload.get('session_id')))
+                                       assist.session_task(root, payload.get('session_id')), payload.get('session_id'))
             if a.cmd == 'brief' and a.refresh: core.refresh_native(root)
             message, summary = brief_with_commands(branch_task) if a.cmd == 'brief' else (core.nudge(root, payload.get('session_id') if a.hook else None), '')
             if a.hook and a.cmd == 'nudge':

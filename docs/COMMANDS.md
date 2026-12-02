@@ -43,7 +43,8 @@ Most commands run from inside a workspace folder, or with `WS_ROOT` set. `ws dem
 Details:
 
 - Restart the assistant session after `ws start --undo` or `ws team unlink`. A running session keeps its MCP server.
-- Claude and Codex hooks can capture decisions and summaries that carry a cue word. Captures are redacted, unverified and best-effort. Save important corrections with `ws remember`, and use `/handoff` for progress notes.
+- Claude and Codex hooks can capture decisions and summaries that carry a cue word. Captures are redacted, unverified and best-effort. Save important corrections with `ws remember`, and use `/handoff` for progress notes. Claude post-done follow-up requires a verified Bash checkpoint (directly or after && checks), or an MCP checkpoint whose result includes the nonce.
+- After `claude --resume` or a fork, the checkpoint proof is in the earlier transcript, so post-done capture does not run (fails closed).
 - `ws brief` lists newest captured constraints and explicit decisions first, then next action and blockers, then long Handoff prose and matching lessons. `[truncated: see task record]` marks clipped context; read the task's sections for the full text. It cannot recover decisions missing from the saved record.
 - `Memory check` flags changed or undone code. Lesson paths that match nothing show `(paths gone)`; more than three matches collapse to `Lessons: N more`.
 - `ws brief --refresh` (and every checkpoint) updates existing Copilot and Cursor native blocks. `ws brief` and `ws nudge` also accept `--client claude|codex|cursor|gemini|vscode` and `--hook` (read hook input on stdin).
