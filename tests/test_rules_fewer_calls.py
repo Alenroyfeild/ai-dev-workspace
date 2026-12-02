@@ -36,4 +36,4 @@ class RulesFewerCallsTests(Base):
         text = self.rules()
         self.assertIn('Nontrivial code: need/reuse/risk gate', text)
         self.assertIn('`pytest -q; ws checkpoint --status done`', text)
-        self.assertLessEqual(len(text), 1000)
+        self.assertLessEqual(len(text), 1060)

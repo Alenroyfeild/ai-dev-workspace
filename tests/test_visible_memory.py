@@ -78,7 +78,7 @@ class VisibleMemoryTests(Base):
             self.assertEqual(data['systemMessage'], 'Remembered: 1 decision · next: Write the migration')
             self.assertEqual(data['hookSpecificOutput']['hookEventName'], 'SessionStart')
             expected = core.brief(self.root) + ''.join(  # platform quoting
-                '\nCheckpoint: ' + line for line in resume.checkpoint_commands('T-1', 'Write the migration'))
+                '\n'+'Checkpoint-append: ' + line for line in resume.checkpoint_commands('T-1', 'Write the migration'))
             self.assertEqual(data['hookSpecificOutput']['additionalContext'], expected)
             self.assertIn('ws checkpoint T-1 --status in_progress --next', expected)
             self.assertIn('ws checkpoint T-1 --status done', expected)
@@ -92,6 +92,6 @@ class VisibleMemoryTests(Base):
     def test_cursor_output_keeps_brief_and_adds_checkpoint_commands(self):
         core.claim(self.root, 'T-1', 'synthetic')
         core.remember(self.root, 'use Postgres')
-        expected = core.brief(self.root) + '\nCheckpoint: ws checkpoint T-1 --status done'
+        expected = core.brief(self.root) + '\nCheckpoint-append: ws checkpoint T-1 --status done'
         self.assertEqual(self.hook('--client', 'cursor'), {'additional_context': expected})
         self.assertIn('ws checkpoint T-1 --status done', expected)

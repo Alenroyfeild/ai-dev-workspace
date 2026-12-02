@@ -38,9 +38,9 @@ class ResumeTests(Base):
         self.assertLessEqual(len(result.stdout), 3000)
         decoded = json.loads(self.mcp(id='T-1')['result']['content'][0]['text'])
         # MCP names tools, not shell commands (#464); otherwise the same fields as the CLI.
-        cli = [l.split(':', 1)[0] for l in result.stdout.rstrip('\n').splitlines()]
+        cli = [l.split(':', 1)[0].replace('-append', '') for l in result.stdout.rstrip('\n').splitlines()]
         self.assertEqual([l.split(':', 1)[0] for l in decoded.rstrip('\n').splitlines()], cli)
-        self.assertNotIn('ws ', '\n'.join(l for l in decoded.splitlines() if l.startswith(('Checkpoint:', 'Notices:'))))
+        self.assertNotIn('ws ', '\n'.join(l for l in decoded.splitlines() if l.startswith(('Checkpoint', 'Notices:'))))
         self.assertIn('checkpoint tool with {"id": "T-1", "status": "done"}', decoded)
         names = [item['name'] for item in server.handle(self.root,
             {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})['result']['tools']]
@@ -103,8 +103,8 @@ class ResumeTests(Base):
         action = "Review the synthetic result; keep the user's quote."
         core.checkpoint(self.root, 'T-1', 'in_progress', action)
         result = resume.build(self.root, 'T-1')
-        command = next(line.removeprefix('Checkpoint: ') for line in result.splitlines()
-                       if line.startswith('Checkpoint: ws checkpoint T-1 --status in_progress'))
+        command = next(line.removeprefix('Checkpoint-append: ') for line in result.splitlines()
+                       if line.startswith('Checkpoint-append: ws checkpoint T-1 --status in_progress'))
         args = shlex.split(command)
         self.assertEqual(args[-1], action)
         saved = run_ws('--workspace-root', self.root, *args[1:])
@@ -145,8 +145,8 @@ class ResumeTests(Base):
         marker = self.root.parent / 'shell-injection-marker'
         action = 'Review $(touch ' + str(marker) + ') before proceeding.'
         core.checkpoint(self.root, 'T-1', 'in_progress', action)
-        line = next(line.removeprefix('Checkpoint: ') for line in resume.build(self.root, 'T-1').splitlines()
-                    if line.startswith('Checkpoint: ws checkpoint T-1 --status in_progress'))
+        line = next(line.removeprefix('Checkpoint-append: ') for line in resume.build(self.root, 'T-1').splitlines()
+                    if line.startswith('Checkpoint-append: ws checkpoint T-1 --status in_progress'))
         env = dict(os.environ, WS_ROOT=str(self.root), WS_OFFLINE='1', PATH=str(core.KIT / 'bin') + os.pathsep + os.environ['PATH'])
         result = subprocess.run(['/bin/sh', '-c', line], cwd=self.root, env=env, capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -208,7 +208,7 @@ class ResumeTests(Base):
         from ws import resume
         claim = self.root / '.ws/claims/T-1.json'; claim.unlink()
         result = resume.build(self.root, 'T-1')
-        self.assertNotIn('Checkpoint: ws checkpoint', result)
+        self.assertNotIn('Checkpoint-append: ws checkpoint', result)
         self.assertIn('claim', result.lower())
 
     def test_non_executable_control_characters_never_enter_ready_command(self):
@@ -279,8 +279,8 @@ class ResumeTests(Base):
     def test_done_checkpoint_line_executes_without_next_action(self):
         import shlex
         text = resume.build(self.root, 'T-1')
-        command = next(line.removeprefix('Checkpoint: ') for line in text.splitlines()
-                       if line == 'Checkpoint: ws checkpoint T-1 --status done')
+        command = next(line.removeprefix('Checkpoint-append: ') for line in text.splitlines()
+                       if line == 'Checkpoint-append: ws checkpoint T-1 --status done')
         result = run_ws('--workspace-root', self.root, *shlex.split(command)[1:])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(core.task_read(self.root, 'T-1', ['Next action'])['meta']['status'], 'done')
@@ -373,7 +373,7 @@ class ResumeTests(Base):
             self.assertIn('checkpoint tool with ' + json.dumps({'id': 'T-1', 'status': 'in_progress', 'next': action}), text)
         self.assertIn('the notices tool refreshes', text)
         self.assertIn('(suggested: see the notices tool; ask first)', text)
-        self.assertNotIn('ws ', '\n'.join(l for l in text.splitlines() if l.startswith(('Checkpoint:', 'Notices:'))))
+        self.assertNotIn('ws ', '\n'.join(l for l in text.splitlines() if l.startswith(('Checkpoint', 'Notices:'))))
 
     def test_full_brief_with_unverified_capture_keeps_checkpoint_commands(self):
         core.lesson_add(self.root, ' '.join(['alpha'] * 40), always=True)

@@ -270,7 +270,7 @@ class LongWorkspaceTests(unittest.TestCase):
             'Explicit Handoff (saved task record): Decision: Keep the small record.\n'
             'Next action: Review the synthetic handoff before continuing.\nBlockers: None yet.\n'
             'Do not redo: - Do not repeat the synthetic rejected step.\n'
-            + ''.join(f'Checkpoint: {line}\n' for line in resume.checkpoint_commands(  # platform quoting
+            + ''.join(f'Checkpoint-append: {line}\n' for line in resume.checkpoint_commands(  # platform quoting
                 'main', 'Review the synthetic handoff before continuing.')))
 
     def test_index_never_exposes_private_items(self):

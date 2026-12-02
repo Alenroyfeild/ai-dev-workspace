@@ -1,0 +1,1 @@
+Changed: the workspace rules and the `Checkpoint-append:` lines in the brief say to put the checkpoint in the same shell command as the last run or test (`pytest -q; ws checkpoint --status done`), skip find/show/claim when a brief is present, and use `ws digest` only for logs over 20 KB; no behaviour change.
