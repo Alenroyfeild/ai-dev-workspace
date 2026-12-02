@@ -534,7 +534,10 @@ class StartTests(unittest.TestCase):
         self.assertEqual(self.start('--yes')[0], 0)
         root = core.find_root()
         subprocess.run(['git', '-C', str(self.repo), 'switch', '-q', '-c', 'unstarted'], check=True)
-        brief = core.brief(root)
+        # git_timeout() is 2 s for hook-path probes; a loaded CI runner's cold /usr/bin/git can exceed it, and the hint
+        # then degrades to the generic line by design. This test checks the hint text, so give git time.
+        with mock.patch.object(core, 'git_timeout', return_value=60):
+            brief = core.brief(root)
         self.assertIn('No in-progress task', brief)
         self.assertIn('git switch -c', brief)
         self.assertIn('ws task new', brief)
