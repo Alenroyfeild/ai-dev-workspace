@@ -1643,6 +1643,13 @@ def claimed_task_id(root, task_id=None, how='pass --task <id>'):
     return task_id
 
 
+def other_task_note(root, used, command):
+    """One line for a no-ID save: which task took it and the explicit-ID form for another unfinished task ('' when none)."""
+    others = [t['id'] for t in task_list(root) if t['id'] != used and t['status'] not in ('done', 'conflicted')]
+    if not others: return ''
+    return f'Saved to {used} (your only claimed task on this branch). To save to another task, such as {others[0]}, pass its ID: {command.format(id=others[0])}'
+
+
 def remember(root, text, task_id=None):
     """Save one explicit decision in the task's Handoff, where the brief lists decisions (before captured blocks)."""
     if re.search(r'#private\b', text, re.I) or text.lstrip().lower().startswith('/private'):
