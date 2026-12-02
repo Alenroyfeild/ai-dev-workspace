@@ -6,5 +6,5 @@ Nontrivial code: need/reuse/risk gate(flag/version)/numbered plan+checks+proof;C
 Decisions: ws remember;ws digest only logs >20 KB.
 Delegating: ws run log per step;solo: skip.
 Never commit or push unless asked this turn;preserve edits.
-Stop: nothing new: skip;else one checkpoint appended to the last run/test command, never its own step: `<last>; ws checkpoint --status wip --next "..."` (; not &&; also if failed/decisions only);done: --status done, no --next (`pytest -q; ws checkpoint --status done`). Mistakes: ws lesson add.
+Stop: nothing new: skip;else append one checkpoint to last run/test;if none ran, run once alone before stop: `<last>; ws checkpoint --status wip --next "..."` (; not &&; also if failed/decisions only);done: --status done, no --next (`pytest -q; ws checkpoint --status done`). Mistakes: ws lesson add.
 Friction: offer ws feedback add;yes to save;no company/client data.
