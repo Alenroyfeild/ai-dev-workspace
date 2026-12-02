@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 import test_branch_task
-from ws import assist, core, cli
+from ws import assist, core, cli, transcripts
 
 
 class ClosedFollowupTests(unittest.TestCase):
@@ -145,6 +145,82 @@ class ClosedFollowupTests(unittest.TestCase):
         self.assertFalse(core.capture_decisions(self.root,str(source),'claude',task,sid))
         self.assertFalse((self.root/'.ws/closed-sessions'/f'{task}.json').exists())
         duplicate.unlink()
+        self.assertTrue(core.capture_decisions(self.root,str(source),'claude',task,sid))
+
+    def test_large_unrelated_claude_transcripts_do_not_block_claim(self):
+        task,sid,source=self.claude_closed()
+        self.claude_append(source,sid,'Correction: use violet.')
+        # Sparse files exceed both the old per-file 50 MiB and total 100 MiB caps.
+        for number in (1,2):
+            other=source.parent / (f'33333333-3333-4333-8333-{number:012d}.jsonl')
+            with other.open('wb') as stream: stream.truncate(51 * 1024 * 1024)
+        with mock.patch.object(transcripts,'claude_session',wraps=transcripts.claude_session) as reader:
+            self.assertTrue(core.capture_decisions(self.root,str(source),'claude',task,sid))
+        self.assertTrue(all(call.args[0] == sid for call in reader.call_args_list))
+        self.assertIn('violet',core.task_read(self.root,task,['Follow-up after done'])['sections']['Follow-up after done'])
+
+    def test_many_unrelated_claude_transcripts_do_not_block_claim(self):
+        task,sid,source=self.claude_closed()
+        self.claude_append(source,sid,'Correction: use violet.')
+        for number in range(513):
+            (source.parent / (f'33333333-3333-4333-8333-{number:012d}.jsonl')).write_bytes(b'{}\n')
+        self.assertTrue(core.capture_decisions(self.root,str(source),'claude',task,sid))
+
+    def test_unreadable_unrelated_claude_transcript_does_not_block_claim(self):
+        task,sid,source=self.claude_closed()
+        self.claude_append(source,sid,'Correction: use violet.')
+        other=source.parent / '33333333-3333-4333-8333-333333333333.jsonl'
+        other.write_bytes(b'{}\n')
+        open_file=os.open
+        def unreadable(path,*args,**kwargs):
+            if Path(path) == other: raise PermissionError('synthetic unreadable transcript')
+            return open_file(path,*args,**kwargs)
+        with mock.patch.object(os,'open',side_effect=unreadable):
+            self.assertTrue(core.capture_decisions(self.root,str(source),'claude',task,sid))
+
+    def test_duplicate_claude_nonce_across_chunk_boundary_still_refuses(self):
+        task,sid,source=self.claude_closed()
+        self.claude_append(source,sid,'Correction: use violet.')
+        nonce=core.task_read(self.root,task,['Objective'])['meta']['closing_nonce'].encode()
+        other_sid='33333333-3333-4333-8333-333333333333'
+        other=source.parent / (other_sid+'.jsonl')
+        duplicate=source.read_bytes().replace(sid.encode(),other_sid.encode())
+        prefix=json.dumps({'type':'file-history-snapshot','padding':''}).encode()+b'\n'
+        padding=(65536 - len(nonce)//2 - len(prefix) - duplicate.index(nonce)) % 65536
+        prefix=json.dumps({'type':'file-history-snapshot','padding':'x'*padding}).encode()+b'\n'
+        other.write_bytes(prefix+duplicate)
+        self.assertEqual((prefix+duplicate).index(nonce) % 65536,65536-len(nonce)//2)
+        self.assertFalse(core.capture_decisions(self.root,str(source),'claude',task,sid))
+        self.assertFalse((self.root/'.ws/closed-sessions'/f'{task}.json').exists())
+
+    def test_nonce_match_that_cannot_be_verified_still_refuses(self):
+        task,sid,source=self.claude_closed()
+        self.claude_append(source,sid,'Correction: use violet.')
+        other_sid='33333333-3333-4333-8333-333333333333'
+        other=source.parent / (other_sid+'.jsonl')
+        other.write_text(source.read_text().replace(sid,other_sid))
+        reader=transcripts.claude_session
+        def changed(session,path):
+            return None if session == other_sid else reader(session,path)
+        with mock.patch.object(transcripts,'claude_session',side_effect=changed):
+            self.assertFalse(core.capture_decisions(self.root,str(source),'claude',task,sid))
+        self.assertFalse((self.root/'.ws/closed-sessions'/f'{task}.json').exists())
+
+    def test_malformed_transcript_with_matching_nonce_refuses(self):
+        task,sid,source=self.claude_closed()
+        self.claude_append(source,sid,'Correction: use violet.')
+        nonce=core.task_read(self.root,task,['Objective'])['meta']['closing_nonce']
+        other=source.parent / '33333333-3333-4333-8333-333333333333.jsonl'
+        other.write_text('not JSON: '+nonce)
+        self.assertFalse(core.capture_decisions(self.root,str(source),'claude',task,sid))
+        self.assertFalse((self.root/'.ws/closed-sessions'/f'{task}.json').exists())
+
+    def test_nonce_mention_without_checkpoint_is_not_duplicate_proof(self):
+        task,sid,source=self.claude_closed()
+        self.claude_append(source,sid,'Correction: use violet.')
+        nonce=core.task_read(self.root,task,['Objective'])['meta']['closing_nonce']
+        other=source.parent / '33333333-3333-4333-8333-333333333333.jsonl'
+        other.write_text(json.dumps({'type':'file-history-snapshot','memo':nonce})+'\n')
         self.assertTrue(core.capture_decisions(self.root,str(source),'claude',task,sid))
 
     def test_claude_proof_accepts_snapshot_events_and_text_block_result(self):

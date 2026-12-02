@@ -228,8 +228,26 @@ def claude_checkpoint_proof(data, sid, task, nonce, checkpoint_at):
         return None
 
 
+def _claude_file_contains_nonce(path, needle):
+    """Stream unrelated files in 64 KiB chunks; unreadable files cannot claim a session."""
+    try:
+        if unsafe(path) or not stat.S_ISREG(path.stat().st_mode): return False
+        flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
+        with os.fdopen(os.open(path, flags), 'rb') as stream:
+            if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode): return False
+            overlap = b''
+            while True:
+                chunk = stream.read(64 * 1024)
+                if not chunk: return False
+                window = overlap + chunk
+                if needle in window: return True
+                overlap = window[-(len(needle) - 1):]
+    except OSError:
+        return False
+
+
 def claude_unique_checkpoint_proof(source, sid, task, nonce, checkpoint_at):
-    """Refuse ambiguous proofs across bounded Claude project transcripts."""
+    """Refuse ambiguous proofs; stream a nonce prefilter before verifying other transcripts."""
     try:
         path, data = source
         size = claude_checkpoint_proof(data, sid, task, nonce, checkpoint_at)
@@ -237,7 +255,7 @@ def claude_unique_checkpoint_proof(source, sid, task, nonce, checkpoint_at):
         home = Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude').absolute()
         base = home / 'projects'
         if unsafe(home) or unsafe(base): return None
-        total, count = len(data), 0
+        needle = nonce.encode()
         def onerror(exc): raise exc
         for directory, dirs, files in os.walk(base, followlinks=False, onerror=onerror):
             dirs[:] = [name for name in dirs if not unsafe(Path(directory) / name)]
@@ -246,13 +264,12 @@ def claude_unique_checkpoint_proof(source, sid, task, nonce, checkpoint_at):
                 if other == path or other.suffix != '.jsonl': continue
                 other_sid = other.stem
                 if not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', other_sid): continue
-                count += 1
-                if count > 512: return None
+                if not _claude_file_contains_nonce(other, needle): continue
                 snapshot = claude_session(other_sid, other)
-                if snapshot is None: return None
-                total += len(snapshot[1])
-                if total > 100 * 1024 * 1024: return None
-                if nonce.encode() in snapshot[1] and claude_checkpoint_proof(snapshot[1], other_sid, task, nonce, checkpoint_at):
+                # A nonce match must remain readable, stable and fully parseable.
+                if snapshot is None or needle not in snapshot[1]: return None
+                if any(not isinstance(json.loads(line), dict) for line in snapshot[1].splitlines() if line.strip()): return None
+                if claude_checkpoint_proof(snapshot[1], other_sid, task, nonce, checkpoint_at):
                     return None
         return size
     except (OSError, ValueError, TypeError, AttributeError, RecursionError):
