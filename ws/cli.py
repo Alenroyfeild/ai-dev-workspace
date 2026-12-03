@@ -432,6 +432,17 @@ def main(argv=None):
     s = sub.add_parser('release', help='release a task claim'); s.add_argument('id')
     s.add_argument('--worker', help='default: the worker that claimed it here'); s.add_argument('--token', help='default: the token saved by ws claim')
     valid_notes = ', '.join(core.NOTE_SECTIONS)
+    check = sub.add_parser('check', help='run a check and save its result with one checkpoint',
+                           description='Run a command, stream at most 64 KiB of output, then checkpoint its result. '
+                                       'Pass an exact --next when no next action is already saved. '
+                                       'Without a command, use the plain checkpoint options.')
+    check.add_argument('--task', dest='id', help='task ID (default: your only claimed task)')
+    check.add_argument('--next', default=None, help='exact next action; defaults to the saved next action')
+    check.add_argument('--status', choices=core.STATUSES, help='required when no command is supplied')
+    check.add_argument('--expected-sha'); check.add_argument('--worker'); check.add_argument('--token')
+    check.add_argument('--note', action='append', default=[], metavar='SECTION=TEXT')
+    check.add_argument('command', nargs=argparse.REMAINDER, help='command after --')
+
     s = sub.add_parser('checkpoint', help='save task status and next action',
                        description='Save task status, next action, and optional notes. Status aliases such as complete/completed and wip/in-progress are accepted; saved statuses are canonical.', formatter_class=argparse.RawDescriptionHelpFormatter,
                        epilog='Examples:\n  ws checkpoint --status in_progress --next "Write the migration"\n'
@@ -1007,6 +1018,21 @@ def main(argv=None):
                 raise core.WsError('Set USER (USERNAME on Windows) or pass --worker.')
             out(core.claim(root, a.id, worker))
         elif a.cmd == 'release': out(core.release(root, a.id, a.worker, a.token))
+        elif a.cmd == 'check':
+            command = list(a.command or [])
+            if command[:1] == ['--']: command = command[1:]
+            if len(command) >= 2 and command[-2] == '--next':
+                if a.next is not None: raise core.WsError('Pass `--next` once.')
+                a.next = command[-1]; command = command[:-2]
+            if (bad := [n for n in a.note if '=' not in n]):
+                raise core.WsError(f'--note needs SECTION=TEXT; got "{bad[0]}".')
+            notes = dict(n.split('=', 1) for n in a.note)
+            if command:
+                if a.status is not None: raise core.WsError('With a command, status comes from its exit code; omit `--status`.')
+                from . import check as check_command
+                return check_command.run(root, a.id, command, a.next, a.expected_sha, a.worker, a.token, notes)
+            if a.status is None: raise core.WsError('Without a command, pass `--status` as with `ws checkpoint`.')
+            out(core.checkpoint(root, a.id, a.status, a.next or '', a.expected_sha, a.worker, a.token, notes))
         elif a.cmd == 'checkpoint':
             if (bad := [n for n in a.note if '=' not in n]):
                 raise core.WsError(f'--note needs SECTION=TEXT, e.g. --note "Handoff=Decision: use Postgres"; got "{bad[0]}".')
