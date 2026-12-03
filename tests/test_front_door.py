@@ -1,4 +1,5 @@
 """The front door is one short walkthrough with advanced material elsewhere."""
+import re
 import unittest
 from pathlib import Path
 
@@ -29,11 +30,11 @@ class FrontDoorTests(unittest.TestCase):
         self.assertIn('[Team use](TEAM.md)', advanced)
         self.assertIn('[Team workspace setup](TEAM-WORKSPACE.md)', advanced)
 
-    def test_results_stay_within_eight_lines_and_link_to_benchmark(self):
+    def test_results_make_no_numeric_claims_and_link_to_benchmark(self):
         text = (ROOT / 'README.md').read_text(encoding='utf-8')
         results = text.split('## Results', 1)[1].split('\n## ', 1)[0]
-        self.assertLessEqual(len(results.strip().splitlines()), 8)
+        self.assertLessEqual(len(results.strip().splitlines()), 2)
         self.assertIn('bench/README.md', results)
-        if 'DEV11' in text:
-            for phrase in ('7/10', '10/10', '1.41', '1.48', 'input', 'output', 'ae71eae'):
-                self.assertIn(phrase, results)
+        self.assertNotIn('|', results)
+        self.assertIsNone(re.search(r'\d,\d{3}', results))
+        self.assertIsNone(re.search(r'\d+/\d+', text))

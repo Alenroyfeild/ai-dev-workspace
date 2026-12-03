@@ -41,14 +41,7 @@ Full list: [CLI commands](docs/COMMANDS.md).
 
 ## Results
 
-[Paired investigations](bench/README.md), Codex `gpt-6-luna`/high: auto workspace was told not to write notes; Markdown wrote `HANDOFF.md`.
-| Arm | Nov 18 | Oct 11 | Oct 10 |
-|---|---|---|---|
-| Fresh baseline (no memory) | 0/8 | 0/5 | 0/5 |
-| Workspace (automatic brief) | 2/7 | 2/5 | 1/5 |
-| Workspace, handoff injected as written | 0/7 | – | – |
-| Plain Markdown handoff | 6/7 | 5/5 | 4/5 |
-Nov 18's handoff-as-written arm used 1.6x Markdown's input tokens (339,168 vs 208,720/trial); the cohort stopped after 29/40 trials due to consecutive transport failures at a usage limit, and remaining trials cannot change the order. Automatic capture remains unreliable; use explicit `ws checkpoint` and `ws remember`. [Raw results](bench/results/2026-11-18-ARM4-n10-codex.json) · [measurements](docs/MEASUREMENTS.md).
+Benchmark numbers are being re-measured with isolated trials ([bench/README.md](bench/README.md)). Until then the README makes no token or pass-rate claims.
 
 ## Compatibility
 
@@ -126,7 +119,7 @@ Memory storage makes no background model calls. Task memory is plain Markdown yo
 ## Compared with
 
 - **Built-in memory files (CLAUDE.md, AGENTS.md):** Plain instructions per assistant; `ai-dev-workspace` adds cross-assistant handoffs, active task state, and `Do not redo:` constraints.
-- **A plain HANDOFF.md:** Works well for manual notes (and beat automatic workspace capture in the last three benchmark cohorts, 6/7 vs 2/7 on November 18); `ai-dev-workspace` adds cross-assistant automation, structured brief injection, and staleness warnings.
+- **A plain HANDOFF.md:** Works well for manual notes; `ai-dev-workspace` adds cross-assistant automation, structured brief injection, and staleness warnings.
 - **claude-mem:** Captures tool use through hooks and compresses it with AI into SQLite + vector search ([upstream docs](https://github.com/thedotmack/claude-mem)), providing automatic memory capture without explicit commands; `ai-dev-workspace` keeps explicit Markdown you own, makes no background model calls for memory, and focuses on durable handoffs with next steps and dead ends ([guide](docs/guides/keep-decisions-without-background-ai.md)).
 
 ## Known limits
