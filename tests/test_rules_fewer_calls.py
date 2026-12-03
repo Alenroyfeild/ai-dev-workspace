@@ -35,6 +35,6 @@ class RulesFewerCallsTests(Base):
     def test_code_gate_is_scoped_and_stop_has_a_full_example(self):
         text = self.rules()
         self.assertIn('Nontrivial code: need/reuse/risk gate', text)
-        self.assertIn('ws check -- <last>', text)
+        self.assertIn('ws check [--next "..."] -- <last>', text)
         self.assertIn('ws checkpoint --status done', text)
         self.assertLessEqual(len(text), 1000)

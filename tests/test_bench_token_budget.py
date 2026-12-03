@@ -49,7 +49,7 @@ class WorkspaceInstructionBudgetTests(unittest.TestCase):
         self.assertIn('nothing new: skip', text)
         self.assertIn('unless asked this turn', text)
         self.assertIn('install/apply only after yes', text)
-        self.assertIn('ws check -- <last> [--next "..."]', text)
+        self.assertIn('ws check [--next "..."] -- <last>', text)
         self.assertIn('failure=wip', text)
         self.assertNotIn('&& ws checkpoint', text)
         self.assertIn('done: explicit `ws checkpoint --status done`', text)

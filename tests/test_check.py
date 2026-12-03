@@ -13,8 +13,8 @@ class CheckFuseTests(Base):
         core.checkpoint(self.root, 'T-1', 'in_progress', 'Run the focused check.')
 
     def test_passing_check_saves_review_and_preserves_output(self):
-        result = run_ws('--workspace-root', self.root, 'check', '--task', 'T-1', '--', sys.executable,
-                        '-c', 'print("check passed")', '--next', 'Ask for review.')
+        result = run_ws('--workspace-root', self.root, 'check', '--task', 'T-1', '--next', 'Ask for review.', '--',
+                        sys.executable, '-c', 'print("check passed")')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('check passed', result.stdout)
         saved = core.task_read(self.root, 'T-1', ['Next action'])
@@ -43,3 +43,53 @@ class CheckFuseTests(Base):
         self.assertLessEqual(len(result.stdout.encode()), 66 * 1024)
         self.assertIn('output truncated', result.stdout)
         self.assertEqual(core.task_read(self.root, 'T-1', ['Next action'])['meta']['status'], 'in_progress')
+
+    def _check(self, *args):
+        return run_ws('--workspace-root', self.root, 'check', '--task', 'T-1', *args)
+
+    def test_task_changed_during_run_still_saves(self):
+        path = str(core.existing_task_path(self.root, 'T-1'))
+        code = f'open({path!r}, "a").write("\\n<!-- edited during check -->\\n")'
+        result = self._check('--', sys.executable, '-c', code)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('checkpoint saved', result.stderr)
+        self.assertEqual(core.task_read(self.root, 'T-1', ['Next action'])['meta']['status'], 'review')
+
+    def test_passing_check_with_failed_save_exits_3(self):
+        result = self._check('--expected-sha', 'stale', '--', sys.executable, '-c', 'print("ok")')
+        self.assertEqual(result.returncode, 3)
+        self.assertIn('checkpoint not saved', result.stderr)
+        self.assertEqual(core.task_read(self.root, 'T-1', ['Next action'])['meta']['status'], 'in_progress')
+
+    def test_failing_check_with_failed_save_keeps_child_code(self):
+        result = self._check('--expected-sha', 'stale', '--', sys.executable, '-c', 'raise SystemExit(5)')
+        self.assertEqual(result.returncode, 5)
+        self.assertIn('checkpoint not saved', result.stderr)
+
+    def test_next_after_double_dash_belongs_to_child(self):
+        result = self._check('--', sys.executable, '-c', 'import sys; print(sys.argv[1:])', '--next', 'x')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("['--next', 'x']", result.stdout)
+        self.assertEqual(core.task_read(self.root, 'T-1', ['Next action'])['sections']['Next action'], 'Run the focused check.')
+
+    def test_passing_check_keeps_done_task_done(self):
+        core.checkpoint(self.root, 'T-1', 'done')
+        result = self._check('--next', 'Nothing.', '--', sys.executable, '-c', 'print(1)')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(core.task_read(self.root, 'T-1', ['Next action'])['meta']['status'], 'done')
+
+    def test_refuses_without_saved_or_given_next_action(self):
+        core.checkpoint(self.root, 'T-1', 'done')
+        marker = self.root / 'ran.txt'
+        code = f'open({str(marker)!r}, "w").write("x")'
+        result = self._check('--', sys.executable, '-c', code)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('No saved next action', result.stderr + result.stdout)
+        self.assertFalse(marker.exists())
+
+    def test_output_cap_cuts_on_utf8_boundary(self):
+        result = self._check('--', sys.executable, '-c',
+                             'import sys; sys.stdout.buffer.write(b"a" + "\\u00e9".encode() * 40000)')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('\ufffd', result.stdout)
+        self.assertIn('output truncated', result.stdout)
