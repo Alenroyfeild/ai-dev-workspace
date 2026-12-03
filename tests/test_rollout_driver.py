@@ -329,7 +329,7 @@ class RolloutDriverTests(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(RuntimeError):
                 rollout_run.run_trials(benchmark, args, Path(d) / 'absent-auth')
             result = json.loads(args.output.read_text())
-            self.assertEqual(len(result['runs']), 1); self.assertIsNone(result['seed'])
+            self.assertEqual(len(result['runs']), 1); self.assertEqual(result['seed'], 42)
             args.output = Path(d) / 'second.json'
             benchmark.trial.side_effect = None; benchmark.trial.return_value = {'result': 'pass'}
             with contextlib.redirect_stdout(io.StringIO()): rollout_run.run_trials(benchmark, args, Path(d) / 'absent-auth')
@@ -416,7 +416,7 @@ class RolloutTransportTests(unittest.TestCase):
             self.assertNotIn('SECRET_741', json.dumps({k: v for k, v in call.items() if k != 'outside_reads'}))
 
     def test_claude_transport_does_not_inherit_secret_environment(self):
-        allowed = {'PATH', 'HOME', 'USER', 'LOGNAME', 'LANG', 'LC_ALL', 'TMPDIR', 'SHELL', 'TERM',
+        allowed = {'PATH', 'HOME', 'USER', 'LOGNAME', 'LANG', 'LC_ALL', 'TMPDIR', 'TMP', 'TEMP', 'SHELL', 'TERM',
                    'WS_OFFLINE', 'WS_ROOT', 'PYTHONDONTWRITEBYTECODE'}
         fake_secrets = {'ANTHROPIC_API_KEY': 'fake-anthropic', 'OPENAI_API_KEY': 'fake-openai',
                         'GH_TOKEN': 'fake-gh', 'GITHUB_TOKEN': 'fake-github', 'WS_FAKE_SECRET': 'fake-other'}
@@ -432,7 +432,7 @@ class RolloutTransportTests(unittest.TestCase):
                 self.assertNotEqual(child_env['HOME'], os.environ.get('HOME'))
 
     def test_claude_benchmark_does_not_inherit_secret_environment(self):
-        allowed = {'PATH', 'HOME', 'USER', 'LOGNAME', 'LANG', 'LC_ALL', 'TMPDIR', 'SHELL', 'TERM',
+        allowed = {'PATH', 'HOME', 'USER', 'LOGNAME', 'LANG', 'LC_ALL', 'TMPDIR', 'TMP', 'TEMP', 'SHELL', 'TERM',
                    'WS_OFFLINE', 'WS_ROOT', 'PYTHONDONTWRITEBYTECODE'}
         fake_secrets = {'ANTHROPIC_API_KEY': 'fake-anthropic', 'OPENAI_API_KEY': 'fake-openai',
                         'GH_TOKEN': 'fake-gh', 'GITHUB_TOKEN': 'fake-github', 'WS_FAKE_SECRET': 'fake-other'}
@@ -587,7 +587,7 @@ class RolloutIsolationTests(unittest.TestCase):
                       input_includes_cache=True, model_requests=1)]
         arms = ['verbatim', 'markdown']
         cohort = {'arm_order': [arms] * 30, 'runs': [dict(arm=arm, seed_index=index,
-                  result='pass', seconds=2, calls=calls) for index in range(30) for arm in arms]}
+                  result='pass', seconds=2, calls=calls, handoff_truncated=False) for index in range(30) for arm in arms]}
         summary = rollout_run.summarize(cohort)
         self.assertTrue(summary['bar_line_1']['certifies'])
         self.assertEqual(summary['arms']['verbatim']['total_tokens'], 3000)
@@ -650,3 +650,144 @@ class RolloutIsolationTests(unittest.TestCase):
         self.assertIsNone(metrics['total_tokens'])
         self.assertIsNone(metrics['output_tokens'])
         self.assertIsNone(metrics['cost_usd'])
+
+
+def cohort_of(verbatim_passes, markdown_passes, truncated=False, count=30):
+    calls = [dict(completed=True, input_tokens=80, output_tokens=20, cache_read_tokens=40,
+                  input_includes_cache=True, model_requests=1)]
+    rows = []
+    for index in range(count):
+        rows.append(dict(arm='verbatim', seed_index=index, result='pass' if index < verbatim_passes else 'wrong_output',
+                         seconds=2, calls=calls, handoff_truncated=truncated))
+        rows.append(dict(arm='markdown', seed_index=index, result='pass' if index < markdown_passes else 'wrong_output',
+                         seconds=2, calls=calls))
+    return {'arm_order': [['verbatim', 'markdown']] * count, 'runs': rows}
+
+
+class RolloutReviewFixTests(unittest.TestCase):
+    def test_all_fail_cohort_does_not_certify_and_floor_is_point_eight(self):
+        self.assertFalse(rollout_run.summarize(cohort_of(0, 0))['bar_line_1']['certifies'])
+        self.assertFalse(rollout_run.summarize(cohort_of(23, 23))['bar_line_1']['certifies'])
+        floor = rollout_run.summarize(cohort_of(24, 24))['bar_line_1']
+        self.assertTrue(floor['certifies'])
+        self.assertIsNotNone(floor['pass_rate_difference']['ci95'] or floor['pass_rate_difference']['estimate'])
+        # The point-estimate criterion still applies.
+        self.assertFalse(rollout_run.summarize(cohort_of(24, 30))['bar_line_1']['certifies'])
+
+    def test_truncated_handoff_is_bounded_not_as_written(self):
+        clean = rollout_run.summarize(cohort_of(30, 30))['bar_line_1']
+        self.assertEqual(clean['verbatim_truncation_rate'], 0)
+        self.assertEqual(clean['scope'], 'as written')
+        clipped = rollout_run.summarize(cohort_of(30, 30, truncated=True))['bar_line_1']
+        self.assertEqual(clipped['verbatim_truncation_rate'], 1)
+        self.assertEqual(clipped['scope'], 'bounded, not as written')
+        self.assertFalse(clipped['certifies'])
+        unknown = cohort_of(30, 30)
+        for row in unknown['runs']:
+            row.pop('handoff_truncated', None)
+        self.assertFalse(rollout_run.summarize(unknown)['bar_line_1']['certifies'])
+
+    def test_handoff_truncation_is_detected_from_the_injected_brief(self):
+        detect = rollout_run.handoff_truncated
+        self.assertFalse(detect({'prepared_memory': {'brief': 'Explicit Handoff (saved task record): short'}}))
+        self.assertTrue(detect({'prepared_memory': {'brief': 'Handoff: aaa […] zzz'}}))
+        self.assertTrue(detect({'prepared_memory': {'brief': 'x\n[truncated: see task record]'}}))
+        self.assertIsNone(detect({'prepared_memory': {}}))
+
+    def test_run_records_truncation_for_each_verbatim_trial(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d)
+            args = argparse.Namespace(n=5, seed=1, output=base / 'out.json', verbatim_kit=base / 'cand', paired_only=True)
+            benchmark = SimpleNamespace(seed=lambda n: n, trial=lambda *a, **k: {'arm': 'markdown', 'result': 'pass', 'calls': []},
+                run=SimpleNamespace(KIT=base, HERE=base, command=lambda command, path: SimpleNamespace(stdout='' if command[-1] == '--porcelain' else 'fixture')))
+            record = {'arm': 'verbatim', 'result': 'pass', 'calls': [], 'prepared_memory': {'brief': 'a […] b'}}
+            with mock.patch.object(rollout_run, 'candidate_trial', return_value=record), contextlib.redirect_stdout(io.StringIO()):
+                rollout_run.run_trials(benchmark, args, base / 'no-auth')
+            runs = json.loads(args.output.read_text())['runs']
+            self.assertTrue(all(row['handoff_truncated'] for row in runs if row['arm'] == 'verbatim'))
+            self.assertTrue(all('handoff_truncated' not in row for row in runs if row['arm'] == 'markdown'))
+
+    def test_worker_and_candidate_temp_dirs_are_inside_the_trial_root(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d).resolve()
+            root = base / 'trial' / 'workspace'
+            root.mkdir(parents=True)
+            home = root / '.trial-home-x' / 'complete'
+            seen = {}
+
+            def popen(args, cwd, env, **kwargs):
+                seen['env'] = env
+                return mock.Mock()
+
+            with mock.patch.object(rollout_transport.subprocess, 'Popen', side_effect=popen), \
+                    mock.patch.object(rollout_transport, 'collect', return_value=('', 0)), \
+                    mock.patch.dict(os.environ, {'TMPDIR': '/var/outside', 'TMP': '/var/outside', 'TEMP': '/var/outside'}):
+                rollout_transport.session(root, home, 'p', False, base / 'auth.json')
+            for name in ('TMPDIR', 'TMP', 'TEMP'):
+                path = Path(seen['env'][name]).resolve()
+                self.assertIn(root.resolve(), path.parents, name)
+            # The candidate subprocess gets the same treatment.
+            kit = base / 'kit'
+            kit.mkdir()
+            captured = {}
+
+            def run(args, cwd, env, **kwargs):
+                captured['env'] = env
+                return SimpleNamespace(returncode=1)
+
+            with mock.patch.object(rollout_run.subprocess, 'run', side_effect=run), \
+                    mock.patch.dict(os.environ, {'TMPDIR': '/var/outside'}), self.assertRaises(RuntimeError):
+                rollout_run.candidate_trial(kit, root, {}, base / 'auth.json', SimpleNamespace(run=SimpleNamespace(HERE=base)))
+            for name in ('TMPDIR', 'TMP', 'TEMP'):
+                self.assertIn(root.parent.resolve(), Path(captured['env'][name]).resolve().parents, name)
+
+    def reads(self, command, root, home=None):
+        event = {'type': 'item.completed', 'item': {'type': 'command_execution', 'command': command}}
+        return rollout_transport.outside_reads([event], 'codex', root, home)
+
+    def test_audit_flags_bare_cd_home_and_escaping_dotdot_tokens(self):
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve() / 'trial'
+            root.mkdir()
+            home = Path(d).resolve() / 'realhome'
+            self.assertTrue(self.reads('cd', root, home))
+            self.assertTrue(self.reads('cd ~', root, home))
+            self.assertTrue(self.reads('cd ~/projects', root, home))
+            self.assertTrue(self.reads('cd .. && ls', root, home))
+            self.assertTrue(self.reads('echo ../../secret', root, home))
+            self.assertEqual(self.reads('cd sub/../other && ls', root, home), [])
+            self.assertEqual(self.reads('echo ./a/../b', root, home), [])
+
+    def test_audit_flags_symlinks_leaving_the_trial_root_but_not_auth(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d).resolve()
+            root = base / 'trial'
+            (root / 'repo').mkdir(parents=True)
+            (root / 'home/.codex').mkdir(parents=True)
+            auth = base / 'auth.json'
+            auth.write_text('{}')
+            (root / 'home/.codex/auth.json').symlink_to(auth)
+            (root / 'repo/inside').symlink_to(root / 'repo')
+            self.assertEqual(rollout_transport.escaping_links(root), [])
+            (root / 'repo/leak').symlink_to(base)
+            (root / 'repo/relative').symlink_to('../../auth.json')
+            found = rollout_transport.escaping_links(root)
+            self.assertEqual(found, sorted([str(base), str(auth)]))
+            self.assertNotIn(str(root / 'home/.codex/auth.json'), found)
+
+    def test_audit_allows_system_prefixes_and_kit_but_not_other_paths(self):
+        import sysconfig
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d).resolve() / 'trial'
+            root.mkdir()
+            kit = Path(d).resolve() / 'kit'
+            kit.mkdir()
+            stdlib = sysconfig.get_paths()['stdlib']
+            for ok in ('/usr/bin/env', '/bin/ls', '/etc/hosts', '/dev/null', '/System/Library/x', '/opt/homebrew/bin/python3',
+                       stdlib + '/json/__init__.py', str(kit / 'ws/core.py')):
+                with mock.patch.object(rollout_transport.run, 'KIT', kit):
+                    self.assertEqual(self.reads('cat ' + ok, root), [], ok)
+            with mock.patch.object(rollout_transport.run, 'KIT', kit):
+                self.assertEqual(len(self.reads('cat /Users/other/notes.md', root)), 1)
+                self.assertEqual(len(self.reads('cat ' + str(kit.parent / 'sibling/x'), root)), 1)
+                self.assertEqual(len(self.reads('cat /usrx/file', root)), 1)

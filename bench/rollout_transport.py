@@ -6,6 +6,7 @@ import re
 import shlex
 import signal
 import subprocess
+import sysconfig
 import tempfile
 import time
 from pathlib import Path
@@ -169,7 +170,7 @@ def python_literal_reads(program):
             yield path.value
 
 
-def shell_reads(command, cwd, depth=0):
+def shell_reads(command, cwd, depth=0, home=None):
     if not isinstance(command, str) or depth >= 3:
         return
     try:
@@ -192,11 +193,22 @@ def shell_reads(command, cwd, depth=0):
         name = Path(words[0]).name
         args = words[1:]
         if name in ('bash', 'sh', 'zsh') and len(args) >= 2 and args[0].startswith('-') and 'c' in args[0]:
-            yield from shell_reads(args[1], cwd, depth + 1)
+            yield from shell_reads(args[1], cwd, depth + 1, home)
             continue
-        if name == 'cd' and args:
-            cwd = cwd / args[0]
+        if name == 'cd':
+            target = next((arg for arg in args if not arg.startswith('-')), None)
+            if target is None or re.match(r'^(?:~|\$HOME|\$\{HOME\})(?:/|$)', target):
+                # Bare `cd` and `cd ~` go to HOME; flag them as an escape attempt.
+                yield cwd, '~' if target is None else target
+                if target is not None:
+                    cwd = Path(re.sub(r'^(?:~|\$HOME|\$\{HOME\})', str(home or Path.home()), target))
+                continue
+            cwd = cwd / target
+            yield cwd, '.'
             continue
+        for arg in args:
+            if '..' in arg.split('/') and not any(char in arg for char in '\n\r'):
+                yield cwd, arg
         if name in ('rg', 'grep', 'sed', 'awk', 'jq') and '--files' not in args and '-e' not in args:
             # The first plain argument is normally the pattern or program.
             pattern = next((index for index, arg in enumerate(args) if not arg.startswith('-')), -1)
@@ -222,6 +234,45 @@ def shell_reads(command, cwd, depth=0):
             yield cwd, '.'
 
 
+def _system_prefixes():
+    prefixes = ['/usr', '/bin', '/sbin', '/etc', '/System', '/Library', '/opt/homebrew', '/dev', '/private/etc']
+    for key in ('stdlib', 'platstdlib'):
+        stdlib = sysconfig.get_paths().get(key)
+        if stdlib:
+            prefixes.append(stdlib)
+    resolved = [Path(p).resolve() for p in prefixes]
+    return resolved + [Path(p) for p in prefixes]
+
+
+def read_only_allowed(path):
+    """Read-only system locations and the kit checkout are not leaks."""
+    allowed = _system_prefixes()
+    if run.KIT:
+        allowed.append(Path(run.KIT).resolve())
+    return any(path == prefix or prefix in path.parents for prefix in allowed)
+
+
+def escaping_links(root):
+    """Symlinks inside the trial root that point outside it. auth.json is the one allowed link."""
+    root = root.resolve()
+    found = []
+    for directory, names, files in os.walk(root, followlinks=False):
+        for name in [*names, *files]:
+            path = Path(directory) / name
+            if not path.is_symlink():
+                continue
+            if path.name == 'auth.json' and path.parent.name == '.codex':
+                continue
+            try:
+                target = path.resolve()
+            except (OSError, RuntimeError):
+                found.append(core.redact(str(path)))
+                continue
+            if target != root and root not in target.parents:
+                found.append(core.redact(str(target)))
+    return sorted(set(found))
+
+
 def outside_reads(events, provider, root, home=None):
     """Record paths named in tool requests, including unsuccessful read attempts."""
     root = root.resolve()
@@ -230,13 +281,16 @@ def outside_reads(events, provider, root, home=None):
     def add(cwd, name):
         if not isinstance(name, str) or not name or '\0' in name:
             return
+        if name == '~':
+            paths.add('~')
+            return
         if home is not None:
             name = re.sub(r'^(?:~|\$HOME|\$\{HOME\})(?=/|$)', lambda _: str(home), name)
         try:
             path = (cwd / name).resolve()
         except (OSError, RuntimeError, ValueError):
             return
-        if path != root and root not in path.parents:
+        if path != root and root not in path.parents and not read_only_allowed(path):
             paths.add(core.redact(str(path)))
 
     for event in events:
@@ -247,7 +301,7 @@ def outside_reads(events, provider, root, home=None):
             if not isinstance(item, dict):
                 continue
             if item.get('type') == 'command_execution':
-                for cwd, path in shell_reads(item.get('command'), root):
+                for cwd, path in shell_reads(item.get('command'), root, home=home):
                     add(cwd, path)
             elif item.get('type') == 'mcp_tool_call' and isinstance(item.get('arguments'), dict):
                 for name in ('path', 'file_path', 'directory', 'repo_path'):
@@ -263,7 +317,7 @@ def outside_reads(events, provider, root, home=None):
                 if block.get('type') != 'tool_use' or not isinstance(inputs, dict):
                     continue
                 if block.get('name') == 'Bash':
-                    for cwd, path in shell_reads(inputs.get('command'), root):
+                    for cwd, path in shell_reads(inputs.get('command'), root, home=home):
                         add(cwd, path)
                 elif block.get('name') in ('Read', 'Grep', 'Glob', 'Edit', 'MultiEdit') or str(block.get('name')).startswith('mcp__'):
                     for name in ('path', 'file_path', 'directory', 'repo_path'):
@@ -341,10 +395,19 @@ def usage(events, exit_code, prior=None):
     return metrics
 
 
+def temp_dir(home):
+    """Per-call temp directory inside the trial root (home lives under it)."""
+    path = home / 'tmp'
+    path.mkdir(parents=True, exist_ok=True)
+    return str(path)
+
+
 def claude_session(root, home, prompt, workspace, resume=None):
     """Use an allowlisted environment and strict project-only settings."""
     home.mkdir(parents=True, exist_ok=True)
     env = run.claude_environment(home, root if workspace else None)
+    scratch = temp_dir(home)
+    env.update(TMPDIR=scratch, TMP=scratch, TEMP=scratch)
     version = subprocess.run(['claude', '--version'], env=env, capture_output=True, text=True, timeout=15)
     match = re.search(r'\b(\d+)\.(\d+)\.(\d+)\b', version.stdout)
     if version.returncode or not match or tuple(map(int, match.groups())) < (2, 1, 285):
@@ -381,7 +444,9 @@ def session(root, home, prompt, workspace, auth, resume=None, prior=None):
     codex = home / '.codex'; codex.mkdir(parents=True, exist_ok=True)
     if not (codex / 'auth.json').exists() and auth.is_file(): (codex / 'auth.json').symlink_to(auth)
     (codex / 'config.toml').write_text('[projects.' + json.dumps(str(root)) + ']\ntrust_level="trusted"\n')
+    scratch = temp_dir(home)
     env = dict(os.environ, HOME=str(home), CODEX_HOME=str(codex), WS_OFFLINE='1', PYTHONDONTWRITEBYTECODE='1',
+               TMPDIR=scratch, TMP=scratch, TEMP=scratch,
                PATH=str(run.KIT / 'bin') + os.pathsep + os.environ['PATH'])
     for name in ('WS_ROOT', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME'):
         env.pop(name, None)

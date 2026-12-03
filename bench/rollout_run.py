@@ -14,6 +14,9 @@ from pathlib import Path
 from ws import core
 
 
+PASS_RATE_FLOOR = 0.8
+
+
 def save(output, result):
     core.atomic_write(output, '{\n' + ',\n'.join(json.dumps(k) + ': ' + json.dumps(v) for k, v in result.items() if k != 'runs') +
                       ',\n"runs": [\n' + ',\n'.join(map(json.dumps, result['runs'])) + '\n]}\n')
@@ -60,7 +63,9 @@ def candidate_trial(kit, root, expected, auth, benchmark, *, keep_sessions=None,
                    'expected': expected, 'auth': str(auth), 'output': str(output)}
         if keep_sessions is not None:
             payload.update(keep_sessions=str(keep_sessions), trial_seed=trial_seed, defer_sessions=defer_sessions)
-        env = dict(os.environ, PYTHONPATH=str(kit), PYTHONDONTWRITEBYTECODE='1')
+        # The candidate's temp files stay inside the trial directory, not the shared system temp.
+        env = dict(os.environ, PYTHONPATH=str(kit), PYTHONDONTWRITEBYTECODE='1',
+                   TMPDIR=temporary, TMP=temporary, TEMP=temporary)
         try:
             process = subprocess.run([sys.executable, '-c', _CANDIDATE_SCRIPT], cwd=kit, env=env,
                                      input=json.dumps(payload), capture_output=True, text=True, timeout=1900)
@@ -133,6 +138,15 @@ def trial_metrics(record):
             'cost_usd': price}
 
 
+def handoff_truncated(record):
+    """True when the brief the verbatim hook injected clipped the handoff; None when unknown."""
+    memory = record.get('prepared_memory')
+    brief = memory.get('brief') if isinstance(memory, dict) else None
+    if not isinstance(brief, str) or not brief:
+        return None
+    return '[…]' in brief or '[truncated' in brief
+
+
 def is_scored(record):
     return record.get('contaminated', False) or record['result'] != 'transport_failure'
 
@@ -170,10 +184,21 @@ def summarize(result):
     clean = not any(arm['contaminated'] for arm in arms.values())
     eligible = complete and clean and len(pairs) >= 30
     ratio_interval = stats['token_ratio']['ci95']
+    verbatim_rows = [row for (_, label), row in rows.items() if label == 'verbatim']
+    flags = [row.get('handoff_truncated') for row in verbatim_rows]
+    known = bool(flags) and all(flag is not None for flag in flags)
+    truncation_rate = sum(bool(flag) for flag in flags) / len(flags) if known else None
+    as_written = truncation_rate == 0
+    verbatim_rate = arms.get('verbatim', {}).get('pass_rate')
+    # Point-estimate criterion (verbatim passes at least as often as markdown) plus an absolute floor,
+    # so a cohort where both arms fail cannot certify. The pass-difference interval is reported, not gated.
     certifies = bool(eligible and ratio_interval and ratio_interval[1] <= 1.5
-                     and stats['pass_rate_difference']['estimate'] >= 0)
+                     and stats['pass_rate_difference']['estimate'] >= 0
+                     and verbatim_rate is not None and verbatim_rate >= PASS_RATE_FLOOR and as_written)
     return {'arms': arms, 'bar_line_1': {'paired_blocks': len(pairs), 'complete': complete,
-            'clean': clean, 'eligible': eligible, 'certifies': certifies, **stats}}
+            'clean': clean, 'eligible': eligible, 'certifies': certifies,
+            'verbatim_pass_rate_floor': PASS_RATE_FLOOR, 'verbatim_truncation_rate': truncation_rate,
+            'scope': 'as written' if as_written else 'bounded, not as written', **stats}}
 
 
 def read_candidate_head(benchmark, candidate):
@@ -207,7 +232,7 @@ def run_trials(benchmark, args, auth):
         publish_sessions(retained, {})
     base_seed = args.seed if args.seed is not None else random.SystemRandom().getrandbits(64)
     claude = os.environ.get('WS_BENCH_PROVIDER') == 'claude'
-    result = {'model': 'sonnet' if claude else 'gpt-6-luna', 'effort': 'default' if claude else 'high', 'seed': None, 'n': args.n,
+    result = {'model': 'sonnet' if claude else 'gpt-6-luna', 'effort': 'default' if claude else 'high', 'seed': base_seed, 'n': args.n,
               'kit': benchmark.run.command(['git', 'rev-parse', 'HEAD'], benchmark.run.KIT).stdout.strip(), 'runs': []}
     candidate = getattr(args, 'verbatim_kit', None)
     if candidate:
@@ -248,6 +273,8 @@ def run_trials(benchmark, args, auth):
                     else:
                         record = benchmark.trial(root, expected, arm, auth, **options)
                 session_files.update(record.pop('_session_files', {}))
+                if arm == 'verbatim':
+                    record['handoff_truncated'] = handoff_truncated(record)
                 record.update(seed_index=number, arm=arm, passed=is_pass(record) if is_scored(record) else None)
                 result['runs'].append(record)
                 failures = transport_failures(record.get('calls', []), failures)
@@ -258,7 +285,6 @@ def run_trials(benchmark, args, auth):
                 print(f'Completed trial {len(result["runs"])} of {args.n * len(arms)}', flush=True)
             if result.get('stopped'):
                 break
-        result['seed'] = base_seed
     except (KeyboardInterrupt, Exception):
         result['stopped'] = 'interrupted before completing the cohort'
         raise
