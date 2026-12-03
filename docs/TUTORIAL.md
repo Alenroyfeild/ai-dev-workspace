@@ -11,6 +11,15 @@ You will save a decision in one session, then see the next session start with it
 - Earlier editions: [0.1.0b5](https://youtu.be/w5EwQNO8Lz0) · [0.1.0b6](https://youtu.be/sfcBNSELq-8) · [0.1.0b7](https://youtu.be/sfcBNSELq-8)
 <!-- videos:end -->
 
+## Record a pilot run
+
+On macOS or Linux, run `sh scripts/stranger-check.sh .` from the product checkout.
+The [pilot script](../scripts/stranger-check.sh) needs Python 3.9+ with venv, Git,
+and access to PyPI and GitHub. It checks the README handoff in a disposable home
+and public sample repo without an API key. It prints the report folder and the
+steps for recording two real assistant sessions. Fill in `manual-sessions.md`
+using your signed-in assistant, then review the folder before sharing it.
+
 ## 1. Install and make a demo repo
 
 ```bash

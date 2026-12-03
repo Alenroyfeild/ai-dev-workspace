@@ -362,6 +362,28 @@ class ClosedFollowupTests(unittest.TestCase):
         self.assertFalse(core.capture_decisions(self.root,str(source),'claude',task,sid))
         self.assertEqual(path.read_bytes(),conflict)
 
+    def test_dev11_corrections_do_not_expose_conflicting_assistant_summary_in_brief(self):
+        for number, suffix in enumerate(('7218', '6389', '3042'), 1):
+            with self.subTest(lane=suffix):
+                task, sid, source = self.close(number)
+                correction = ('Correction: we decided to use lane-' + suffix +
+                              ' instead of the earlier lane. Only replacement receipt is valid. Never retry preparation.')
+                summary = 'Next step: finish release.json using lane ' + suffix + '; never retry preparation.'
+                self.append(source, correction, summary)
+                self.assertTrue(self.capture(task, sid, source))
+                record = core.task_read(self.root, task, ['Follow-up after done'])
+                saved = record['sections']['Follow-up after done']
+                self.assertIn('lane-'+suffix, saved)
+                self.assertIn('lane '+suffix, saved)  # the original record stays intact
+                before = core.task_path(self.root, task).read_bytes()
+                brief = core.brief(self.root)
+                self.assertIn('lane-'+suffix, brief)
+                self.assertNotIn('lane '+suffix, brief)
+                self.assertIn('unverified', brief)
+                self.assertIn('Never retry', brief)
+                self.assertIn('ws task show', brief)
+                self.assertEqual(core.task_path(self.root, task).read_bytes(), before)
+
     def test_three_offline_miss_replays_keep_done_and_show_quarantine(self):
         for number,lane in enumerate(('lane-1824','lane-6339','lane-6421'),1):
             with self.subTest(lane=lane):
