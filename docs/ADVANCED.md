@@ -2,6 +2,21 @@
 
 Most workspaces need only `ws tools`, `ws assist` and the defaults. These settings are optional; the CLI remains compatible with existing configuration.
 
+## Preview and experimental features
+
+| Feature | Status | What it does | Docs link |
+|---|---|---|---|
+| Claude Code plugin | Preview | Hooks + MCP + the handoff, pickup, lesson and thinkbeforeact skills; needs CLI + `ws start`; not in Anthropic directory; Windows untested | [Advanced](#claude-code-plugin-preview) |
+| `ws task next` | Experimental | Selects and claims the next eligible task atomically (also over MCP) | [Commands](COMMANDS.md#tasks-and-checkpoints) |
+
+See [Experimental features](EXPERIMENTAL.md) for the full list and its limits.
+
+## Teams, workers and gateways
+
+Team sharing requires an explicit private repo with manual confirmation: [Team use](TEAM.md) and [Team workspace setup](TEAM-WORKSPACE.md). [Workers](COMMANDS.md#workers) are Preview; review their unverified output.
+
+Memory storage makes no background model calls. `ws delegate --run` starts only declared assistant CLIs or sends a redacted brief to an explicitly configured gateway; output is unverified. Task memory is plain Markdown you own. See the [gateway preview](#openai-compatible-gateway-preview).
+
 ## Codex SessionStart catch-up
 
 **Preview in 0.2.0; fixture-tested, not live-tested with Codex resume.**
