@@ -38,16 +38,16 @@ Full list: [CLI commands](docs/COMMANDS.md).
 
 ## Results
 
-Measured in [`bench/README.md`](bench/README.md) across independent paired investigations (Codex `gpt-6-luna`/high). In the workspace arms the assistant was told not to write notes, so they measure automatic capture; the Markdown arm was told to write `HANDOFF.md`.
+Measured in [`bench/README.md`](bench/README.md) across paired investigations. Latest: [DEV11, December 2, n=10 per arm](bench/results/2026-12-02-DEV11-n10-codex.json), Codex `gpt-6-luna`/high, experimental kit `ae71eae`: dev `3fa6a2d` plus the later-closed instruction/brief PRs [#490](https://github.com/Alenroyfeild/ai-dev-workspace/pull/490) and [#492](https://github.com/Alenroyfeild/ai-dev-workspace/pull/492). These are results for that unreleased combined checkout. The automatic arm was told not to write notes; Markdown wrote `HANDOFF.md`.
 
-| Arm | Pass (November 18) | Pass (October 11) | Pass (October 10) |
-|---|---|---|---|
-| Fresh baseline (no memory) | 0/8 | 0/5 | 0/5 |
-| Workspace (automatic brief) | 2/7 | 2/5 | 1/5 |
-| Workspace, handoff injected as written | 0/7 | – | – |
-| Plain Markdown handoff | 6/7 | 5/5 | 4/5 |
+| Arm | [Pass (December 2, DEV11)](bench/results/2026-12-02-DEV11-n10-codex.json) | [Pass (November 18)](bench/results/2026-11-18-ARM4-n10-codex.json) | [Pass (October 11)](bench/results/2026-10-11-R9-B1-budget-rollout-codex.json) | [Pass (October 10)](bench/results/2026-10-10-R9-B1-rollout-codex.json) |
+|---|---|---|---|---|
+| Fresh baseline (no memory) | 0/10 | 0/8 | 0/5 | 0/5 |
+| Workspace (automatic brief) | 7/10 | 2/7 | 2/5 | 1/5 |
+| Workspace, handoff injected as written | 10/10 | 0/7 | – | – |
+| Plain Markdown handoff | 10/10 | 6/7 | 5/5 | 4/5 |
 
-On November 18 the handoff-as-written arm also used 1.6x the plain Markdown arm's input tokens (339,168 against 208,720 per trial). That cohort stopped after 29 of 40 scheduled trials (two consecutive transport failures at a usage limit); the remaining trials cannot change the order against plain Markdown. [Raw results](bench/results/2026-11-18-ARM4-n10-codex.json).
+[DEV11](bench/results/2026-12-02-DEV11-n10-codex.json) used **1.41x** the plain Markdown arm's total tokens per run for the handoff-as-written arm (288,993 against 205,623; total = input + output). Automatic capture used 1.48x. The November 18 cohort's token measurement was input-only, so it uses a different basis; its [raw results](bench/results/2026-11-18-ARM4-n10-codex.json) retain the 29-of-40 partial cohort.
 
 **Automatic capture does not yet produce a reliable handoff.** Save the handoff explicitly with `ws checkpoint` and `ws remember`; those are deterministic. The win for the workspace is structure, cross-assistant handoff, and avoiding manual file management, not automatic memory. Details and earlier runs: [bench/README.md](bench/README.md) and [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md).
 
@@ -128,7 +128,7 @@ Memory storage makes no background model calls. Task memory is plain Markdown yo
 ## Compared with
 
 - **Built-in memory files (CLAUDE.md, AGENTS.md):** Plain instructions per assistant; `ai-dev-workspace` adds cross-assistant handoffs, active task state, and `Do not redo:` constraints.
-- **A plain HANDOFF.md:** Works well for manual notes (and beat automatic workspace capture in the last three benchmark cohorts, 6/7 vs 2/7 on November 18); `ai-dev-workspace` adds cross-assistant automation, structured brief injection, and staleness warnings.
+- **A plain HANDOFF.md:** Works well for manual notes ([DEV11](bench/results/2026-12-02-DEV11-n10-codex.json): Markdown 10/10, automatic workspace capture 7/10); `ai-dev-workspace` adds cross-assistant automation, structured brief injection, and staleness warnings.
 - **claude-mem:** Captures tool use through hooks and compresses it with AI into SQLite + vector search ([upstream docs](https://github.com/thedotmack/claude-mem)), providing automatic memory capture without explicit commands; `ai-dev-workspace` keeps explicit Markdown you own, makes no background model calls for memory (explicit delegation can call declared CLIs or a configured gateway), and focuses on durable handoffs with next steps and dead ends ([guide](docs/guides/keep-decisions-without-background-ai.md)).
 
 ## Known limits

@@ -1,5 +1,20 @@
 # Cross-session continuity benchmark
 
+## Latest rollout: DEV11 (2026-12-02, experimental kit)
+
+[Raw DEV11 results](results/2026-12-02-DEV11-n10-codex.json): n=10 per arm, Codex `gpt-6-luna`/high, kit `ae71eaeba746d6158f26d22be67e03299ee32354`. This unreleased experimental checkout combines dev `3fa6a2d` with the later-closed instruction/brief PRs [#490](https://github.com/Alenroyfeild/ai-dev-workspace/pull/490) (`811ed54`) and [#492](https://github.com/Alenroyfeild/ai-dev-workspace/pull/492) (`6d63404`). The table describes that combined checkout.
+
+| Arm | Pass | Abstention | Guess or incomplete | Mean total tokens/run | x Markdown |
+|---|---|---|---|---:|---:|
+| Fresh baseline | 0/10 | 9/10 | 1/10 | 202,132 | 0.98x |
+| Plain Markdown handoff | 10/10 | 0/10 | 0/10 | 205,623 | 1.00x |
+| Workspace (automatic brief) | 7/10 | 0/10 | 3/10 | 303,384 | 1.48x |
+| Workspace, handoff injected as written | 10/10 | 0/10 | 0/10 | 288,993 | 1.41x |
+
+All 40 trials completed. Means are rounded to whole tokens and include all three calls per trial; **total = input + output**. November 18 used an input-only basis ([historical raw results](results/2026-11-18-ARM4-n10-codex.json)); do not interpret its ratio as the same metric or infer savings from comparing the two.
+
+**Automatic capture does not yet produce a reliable handoff:** DEV11 automatic capture passed 7/10 against Markdown's 10/10. Explicit saved handoffs matched 10/10 while using 1.41x total tokens. These synthetic cooperative trials establish neither general productivity nor token savings; the instruction/brief experiments do not establish a causal improvement across different cohorts.
+
 ## Section-budget fix: October 11 follow-up
 
 Fresh [n=5 rollout](results/2026-10-11-R9-B1-budget-rollout-codex.json), source `c0d7d49`, Codex CLI 0.155.1, `gpt-6-luna`/high:
