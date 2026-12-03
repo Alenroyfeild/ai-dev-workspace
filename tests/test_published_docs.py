@@ -35,9 +35,9 @@ class PublishedDocsTests(unittest.TestCase):
                 self.assertIn('unavailable', line)
 
     def test_readme_plugins_keep_preview_and_their_distinct_limits(self):
-        # Claude Code plugin stays in the README; Codex and Cursor plugins are Experimental (docs/EXPERIMENTAL.md).
+        # Claude Code plugin lives in docs/ADVANCED.md; Codex and Cursor plugins are Experimental (docs/EXPERIMENTAL.md).
         readme = (ROOT / 'README.md').read_text()
-        text = readme + '\n' + (ROOT / 'docs/EXPERIMENTAL.md').read_text()
+        text = readme + '\n' + (ROOT / 'docs/EXPERIMENTAL.md').read_text() + '\n' + (ROOT / 'docs/ADVANCED.md').read_text()
         expected = {'Claude Code plugin': ('ws start', 'directory', 'Windows'),
                     'Codex plugin': ('trusted', 'desktop', 'no MCP'),
                     'Cursor plugin': ('fixture-tested', 'not submitted')}
