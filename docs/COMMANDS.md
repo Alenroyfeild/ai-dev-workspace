@@ -74,6 +74,7 @@ Check that the corrected decision appears in the brief. You can also ask your as
 
 | Command | What it does |
 |---|---|
+| `ws check [--task ID] [--next "<exact next action>"] -- <command> [args...]` | Run one command and save its check with the same call. Exit 0 saves `review`; nonzero saves `in_progress` and a failure note. Output is capped at 64 KiB, while the command's exit code is preserved. Uses the saved next action unless you pass `--next`; no next action is invented. Without a command, use `--status` and the plain checkpoint options. |
 | `ws task find <ref>` | Find a task by branch, ID or another reference. |
 | `ws task fix-status [--yes]` | Rename status spellings from imported vaults (complete, merged, in-progress, queued, waiting, diagnosed and similar) to the standard ones. Previews unless you pass `--yes`; keeps the old value as `old_status`. Unknown values are listed and left alone. |
 | `ws stats [--text]` | Local health numbers for long-lived memory: largest tasks (bytes, checkpoints, Handoff words), capture outcome, workspace vs CLI version, repo wiring, and warnings with the fix command. Prints IDs and counts, never memory text. |
