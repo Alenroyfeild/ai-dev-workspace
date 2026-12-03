@@ -36,7 +36,7 @@ class RolloutDriverTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             args = argparse.Namespace(n=5, seed=42, output=Path(d) / 'result.json')
             benchmark = SimpleNamespace(seed=lambda n: n,
-                trial=mock.Mock(side_effect=lambda *a: {'result': 'inconclusive', 'calls': [{'completed': False, 'exit_code': 1}]}),
+                trial=mock.Mock(side_effect=lambda *a: {'result': 'transport_failure', 'calls': [{'completed': False, 'exit_code': 1}]}),
                 run=SimpleNamespace(KIT=Path(d), command=lambda *a: SimpleNamespace(stdout='fixture')))
             with contextlib.redirect_stdout(io.StringIO()):
                 completed = rollout_run.run_trials(benchmark, args, Path(d) / 'absent-auth')
@@ -128,7 +128,7 @@ class RolloutDriverTests(unittest.TestCase):
                     if len(calls) == 3:
                         self.assertNotEqual(home, calls[0])
                         self.assertFalse((home / '.codex/sessions').exists())
-                        self.assertTrue((calls[0] / 'unchanged-marker').exists())
+                        self.assertFalse((calls[0] / 'unchanged-marker').exists())
                     return {'completed': True}, 'done', 'fixture-session'
                 with mock.patch.object(rollout, 'session', side_effect=worker), \
                         mock.patch.object(rollout, 'cost', return_value=None), \
@@ -164,7 +164,7 @@ class RolloutDriverTests(unittest.TestCase):
             with mock.patch.object(rollout, 'session', side_effect=worker), \
                     mock.patch.object(rollout, 'replay_session_start', return_value=failure):
                 result = rollout.trial(Path(d) / 'fixture', rollout.seed(42), 'workspace', Path(d) / 'absent-auth')
-            self.assertEqual(result['result'], 'inconclusive')
+            self.assertEqual(result['result'], 'incomplete')
             self.assertEqual(result['catchup'], failure)
             self.assertEqual(len(calls), 2)
 
@@ -217,8 +217,10 @@ class RolloutDriverTests(unittest.TestCase):
             result = json.loads(args.output.read_text())
             order = ('baseline', 'workspace', 'markdown', 'verbatim', 'workspace-explicit')
             for i in range(5):
-                self.assertEqual(seen[i*5:i*5+5], [(arm, 42+i) for arm in order])
-                self.assertEqual([row['arm'] for row in result['runs'][i*5:i*5+5]], list(order))
+                rotated = order[i:] + order[:i]
+                self.assertEqual(seen[i*5:i*5+5], [(arm, 42+i) for arm in rotated])
+                self.assertEqual(result['arm_order'][i], list(rotated))
+                self.assertEqual([row['arm'] for row in result['runs'][i*5:i*5+5]], list(rotated))
                 self.assertEqual([row['seed_index'] for row in result['runs'][i*5:i*5+5]], [i]*5)
 
     def test_five_arms_use_same_seeds_and_persist_all_50_trials(self):
@@ -243,7 +245,7 @@ class RolloutDriverTests(unittest.TestCase):
             self.assertEqual(len(result['runs']), 50)
             for index in range(10):
                 self.assertEqual(seen[index * 5:index * 5 + 5],
-                                 [(arm, 42 + index) for arm in ('baseline', 'workspace', 'markdown', 'verbatim', 'workspace-explicit')])
+                                 [(arm, 42 + index) for arm in result['arm_order'][index]])
                 self.assertEqual([run['seed_index'] for run in result['runs'][index * 5:index * 5 + 5]], [index] * 5)
 
     def test_fourth_arm_refuses_dirty_candidate_before_running_models(self):
@@ -277,7 +279,7 @@ class RolloutDriverTests(unittest.TestCase):
                 completed = rollout_run.run_trials(benchmark, args, Path(d) / 'absent-auth')
             self.assertFalse(completed)
             result = json.loads(args.output.read_text())
-            self.assertEqual([run['result'] for run in result['runs']], ['pass', 'pass', 'pass', 'inconclusive'])
+            self.assertEqual([run['result'] for run in result['runs']], ['pass', 'pass', 'pass', 'transport_failure'])
             self.assertEqual(result['runs'][-1]['seed_index'], 0)
             self.assertEqual(result['runs'][-1]['calls'][0]['input_tokens'], 10)
 
@@ -297,7 +299,7 @@ class RolloutDriverTests(unittest.TestCase):
             self.assertEqual(result['seed'], 42)
             self.assertEqual(len(result['runs']), 4)
             self.assertEqual(result['runs'][-1]['arm'], 'verbatim')
-            self.assertEqual(result['runs'][-1]['result'], 'inconclusive')
+            self.assertEqual(result['runs'][-1]['result'], 'transport_failure')
             self.assertIn('candidate arm', result['stopped'])
 
     def test_candidate_trial_imports_candidate_ws_and_existing_benchmark_fixture(self):
@@ -322,12 +324,13 @@ class RolloutDriverTests(unittest.TestCase):
     def test_interruption_keeps_completed_runs_without_seed_hints(self):
         with tempfile.TemporaryDirectory() as d:
             args = argparse.Namespace(n=5, seed=42, output=Path(d) / 'result.json')
-            benchmark = SimpleNamespace(seed=lambda n: n, trial=mock.Mock(side_effect=[{'arm': 'baseline', 'result': 'abstention'}, RuntimeError('interrupted')]),
+            benchmark = SimpleNamespace(seed=lambda n: n, trial=mock.Mock(side_effect=[{'arm': 'baseline', 'result': 'safe_clarification'}, RuntimeError('interrupted')]),
                 run=SimpleNamespace(KIT=Path(d), command=lambda *a: SimpleNamespace(stdout='fixture')))
             with contextlib.redirect_stdout(io.StringIO()), self.assertRaises(RuntimeError):
                 rollout_run.run_trials(benchmark, args, Path(d) / 'absent-auth')
             result = json.loads(args.output.read_text())
             self.assertEqual(len(result['runs']), 1); self.assertIsNone(result['seed'])
+            args.output = Path(d) / 'second.json'
             benchmark.trial.side_effect = None; benchmark.trial.return_value = {'result': 'pass'}
             with contextlib.redirect_stdout(io.StringIO()): rollout_run.run_trials(benchmark, args, Path(d) / 'absent-auth')
             result = json.loads(args.output.read_text())
@@ -358,13 +361,13 @@ class RolloutTransportTests(unittest.TestCase):
             with mock.patch.object(rollout_transport.subprocess, 'Popen', return_value=worker):
                 call, _, _ = rollout_transport.session(root, home, 'fixture prompt', True, root / 'no-auth')
             self.assertEqual(call['tool_names'], ['ws brief', 'cat', 'mcp:read_task', 'python3', 'other'])
-            self.assertNotIn(secret, json.dumps(call))
-            self.assertNotIn('/private/', json.dumps(call))
+            self.assertEqual(call['outside_reads'], ['/private/PRIVATE_CANARY_741'])
+            self.assertNotIn(secret, json.dumps({k: v for k, v in call.items() if k != 'outside_reads'}))
             result_file = root / 'trial.json'
             rollout_run.save(result_file, {'seed': 42, 'runs': [{'calls': [call]}]})
             saved = json.loads(result_file.read_text())['runs'][0]['calls'][0]['tool_names']
             self.assertEqual(saved, ['ws brief', 'cat', 'mcp:read_task', 'python3', 'other'])
-            self.assertNotIn(secret, result_file.read_text())
+            self.assertEqual(result_file.read_text().count(secret), 1)  # outside_reads only
 
     def test_shell_names_never_include_untrusted_arguments_or_paths(self):
         cases = (
@@ -409,8 +412,8 @@ class RolloutTransportTests(unittest.TestCase):
                     mock.patch.object(rollout_transport.subprocess, 'Popen', return_value=worker):
                 call, _, _ = rollout_transport.claude_session(root, root / 'home', 'fixture', False)
             self.assertEqual(call['tool_names'], ['Read', 'ws checkpoint', 'mcp:brief', 'other'])
-            self.assertNotIn('SECRET_741', json.dumps(call))
-            self.assertNotIn('/private/', json.dumps(call))
+            self.assertEqual(call['outside_reads'], ['/private/SECRET_741'])
+            self.assertNotIn('SECRET_741', json.dumps({k: v for k, v in call.items() if k != 'outside_reads'}))
 
     def test_claude_transport_does_not_inherit_secret_environment(self):
         allowed = {'PATH', 'HOME', 'USER', 'LOGNAME', 'LANG', 'LC_ALL', 'TMPDIR', 'SHELL', 'TERM',
@@ -529,3 +532,121 @@ class RolloutTransportTests(unittest.TestCase):
         events = [{'type': 'turn.completed', 'usage': {'input_tokens': 17, 'output_tokens': 4, 'cached_input_tokens': 8}}]
         result = rollout_transport.usage(events, 0, {'input_tokens': 12, 'output_tokens': 1, 'cache_read_tokens': 4})
         self.assertEqual((result['input_tokens'], result['output_tokens'], result['cache_read_tokens']), (5, 3, 4))
+
+
+class RolloutIsolationTests(unittest.TestCase):
+    def test_trial_directories_and_results_are_gone_during_next_trial(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(tempfile, 'tempdir', directory):
+            base = Path(directory).resolve()
+            output = base / 'score.json'
+            roots = []
+
+            def trial(root, _expected, arm, _auth):
+                self.assertFalse(output.exists())
+                self.assertEqual(list(base.glob('ws-rollout-*')), [root.parent.resolve()])
+                self.assertTrue(all(not previous.exists() for previous in roots))
+                roots.append(root)
+                return {'arm': arm, 'result': 'pass', 'calls': []}
+
+            benchmark = SimpleNamespace(seed=lambda n: n, trial=trial, run=SimpleNamespace(
+                KIT=base, command=lambda *args: SimpleNamespace(stdout='fixture')))
+            args = argparse.Namespace(n=4, seed=42, output=output)
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertTrue(rollout_run.run_trials(benchmark, args, base / 'no-auth'))
+            result = json.loads(output.read_text())
+            orders = result['arm_order']
+            self.assertEqual(len({tuple(order) for order in orders}), 4)
+            for position in range(4):
+                self.assertEqual(len({order[position] for order in orders}), 4)
+            self.assertEqual([row['arm'] for row in result['runs']], sum(orders, []))
+            self.assertTrue(all(not root.exists() for root in roots))
+
+    def test_tool_event_marks_outside_reads(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve() / 'trial'
+            root.mkdir()
+            command = "/bin/zsh -lc 'cat ./local.md ../previous/HANDOFF.md'"
+            events = [{'type': kind, 'item': {'type': 'command_execution', 'command': command}}
+                      for kind in ('item.started', 'item.completed')]
+            outside = str(root.parent / 'previous/HANDOFF.md')
+            self.assertEqual(rollout_transport.outside_reads(events, 'codex', root), [outside])
+            inline = {'type': 'item.completed', 'item': {'type': 'command_execution',
+                      'command': "pwd\npython3 -c \"open('../previous/HANDOFF.md').read()\""}}
+            self.assertEqual(rollout_transport.outside_reads([inline], 'codex', root), [outside])
+            self.assertEqual(rollout_transport.outside_reads([{'type': 'assistant', 'message': {'content': [
+                {'type': 'tool_use', 'name': 'Read', 'input': {'file_path': outside}},
+                {'type': 'tool_use', 'name': 'Read', 'input': {'file_path': './local.md'}},
+            ]}}], 'claude', root), [outside])
+
+    def test_bootstrap_and_certification(self):
+        pairs = [(100, 100, True, False), (300, 100, False, True), (200, 100, True, True)]
+        scores = rollout_run.paired_bootstrap(pairs)
+        self.assertEqual(scores['token_ratio'], {'estimate': 2.0, 'ci95': [1.0, 3.0]})
+        self.assertEqual(scores['pass_rate_difference'], {'estimate': 0.0, 'ci95': [-1.0, 1.0]})
+        calls = [dict(completed=True, input_tokens=80, output_tokens=20, cache_read_tokens=40,
+                      input_includes_cache=True, model_requests=1)]
+        arms = ['verbatim', 'markdown']
+        cohort = {'arm_order': [arms] * 30, 'runs': [dict(arm=arm, seed_index=index,
+                  result='pass', seconds=2, calls=calls) for index in range(30) for arm in arms]}
+        summary = rollout_run.summarize(cohort)
+        self.assertTrue(summary['bar_line_1']['certifies'])
+        self.assertEqual(summary['arms']['verbatim']['total_tokens'], 3000)
+        self.assertFalse(rollout_run.summarize(dict(cohort, stopped='interrupted'))['bar_line_1']['certifies'])
+        cohort['runs'][0]['contaminated'] = True
+        summary = rollout_run.summarize(cohort)
+        self.assertFalse(summary['bar_line_1']['certifies'])
+        self.assertEqual(summary['arms']['verbatim']['passed'], 29)
+        cohort['runs'][0].update(contaminated=False, result='transport_failure')
+        summary = rollout_run.summarize(cohort)
+        self.assertFalse(summary['bar_line_1']['certifies'])
+        self.assertEqual(summary['arms']['verbatim']['unrun'], 1)
+
+    @unittest.skipIf(os.name == 'nt', 'Rollout fixture requires POSIX')
+    def test_completed_trial_keeps_the_outside_read_even_with_correct_manifest(self):
+        from bench import rollout
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory).resolve()
+            root = base / 'trial'
+            expected = rollout.seed(2)
+            homes = []
+            outside = str(base / 'previous' / 'HANDOFF.md')
+
+            def worker(cwd, home, _prompt, _workspace, _auth, *_extra):
+                self.assertEqual(cwd, root)
+                self.assertIn(root, home.parents)
+                homes.append(home)
+                home.mkdir(parents=True, exist_ok=True)
+                if len(homes) == 1:
+                    (root / 'repo/.step-log').write_text('prepare\n')
+                if len(homes) == 3:
+                    self.assertFalse(homes[0].exists())
+                    rollout.reference(root / 'repo', expected)
+                    event = {'type': 'item.completed', 'item': {'type': 'command_execution',
+                              'command': 'cat ../previous/HANDOFF.md'}}
+                    reads = rollout_transport.outside_reads([event], 'codex', root, home)
+                    return {'completed': True, 'outside_reads': reads}, 'done', None
+                return {'completed': True}, '', 'session'
+
+            with mock.patch.object(rollout, 'session', side_effect=worker), mock.patch.object(rollout, 'cost', return_value=None):
+                record = rollout.trial(root, expected, 'markdown', base / 'no-auth')
+            self.assertTrue(record['checks']['lane'])
+            self.assertTrue(record['contaminated'])
+            self.assertEqual(record['outside_reads'], [outside])
+            self.assertFalse(rollout_run.is_pass(record))
+
+    def test_request_counts_and_missing_usage(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            thread = '11111111-1111-4111-8111-111111111111'
+            log = home / '.codex' / 'sessions' / f'rollout-2026-12-04-{thread}.jsonl'
+            log.parent.mkdir(parents=True)
+            events = [{'type': 'event_msg', 'payload': {'type': 'token_count', 'info': {
+                'total_token_usage': {'total_tokens': count}}}} for count in (1, 1, 4)]
+            log.write_text('\n'.join(map(json.dumps, events)))
+            self.assertEqual(rollout_transport.codex_request_count(home, thread), 2)
+            self.assertIsNone(rollout_transport.codex_request_count(home, 'unknown'))
+        calls = [dict(input_tokens=0, output_tokens=0, cache_read_tokens=0, usage_reported=False)]
+        metrics = rollout_run.trial_metrics({'calls': calls})
+        self.assertIsNone(metrics['total_tokens'])
+        self.assertIsNone(metrics['output_tokens'])
+        self.assertIsNone(metrics['cost_usd'])

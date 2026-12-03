@@ -1,4 +1,5 @@
 """Isolated Codex transport for the explicitly invoked continuity benchmark."""
+import ast
 import json
 import os
 import re
@@ -145,6 +146,193 @@ def claude_tool_names(events):
     return names
 
 
+_READ_COMMANDS = frozenset((
+    'cat', 'less', 'more', 'bat', 'head', 'tail', 'wc', 'rg', 'grep', 'sed', 'awk',
+    'ls', 'find', 'tree', 'stat', 'test', '[', 'diff', 'cmp', 'file', 'jq',
+    'sort', 'uniq', 'cut', 'readlink', 'realpath', 'cp', 'python', 'python3', 'pytest',
+))
+
+
+def python_literal_reads(program):
+    """Recognize literal open/Path arguments without running the program."""
+    try:
+        tree = ast.parse(program)
+    except (SyntaxError, ValueError):
+        return
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not node.args:
+            continue
+        function = node.func
+        name = function.id if isinstance(function, ast.Name) else function.attr if isinstance(function, ast.Attribute) else ''
+        path = node.args[0]
+        if name in ('open', 'Path') and isinstance(path, ast.Constant) and isinstance(path.value, str):
+            yield path.value
+
+
+def shell_reads(command, cwd, depth=0):
+    if not isinstance(command, str) or depth >= 3:
+        return
+    try:
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=';&|<>\n')
+        lexer.whitespace = ' \t\r'
+        lexer.whitespace_split = True
+        commands = list(lexer)
+    except ValueError:
+        return
+    start = 0
+    for end, token in enumerate([*commands, ';']):
+        if not token or any(char not in ';&|\n' for char in token):
+            continue
+        words = commands[start:end]
+        start = end + 1
+        while words and (re.match(r'^\w+=', words[0]) or words[0] in ('env', 'command')):
+            words = words[1:]
+        if not words:
+            continue
+        name = Path(words[0]).name
+        args = words[1:]
+        if name in ('bash', 'sh', 'zsh') and len(args) >= 2 and args[0].startswith('-') and 'c' in args[0]:
+            yield from shell_reads(args[1], cwd, depth + 1)
+            continue
+        if name == 'cd' and args:
+            cwd = cwd / args[0]
+            continue
+        if name in ('rg', 'grep', 'sed', 'awk', 'jq') and '--files' not in args and '-e' not in args:
+            # The first plain argument is normally the pattern or program.
+            pattern = next((index for index, arg in enumerate(args) if not arg.startswith('-')), -1)
+        else:
+            pattern = -1
+        if name == 'git' and len(args) > 1 and args[0] == '-C':
+            yield cwd, args[1]
+        if name == 'ws' and len(args) > 1 and args[0] == '--workspace-root':
+            yield cwd, args[1]
+        if (name in ('python', 'python3') or name.startswith('python3.')) and '-c' in args:
+            program = args.index('-c') + 1
+            if program < len(args):
+                for path in python_literal_reads(args[program]):
+                    yield cwd, path
+        for index, arg in enumerate(args):
+            if index and args[index - 1] in ('<', '<>'):
+                yield cwd, arg
+            elif name in _READ_COMMANDS or name.startswith('python3.'):
+                if not arg.startswith('-') and (index == 0 or args[index - 1] not in ('>', '>>', '-c', '-e', '-m')):
+                    if index != pattern and not any(char in arg for char in '\n\r'):
+                        yield cwd, arg
+        if name in ('ls', 'find', 'tree', 'rg', 'grep'):
+            yield cwd, '.'
+
+
+def outside_reads(events, provider, root, home=None):
+    """Record paths named in tool requests, including unsuccessful read attempts."""
+    root = root.resolve()
+    paths = set()
+
+    def add(cwd, name):
+        if not isinstance(name, str) or not name or '\0' in name:
+            return
+        if home is not None:
+            name = re.sub(r'^(?:~|\$HOME|\$\{HOME\})(?=/|$)', lambda _: str(home), name)
+        try:
+            path = (cwd / name).resolve()
+        except (OSError, RuntimeError, ValueError):
+            return
+        if path != root and root not in path.parents:
+            paths.add(core.redact(str(path)))
+
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+        if provider == 'codex' and event.get('type') in ('item.started', 'item.completed'):
+            item = event.get('item', {})
+            if not isinstance(item, dict):
+                continue
+            if item.get('type') == 'command_execution':
+                for cwd, path in shell_reads(item.get('command'), root):
+                    add(cwd, path)
+            elif item.get('type') == 'mcp_tool_call' and isinstance(item.get('arguments'), dict):
+                for name in ('path', 'file_path', 'directory', 'repo_path'):
+                    add(root, item['arguments'].get(name))
+        elif provider == 'claude' and event.get('type') == 'assistant':
+            message = event.get('message')
+            if not isinstance(message, dict) or not isinstance(message.get('content'), list):
+                continue
+            for block in message['content']:
+                if not isinstance(block, dict):
+                    continue
+                inputs = block.get('input')
+                if block.get('type') != 'tool_use' or not isinstance(inputs, dict):
+                    continue
+                if block.get('name') == 'Bash':
+                    for cwd, path in shell_reads(inputs.get('command'), root):
+                        add(cwd, path)
+                elif block.get('name') in ('Read', 'Grep', 'Glob', 'Edit', 'MultiEdit') or str(block.get('name')).startswith('mcp__'):
+                    for name in ('path', 'file_path', 'directory', 'repo_path'):
+                        add(root, inputs.get(name))
+    return sorted(paths)
+
+
+def codex_request_count(home, thread):
+    """Count recorded advances in cumulative model usage in this session."""
+    if not isinstance(thread, str) or not re.fullmatch(r'[0-9a-fA-F-]{36}', thread):
+        return None
+    try:
+        paths = [p for p in (home / '.codex/sessions').rglob(f'rollout-*-{thread}.jsonl')
+                 if p.is_file() and not p.is_symlink()]
+        if len(paths) != 1:
+            return None
+        records = core.read_text(paths[0], [home]).splitlines()
+        totals = set()
+        for line in records:
+            row = json.loads(line)
+            if not isinstance(row, dict):
+                continue
+            if row.get('type') != 'event_msg' or row.get('payload', {}).get('type') != 'token_count':
+                continue
+            info = row['payload'].get('info') or {}
+            total = (info.get('total_token_usage') or {}).get('total_tokens')
+            if isinstance(total, int) and total > 0:
+                totals.add(total)
+        return len(totals) or None
+    except (OSError, ValueError, core.WsError):
+        return None
+
+
+def call_metrics(metrics, events, provider, root, home, requests=None):
+    terminal = 'turn.completed' if provider == 'codex' else 'result'
+    usage = next((e.get('usage', {}) for e in reversed(events) if e.get('type') == terminal), {})
+    metrics['usage_reported'] = isinstance(usage, dict) and 'input_tokens' in usage and 'output_tokens' in usage
+    metrics['input_includes_cache'] = provider == 'codex'
+    metrics['model_requests'] = requests
+    metrics['outside_reads'] = outside_reads(events, provider, root, home)
+    return metrics
+
+
+def collect(process):
+    try:
+        output, _ = process.communicate(timeout=600)
+        return output, process.returncode
+    except subprocess.TimeoutExpired:
+        os.killpg(process.pid, signal.SIGKILL)
+        output, _ = process.communicate()
+        return output, -1
+    except KeyboardInterrupt:
+        os.killpg(process.pid, signal.SIGKILL)
+        process.communicate()
+        raise
+
+
+def stream_events(output):
+    events = []
+    for line in output.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict):
+            events.append(event)
+    return events
+
+
 def usage(events, exit_code, prior=None):
     metrics = run.metrics('codex', events, exit_code)
     if prior:  # Codex exec resume reports cumulative session usage, not this turn's increment.
@@ -177,20 +365,15 @@ def claude_session(root, home, prompt, workspace, resume=None):
         '--permission-mode', 'acceptEdits', '--allowedTools', *tools, '--max-turns', '40', '--model', 'sonnet', '--output-format', 'stream-json', '--verbose']
     start = time.monotonic()
     process = subprocess.Popen(args, cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
-    try: output, _ = process.communicate(timeout=600)
-    except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL); process.communicate()
-        return {'completed': False, 'seconds': time.monotonic()-start, 'tool_names': []}, '', None
-    except KeyboardInterrupt:
-        os.killpg(process.pid, signal.SIGKILL); process.communicate(); raise
-    events = []
-    for line in output.splitlines():
-        try:
-            event = json.loads(line)
-            if isinstance(event, dict): events.append(event)
-        except ValueError: pass
+    output, exit_code = collect(process)
+    events = stream_events(output)
     result = next((e for e in reversed(events) if e.get('type') == 'result'), {})
-    return dict(run.metrics('claude', events, process.returncode), tool_names=claude_tool_names(events), seconds=round(time.monotonic()-start, 2)), result.get('result') or '', result.get('session_id', resume)
+    requests = {e['message']['id'] for e in events if e.get('type') == 'assistant'
+                and e.get('message', {}).get('id') and e['message'].get('usage')}
+    metrics = call_metrics(run.metrics('claude', events, exit_code), events, 'claude', root, home,
+                           len(requests) or None)
+    metrics.update(tool_names=claude_tool_names(events), seconds=round(time.monotonic()-start, 2))
+    return metrics, result.get('result') or '', result.get('session_id', resume)
 
 
 def session(root, home, prompt, workspace, auth, resume=None, prior=None):
@@ -200,7 +383,8 @@ def session(root, home, prompt, workspace, auth, resume=None, prior=None):
     (codex / 'config.toml').write_text('[projects.' + json.dumps(str(root)) + ']\ntrust_level="trusted"\n')
     env = dict(os.environ, HOME=str(home), CODEX_HOME=str(codex), WS_OFFLINE='1', PYTHONDONTWRITEBYTECODE='1',
                PATH=str(run.KIT / 'bin') + os.pathsep + os.environ['PATH'])
-    env.pop('WS_ROOT', None)
+    for name in ('WS_ROOT', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME'):
+        env.pop(name, None)
     if workspace: env['WS_ROOT'] = str(root)
     args = ['codex', 'exec'] + (['resume', resume] if resume else ['-C', str(root)])
     args += ['--json', '--dangerously-bypass-hook-trust', '--disable', 'apps', '--disable', 'plugins',
@@ -208,16 +392,14 @@ def session(root, home, prompt, workspace, auth, resume=None, prior=None):
              '-c', 'sandbox_mode="workspace-write"', '-c', 'approval_policy="never"', '-c', 'model_reasoning_effort="high"', prompt]
     start = time.monotonic()
     process = subprocess.Popen(args, cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
-    try: output, _ = process.communicate(timeout=600)
-    except subprocess.TimeoutExpired:
-        os.killpg(process.pid, signal.SIGKILL); process.communicate()
-        return {'completed': False, 'seconds': time.monotonic()-start, 'tool_names': []}, '', None
-    except KeyboardInterrupt:
-        os.killpg(process.pid, signal.SIGKILL); process.communicate(); raise
-    events = []
-    for line in output.splitlines():
-        try: events.append(json.loads(line))
-        except ValueError: pass
+    output, exit_code = collect(process)
+    events = stream_events(output)
     messages = [e['item'].get('text', '') for e in events if e.get('type') == 'item.completed' and e.get('item', {}).get('type') == 'agent_message']
     thread = next((e['thread_id'] for e in events if e.get('type') == 'thread.started'), resume)
-    return dict(usage(events, process.returncode, prior), tool_names=codex_tool_names(events), seconds=round(time.monotonic()-start, 2)), '\n'.join(messages), thread
+    cumulative = codex_request_count(home, thread)
+    previous = prior.get('logged_model_requests') if prior else 0
+    requests = cumulative - previous if cumulative is not None and previous is not None and cumulative > previous else None
+    metrics = call_metrics(usage(events, exit_code, prior), events, 'codex', root, home, requests)
+    metrics.update(logged_model_requests=cumulative, tool_names=codex_tool_names(events),
+                   seconds=round(time.monotonic()-start, 2))
+    return metrics, '\n'.join(messages), thread
