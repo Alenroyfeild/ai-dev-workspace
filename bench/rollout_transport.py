@@ -201,7 +201,7 @@ def shell_reads(command, cwd, depth=0, home=None):
                 # Bare `cd` and `cd ~` go to HOME; flag them as an escape attempt.
                 yield cwd, '~' if target is None else target
                 if target is not None:
-                    cwd = Path(re.sub(r'^(?:~|\$HOME|\$\{HOME\})', str(home or Path.home()), target))
+                    cwd = Path(re.sub(r'^(?:~|\$HOME|\$\{HOME\})', lambda _: str(home or Path.home()), target))
                 continue
             cwd = cwd / target
             yield cwd, '.'

@@ -745,6 +745,7 @@ class RolloutReviewFixTests(unittest.TestCase):
         event = {'type': 'item.completed', 'item': {'type': 'command_execution', 'command': command}}
         return rollout_transport.outside_reads([event], 'codex', root, home)
 
+    @unittest.skipIf(os.name == 'nt', 'POSIX shell-path audit; the benchmark runs on macOS/Linux only')
     def test_audit_flags_bare_cd_home_and_escaping_dotdot_tokens(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d).resolve() / 'trial'
@@ -758,6 +759,7 @@ class RolloutReviewFixTests(unittest.TestCase):
             self.assertEqual(self.reads('cd sub/../other && ls', root, home), [])
             self.assertEqual(self.reads('echo ./a/../b', root, home), [])
 
+    @unittest.skipIf(os.name == 'nt', 'POSIX shell-path audit; the benchmark runs on macOS/Linux only')
     def test_audit_flags_symlinks_leaving_the_trial_root_but_not_auth(self):
         with tempfile.TemporaryDirectory() as d:
             base = Path(d).resolve()
@@ -775,6 +777,7 @@ class RolloutReviewFixTests(unittest.TestCase):
             self.assertEqual(found, sorted([str(base), str(auth)]))
             self.assertNotIn(str(root / 'home/.codex/auth.json'), found)
 
+    @unittest.skipIf(os.name == 'nt', 'POSIX shell-path audit; the benchmark runs on macOS/Linux only')
     def test_audit_allows_system_prefixes_and_kit_but_not_other_paths(self):
         import sysconfig
         with tempfile.TemporaryDirectory() as d:
