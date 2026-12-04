@@ -884,6 +884,14 @@ class KnowledgeTests(Base):
         self.assertEqual(report['step'], 'timeout')
         self.assertEqual(report['timeout'], 0.2)
 
+    def test_doctor_mcp_timeout_with_bytes_stderr_stays_json_safe(self):
+        err = subprocess.TimeoutExpired(['x'], 1, output=b'', stderr=b'boot \xff failed')
+        with mock.patch.object(core.subprocess, 'run', side_effect=err):
+            report = core.doctor(self.root, mcp=True)['mcp'][0]
+        self.assertEqual(report['step'], 'timeout')
+        self.assertIsInstance(report['stderr'], str)
+        json.dumps(report)
+
     def test_doctor_mcp_invalid_timeout_falls_back_to_ten(self):
         for value in ('abc', '0', '-1', 'nan', 'inf', ''):
             with self.subTest(value=value), mock.patch.dict(os.environ, {'WS_MCP_DOCTOR_TIMEOUT': value}):

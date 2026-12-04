@@ -3734,7 +3734,7 @@ def mcp_doctor(root, clients=('claude', 'cursor', 'vscode', 'gemini', 'antigravi
             checks.append(report)
             continue
         except subprocess.TimeoutExpired as exc:
-            report.update(step='timeout', timeout=timeout, stderr=(exc.stderr or '')[-400:])
+            report.update(step='timeout', timeout=timeout, stderr=(exc.stderr.decode('utf-8', 'replace') if isinstance(exc.stderr, bytes) else (exc.stderr or ''))[-400:])
             checks.append(report)
             continue
         try:
