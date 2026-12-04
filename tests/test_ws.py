@@ -869,9 +869,35 @@ class KnowledgeTests(Base):
         self.assertIn('error', report['routes'])
         self.assertTrue(report['valid'])
 
+    def _sleeping_mcp_server(self):
+        path = self.root / '.mcp.json'
+        config = json.loads(path.read_text())
+        server = config['mcpServers']['ai-dev-workspace']
+        server['command'], server['args'] = sys.executable, ['-c', 'import time; time.sleep(5)']
+        path.write_text(json.dumps(config))
+
+    def test_doctor_mcp_timeout_comes_from_env_and_is_reported(self):
+        self._sleeping_mcp_server()
+        with mock.patch.dict(os.environ, {'WS_MCP_DOCTOR_TIMEOUT': '0.2'}):
+            report = core.doctor(self.root, mcp=True)['mcp'][0]
+        self.assertFalse(report['ok'])
+        self.assertEqual(report['step'], 'timeout')
+        self.assertEqual(report['timeout'], 0.2)
+
+    def test_doctor_mcp_invalid_timeout_falls_back_to_ten(self):
+        for value in ('abc', '0', '-1', 'nan', 'inf', ''):
+            with self.subTest(value=value), mock.patch.dict(os.environ, {'WS_MCP_DOCTOR_TIMEOUT': value}):
+                self.assertEqual(core._mcp_doctor_timeout(), 10.0)
+        with mock.patch.dict(os.environ, {'WS_MCP_DOCTOR_TIMEOUT': '2.5'}):
+            self.assertEqual(core._mcp_doctor_timeout(), 2.5)
+        with mock.patch.dict(os.environ):
+            os.environ.pop('WS_MCP_DOCTOR_TIMEOUT', None)
+            self.assertEqual(core._mcp_doctor_timeout(), 10.0)
+
     def test_doctor_mcp_runs_configured_server_and_reports_bad_command(self):
-        report = core.doctor(self.root, mcp=True)['mcp']
-        self.assertTrue(report[0]['ok'])
+        with mock.patch.dict(os.environ, {'WS_MCP_DOCTOR_TIMEOUT': '60'}):  # cold start under a loaded runner
+            report = core.doctor(self.root, mcp=True)['mcp']
+        self.assertTrue(report[0]['ok'], report)
         self.assertEqual(report[0]['steps'], ['initialize', 'tools/list', 'status'])
         path = self.root / '.mcp.json'
         config = json.loads(path.read_text())
@@ -951,13 +977,13 @@ class InterfaceTests(Base):
     @slow_subprocess
     def test_connect_cli_skills_flag_links_in_isolated_home(self):
         home = Path(self.tmp.name) / 'home'
-        with mock.patch.dict(os.environ, {'HOME': str(home), 'USERPROFILE': str(home)}):
+        with mock.patch.dict(os.environ, {'HOME': str(home), 'USERPROFILE': str(home), 'WS_MCP_DOCTOR_TIMEOUT': '60'}):
             proc = self.run_cli('connect', 'claude', '--skills')
         self.assertEqual(proc.returncode, 0, proc.stderr)
         result = json.loads(proc.stdout)
         self.assertIn('handoff', result['skills']['skipped'])
         self.assertIn('already available in workspace: handoff, lesson, pickup', proc.stderr)
-        self.assertTrue(result['mcp']['ok'])
+        self.assertTrue(result['mcp']['ok'], result['mcp'])
         self.assertTrue((home / '.claude/skills/thinkbeforeact').exists())
         self.assertFalse((home / '.claude/skills/pickup').exists())
 

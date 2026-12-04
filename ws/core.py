@@ -3700,6 +3700,14 @@ def _mcp_config(root, client):
         return path, str(exc)
 
 
+def _mcp_doctor_timeout():
+    try:
+        seconds = float(os.environ.get('WS_MCP_DOCTOR_TIMEOUT', ''))
+    except ValueError:
+        return 10.0
+    return seconds if 0 < seconds < float('inf') else 10.0
+
+
 def mcp_doctor(root, clients=('claude', 'cursor', 'vscode', 'gemini', 'antigravity')):
     checks = []
     messages = [
@@ -3707,6 +3715,7 @@ def mcp_doctor(root, clients=('claude', 'cursor', 'vscode', 'gemini', 'antigravi
         {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'},
         {'jsonrpc': '2.0', 'id': 3, 'method': 'tools/call', 'params': {'name': 'status', 'arguments': {}}},
     ]
+    timeout = _mcp_doctor_timeout()
     for client in clients:
         config = _mcp_config(root, client)
         if config is None:
@@ -3719,13 +3728,13 @@ def mcp_doctor(root, clients=('claude', 'cursor', 'vscode', 'gemini', 'antigravi
             continue
         try:
             run = subprocess.run(command, input=''.join(json.dumps(message) + '\n' for message in messages),
-                                 capture_output=True, encoding='utf-8', errors='replace', timeout=10)
+                                 capture_output=True, encoding='utf-8', errors='replace', timeout=timeout)
         except OSError as exc:
             report.update(step='launch', stderr=str(exc)[-400:])
             checks.append(report)
             continue
         except subprocess.TimeoutExpired as exc:
-            report.update(step='timeout', stderr=(exc.stderr or '')[-400:])
+            report.update(step='timeout', timeout=timeout, stderr=(exc.stderr or '')[-400:])
             checks.append(report)
             continue
         try:

@@ -38,7 +38,7 @@ Most commands run from inside a workspace folder, or with `WS_ROOT` set. `ws dem
 | `ws status` | Workspace overview. `--text` gives a readable summary. |
 | `ws resume [ID]` | Read bounded task state, next action, blockers, latest checkpoint, matching lessons and local notices in one result; MCP `brief` returns the same view. The result shows checkpoint commands when safe. Notices are local and read-only; `ws notices` refreshes them. |
 | `ws audit [repo] [--text]` | Score a repo's AI assistant setup (instruction files and size, references to missing files, memory, hooks, MCP server count, stale tasks) and list the top 3 fixes. Read-only, offline, safe to paste. `--text` forces the readable summary. |
-| `ws doctor` | Show what is installed, which assistants are connected and what is missing. `--mcp` runs the MCP connection checks. In a terminal it prints a short text summary starting with an `OK:` or `Needs attention:` line (`--text` forces it); piped output and scripts get JSON, and `--json` forces JSON in a terminal. |
+| `ws doctor` | Show what is installed, which assistants are connected and what is missing. `--mcp` runs the MCP connection checks; each server gets 10 seconds, or `WS_MCP_DOCTOR_TIMEOUT` seconds if set. In a terminal it prints a short text summary starting with an `OK:` or `Needs attention:` line (`--text` forces it); piped output and scripts get JSON, and `--json` forces JSON in a terminal. |
 
 Details:
 
@@ -74,6 +74,7 @@ Check that the corrected decision appears in the brief. You can also ask your as
 
 | Command | What it does |
 |---|---|
+| `ws check [--task ID] [--next "<exact next action>"] -- <command> [args...]` | Run one command and save its check with the same call. Exit 0 saves `review` (a `done` task stays `done`); nonzero saves `in_progress` and a failure note. Put `--next` and other options before `--`; everything after `--` is the command. Output is capped at 64 KiB (cut on a character boundary), while a nonzero exit code is preserved. If the check passed but the checkpoint could not be saved, `ws check` exits 3 and says why on stderr. The task is re-read after the command, so edits made during a long check do not block the save. Uses the saved next action unless you pass `--next`; no next action is invented. Without a command, use `--status` and the plain checkpoint options. |
 | `ws task find <ref>` | Find a task by branch, ID or another reference. |
 | `ws task fix-status [--yes]` | Rename status spellings from imported vaults (complete, merged, in-progress, queued, waiting, diagnosed and similar) to the standard ones. Previews unless you pass `--yes`; keeps the old value as `old_status`. Unknown values are listed and left alone. |
 | `ws stats [--text]` | Local health numbers for long-lived memory: largest tasks (bytes, checkpoints, Handoff words), capture outcome, workspace vs CLI version, repo wiring, and warnings with the fix command. Prints IDs and counts, never memory text. |
