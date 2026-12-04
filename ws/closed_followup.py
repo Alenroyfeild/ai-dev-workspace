@@ -135,16 +135,23 @@ def store(root, task, original, body, state, source):
     return True
 
 
-def empty_branch(root, task):
-    """Presentation may replace only the untouched automatic branch placeholder."""
-    if task['status'] != 'in_progress' or not task['id'].startswith('BR-'): return False
+def empty_branch(root, task, *, include_start=False):
+    """Recognize untouched automatic tasks by their template contents."""
+    if task['status'] not in ('in_progress', 'ready') or task['title'] != task['branch'] or not task['branch']:
+        return False
+    automatic = task['status'] == 'in_progress' and task['id'].startswith('BR-')
+    if not (automatic or include_start): return False
     record = core.task_read(root, task['id'])
     text = record['text']; meta = core.parse_meta(text)
     if record.get('conflicted') or core.task_format(meta) > core.TASK_FORMAT: return False
-    if not meta.get('branch') or task['title'] != meta['branch'] or not core._local_claim_matches(root, task['id'], meta): return False
-    if meta.get('checkpoint_count') != '1' or core.section(text, 'Next action') != core.BRANCH_NEXT: return False
+    if not core._local_claim_matches(root, task['id'], meta): return False
     try: template = (core.vault(root) / 'Templates/Task.md').read_text(encoding='utf-8')
     except (OSError, UnicodeError): return False
+    action = core.section(text, 'Next action')
+    auto = automatic and meta.get('checkpoint_count') == '1' and action == core.BRANCH_NEXT
+    starter = (include_start and not meta.get('checkpoint_at') and meta.get('checkpoint_count') in ('0', '', None)
+               and action in ('', core.section(template, 'Next action')))
+    if not (auto or starter): return False
     sections = {line[3:].strip() for line in (text + '\n' + template).splitlines() if line.startswith('## ')} - {'Next action'}
     return all(core.section(text, name) == core.section(template, name) for name in sections)
 

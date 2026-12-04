@@ -904,7 +904,7 @@ def main(argv=None):
                 try: branch_task = core.session_task(root, payload.get('cwd'), session_id=payload.get('session_id'), client=a.client)
                 except core.WsError: branch_task = None  # a bad cwd must not hide the brief
             if a.hook:
-                try: assist.observe(root, {**payload, 'client': a.client})
+                try: assist.observe(root, {**payload, 'client': a.client}, selected_task=branch_task)
                 except OSError: pass  # Optional usage metadata must not block read-only memory.
             if a.hook and a.cmd == 'nudge' and payload.get('hook_event_name') in ('SessionEnd', 'sessionEnd'):
                 core.nudge_pause(root, payload.get('session_id'), paused=False)
@@ -912,7 +912,8 @@ def main(argv=None):
                 core.nudge_pause(root, payload.get('session_id'))
             if a.hook and a.client != 'claude':
                 if a.client == 'codex' and a.cmd == 'brief' and payload.get('hook_event_name') == 'SessionStart':
-                    core.codex_catchup(root, branch_task or assist.session_task(root, payload.get('session_id')))
+                    core.codex_catchup(root, branch_task or assist.session_task(root, payload.get('session_id')),
+                                       session_selected=bool(branch_task))
                 if a.cmd == 'nudge' and payload.get('hook_event_name') in ('PreCompact', 'Stop', 'preCompact', 'stop', 'sessionEnd', 'PreCompress', 'AfterAgent', 'SessionEnd'):
                     core.capture_decisions(root, payload.get('transcript_path'), a.client,
                                            assist.session_task(root, payload.get('session_id')), payload.get('session_id'))

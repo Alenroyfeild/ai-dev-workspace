@@ -133,14 +133,17 @@ def _scan():
         return {}, {}
 
 
-def observe(root, payload):
+def observe(root, payload, *, selected_task=None):
     if not payload.get('session_id') and not payload.get('transcript_path'):
         return
     with core.lock(root):
         data = state(root)
         if payload.get('hook_event_name') in ('SessionStart', 'sessionStart') and payload.get('session_id'):
             data.pop('long_session_bytes', None)
-            current = core.sole_local_claim(root)
+            if selected_task is None:
+                current = core.sole_local_claim(root)
+            else:
+                current = selected_task if core.session_local_claim(root, selected_task) else ''
             bindings = data.setdefault('session_tasks', {}); sid = core.digest_text(str(payload['session_id']))
             previous = bindings.pop(sid, current)
             from . import closed_followup

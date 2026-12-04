@@ -1258,6 +1258,24 @@ def _local_claim_matches(root, task_id, meta):
     return isinstance(local, dict) and bool(local.get('token')) and local.get('token') == meta.get('claim_token')
 
 
+def _capture_claim_matches(root, task_id, meta):
+    worker, token = _claim_defaults(root, task_id, None, None)
+    return (meta.get('status') not in ('done', 'conflicted') and bool(token)
+            and worker == meta.get('claimed_by') and token == meta.get('claim_token'))
+
+
+def session_local_claim(root, task_id):
+    """Recheck ownership and branch for a task selected by SessionStart."""
+    try:
+        record = task_read(root, task_id, ['Next action'])
+        meta = record['meta']
+        return (not record.get('conflicted') and _capture_claim_matches(root, task_id, meta)
+                and (not meta.get('branch') or meta['branch'] ==
+                     _task_git(root, task_id, 'symbolic-ref', '--quiet', '--short', 'HEAD').strip()))
+    except (WsError, OSError, ValueError, TypeError, RecursionError):
+        return False
+
+
 def claim_note(root, task_id, meta):
     """Tell readers whether a claim was made from this workspace (local claim file matches)."""
     if _local_claim_matches(root, task_id, meta):
@@ -2126,28 +2144,41 @@ def session_task(root, cwd=None, *, session_id=None, client=None):
         if closed_followup.is_closing_session(root, assist.session_task(root, session_id), client, session_id): return None
     tasks = task_list(root)
     open_tasks = _default_branch_open(root, repo)
-    if open_tasks:
+    matches = []
+    for candidate in tasks:
+        if candidate['branch'] != current: continue
+        declared = task_read(root, candidate['id'], ['Next action'])['meta'].get('repo')
+        if declared and repo_path(root, declared).resolve() == repo:
+            matches.append(candidate)
+    # Setup may leave a local task named for the branch even after real work has its own record.
+    shells = [task for task in matches if closed_followup.empty_branch(root, task, include_start=True)]
+    if open_tasks and not shells:
         selected = sole_local_claim(root)
         return selected if selected in {t['id'] for t in open_tasks} else None
-    matches = [t for t in tasks if t['branch'] == current and
-               (root / task_read(root, t['id'], ['Next action'])['meta'].get('repo', '')).resolve() == repo]
-    if len(matches) > 1: raise WsError('Multiple tasks match this branch; choose one explicitly before continuing.')
-    if not matches:
+    if len(matches) > 1:
+        established = [task for task in matches if task not in shells]
+        if len(established) == 1 and session_local_claim(root, established[0]['id']):
+            return established[0]['id']
+        raise WsError('Multiple tasks match this branch; choose one explicitly before continuing.')
+    if not matches or shells:
         eligible = []
-        for candidate in tasks:
+        for candidate in open_tasks or tasks:
             if candidate['branch'] or candidate['status'] in ('done', 'conflicted') or not candidate['claimed_by']:
                 continue
             try:
-                meta = task_read(root, candidate['id'], ['Next action'])['meta']
-                declared_repo = meta.get('repo', '')
-                worker, token = _claim_defaults(root, candidate['id'], None, None)
-                if (declared_repo and repo_path(root, declared_repo) == repo and worker == meta.get('claimed_by')
-                        and token and token == meta.get('claim_token')):
+                record = task_read(root, candidate['id'], ['Next action', 'Handoff'])
+                meta = record['meta']
+                declared = meta.get('repo')
+                saved = meta.get('checkpoint_at') or record['sections']['Handoff'].strip()
+                if (declared and repo_path(root, declared).resolve() == repo and (not shells or saved)
+                        and _capture_claim_matches(root, candidate['id'], meta)):
                     eligible.append(candidate['id'])
             except (WsError, OSError, ValueError, TypeError, RuntimeError, RecursionError):
                 continue  # A bad optional candidate must not block SessionStart.
         if len(eligible) == 1:
-            return eligible[0]  # Preserve the branchless task and its saved next action unchanged.
+            return eligible[0]  # Preserve the established task and its saved next action.
+        if open_tasks:
+            return None
     created = not matches
     task = matches[0]['id'] if matches else 'BR-' + digest_text(str(repo) + '\0' + current)[:10]
     if created:
@@ -2283,11 +2314,16 @@ def _constraint_budget(clauses, limit, multiline=False):
 
 
 CAPTURE_CONSTRAINT_LABEL = 'User constraints (oldest first; later lines override earlier):'
+CAPTURE_CORRECTION_LABEL = 'Latest user correction (captured, unverified):'
+_CAPTURE_CORRECTION = re.compile(r'^(?:Correction(?: [^:\n]{1,100})?:\s*|Actually(?:,\s*|\s+))[^\s.!?]', re.I)
 def _split_capture_override_clauses(clauses):
     """Separate a late corrective clause joined by 'but' so it can survive a tight budget whole."""
     result = []
     cue = re.compile(r'\bbut\s+(?=(?:(?:we|i)\s+)?(?:must|should|need|have to|will|only|never|always|decided|use|keep|preserve|avoid)\b)', re.I)
     for clause in clauses:
+        if _CAPTURE_CORRECTION.match(clause):
+            result.append(clause)
+            continue
         parts = cue.split(clause, maxsplit=1)
         if len(parts) == 2 and parts[0].strip() and parts[1].strip():
             result.extend((parts[0].strip(), 'But ' + parts[1].strip()))
@@ -2692,11 +2728,19 @@ def _brief_once(root, task_id=None, hint=False):
         if not labelled: clauses.reverse()
         clauses = _split_capture_override_clauses(clauses)
         constraints = '\n'.join(clauses)
-        brief_constraints = _capture_constraint_order(clauses, 70, clip=False)
-        if not brief_constraints and clauses:
+        correction = next((clause for clause in reversed(clauses) if _CAPTURE_CORRECTION.match(clause)), '')
+        history = clauses.copy()
+        if (correction and not correction.endswith((',', ';', ':')) and '[…]' not in correction
+                and len(correction.split()) <= 40 and len(correction) <= 330):
+            quote = (CAPTURE_CORRECTION_LABEL, '“' + correction + '”', 40)
+            at = next(i for i, field in enumerate(fields) if field[0] == 'Status:')
+            fields.insert(at + 1, quote)
+            history.remove(correction)
+        brief_constraints = _capture_constraint_order(history, 70, clip=False)
+        if not brief_constraints and history:
             brief_constraints = 'See the task Handoff for captured constraint details.'
         fields.append((f'Captured last session (unverified): {CAPTURE_CONSTRAINT_LABEL}', brief_constraints, 70))
-        truncated |= len(' '.join(clauses).split()) > 70
+        truncated |= len(' '.join(history).split()) > 70
         unverified_count = sum(1 for clause in clauses if _is_captured_decision_clause(clause))
         remembered += unverified_count
         if separator:
@@ -2755,7 +2799,7 @@ def _brief_once(root, task_id=None, hint=False):
         compact_fields = [field for field in fields if field[0] not in (
             handoff_label, 'Captured last session (unverified): User constraints:',
             f'Captured last session (unverified): {CAPTURE_CONSTRAINT_LABEL}', 'Captured next step (unverified):')]
-        primary = [f for f in compact_fields if f[0].startswith('Task ') or f[0] in ('Status:', 'Claim:', 'Standing rule:')]
+        primary = [f for f in compact_fields if f[0].startswith('Task ') or f[0] in ('Status:', 'Claim:', CAPTURE_CORRECTION_LABEL, 'Standing rule:')]
         primary = compact_fields[:1] + [f for f in primary if f != compact_fields[0]]
         primary += [f for f in compact_fields if not f[0] and re.fullmatch(r'\+\d+ standing rules: ws lesson list', f[1])]
         if latest: primary.append((handoff_label, latest[1], 75))
@@ -2763,7 +2807,7 @@ def _brief_once(root, task_id=None, hint=False):
                     if prefix in ('Next action:', 'Blockers:')]
         primary += [f for f in compact_fields if f[0] not in {p[0] for p in primary}]  # one line per label
         base = _bounded_brief(primary, verbatim={handoff_label: '',
-            'Next action:': '', 'Blockers:': '', 'Do not redo:': ''}, budget=155)
+            'Next action:': '', 'Blockers:': '', 'Do not redo:': '', CAPTURE_CORRECTION_LABEL: ''}, budget=155)
         if latest and latest[1] not in base: latest = None
         candidates = [(i, item) for i, item in reversed(visible) if not latest or i != latest[0]]
         index = []
@@ -2789,6 +2833,7 @@ def _brief_once(root, task_id=None, hint=False):
                 handoff_label: explicit,
                 'Next action:': next_action,
                 'Do not redo:': '',
+                CAPTURE_CORRECTION_LABEL: '',
             }, budget=194 - len(split_hint.split()) if split_hint else 194)
     if split_hint: brief += '\n' + split_hint
     return (brief,
@@ -2818,10 +2863,12 @@ def _codex_cursor(root, task_id, value=None):
     return value
 
 
-def codex_catchup(root, task_id):
+def codex_catchup(root, task_id, *, session_selected=False):
     """Only SessionStart may refresh the currently claimed task; ordinary memory reads never write."""
     try:
-        if not task_id or config(root).get('capture') is False or sole_local_claim(root) != task_id: return
+        if not task_id or config(root).get('capture') is False: return
+        claimed = session_local_claim(root, task_id) if session_selected else sole_local_claim(root) == task_id
+        if not claimed: return
         previous = _codex_cursor(root, task_id)
         if not previous: return
         from .transcripts import codex_session
@@ -2916,6 +2963,7 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
                     # numbered decisions in one sentence become separate items so none is clipped away.
                     decisions.extend(item for sentence in _split_capture_override_clauses(_constraint_clauses(text))
                                      if (re.search(r'\b(must|do not|decided|only|always|never)\b', sentence, re.I)
+                                         or _CAPTURE_CORRECTION.match(sentence)
                                          or followup and re.search(r'^(?:Correction|Actually|Next (?:step|action))\b|\binstead\b', sentence, re.I))
                                      and not re.search(r'\bsession\b', sentence, re.I)
                                      for item in re.split(r';?\s+(?=\(\d+\)\s)', sentence))
