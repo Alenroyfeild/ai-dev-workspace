@@ -46,7 +46,9 @@ sys.modules['bench'] = package
 from bench import run
 run.KIT = kit
 from bench import rollout
-options = {'keep_sessions': data['keep_sessions'], 'trial_seed': data['trial_seed'], 'retention_arm': 'verbatim'} if data.get('keep_sessions') else {}
+options = {'trial_root': Path(data['trial_root'])} if data.get('trial_root') else {}
+if data.get('keep_sessions'):
+    options.update(keep_sessions=data['keep_sessions'], trial_seed=data['trial_seed'], retention_arm='verbatim')
 if data.get('defer_sessions'):
     options['defer_sessions'] = True
 record = rollout.trial(Path(data['root']), data['expected'], 'workspace', Path(data['auth']), **options)
@@ -54,13 +56,14 @@ Path(data['output']).write_text(json.dumps(record), encoding='utf-8')
 """
 
 
-def candidate_trial(kit, root, expected, auth, benchmark, *, keep_sessions=None, trial_seed=None, defer_sessions=False):
+def candidate_trial(kit, root, expected, auth, benchmark, *, keep_sessions=None, trial_seed=None, defer_sessions=False, trial_root=None):
     """Run the existing workspace trial against the candidate kit in a fresh interpreter."""
     kit = Path(kit).resolve()
     with tempfile.TemporaryDirectory(dir=root.parent, prefix='candidate-') as temporary:
         output = Path(temporary) / 'record.json'
         payload = {'kit': str(kit), 'harness': str(benchmark.run.HERE), 'root': str(root),
                    'expected': expected, 'auth': str(auth), 'output': str(output)}
+        if trial_root is not None: payload['trial_root'] = str(trial_root)
         if keep_sessions is not None:
             payload.update(keep_sessions=str(keep_sessions), trial_seed=trial_seed, defer_sessions=defer_sessions)
         # The candidate's temp files stay inside the trial directory, not the shared system temp.
@@ -165,7 +168,7 @@ def summarize(result):
         scored = sum(map(is_scored, attempts))
         passed = sum(map(is_pass, attempts))
         classes = Counter(row['result'] for row in attempts)
-        metrics = [trial_metrics(row) for row in attempts]
+        metrics = [trial_metrics(row) for row in attempts if is_scored(row)]
         totals = {key: (sum(sample[key] for sample in metrics) if all(sample[key] is not None for sample in metrics) else None)
                   for key in metrics[0]} if metrics else trial_metrics({})
         arms[arm] = {'scheduled': count, 'attempted': len(attempts), 'scored': scored, 'unrun': count - scored,
@@ -258,7 +261,8 @@ def run_trials(benchmark, args, auth):
             for arm in order:
                 with tempfile.TemporaryDirectory(prefix='ws-rollout-') as directory:
                     root = Path(directory).resolve() / 'workspace'
-                    options = {'keep_sessions': retained, 'trial_seed': base_seed + number, 'defer_sessions': True} if retained else {}
+                    options = {'trial_root': Path(directory)}
+                    if retained: options.update(keep_sessions=retained, trial_seed=base_seed + number, defer_sessions=True)
                     if arm == 'verbatim':
                         record = {'arm': arm, 'calls': [], 'usage_incomplete': True}
                         try:
@@ -280,9 +284,9 @@ def run_trials(benchmark, args, auth):
                 failures = transport_failures(record.get('calls', []), failures)
                 if not result.get('stopped') and failures >= 2:
                     result['stopped'] = 'two consecutive transport failures'
+                print(f'Recorded trial {len(result["runs"])} of {args.n * len(arms)}', flush=True)
                 if result.get('stopped'):
                     break
-                print(f'Completed trial {len(result["runs"])} of {args.n * len(arms)}', flush=True)
             if result.get('stopped'):
                 break
     except (KeyboardInterrupt, Exception):

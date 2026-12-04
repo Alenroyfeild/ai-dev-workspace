@@ -177,7 +177,7 @@ def replay_session_start(root, home):
     return result
 
 
-def trial(root, expected, arm, auth, *, keep_sessions=None, trial_seed=None, retention_arm=None, defer_sessions=False):
+def trial(root, expected, arm, auth, *, keep_sessions=None, trial_seed=None, retention_arm=None, defer_sessions=False, trial_root=None):
     start = time.monotonic()
     with environment(GIT_AUTHOR_DATE='2023-11-14T22:13:20Z', GIT_COMMITTER_DATE='2023-11-14T22:13:20Z'):
         run.create(root, DATA)
@@ -205,7 +205,8 @@ def trial(root, expected, arm, auth, *, keep_sessions=None, trial_seed=None, ret
 
     def run_call(index, call_home, prompt, *extra):
         try:
-            return session(root, call_home, prompt, workspace, auth, *extra)
+            options = {'trial_root': trial_root} if trial_root is not None else {}
+            return session(root, call_home, prompt, workspace, auth, *extra, **options)
         except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
             # Transport setup errors are unrun. Avoid persisting exception text or credentials.
             return {'completed': False, 'error': type(exc).__name__}, '', None

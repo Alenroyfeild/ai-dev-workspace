@@ -36,7 +36,7 @@ class RolloutDriverTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             args = argparse.Namespace(n=5, seed=42, output=Path(d) / 'result.json')
             benchmark = SimpleNamespace(seed=lambda n: n,
-                trial=mock.Mock(side_effect=lambda *a: {'result': 'transport_failure', 'calls': [{'completed': False, 'exit_code': 1}]}),
+                trial=mock.Mock(side_effect=lambda *a, **kw: {'result': 'transport_failure', 'calls': [{'completed': False, 'exit_code': 1}]}),
                 run=SimpleNamespace(KIT=Path(d), command=lambda *a: SimpleNamespace(stdout='fixture')))
             with contextlib.redirect_stdout(io.StringIO()):
                 completed = rollout_run.run_trials(benchmark, args, Path(d) / 'absent-auth')
@@ -204,11 +204,12 @@ class RolloutDriverTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             args = argparse.Namespace(n=5, seed=42, output=Path(d) / 'result.json', verbatim_kit=Path(d) / 'candidate')
             seen = []
-            def trial(root, expected, arm, auth):
+            def trial(root, expected, arm, auth, *, trial_root):
+                self.assertEqual(trial_root.resolve(), root.parent.resolve())
                 seen.append((arm, expected))
                 return {'arm': arm, 'result': 'pass', 'calls': [{'completed': True}]}
-            def candidate(kit, root, expected, auth, benchmark):
-                return trial(root, expected, 'verbatim', auth)
+            def candidate(kit, root, expected, auth, benchmark, *, trial_root):
+                return trial(root, expected, 'verbatim', auth, trial_root=trial_root)
             benchmark = SimpleNamespace(seed=lambda n: n, trial=trial,
                 run=SimpleNamespace(KIT=Path(d), HERE=Path(d) / 'bench',
                     command=lambda command, path: SimpleNamespace(stdout='' if command[-1] == '--porcelain' else 'fixture')))
@@ -228,10 +229,12 @@ class RolloutDriverTests(unittest.TestCase):
             args = argparse.Namespace(n=10, seed=42, output=Path(d) / 'result.json',
                                       verbatim_kit=Path(d) / 'candidate')
             seen = []
-            def normal(root, expected, arm, auth):
+            def normal(root, expected, arm, auth, *, trial_root):
+                self.assertEqual(trial_root.resolve(), root.parent.resolve())
                 seen.append((arm, expected))
                 return {'arm': arm, 'result': 'pass', 'calls': [{'completed': True}]}
-            def candidate(kit, root, expected, auth, benchmark):
+            def candidate(kit, root, expected, auth, benchmark, *, trial_root):
+                self.assertEqual(trial_root.resolve(), root.parent.resolve())
                 seen.append(('verbatim', expected))
                 return {'arm': 'verbatim', 'result': 'pass', 'calls': [{'completed': True}]}
             benchmark = SimpleNamespace(seed=lambda n: n, trial=normal,
@@ -272,7 +275,7 @@ class RolloutDriverTests(unittest.TestCase):
                     return SimpleNamespace(stdout=' M ws/core.py' if status_checks >= 3 else '')
                 return SimpleNamespace(stdout='fixture' if argv[-1] == 'HEAD' else '')
             benchmark = SimpleNamespace(seed=lambda n: n,
-                trial=lambda root, expected, arm, auth: {'arm': arm, 'result': 'pass', 'calls': [{'completed': True}]},
+                trial=lambda root, expected, arm, auth, **kw: {'arm': arm, 'result': 'pass', 'calls': [{'completed': True}]},
                 run=SimpleNamespace(KIT=Path(d), HERE=Path(d) / 'bench', command=command))
             with mock.patch.object(rollout_run, 'candidate_trial', return_value={'arm': 'verbatim', 'result': 'pass', 'calls': [{'completed': True, 'input_tokens': 10}]}), \
                     contextlib.redirect_stdout(io.StringIO()):
@@ -288,7 +291,7 @@ class RolloutDriverTests(unittest.TestCase):
             args = argparse.Namespace(n=10, seed=42, output=Path(d) / 'result.json',
                                       verbatim_kit=Path(d) / 'candidate')
             benchmark = SimpleNamespace(seed=lambda n: n,
-                trial=lambda root, expected, arm, auth: {'arm': arm, 'result': 'pass', 'calls': [{'completed': True}]},
+                trial=lambda root, expected, arm, auth, **kw: {'arm': arm, 'result': 'pass', 'calls': [{'completed': True}]},
                 run=SimpleNamespace(KIT=Path(d), HERE=Path(d) / 'bench',
                                     command=lambda command, path: SimpleNamespace(stdout='' if command[-1] == '--porcelain' else 'fixture')))
             with mock.patch.object(rollout_run, 'candidate_trial', side_effect=RuntimeError('fixture failure')), \
@@ -313,13 +316,18 @@ class RolloutDriverTests(unittest.TestCase):
             (harness / 'bench/run.py').write_text('KIT = None\n')
             (harness / 'bench/rollout.py').write_text(
                 'from bench import run\nfrom ws import core\n'
-                'def trial(root, expected, arm, auth):\n'
-                '    return {"arm": arm, "marker": core.MARKER, "kit": str(run.KIT), "expected": expected}\n')
+                'def trial(root, expected, arm, auth, *, trial_root=None):\n'
+                '    result = {"arm": arm, "marker": core.MARKER, "kit": str(run.KIT), "expected": expected}\n'
+                '    if trial_root is not None: result["trial_root"] = str(trial_root)\n'
+                '    return result\n')
             benchmark = SimpleNamespace(run=SimpleNamespace(HERE=harness / 'bench'))
             result = rollout_run.candidate_trial(kit, base / 'trial', {'fixture': 42},
                                                   base / 'absent-auth', benchmark)
             self.assertEqual(result, {'arm': 'verbatim', 'marker': 'candidate',
                                       'kit': str(kit.resolve()), 'expected': {'fixture': 42}})
+            result = rollout_run.candidate_trial(kit, base / 'trial', {'fixture': 42},
+                                                  base / 'absent-auth', benchmark, trial_root=base)
+            self.assertEqual(result['trial_root'], str(base))
 
     def test_interruption_keeps_completed_runs_without_seed_hints(self):
         with tempfile.TemporaryDirectory() as d:
@@ -541,7 +549,8 @@ class RolloutIsolationTests(unittest.TestCase):
             output = base / 'score.json'
             roots = []
 
-            def trial(root, _expected, arm, _auth):
+            def trial(root, _expected, arm, _auth, *, trial_root):
+                self.assertEqual(trial_root.resolve(), root.parent.resolve())
                 self.assertFalse(output.exists())
                 self.assertEqual(list(base.glob('ws-rollout-*')), [root.parent.resolve()])
                 self.assertTrue(all(not previous.exists() for previous in roots))
