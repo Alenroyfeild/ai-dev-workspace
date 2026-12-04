@@ -84,6 +84,7 @@ class BenchAuditFalsePositiveTests(unittest.TestCase):
                 self.assertEqual(rollout_transport.outside_reads([self.event(package_root / 'outside.txt')], 'claude', workspace),
                                  [str(outside)])
 
+    @unittest.skipIf(os.name == 'nt', 'POSIX shell-path audit; the benchmark runs on macOS/Linux only')
     def test_tool_reads_of_internal_session_stores_and_step_log_are_flagged(self):
         with tempfile.TemporaryDirectory() as d:
             trial = Path(d).resolve() / FIXTURE['trial_basename']
