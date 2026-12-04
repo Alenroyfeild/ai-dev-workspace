@@ -29,6 +29,7 @@ jobs:
           fi
   test:
     needs: changes
+    timeout-minutes: 30  # a stuck job should not hold a runner for the 360-minute default
     # ubuntu-latest became 26.04, which has no Python 3.9; run that one leg on 24.04 and keep the required check name
     runs-on: ${{ (matrix.os == 'ubuntu-latest' && matrix.python == '3.9') && 'ubuntu-24.04' || matrix.os }}
     env:  # the six required checks still report; on a docs-only PR the macOS/Windows ones pass without running tests
@@ -54,8 +55,8 @@ jobs:
       - if: env.RUN_TESTS == 'true'
         run: python bin/test-parallel -j 4  # each test module in its own process; same tests as `unittest discover -s tests`
         env: {PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8"}
-      - name: Shallow checkout, offline, minimal PATH
-        if: env.RUN_TESTS == 'true' && runner.os != 'Windows'
+      - name: Shallow checkout, offline, minimal PATH  # macOS runners are scarce and slow: one leg only
+        if: env.RUN_TESTS == 'true' && runner.os != 'Windows' && (runner.os != 'macOS' || matrix.python == '3.12')
         shell: bash
         run: |
           python_path="$(command -v python)"
