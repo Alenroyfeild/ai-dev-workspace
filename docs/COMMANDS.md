@@ -283,6 +283,7 @@ Details:
 
 | Command | What it does |
 |---|---|
+| `ws export --handoff [TASK] [-o FILE]` | Write one task as a standalone Markdown handoff (task, status, next step, saved decisions quoted exactly, blockers, do-not-redo, stale-memory warnings, repo state) that needs no `ws` to read. Redacted; captured material stays labelled unverified. Prints to stdout, or to `FILE` without overwriting. |
 | `ws route [role] [--text]` | Show the configured binding for a role (default `lead`) and whether its CLI or model setting is available. |
 | `ws delegate <task> --role <role> [--run]` | Prepare a redacted brief for a worker and print the exact command to run. |
 | `ws delegate <task> --role reviewer --diff <range> [--run]` | Same, with a diff stat, changed files and bounded hunks. |
