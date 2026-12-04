@@ -34,25 +34,31 @@ class CaptureOrderTests(Base):
         self.assertNotIn('(superseded)', handoff)
         self.assertIn(self.NEW, handoff)
 
-    def test_brief_renders_seed1_order_and_label(self):
+    def test_brief_leads_with_the_latest_correction_and_keeps_the_old_constraint(self):
         path = self.transcript('seed1.jsonl')
         self.assertTrue(core.capture_decisions(self.root, str(path), 'claude'))
         brief = core.brief(self.root)
         label = 'Captured last session (unverified): User constraints (oldest first; later lines override earlier):'
         self.assertIn(label, brief)
-        self.assertLess(brief.index(self.OLD), brief.index(self.NEW))
+        self.assertIn(f'{core.CAPTURE_CORRECTION_LABEL} “{self.NEW}”', brief)
+        self.assertLess(brief.index(self.NEW), brief.index(self.OLD))
+        self.assertEqual(brief.count(self.NEW), 1)
         self.assertNotIn('(superseded)', brief)
 
-    def test_legacy_newest_first_unlabeled_block_renders_in_chronological_order(self):
+    def test_legacy_newest_first_block_keeps_older_constraints_chronological(self):
+        middle = 'Always preserve the manifest rows.'
         block = ('<!-- ws:captured:legacy -->\n### Captured 2026-11-29 (unverified transcript)\n'
-                 'User constraints:\n- ' + self.NEW + '\n- ' + self.OLD + '\n'
+                 'User constraints:\n- ' + self.NEW + '\n- ' + middle + '\n- ' + self.OLD + '\n'
                  'Last assistant summary / next step: Next step: finish repo/release.json.\n'
                  '<!-- /ws:captured -->')
         path = core.task_path(self.root, 'T-1')
         path.write_text(core.set_section(path.read_text(encoding='utf-8'), 'Handoff', block), encoding='utf-8')
         brief = core.brief(self.root)
         self.assertIn('User constraints (oldest first; later lines override earlier):', brief)
-        self.assertLess(brief.index(self.OLD), brief.index(self.NEW))
+        self.assertIn(f'{core.CAPTURE_CORRECTION_LABEL} “{self.NEW}”', brief)
+        self.assertLess(brief.index(self.NEW), brief.index(self.OLD))
+        self.assertEqual(brief.count(self.NEW), 1)
+        self.assertLess(brief.index(self.OLD), brief.index(middle))
         self.assertNotIn('(superseded)', brief)
 
     def test_unrelated_lane_clause_is_not_marked_superseded(self):
@@ -74,8 +80,9 @@ class CaptureOrderTests(Base):
         path = core.task_path(self.root, 'T-1')
         path.write_text(core.set_section(path.read_text(encoding='utf-8'), 'Handoff', block), encoding='utf-8')
         brief = core.brief(self.root)
-        self.assertLess(brief.index(older), brief.index(later))
-        self.assertIn(later, brief)
+        self.assertIn(f'{core.CAPTURE_CORRECTION_LABEL} “{later}”', brief)
+        self.assertLess(brief.index(later), brief.index(older))
+        self.assertIn(older, brief)
         self.assertNotIn('(superseded)', brief)
 
     def transcript_messages(self, name, older, later):
