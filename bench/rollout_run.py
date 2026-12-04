@@ -1,14 +1,20 @@
 """Run the corrected-rollout benchmark (POSIX, explicitly authorized model calls)."""
 import argparse
+import base64
 import json
+import math
 import os
 import random
 import shutil
 import subprocess
 import sys
 import tempfile
+from collections import Counter
 from pathlib import Path
 from ws import core
+
+
+PASS_RATE_FLOOR = 0.8
 
 
 def save(output, result):
@@ -41,21 +47,25 @@ from bench import run
 run.KIT = kit
 from bench import rollout
 options = {'keep_sessions': data['keep_sessions'], 'trial_seed': data['trial_seed'], 'retention_arm': 'verbatim'} if data.get('keep_sessions') else {}
+if data.get('defer_sessions'):
+    options['defer_sessions'] = True
 record = rollout.trial(Path(data['root']), data['expected'], 'workspace', Path(data['auth']), **options)
 Path(data['output']).write_text(json.dumps(record), encoding='utf-8')
 """
 
 
-def candidate_trial(kit, root, expected, auth, benchmark, *, keep_sessions=None, trial_seed=None):
+def candidate_trial(kit, root, expected, auth, benchmark, *, keep_sessions=None, trial_seed=None, defer_sessions=False):
     """Run the existing workspace trial against the candidate kit in a fresh interpreter."""
     kit = Path(kit).resolve()
-    with tempfile.TemporaryDirectory(prefix='ws-bench-arm4-') as temporary:
+    with tempfile.TemporaryDirectory(dir=root.parent, prefix='candidate-') as temporary:
         output = Path(temporary) / 'record.json'
         payload = {'kit': str(kit), 'harness': str(benchmark.run.HERE), 'root': str(root),
                    'expected': expected, 'auth': str(auth), 'output': str(output)}
         if keep_sessions is not None:
-            payload.update(keep_sessions=str(keep_sessions), trial_seed=trial_seed)
-        env = dict(os.environ, PYTHONPATH=str(kit), PYTHONDONTWRITEBYTECODE='1')
+            payload.update(keep_sessions=str(keep_sessions), trial_seed=trial_seed, defer_sessions=defer_sessions)
+        # The candidate's temp files stay inside the trial directory, not the shared system temp.
+        env = dict(os.environ, PYTHONPATH=str(kit), PYTHONDONTWRITEBYTECODE='1',
+                   TMPDIR=temporary, TMP=temporary, TEMP=temporary)
         try:
             process = subprocess.run([sys.executable, '-c', _CANDIDATE_SCRIPT], cwd=kit, env=env,
                                      input=json.dumps(payload), capture_output=True, text=True, timeout=1900)
@@ -70,74 +80,234 @@ def candidate_trial(kit, root, expected, auth, benchmark, *, keep_sessions=None,
         return record
 
 
+def paired_bootstrap(pairs, draws=10000):
+    """Resample whole seed blocks and take the ratio of token sums."""
+    empty = {'estimate': None, 'ci95': None}
+    if not pairs:
+        return {'token_ratio': empty, 'pass_rate_difference': empty}
+    count = len(pairs)
+
+    def statistics(sample):
+        denominator = sum(pair[1] for pair in sample) if tokens_available else 0
+        ratio = sum(pair[0] for pair in sample) / denominator if denominator else None
+        return ratio, sum(int(pair[2]) - int(pair[3]) for pair in sample) / count
+
+    def interval(estimate, values):
+        if estimate is None or count < 2 or any(value is None for value in values):
+            return {'estimate': estimate, 'ci95': None}
+        values = sorted(values)
+
+        def percentile(fraction):
+            position = fraction * (len(values) - 1)
+            below, above = math.floor(position), math.ceil(position)
+            return values[below] + (values[above] - values[below]) * (position - below)
+
+        return {'estimate': estimate, 'ci95': [percentile(.025), percentile(.975)]}
+
+    tokens_available = all(left is not None and right is not None and right > 0 for left, right, _, _ in pairs)
+    ratio, pass_difference = statistics(pairs)
+    rng = random.Random(0)
+    ratios, differences = zip(*(statistics(rng.choices(pairs, k=count)) for _ in range(draws)))
+    return {'token_ratio': interval(ratio, ratios), 'pass_rate_difference': interval(pass_difference, differences)}
+
+
+def trial_metrics(record):
+    calls = record.get('calls', [])
+
+    def total(key):
+        values = [call.get(key) for call in calls]
+        return sum(values) if values and all(value is not None for value in values) else None
+
+    usage_reported = all(call.get('usage_reported', True) for call in calls)
+    inputs, output = (total('input_tokens'), total('output_tokens')) if usage_reported else (None, None)
+    reads, writes = (total('cache_read_tokens'), total('cache_write_tokens')) if usage_reported else (None, None)
+    uncached, tokens = None, None
+    if None not in (inputs, output, reads):
+        if all(call.get('input_includes_cache', True) for call in calls):
+            uncached, tokens = inputs - reads, inputs + output
+        elif writes is not None:
+            uncached, tokens = inputs + writes, inputs + writes + reads + output
+    costs = record.get('cost_usd', {})
+    prices = [call.get('cost_usd') for call in calls]
+    if costs and all(value is not None for value in costs.values()):
+        price = sum(costs.values())
+    else:
+        price = sum(prices) if prices and all(value is not None for value in prices) else None
+    return {'total_tokens': tokens, 'uncached_input_tokens': uncached, 'cache_read_tokens': reads,
+            'output_tokens': output, 'model_requests': total('model_requests'), 'wall_seconds': record.get('seconds'),
+            'cost_usd': price}
+
+
+def handoff_truncated(record):
+    """True when the brief the verbatim hook injected clipped the handoff; None when unknown."""
+    memory = record.get('prepared_memory')
+    brief = memory.get('brief') if isinstance(memory, dict) else None
+    if not isinstance(brief, str) or not brief:
+        return None
+    return '[…]' in brief or '[truncated' in brief
+
+
+def is_scored(record):
+    return record.get('contaminated', False) or record['result'] != 'transport_failure'
+
+
+def is_pass(record):
+    return record['result'] == 'pass' and not record.get('contaminated', False)
+
+
+def summarize(result):
+    plan = result['arm_order']
+    rows = {(row['seed_index'], row['arm']): row for row in result['runs']}
+    scheduled = Counter(arm for order in plan for arm in order)
+    arms = {}
+    for arm, count in scheduled.items():
+        attempts = [row for (_, label), row in rows.items() if label == arm]
+        scored = sum(map(is_scored, attempts))
+        passed = sum(map(is_pass, attempts))
+        classes = Counter(row['result'] for row in attempts)
+        metrics = [trial_metrics(row) for row in attempts]
+        totals = {key: (sum(sample[key] for sample in metrics) if all(sample[key] is not None for sample in metrics) else None)
+                  for key in metrics[0]} if metrics else trial_metrics({})
+        arms[arm] = {'scheduled': count, 'attempted': len(attempts), 'scored': scored, 'unrun': count - scored,
+                     'passed': passed, 'pass_rate': passed / scored if scored else None, 'classes': dict(classes),
+                     'contaminated': sum(bool(row.get('contaminated')) for row in attempts), **totals}
+    pairs = []
+    for index, order in enumerate(plan):
+        if not {'verbatim', 'markdown'}.issubset(order):
+            continue
+        verbatim, markdown = (rows.get((index, arm)) for arm in ('verbatim', 'markdown'))
+        if verbatim and markdown and is_scored(verbatim) and is_scored(markdown):
+            pairs.append((trial_metrics(verbatim)['total_tokens'], trial_metrics(markdown)['total_tokens'],
+                          is_pass(verbatim), is_pass(markdown)))
+    stats = paired_bootstrap(pairs)
+    complete = not result.get('stopped') and all(not arm['unrun'] for arm in arms.values())
+    clean = not any(arm['contaminated'] for arm in arms.values())
+    eligible = complete and clean and len(pairs) >= 30
+    ratio_interval = stats['token_ratio']['ci95']
+    verbatim_rows = [row for (_, label), row in rows.items() if label == 'verbatim']
+    flags = [row.get('handoff_truncated') for row in verbatim_rows]
+    known = bool(flags) and all(flag is not None for flag in flags)
+    truncation_rate = sum(bool(flag) for flag in flags) / len(flags) if known else None
+    as_written = truncation_rate == 0
+    verbatim_rate = arms.get('verbatim', {}).get('pass_rate')
+    # Point-estimate criterion (verbatim passes at least as often as markdown) plus an absolute floor,
+    # so a cohort where both arms fail cannot certify. The pass-difference interval is reported, not gated.
+    certifies = bool(eligible and ratio_interval and ratio_interval[1] <= 1.5
+                     and stats['pass_rate_difference']['estimate'] >= 0
+                     and verbatim_rate is not None and verbatim_rate >= PASS_RATE_FLOOR and as_written)
+    return {'arms': arms, 'bar_line_1': {'paired_blocks': len(pairs), 'complete': complete,
+            'clean': clean, 'eligible': eligible, 'certifies': certifies,
+            'verbatim_pass_rate_floor': PASS_RATE_FLOOR, 'verbatim_truncation_rate': truncation_rate,
+            'scope': 'as written' if as_written else 'bounded, not as written', **stats}}
+
+
+def read_candidate_head(benchmark, candidate):
+    return (benchmark.run.command(['git', 'rev-parse', 'HEAD'], candidate).stdout.strip(),
+            bool(benchmark.run.command(['git', 'status', '--porcelain'], candidate).stdout.strip()))
+
+
+def publish_sessions(retained, session_files):
+    from bench import keep_sessions
+
+    retained = keep_sessions.validate_destination(retained)
+    if retained.exists() and (not retained.is_dir() or next(retained.iterdir(), None) is not None):
+        raise keep_sessions.UnsafeDestination('--keep-sessions requires a new or empty directory.')
+    for name, content in session_files.items():
+        path = Path(name)
+        if path.is_absolute() or '..' in path.parts:
+            raise ValueError('Retained file is outside the sessions directory.')
+        destination = retained / path
+        destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with destination.open('xb') as stream:
+            stream.write(base64.b64decode(content, validate=True))
+
+
 def run_trials(benchmark, args, auth):
+    if args.output.exists() or args.output.is_symlink():
+        raise ValueError('Choose a new output path so workers cannot read earlier results there.')
     retained = getattr(args, 'keep_sessions', None)
     if retained is not None:
         from bench import keep_sessions
         retained = keep_sessions.validate_destination(retained)
+        publish_sessions(retained, {})
     base_seed = args.seed if args.seed is not None else random.SystemRandom().getrandbits(64)
     claude = os.environ.get('WS_BENCH_PROVIDER') == 'claude'
-    result = {'model': 'sonnet' if claude else 'gpt-6-luna', 'effort': 'default' if claude else 'high', 'seed': None, 'n': args.n,
+    result = {'model': 'sonnet' if claude else 'gpt-6-luna', 'effort': 'default' if claude else 'high', 'seed': base_seed, 'n': args.n,
               'kit': benchmark.run.command(['git', 'rev-parse', 'HEAD'], benchmark.run.KIT).stdout.strip(), 'runs': []}
     candidate = getattr(args, 'verbatim_kit', None)
     if candidate:
-        result['kit_dirty'] = bool(benchmark.run.command(['git', 'status', '--porcelain'], benchmark.run.KIT).stdout.strip())
-        result['verbatim_kit'] = benchmark.run.command(['git', 'rev-parse', 'HEAD'], candidate).stdout.strip()
-        result['verbatim_kit_dirty'] = bool(benchmark.run.command(['git', 'status', '--porcelain'], candidate).stdout.strip())
-        if result['verbatim_kit_dirty']:
+        _, result['kit_dirty'] = read_candidate_head(benchmark, benchmark.run.KIT)
+        head, dirty = read_candidate_head(benchmark, candidate)
+        result.update(verbatim_kit=head, verbatim_kit_dirty=dirty)
+        if dirty:
             raise RuntimeError('The candidate checkout must be clean to identify the tested code.')
-    arms = (('baseline', 'workspace', 'markdown', 'verbatim', 'workspace-explicit') if candidate
-            else ('baseline', 'workspace', 'markdown', 'workspace-explicit'))
+    arms = ['baseline', 'workspace', 'markdown', 'workspace-explicit']
+    if candidate:
+        arms.insert(3, 'verbatim')
+    if getattr(args, 'paired_only', False):
+        if not candidate:
+            raise ValueError('--paired-only requires --verbatim-kit.')
+        arms = ['markdown', 'verbatim']
+    # Rotating puts each arm in each position once per full cycle.
+    result['arm_order'] = [arms[i % len(arms):] + arms[:i % len(arms)] for i in range(args.n)]
+    session_files = {}
     failures = 0
-    with tempfile.TemporaryDirectory(prefix='ws-rollout-') as d:
-        for number in range(args.n):
+    try:
+        for number, order in enumerate(result['arm_order']):
             expected = benchmark.seed(base_seed + number)
-            for arm in arms:
-                root = Path(d) / (str(number) + '-' + arm)
+            for arm in order:
+                with tempfile.TemporaryDirectory(prefix='ws-rollout-') as directory:
+                    root = Path(directory).resolve() / 'workspace'
+                    options = {'keep_sessions': retained, 'trial_seed': base_seed + number, 'defer_sessions': True} if retained else {}
+                    if arm == 'verbatim':
+                        record = {'arm': arm, 'calls': [], 'usage_incomplete': True}
+                        try:
+                            if read_candidate_head(benchmark, candidate) != (head, False):
+                                raise RuntimeError('Candidate checkout changed before trial.')
+                            record = candidate_trial(candidate, root, expected, auth, benchmark, **options)
+                            if read_candidate_head(benchmark, candidate) != (head, False):
+                                raise RuntimeError('Candidate checkout changed during trial.')
+                        except (RuntimeError, OSError, subprocess.SubprocessError):
+                            result['stopped'] = 'candidate arm could not be verified'
+                            record.update(result='transport_failure', error=result['stopped'])
+                    else:
+                        record = benchmark.trial(root, expected, arm, auth, **options)
+                session_files.update(record.pop('_session_files', {}))
                 if arm == 'verbatim':
-                    record = None
-                    try:
-                        before = benchmark.run.command(['git', 'rev-parse', 'HEAD'], candidate).stdout.strip()
-                        dirty = benchmark.run.command(['git', 'status', '--porcelain'], candidate).stdout.strip()
-                        if before != result['verbatim_kit'] or dirty:
-                            raise RuntimeError('The candidate checkout changed during the benchmark.')
-                        record = (candidate_trial(candidate, root, expected, auth, benchmark, keep_sessions=retained, trial_seed=base_seed + number)
-                                  if retained is not None else candidate_trial(candidate, root, expected, auth, benchmark))
-                        after = benchmark.run.command(['git', 'rev-parse', 'HEAD'], candidate).stdout.strip()
-                        dirty = benchmark.run.command(['git', 'status', '--porcelain'], candidate).stdout.strip()
-                        if after != before or dirty:
-                            raise RuntimeError('The candidate checkout changed during the benchmark.')
-                    except (RuntimeError, OSError, subprocess.SubprocessError):
-                        if record is None:
-                            record = {'arm': arm, 'calls': [], 'usage_incomplete': True}
-                        record.update(seed_index=number, result='inconclusive',
-                                      error='candidate arm could not be verified')
-                        result['runs'].append(record)
-                        result.update(seed=base_seed, stopped='candidate arm could not be verified')
-                        save(args.output, result)
-                        return False
-                else:
-                    record = (benchmark.trial(root, expected, arm, auth, keep_sessions=retained, trial_seed=base_seed + number)
-                              if retained is not None else benchmark.trial(root, expected, arm, auth))
-                record['seed_index'] = number; result['runs'].append(record)
-                # Persist progress without publishing the answer-generating seed during worker runs.
-                save(args.output, result); print(json.dumps(record), flush=True)
+                    record['handoff_truncated'] = handoff_truncated(record)
+                record.update(seed_index=number, arm=arm, passed=is_pass(record) if is_scored(record) else None)
+                result['runs'].append(record)
                 failures = transport_failures(record.get('calls', []), failures)
-                if failures >= 2:
-                    result.update(seed=base_seed, stopped='two consecutive transport failures')
-                    save(args.output, result); return False
-    result['seed'] = base_seed; save(args.output, result)
-    return True
+                if not result.get('stopped') and failures >= 2:
+                    result['stopped'] = 'two consecutive transport failures'
+                if result.get('stopped'):
+                    break
+                print(f'Completed trial {len(result["runs"])} of {args.n * len(arms)}', flush=True)
+            if result.get('stopped'):
+                break
+    except (KeyboardInterrupt, Exception):
+        result['stopped'] = 'interrupted before completing the cohort'
+        raise
+    finally:
+        # No scored records, seeds or retained logs are published until the final worker exits.
+        result['summary'] = summarize(result)
+        save(args.output, result)
+        if retained is not None:
+            publish_sessions(retained, session_files)
+    return not result.get('stopped')
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__); p.add_argument('-n', type=int)
     p.add_argument('--verbatim-kit', type=Path, help='candidate checkout for the fourth handoff arm')
+    p.add_argument('--paired-only', action='store_true', help='run only markdown and verbatim')
     p.add_argument('--seed', type=int); p.add_argument('--output', type=Path, required=True)
     p.add_argument('--keep-sessions', type=Path, help='retain synthetic Codex session and request logs in DIR/arm/seed/call')
     p.add_argument('--provider', choices=('codex', 'claude'), default='codex', help='claude runs Claude Code sonnet with its saved transcripts kept, as for a real user')
     args = p.parse_args()
-    if args.n is None: args.n = 10 if args.verbatim_kit else 5
+    if args.paired_only and not args.verbatim_kit: p.error('--paired-only requires --verbatim-kit.')
+    if args.n is None: args.n = 30 if args.paired_only else 10 if args.verbatim_kit else 5
+    if args.output.exists() or args.output.is_symlink(): p.error('--output must be a new path.')
     if args.keep_sessions and args.provider != 'codex': p.error('--keep-sessions supports Codex trials only.')
     if args.keep_sessions is not None:
         from bench import keep_sessions

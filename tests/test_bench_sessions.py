@@ -152,8 +152,11 @@ class DriverRetentionTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             base = Path(d); observed = []
             def trial(root, expected, arm, auth, **options):
+                self.assertFalse((base / 'retained').exists())
+                self.assertTrue(options['defer_sessions'])
                 observed.append((arm, options))
-                return {'arm': arm, 'calls': [{'completed': True}]}
+                return {'arm': arm, 'result': 'pass', 'calls': [{'completed': True}],
+                        '_session_files': {f"{arm}/{options['trial_seed']}/0/sample.json": 'e30='}}
             benchmark = SimpleNamespace(seed=lambda n: {'n': n}, trial=trial,
                 run=SimpleNamespace(KIT=base, command=lambda *args: SimpleNamespace(stdout='synthetic-head')))
             args = SimpleNamespace(seed=123, n=2, output=base / 'results.json',
@@ -163,6 +166,8 @@ class DriverRetentionTests(unittest.TestCase):
             self.assertEqual([v[1]['trial_seed'] for v in observed], [123] * 4 + [124] * 4)
             self.assertEqual([v[0] for v in observed[:4]], ['baseline', 'workspace', 'markdown', 'workspace-explicit'])
             self.assertTrue(all(v[1]['keep_sessions'] == (base / 'retained').resolve() for v in observed))
+            self.assertEqual((base / 'retained/baseline/123/0/sample.json').read_text(), '{}')
+            self.assertNotIn('_session_files', args.output.read_text())
 
     @unittest.skipIf(__import__('os').name == 'nt', 'Safe retention requires POSIX directory descriptors')
     def test_retention_refuses_destination_inside_trial_home(self):
@@ -192,7 +197,7 @@ class DriverRetentionTests(unittest.TestCase):
             with mock.patch.object(rollout, 'session', side_effect=fake_session):
                 result = rollout.trial(base / 'trial', rollout.seed(10), 'baseline', base / 'no-auth',
                                        keep_sessions=base / 'kept', trial_seed=10)
-            self.assertEqual(result['result'], 'inconclusive')
+            self.assertEqual(result['result'], 'transport_failure')
             self.assertTrue((base / 'kept/baseline/10/0/sessions/failed.jsonl').is_file())
             self.assertFalse((base / 'kept/baseline/10/1').exists())
 
@@ -404,14 +409,14 @@ class LaunchParityTests(unittest.TestCase):
         from ws import core
 
         with tempfile.TemporaryDirectory() as d:
-            base = Path(d).resolve(); trial_root = base / 'trial'; stable_home = base / 'fixed-home'
+            base = Path(d).resolve(); trial_root = base / 'trial'; stable_home = trial_root / 'fixed-home'
             launches = []
             real_temporary = tempfile.TemporaryDirectory
             real_popen = subprocess.Popen
 
             @contextlib.contextmanager
             def stable_temporary(*args, **kwargs):
-                if kwargs.get('prefix') == 'ws-rollout-home-':
+                if kwargs.get('prefix') == '.trial-home-':
                     stable_home.mkdir()
                     try: yield str(stable_home)
                     finally: shutil.rmtree(stable_home)
