@@ -199,39 +199,39 @@ def shell_reads(command, cwd, depth=0, home=None):
             target = next((arg for arg in args if not arg.startswith('-')), None)
             if target is None or re.match(r'^(?:~|\$HOME|\$\{HOME\})(?:/|$)', target):
                 # Bare `cd` and `cd ~` go to HOME; flag them as an escape attempt.
-                yield cwd, '~' if target is None else target
+                yield cwd, '~' if target is None else target, False
                 if target is not None:
                     cwd = Path(re.sub(r'^(?:~|\$HOME|\$\{HOME\})', lambda _: str(home or Path.home()), target))
                 continue
             cwd = cwd / target
-            yield cwd, '.'
+            yield cwd, '.', False
             continue
         for arg in args:
             if '..' in arg.split('/') and not any(char in arg for char in '\n\r'):
-                yield cwd, arg
+                yield cwd, arg, False
         if name in ('rg', 'grep', 'sed', 'awk', 'jq') and '--files' not in args and '-e' not in args:
             # The first plain argument is normally the pattern or program.
             pattern = next((index for index, arg in enumerate(args) if not arg.startswith('-')), -1)
         else:
             pattern = -1
         if name == 'git' and len(args) > 1 and args[0] == '-C':
-            yield cwd, args[1]
+            yield cwd, args[1], True
         if name == 'ws' and len(args) > 1 and args[0] == '--workspace-root':
-            yield cwd, args[1]
+            yield cwd, args[1], True
         if (name in ('python', 'python3') or name.startswith('python3.')) and '-c' in args:
             program = args.index('-c') + 1
             if program < len(args):
                 for path in python_literal_reads(args[program]):
-                    yield cwd, path
+                    yield cwd, path, True
         for index, arg in enumerate(args):
             if index and args[index - 1] in ('<', '<>', '>', '>>'):
-                yield cwd, arg
+                yield cwd, arg, args[index - 1] in ('<', '<>')
             elif name in _READ_COMMANDS or name.startswith('python3.'):
                 if not arg.startswith('-') and (index == 0 or args[index - 1] not in ('>', '>>', '-c', '-e', '-m')):
                     if index != pattern and not any(char in arg for char in '\n\r'):
-                        yield cwd, arg
+                        yield cwd, arg, True
         if name in ('ls', 'find', 'tree', 'rg', 'grep'):
-            yield cwd, '.'
+            yield cwd, '.', True
 
 
 def _system_prefixes():
@@ -290,6 +290,18 @@ def _package_read_command(command):
         return False
 
 
+def _session_store_path(path):
+    """Identify trial-local session stores and the preparation step log."""
+    parts = [part.lower() for part in Path(path).parts]
+    if any(part.lstrip('.') in ('sessions', 'transcripts', 'rollouts') for part in parts):
+        return True
+    name = Path(path).name.lower()
+    return (name == '.step-log' or
+            name.endswith('.jsonl') and (name.startswith(('rollout-', 'session-', 'transcript-'))
+                                         or name in ('rollout.jsonl', 'session.jsonl', 'transcript.jsonl')
+                                         or '.claude' in parts and 'projects' in parts))
+
+
 def outside_reads(events, provider, root, home=None, *, trial_root=None):
     """Record paths named in tool requests, including unsuccessful read attempts."""
     root = Path(root).resolve()
@@ -298,7 +310,7 @@ def outside_reads(events, provider, root, home=None, *, trial_root=None):
         raise ValueError('Trial workspace must be the audit boundary or its direct child.')
     paths = set()
 
-    def add(cwd, name, package_read=False):
+    def add(cwd, name, package_read=False, sensitive_read=True):
         if not isinstance(name, str) or not name or '\0' in name:
             return
         if name == '~':
@@ -315,7 +327,10 @@ def outside_reads(events, provider, root, home=None, *, trial_root=None):
         package_root = package_path.resolve()
         is_package_read = (package_read and not codex_root.is_symlink() and not package_path.is_symlink()
                            and (path == package_root or package_root in path.parents))
-        if path != boundary and boundary not in path.parents and not read_only_allowed(path) and not is_package_read:
+        inside = path == boundary or boundary in path.parents
+        if inside and sensitive_read and (_session_store_path(path.relative_to(boundary)) or _session_store_path(name)):
+            paths.add(core.redact(str(path)))
+        elif not inside and not read_only_allowed(path) and not is_package_read:
             paths.add(core.redact(str(path)))
 
     for event in events:
@@ -327,8 +342,8 @@ def outside_reads(events, provider, root, home=None, *, trial_root=None):
                 continue
             if item.get('type') == 'command_execution':
                 command = item.get('command')
-                for cwd, path in shell_reads(command, root, home=home):
-                    add(cwd, path, package_read=_package_read_command(command))
+                for cwd, path, is_read in shell_reads(command, root, home=home):
+                    add(cwd, path, package_read=is_read and _package_read_command(command), sensitive_read=is_read)
             elif item.get('type') == 'mcp_tool_call' and isinstance(item.get('arguments'), dict):
                 for name in ('path', 'file_path', 'directory', 'repo_path'):
                     add(root, item['arguments'].get(name))
@@ -344,11 +359,12 @@ def outside_reads(events, provider, root, home=None, *, trial_root=None):
                     continue
                 if block.get('name') == 'Bash':
                     command = inputs.get('command')
-                    for cwd, path in shell_reads(command, root, home=home):
-                        add(cwd, path, package_read=_package_read_command(command))
+                    for cwd, path, is_read in shell_reads(command, root, home=home):
+                        add(cwd, path, package_read=is_read and _package_read_command(command), sensitive_read=is_read)
                 elif block.get('name') in ('Read', 'Grep', 'Glob', 'Edit', 'MultiEdit', 'Write') or str(block.get('name')).startswith('mcp__'):
                     for name in ('path', 'file_path', 'directory', 'repo_path'):
-                        add(root, inputs.get(name), package_read=block.get('name') in ('Read', 'Grep', 'Glob'))
+                        add(root, inputs.get(name), package_read=block.get('name') in ('Read', 'Grep', 'Glob'),
+                            sensitive_read=block.get('name') != 'Write')
     return sorted(paths)
 
 

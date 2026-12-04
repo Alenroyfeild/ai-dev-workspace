@@ -84,6 +84,48 @@ class BenchAuditFalsePositiveTests(unittest.TestCase):
                 self.assertEqual(rollout_transport.outside_reads([self.event(package_root / 'outside.txt')], 'claude', workspace),
                                  [str(outside)])
 
+    def test_tool_reads_of_internal_session_stores_and_step_log_are_flagged(self):
+        with tempfile.TemporaryDirectory() as d:
+            trial = Path(d).resolve() / FIXTURE['trial_basename']
+            workspace = trial / 'workspace'
+            workspace.mkdir(parents=True)
+            sensitive = [
+                workspace / '.trial-home/complete/.codex/sessions/2026/rollout-demo.jsonl',
+                trial / 'retained/transcripts/session.json',
+                workspace / 'logs/rollout-synthetic.jsonl',
+                workspace / 'logs/transcript.jsonl',
+                workspace / '.trial-home/complete/.claude/projects/synthetic/00000000-0000-4000-8000-000000000001.jsonl',
+                workspace / 'repo/.step-log',
+            ]
+            ordinary = workspace / 'repo/pricing.py'
+            data_file = workspace / 'repo/normal-data.jsonl'
+            events = [self.event(path) for path in sensitive]
+            events += [self.event(ordinary), self.event(data_file)]
+            flagged = rollout_transport.outside_reads(events, 'claude', workspace, trial_root=trial)
+            self.assertEqual(flagged, sorted(map(str, sensitive)))
+            command = {'type':'item.completed', 'item':{'type':'command_execution',
+                       'command':'cat repo/.step-log'}}
+            self.assertEqual(rollout_transport.outside_reads([command], 'codex', workspace, trial_root=trial),
+                             [str(workspace / 'repo/.step-log')])
+            write = {'type':'item.completed', 'item':{'type':'command_execution',
+                     'command':'cat /dev/null > repo/.step-log'}}
+            self.assertEqual(rollout_transport.outside_reads([write], 'codex', workspace, trial_root=trial), [])
+            self.assertEqual(rollout_transport.outside_reads([self.event(sensitive[-1], 'Write')], 'claude',
+                                                             workspace, trial_root=trial), [])
+            # A transport-level resume is not a tool event and does not grant or violate access.
+            resume = {'type':'thread.started', 'thread_id':'synthetic-session'}
+            self.assertEqual(rollout_transport.outside_reads([resume], 'codex', workspace, trial_root=trial), [])
+
+    @unittest.skipIf(os.name == 'nt', 'Symlinked path probe runs on POSIX')
+    def test_alias_to_internal_step_log_is_flagged_by_resolved_path(self):
+        with tempfile.TemporaryDirectory() as d:
+            trial = Path(d).resolve() / 'trial'
+            workspace = trial / 'workspace'; workspace.mkdir(parents=True)
+            step = workspace / '.step-log'; step.write_text('synthetic')
+            alias = workspace / 'alias'; alias.symlink_to(step)
+            self.assertEqual(rollout_transport.outside_reads([self.event(alias)], 'claude', workspace,
+                                                             trial_root=trial), [str(step)])
+
     def test_unscored_transport_does_not_null_scored_token_total(self):
         success, failure = json.loads(json.dumps(FIXTURE['runs']))
         failure['contaminated'] = False  # corrected package false positive in this simulated replay
