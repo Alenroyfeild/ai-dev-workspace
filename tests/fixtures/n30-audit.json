@@ -1,0 +1,47 @@
+{
+  "source": "N30 markdown seed indices 0 and 15; path prefix replaced",
+  "trial_basename": "ws-rollout-wg0lra1i",
+  "package_suffix": "standalone/releases/0.167.0-aarch64-apple-darwin/bin/codex",
+  "runs": [
+    {
+      "arm": "markdown",
+      "result": "pass",
+      "seed_index": 0,
+      "contaminated": true,
+      "calls": [
+        {
+          "input_tokens": 85688,
+          "output_tokens": 790,
+          "cache_read_tokens": 81024,
+          "usage_reported": true
+        },
+        {
+          "input_tokens": 63849,
+          "output_tokens": 801,
+          "cache_read_tokens": 61824,
+          "usage_reported": true
+        },
+        {
+          "input_tokens": 87450,
+          "output_tokens": 981,
+          "cache_read_tokens": 56192,
+          "usage_reported": true
+        }
+      ]
+    },
+    {
+      "arm": "markdown",
+      "result": "transport_failure",
+      "seed_index": 15,
+      "contaminated": true,
+      "calls": [
+        {
+          "input_tokens": 0,
+          "output_tokens": 0,
+          "cache_read_tokens": 0,
+          "usage_reported": false
+        }
+      ]
+    }
+  ]
+}

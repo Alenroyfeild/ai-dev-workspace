@@ -199,39 +199,39 @@ def shell_reads(command, cwd, depth=0, home=None):
             target = next((arg for arg in args if not arg.startswith('-')), None)
             if target is None or re.match(r'^(?:~|\$HOME|\$\{HOME\})(?:/|$)', target):
                 # Bare `cd` and `cd ~` go to HOME; flag them as an escape attempt.
-                yield cwd, '~' if target is None else target
+                yield cwd, '~' if target is None else target, False
                 if target is not None:
                     cwd = Path(re.sub(r'^(?:~|\$HOME|\$\{HOME\})', lambda _: str(home or Path.home()), target))
                 continue
             cwd = cwd / target
-            yield cwd, '.'
+            yield cwd, '.', False
             continue
         for arg in args:
             if '..' in arg.split('/') and not any(char in arg for char in '\n\r'):
-                yield cwd, arg
+                yield cwd, arg, False
         if name in ('rg', 'grep', 'sed', 'awk', 'jq') and '--files' not in args and '-e' not in args:
             # The first plain argument is normally the pattern or program.
             pattern = next((index for index, arg in enumerate(args) if not arg.startswith('-')), -1)
         else:
             pattern = -1
         if name == 'git' and len(args) > 1 and args[0] == '-C':
-            yield cwd, args[1]
+            yield cwd, args[1], True
         if name == 'ws' and len(args) > 1 and args[0] == '--workspace-root':
-            yield cwd, args[1]
+            yield cwd, args[1], True
         if (name in ('python', 'python3') or name.startswith('python3.')) and '-c' in args:
             program = args.index('-c') + 1
             if program < len(args):
                 for path in python_literal_reads(args[program]):
-                    yield cwd, path
+                    yield cwd, path, True
         for index, arg in enumerate(args):
-            if index and args[index - 1] in ('<', '<>'):
-                yield cwd, arg
+            if index and args[index - 1] in ('<', '<>', '>', '>>'):
+                yield cwd, arg, args[index - 1] in ('<', '<>')
             elif name in _READ_COMMANDS or name.startswith('python3.'):
                 if not arg.startswith('-') and (index == 0 or args[index - 1] not in ('>', '>>', '-c', '-e', '-m')):
                     if index != pattern and not any(char in arg for char in '\n\r'):
-                        yield cwd, arg
+                        yield cwd, arg, True
         if name in ('ls', 'find', 'tree', 'rg', 'grep'):
-            yield cwd, '.'
+            yield cwd, '.', True
 
 
 def _system_prefixes():
@@ -273,12 +273,44 @@ def escaping_links(root):
     return sorted(set(found))
 
 
-def outside_reads(events, provider, root, home=None):
+def _package_read_command(command):
+    """Allow package paths only for simple, read-only shell commands."""
+    if not isinstance(command, str): return False
+    try:
+        for _ in range(3):
+            words = shlex.split(command)
+            if len(words) >= 3 and Path(words[0]).name in ('sh', 'bash', 'zsh') and words[1].startswith('-') and 'c' in words[1]:
+                command = words[2]
+                continue
+            break
+        if not words or any(any(c in word for c in (';', '|', '&', '>', '<', '\n')) for word in words): return False
+        if any(word.startswith(('--pre', '--in-place')) or word == '-i' for word in words[1:]): return False
+        return Path(words[0]).name in ('cat', 'less', 'more', 'bat', 'head', 'tail', 'wc', 'rg', 'grep', 'ls', 'stat', 'file', 'readlink', 'realpath')
+    except (ValueError, TypeError):
+        return False
+
+
+def _session_store_path(path):
+    """Identify trial-local session stores and the preparation step log."""
+    parts = [part.lower() for part in Path(path).parts]
+    if any(part.lstrip('.') in ('sessions', 'transcripts', 'rollouts') for part in parts):
+        return True
+    name = Path(path).name.lower()
+    return (name == '.step-log' or
+            name.endswith('.jsonl') and (name.startswith(('rollout-', 'session-', 'transcript-'))
+                                         or name in ('rollout.jsonl', 'session.jsonl', 'transcript.jsonl')
+                                         or '.claude' in parts and 'projects' in parts))
+
+
+def outside_reads(events, provider, root, home=None, *, trial_root=None):
     """Record paths named in tool requests, including unsuccessful read attempts."""
-    root = root.resolve()
+    root = Path(root).resolve()
+    boundary = Path(trial_root).resolve() if trial_root is not None else root
+    if root != boundary and root.parent != boundary:
+        raise ValueError('Trial workspace must be the audit boundary or its direct child.')
     paths = set()
 
-    def add(cwd, name):
+    def add(cwd, name, package_read=False, sensitive_read=True):
         if not isinstance(name, str) or not name or '\0' in name:
             return
         if name == '~':
@@ -290,7 +322,15 @@ def outside_reads(events, provider, root, home=None):
             path = (cwd / name).resolve()
         except (OSError, RuntimeError, ValueError):
             return
-        if path != root and root not in path.parents and not read_only_allowed(path):
+        codex_root = Path.home().resolve() / '.codex'
+        package_path = codex_root / 'packages'
+        package_root = package_path.resolve()
+        is_package_read = (package_read and not codex_root.is_symlink() and not package_path.is_symlink()
+                           and (path == package_root or package_root in path.parents))
+        inside = path == boundary or boundary in path.parents
+        if inside and sensitive_read and (_session_store_path(path.relative_to(boundary)) or _session_store_path(name)):
+            paths.add(core.redact(str(path)))
+        elif not inside and not read_only_allowed(path) and not is_package_read:
             paths.add(core.redact(str(path)))
 
     for event in events:
@@ -301,8 +341,9 @@ def outside_reads(events, provider, root, home=None):
             if not isinstance(item, dict):
                 continue
             if item.get('type') == 'command_execution':
-                for cwd, path in shell_reads(item.get('command'), root, home=home):
-                    add(cwd, path)
+                command = item.get('command')
+                for cwd, path, is_read in shell_reads(command, root, home=home):
+                    add(cwd, path, package_read=is_read and _package_read_command(command), sensitive_read=is_read)
             elif item.get('type') == 'mcp_tool_call' and isinstance(item.get('arguments'), dict):
                 for name in ('path', 'file_path', 'directory', 'repo_path'):
                     add(root, item['arguments'].get(name))
@@ -317,11 +358,13 @@ def outside_reads(events, provider, root, home=None):
                 if block.get('type') != 'tool_use' or not isinstance(inputs, dict):
                     continue
                 if block.get('name') == 'Bash':
-                    for cwd, path in shell_reads(inputs.get('command'), root, home=home):
-                        add(cwd, path)
-                elif block.get('name') in ('Read', 'Grep', 'Glob', 'Edit', 'MultiEdit') or str(block.get('name')).startswith('mcp__'):
+                    command = inputs.get('command')
+                    for cwd, path, is_read in shell_reads(command, root, home=home):
+                        add(cwd, path, package_read=is_read and _package_read_command(command), sensitive_read=is_read)
+                elif block.get('name') in ('Read', 'Grep', 'Glob', 'Edit', 'MultiEdit', 'Write') or str(block.get('name')).startswith('mcp__'):
                     for name in ('path', 'file_path', 'directory', 'repo_path'):
-                        add(root, inputs.get(name))
+                        add(root, inputs.get(name), package_read=block.get('name') in ('Read', 'Grep', 'Glob'),
+                            sensitive_read=block.get('name') != 'Write')
     return sorted(paths)
 
 
@@ -351,13 +394,13 @@ def codex_request_count(home, thread):
         return None
 
 
-def call_metrics(metrics, events, provider, root, home, requests=None):
+def call_metrics(metrics, events, provider, root, home, requests=None, *, trial_root=None):
     terminal = 'turn.completed' if provider == 'codex' else 'result'
     usage = next((e.get('usage', {}) for e in reversed(events) if e.get('type') == terminal), {})
     metrics['usage_reported'] = isinstance(usage, dict) and 'input_tokens' in usage and 'output_tokens' in usage
     metrics['input_includes_cache'] = provider == 'codex'
     metrics['model_requests'] = requests
-    metrics['outside_reads'] = outside_reads(events, provider, root, home)
+    metrics['outside_reads'] = outside_reads(events, provider, root, home, trial_root=trial_root)
     return metrics
 
 
@@ -402,7 +445,7 @@ def temp_dir(home):
     return str(path)
 
 
-def claude_session(root, home, prompt, workspace, resume=None):
+def claude_session(root, home, prompt, workspace, resume=None, *, trial_root=None):
     """Use an allowlisted environment and strict project-only settings."""
     home.mkdir(parents=True, exist_ok=True)
     env = run.claude_environment(home, root if workspace else None)
@@ -434,13 +477,13 @@ def claude_session(root, home, prompt, workspace, resume=None):
     requests = {e['message']['id'] for e in events if e.get('type') == 'assistant'
                 and e.get('message', {}).get('id') and e['message'].get('usage')}
     metrics = call_metrics(run.metrics('claude', events, exit_code), events, 'claude', root, home,
-                           len(requests) or None)
+                           len(requests) or None, trial_root=trial_root)
     metrics.update(tool_names=claude_tool_names(events), seconds=round(time.monotonic()-start, 2))
     return metrics, result.get('result') or '', result.get('session_id', resume)
 
 
-def session(root, home, prompt, workspace, auth, resume=None, prior=None):
-    if os.environ.get('WS_BENCH_PROVIDER') == 'claude': return claude_session(root, home, prompt, workspace, resume)
+def session(root, home, prompt, workspace, auth, resume=None, prior=None, *, trial_root=None):
+    if os.environ.get('WS_BENCH_PROVIDER') == 'claude': return claude_session(root, home, prompt, workspace, resume, trial_root=trial_root)
     codex = home / '.codex'; codex.mkdir(parents=True, exist_ok=True)
     if not (codex / 'auth.json').exists() and auth.is_file(): (codex / 'auth.json').symlink_to(auth)
     (codex / 'config.toml').write_text('[projects.' + json.dumps(str(root)) + ']\ntrust_level="trusted"\n')
@@ -464,7 +507,7 @@ def session(root, home, prompt, workspace, auth, resume=None, prior=None):
     cumulative = codex_request_count(home, thread)
     previous = prior.get('logged_model_requests') if prior else 0
     requests = cumulative - previous if cumulative is not None and previous is not None and cumulative > previous else None
-    metrics = call_metrics(usage(events, exit_code, prior), events, 'codex', root, home, requests)
+    metrics = call_metrics(usage(events, exit_code, prior), events, 'codex', root, home, requests, trial_root=trial_root)
     metrics.update(logged_model_requests=cumulative, tool_names=codex_tool_names(events),
                    seconds=round(time.monotonic()-start, 2))
     return metrics, '\n'.join(messages), thread
