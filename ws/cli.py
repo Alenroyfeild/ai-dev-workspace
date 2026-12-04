@@ -1021,9 +1021,6 @@ def main(argv=None):
         elif a.cmd == 'check':
             command = list(a.command or [])
             if command[:1] == ['--']: command = command[1:]
-            if len(command) >= 2 and command[-2] == '--next':
-                if a.next is not None: raise core.WsError('Pass `--next` once.')
-                a.next = command[-1]; command = command[:-2]
             if (bad := [n for n in a.note if '=' not in n]):
                 raise core.WsError(f'--note needs SECTION=TEXT; got "{bad[0]}".')
             notes = dict(n.split('=', 1) for n in a.note)

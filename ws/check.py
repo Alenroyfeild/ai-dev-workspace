@@ -1,4 +1,5 @@
 """Run one bounded check and save its exit-derived checkpoint."""
+import codecs
 import shlex
 import subprocess
 import sys
@@ -17,25 +18,33 @@ def _stream(command):
         print(f'ws check: could not start command: {core.redact(str(exc))}', file=sys.stderr)
         return 127
     output = getattr(sys.stdout, 'buffer', None)
+    decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
     total = 0
     truncated = False
     try:
-        while True:
-            chunk = process.stdout.read(_CHUNK)
-            if not chunk:
-                break
+        chunk = process.stdout.read(_CHUNK)
+        while chunk:
+            upcoming = process.stdout.read(_CHUNK)
             remaining = MAX_OUTPUT - total
-            if remaining > 0:
-                visible = chunk[:remaining]
+            if truncated or remaining <= 0:
+                truncated = True
+            else:
+                cut = min(remaining, len(chunk))
+                # Only when the cap is reached here: never end inside a multi-byte UTF-8 character.
+                if remaining < len(chunk) or (remaining == len(chunk) and upcoming):
+                    while cut > 0 and ((chunk[cut] if cut < len(chunk) else upcoming[0]) & 0xC0) == 0x80:
+                        cut -= 1
+                visible = chunk[:cut]
                 if output is None:
-                    sys.stdout.write(visible.decode('utf-8', errors='replace'))
+                    sys.stdout.write(decoder.decode(visible))
                     sys.stdout.flush()
                 else:
                     output.write(visible)
                     output.flush()
                 total += len(visible)
-            if len(chunk) > max(remaining, 0):
-                truncated = True
+                if cut < len(chunk):
+                    truncated = True
+            chunk = upcoming
     finally:
         process.stdout.close()
     if truncated:
@@ -60,16 +69,23 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         raise core.WsError('No saved next action; pass `--next "<exact next action>"` before running the check.')
 
     code = _stream(command)
-    status = 'review' if code == 0 else 'in_progress'
     note_values = dict(notes or {})
     if code:
         detail = core.redact(core.strip_private(shlex.join(command)))[:160]
         note_values['Failures'] = f'Check failed with exit code {code}: {detail}'
+    status = 'in_progress'
     try:
-        core.checkpoint(root, task_id, status, next_action,
-                        expected_sha if expected_sha is not None else snapshot['sha'],
-                        worker, token, note_values)
+        after = core.task_read(root, task_id, ['Next action'])  # the check may have run long: use the task as it is now
+        if after.get('conflicted'):
+            raise core.WsError(core.conflict_hint(task_id))
+        sha = expected_sha if expected_sha is not None else after['sha']
+        if code == 0:
+            status = 'done' if after['meta'].get('status') == 'done' else 'review'
+        core.checkpoint(root, task_id, status, next_action, sha, worker, token, note_values)
         print(f'ws check: checkpoint saved with status {status}.', file=sys.stderr)
     except (core.WsError, OSError) as exc:
         print(f'ws check: checkpoint not saved: {core.redact(str(exc))}', file=sys.stderr)
+        if code == 0:
+            print('ws check: the check passed but nothing was saved; exiting 3.', file=sys.stderr)
+            return 3
     return code
