@@ -120,6 +120,20 @@ class PortableExportTests(test_ws.Base):
             self.export('T-1')
         self.assertEqual(existing.read_text(encoding='utf-8'), 'existing')
 
+    def test_home_paths_become_tilde_and_other_exact_values_stay(self):
+        home = str(Path.home())
+        repo = Path(home) / 'ws-portable-test-no-such-repo'
+        core.task_new(self.root, 'T-3', 'Home paths', repo=str(repo))
+        core.claim(self.root, 'T-3', 'synthetic')
+        core.checkpoint(self.root, 'T-3', 'in_progress', f'Edit {home}/proj/app.py on lane-6794.',
+                        notes={'Handoff': f'Decision: keep {home}/notes and /Users/someone/x, lane-6794.'})
+        content = self.read_export('T-3')
+        self.assertNotIn(home, content)
+        self.assertNotIn('/Users/someone', content)
+        self.assertIn('Edit ~/proj/app.py on lane-6794.', content)
+        self.assertIn('Repository: ~/ws-portable-test-no-such-repo', content)
+        self.assertIn('keep ~/notes and ~/x, lane-6794.', content)
+
 
 class PortableExportCliTests(test_ws.Base):
     def cli(self, *args):

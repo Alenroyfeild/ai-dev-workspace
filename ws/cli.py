@@ -506,7 +506,7 @@ def main(argv=None):
     s.add_argument('--json', action='store_true', help='print JSON instead of human-readable text')
     s = sub.add_parser('resume', help='one bounded read of task state, context and local notices'); s.add_argument('id', nargs='?', help='task ID; default current task')
     s = sub.add_parser('export', help='export one task as a standalone handoff (experimental)'); s.add_argument('task', nargs='?', help='task ID; default current task')
-    s.add_argument('--handoff', action='store_true', help='write a self-contained HANDOFF.md to stdout'); s.add_argument('-o', '--output', metavar='FILE', help='write to FILE instead of stdout (never overwrites)')
+    s.add_argument('--handoff', action='store_true', help='print a self-contained handoff (Markdown) to stdout; use -o FILE to write it to a new file'); s.add_argument('-o', '--output', metavar='FILE', help='write to FILE instead of stdout (never overwrites)')
     sub.add_parser('notices', help='updates, fixed issues and unshared feedback worth mentioning')
     s = sub.add_parser('assist', help='suggest improvements; apply only after explicit permission')
     s.add_argument('action', nargs='?', choices=('apply', 'decide', 'review')); s.add_argument('id', nargs='?')

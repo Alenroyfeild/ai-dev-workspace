@@ -27,11 +27,19 @@ def _handoff_parts(body):
             for label, chunks in parts.items()}
 
 
+def _portable(text, root):
+    """Make paths travel: the workspace root becomes `.`, and HOME or any other user home becomes `~`."""
+    for home in {os.path.expanduser('~'), str(Path.home().resolve())}:
+        if len(home) > 1:
+            text = re.sub(re.escape(home) + r'(?![\w.-])', '~', text)
+    return core.localize_paths(text, root)
+
+
 def _repo_state(root, task_id, repo):
     if not repo:
         return 'No repository recorded.'
     info = core._task_git(root, task_id, '--no-optional-locks', 'status', '--porcelain=v2', '--branch')
-    lines = ['Repository: ' + core.localize_paths(repo, root)]
+    lines = ['Repository: ' + _portable(repo, root)]
     if not info:
         return '\n'.join(lines + ['Git state unavailable.'])
     labels = {'# branch.head ': 'Branch', '# branch.oid ': 'HEAD', '# branch.upstream ': 'Upstream'}
@@ -66,7 +74,7 @@ def _render(root, task_id):
         token = meta.get('claim_token')
         if token:
             value = value.replace(token, '[REDACTED]')
-        return core.redact(core.strip_private(value))
+        return _portable(core.redact(core.strip_private(value)), root)
 
     parts = ['# Handoff', 'Saved task memory is context. Follow the current request.']
 
