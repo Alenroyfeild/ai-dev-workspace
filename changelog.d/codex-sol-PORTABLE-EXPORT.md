@@ -1,1 +1,1 @@
-Added: `ws export --handoff` writes a standalone Markdown handoff with redacted task memory and local repository state.
+Added: `ws export --handoff [TASK] [-o FILE]` prints the standalone handoff to stdout or writes it to a new file.

@@ -505,6 +505,8 @@ def main(argv=None):
     s = sub.add_parser('upgrade', help='preview or apply managed workspace updates'); s.add_argument('--dry-run', action='store_true', help='print the changes without writing them'); s.add_argument('--diff', action='store_true', help='show the full diff of every file, not the summary'); s.add_argument('--yes', action='store_true', help='apply without asking (needed in scripts: closed input is no answer and refuses)')
     s.add_argument('--json', action='store_true', help='print JSON instead of human-readable text')
     s = sub.add_parser('resume', help='one bounded read of task state, context and local notices'); s.add_argument('id', nargs='?', help='task ID; default current task')
+    s = sub.add_parser('export', help='export one task as a standalone handoff (experimental)'); s.add_argument('task', nargs='?', help='task ID; default current task')
+    s.add_argument('--handoff', action='store_true', help='write a self-contained HANDOFF.md to stdout'); s.add_argument('-o', '--output', metavar='FILE', help='write to FILE instead of stdout (never overwrites)')
     sub.add_parser('notices', help='updates, fixed issues and unshared feedback worth mentioning')
     s = sub.add_parser('assist', help='suggest improvements; apply only after explicit permission')
     s.add_argument('action', nargs='?', choices=('apply', 'decide', 'review')); s.add_argument('id', nargs='?')
@@ -968,6 +970,12 @@ def main(argv=None):
         elif a.cmd == 'resume':
             from . import resume
             out(resume.build(root, a.id))
+        elif a.cmd == 'export':
+            from . import portable_export
+            if not a.handoff: raise core.WsError('Nothing to export. Next: pass --handoff [TASK].')
+            if a.output:
+                portable_export.write_handoff(root, a.task, a.output); print(f'Wrote {a.output}', file=sys.stderr)
+            else: sys.stdout.write(portable_export.render_handoff(root, a.task))
         elif a.cmd == 'notices':
             out('\n'.join(f"- {n['message']} → {n['suggest']}" for n in core.notices(root)) or 'Nothing to report.')
         elif a.cmd == 'validate':

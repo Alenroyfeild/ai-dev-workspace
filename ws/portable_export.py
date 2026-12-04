@@ -108,13 +108,18 @@ def _render(root, task_id):
     return '\n\n'.join(parts) + '\n'
 
 
-def write_handoff(root, task_id=None):
-    """Write a new HANDOFF.md in the caller's directory, leaving existing paths alone."""
+def render_handoff(root, task_id=None):
+    """Return the standalone handoff text."""
+    return _render(root, task_id)
+
+
+def write_handoff(root, task_id=None, path=None):
+    """Write a new handoff file (default HANDOFF.md in the caller's directory), never overwriting."""
     content = _render(root, task_id)
-    destination = Path('HANDOFF.md')
+    destination = Path(path or 'HANDOFF.md')
     try:
         fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
     except FileExistsError as exc:
-        raise core.WsError('HANDOFF.md already exists. Next: move it or export from another directory.') from exc
+        raise core.WsError(f'{destination.name} already exists. Next: move it or choose another path with -o.') from exc
     with os.fdopen(fd, 'w', encoding='utf-8', newline='\n') as file:
         file.write(content)

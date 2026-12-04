@@ -2,6 +2,7 @@
 import os
 from pathlib import Path
 import subprocess
+import sys
 
 import test_ws
 from testutil import needs_symlinks
@@ -118,3 +119,49 @@ class PortableExportTests(test_ws.Base):
         with self.assertRaisesRegex(core.WsError, 'HANDOFF.md already exists'):
             self.export('T-1')
         self.assertEqual(existing.read_text(encoding='utf-8'), 'existing')
+
+
+class PortableExportCliTests(test_ws.Base):
+    def cli(self, *args):
+        return subprocess.run([sys.executable, str(test_ws.KIT / 'bin/ws'), 'export', *args],
+                              cwd=self.root, capture_output=True, text=True)
+
+    def test_cli_handoff_to_stdout_keeps_exact_values_and_has_no_ws_instruction(self):
+        core.claim(self.root, 'T-1', 'synthetic')
+        core.checkpoint(self.root, 'T-1', 'in_progress', 'Verify the receipt on lane-6794.', notes={
+            'Handoff': 'Decision: use `lane-6794`,  exactly.'})
+        proc = self.cli('--handoff', 'T-1')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        for expected in ('Verify the receipt on lane-6794.', '>     Decision: use `lane-6794`,  exactly.'):
+            self.assertIn(expected, proc.stdout)
+        self.assertNotIn('ws ', proc.stdout)
+
+    def test_cli_handoff_redacts_secrets_and_private_text(self):
+        secret = 'gh' + 'p_' + 'a' * 36
+        path = core.task_path(self.root, 'T-1')
+        body = f'Decision: lane-6794.\n<private>Hidden PRIVATE-123.</private>\nAuthorization: {secret}'
+        core.atomic_write(path, core.set_section(core.read_exact(path), 'Handoff', body))
+        proc = self.cli('--handoff', 'T-1')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn('lane-6794', proc.stdout)
+        self.assertNotIn(secret, proc.stdout)
+        self.assertNotIn('PRIVATE-123', proc.stdout)
+
+    def test_cli_empty_task_says_no_saved_next_step(self):
+        proc = self.cli('--handoff', 'T-1')
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn('No saved next step', proc.stdout)
+
+    def test_cli_output_file_matches_stdout_and_refuses_to_overwrite(self):
+        out = Path(self.tmp.name) / 'portable.md'
+        first = self.cli('--handoff', 'T-1', '-o', str(out))
+        self.assertEqual(first.returncode, 0, first.stderr)
+        self.assertEqual(out.read_text(encoding='utf-8'), self.cli('--handoff', 'T-1').stdout)
+        again = self.cli('--handoff', 'T-1', '-o', str(out))
+        self.assertEqual(again.returncode, 2)
+        self.assertIn('already exists', again.stderr)
+
+    def test_cli_requires_the_handoff_flag(self):
+        proc = self.cli()
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn('--handoff', proc.stderr)
