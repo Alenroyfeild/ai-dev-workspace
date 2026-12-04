@@ -1,4 +1,5 @@
 """Run one bounded check and save its exit-derived checkpoint."""
+import codecs
 import shlex
 import subprocess
 import sys
@@ -17,6 +18,7 @@ def _stream(command):
         print(f'ws check: could not start command: {core.redact(str(exc))}', file=sys.stderr)
         return 127
     output = getattr(sys.stdout, 'buffer', None)
+    decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
     total = 0
     truncated = False
     try:
@@ -28,12 +30,13 @@ def _stream(command):
                 truncated = True
             else:
                 cut = min(remaining, len(chunk))
-                # Never end the visible output inside a multi-byte UTF-8 character.
-                while cut > 0 and ((chunk[cut] if cut < len(chunk) else (upcoming[:1] or b'\0')[0]) & 0xC0) == 0x80:
-                    cut -= 1
+                # Only when the cap is reached here: never end inside a multi-byte UTF-8 character.
+                if remaining < len(chunk) or (remaining == len(chunk) and upcoming):
+                    while cut > 0 and ((chunk[cut] if cut < len(chunk) else upcoming[0]) & 0xC0) == 0x80:
+                        cut -= 1
                 visible = chunk[:cut]
                 if output is None:
-                    sys.stdout.write(visible.decode('utf-8', errors='replace'))
+                    sys.stdout.write(decoder.decode(visible))
                     sys.stdout.flush()
                 else:
                     output.write(visible)
@@ -72,16 +75,12 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         note_values['Failures'] = f'Check failed with exit code {code}: {detail}'
     status = 'in_progress'
     try:
-        sha = expected_sha
-        if sha is None:  # the check may have run a long time; compare against the task as it is now
-            after = core.task_read(root, task_id, ['Next action'])
-            if after.get('conflicted'):
-                raise core.WsError(core.conflict_hint(task_id))
-            sha = after['sha']
-            if code == 0:
-                status = 'done' if after['meta'].get('status') == 'done' else 'review'
-        elif code == 0:
-            status = 'review'
+        after = core.task_read(root, task_id, ['Next action'])  # the check may have run long: use the task as it is now
+        if after.get('conflicted'):
+            raise core.WsError(core.conflict_hint(task_id))
+        sha = expected_sha if expected_sha is not None else after['sha']
+        if code == 0:
+            status = 'done' if after['meta'].get('status') == 'done' else 'review'
         core.checkpoint(root, task_id, status, next_action, sha, worker, token, note_values)
         print(f'ws check: checkpoint saved with status {status}.', file=sys.stderr)
     except (core.WsError, OSError) as exc:

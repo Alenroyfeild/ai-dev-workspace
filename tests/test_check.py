@@ -93,3 +93,25 @@ class CheckFuseTests(Base):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn('\ufffd', result.stdout)
         self.assertIn('output truncated', result.stdout)
+
+    def _bytes(self, expr):
+        return self._check('--', sys.executable, '-c', 'import sys; sys.stdout.buffer.write(' + expr + ')')
+
+    def test_split_char_at_read_boundary_keeps_full_output(self):
+        for char, count in (('\\u00e9', 5000), ('\\U0001F600', 3000)):
+            result = self._bytes('b"a" + "' + char + '".encode() * ' + str(count))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertNotIn('truncated', result.stdout)
+            self.assertNotIn('\ufffd', result.stdout)
+            self.assertEqual(result.stdout.count(char.encode().decode('unicode_escape')), count)
+
+    def test_cap_boundary_exact(self):
+        self.assertNotIn('truncated', self._bytes('b"x" * 65536').stdout)
+        self.assertIn('truncated', self._bytes('b"x" * 65537').stdout)
+
+    def test_explicit_expected_sha_keeps_done_task_done(self):
+        core.checkpoint(self.root, 'T-1', 'done')
+        sha = core.task_read(self.root, 'T-1', ['Next action'])['sha']
+        result = self._check('--next', 'Nothing.', '--expected-sha', sha, '--', sys.executable, '-c', 'print(1)')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(core.task_read(self.root, 'T-1', ['Next action'])['meta']['status'], 'done')
