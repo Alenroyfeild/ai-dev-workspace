@@ -766,6 +766,52 @@ class ClosedFollowupTests(unittest.TestCase):
             self.assertIn('ws task show CASE-1 --section "Follow-up after done"', text)
             self.assertNotIn('ws task show main', text)
 
+    def test_store_keeps_the_last_correction_and_repeats_are_unchanged(self):
+        task, sid, source = self.close()
+        long = ' '.join('Correction %d: keep %s exactly.' % (i, '/very/long/path/segment%d/' % i * 3) for i in range(1, 12))
+        self.append(source, long + ' Correction: the final answer is lane-FINAL.')
+        self.assertTrue(self.capture(task, sid, source))
+        saved = core.task_read(self.root, task, ['Follow-up after done'])['sections']['Follow-up after done']
+        self.assertIn('lane-FINAL', saved)
+        self.assertLessEqual(saved.count('[\u2026]'), 1)
+        self.assertFalse(self.capture(task, sid, source))  # a second identical capture is unchanged
+        before = core.task_path(self.root, task).read_bytes()
+        self.assertFalse(self.capture(task, sid, source))
+        self.assertEqual(core.task_path(self.root, task).read_bytes(), before)
+        from ws import closed_followup
+        again = closed_followup.quote(saved.lstrip('> '), newest=True)
+        self.assertEqual(again, saved)  # re-quoting a stored value is stable, markers do not pile up
+
+    def test_overlong_never_sentence_is_never_shown_without_its_start(self):
+        from ws import closed_followup
+        sentence = 'Never use ' + ' '.join('x&y<z%d' % i for i in range(300)) + ' for the release.'
+        full = core.CAPTURE_CONSTRAINT_LABEL + ' - ' + sentence
+        for chars in (60, 120, 300, 700):
+            for words in (1, 2, 5, 40):
+                out = closed_followup.quote(full, words, chars, newest=True, omitted='[omitted; ws task show X]')
+                self.assertLessEqual(len(out), chars + 2)
+                body = out[2:]
+                # Every cut carries a marker (dropped words, shortened token, or the explicit omitted text).
+                self.assertTrue(body == '[omitted; ws task show X]' or '[\u2026]' in body or '[\u2026cut]' in body, out)
+                self.assertNotRegex(body, r'&[a-z#0-9]*$')  # no entity is cut at the end
+                self.assertNotRegex(body, r'&(?![a-z]+;|#\d+;)')  # every & is part of a whole entity
+                self.assertNotIn('<', body)
+        out = closed_followup.quote(sentence, 100, 5, newest=True, omitted='[omitted; ws task show X]')
+        self.assertEqual(out, '> [omitted; ws task show X]')
+
+    def test_store_that_cannot_fit_anything_keeps_the_earlier_record(self):
+        from ws import closed_followup
+        task, sid, source = self.close()
+        self.append(source, 'Correction: never use lane-1 in prod.')
+        self.assertTrue(self.capture(task, sid, source))
+        before = core.task_path(self.root, task).read_bytes()
+        state = closed_followup._path(self.root, task).read_bytes()
+        self.append(source, 'Correction: a second correction.')
+        with mock.patch.object(closed_followup, 'quote', return_value='> ' + closed_followup.STORE_OMITTED):
+            self.assertFalse(self.capture(task, sid, source))
+        self.assertEqual(core.task_path(self.root, task).read_bytes(), before)
+        self.assertEqual(closed_followup._path(self.root, task).read_bytes(), state)
+
     def test_huge_token_is_cut_visibly_and_never_costs_the_earlier_correction(self):
         from ws import closed_followup
         task, sid, source = self.close()
