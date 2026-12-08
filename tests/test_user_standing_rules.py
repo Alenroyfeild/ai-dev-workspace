@@ -157,21 +157,46 @@ class UserStandingTests(Base):
         self.assertNotIn('local-fixture rule', brief)
 
     @needs_symlinks
-    def test_reads_refuse_a_dangling_rule_file_and_an_empty_linked_directory(self):
+    def test_reads_refuse_a_dangling_rule_file(self):
         config = Path(os.environ['XDG_CONFIG_HOME'])
         directory = config / 'ai-dev-workspace'
         directory.mkdir(parents=True)
-        link = directory / 'standing-rules.json'
-        link.symlink_to(Path(self.tmp.name) / 'missing.json')
+        (directory / 'standing-rules.json').symlink_to(Path(self.tmp.name) / 'missing.json')
         with self.assertRaisesRegex(core.WsError, 'must not be symlinks'):
             user_standing.list_rules()
-        link.unlink()
-        directory.rmdir()
-        target = Path(self.tmp.name) / 'empty-target'
-        target.mkdir()
-        directory.symlink_to(target, target_is_directory=True)
-        with self.assertRaisesRegex(core.WsError, 'must not be symlinks'):
-            user_standing.list_rules()
+
+    @needs_symlinks
+    def test_linked_config_directories_are_quiet_until_rules_exist(self):
+        normal_brief = core.brief(self.root)
+        for linked_name in ('.config', 'ai-dev-workspace'):
+            home = Path(self.tmp.name) / (linked_name + '-home')
+            config = home / '.config'
+            directory = config / 'ai-dev-workspace'
+            link = config if linked_name == '.config' else directory
+            target = Path(self.tmp.name) / (linked_name + '-target')
+            link.parent.mkdir(parents=True)
+            target.mkdir()
+            link.symlink_to(target, target_is_directory=True)
+            if link == config:
+                directory.mkdir()
+            rules = directory / 'standing-rules.json'
+
+            with self.subTest(linked_name=linked_name), mock.patch.dict(os.environ, {
+                    'HOME': str(home), 'USERPROFILE': str(home), 'XDG_CONFIG_HOME': '', 'APPDATA': ''}):
+                self.assertEqual(user_standing.list_rules(), [])
+                self.assertEqual(core.brief(self.root), normal_brief)
+                with self.assertRaisesRegex(core.WsError, 'must not be symlinks'):
+                    user_standing.add('Always preserve the synthetic boundary.')
+                with self.assertRaisesRegex(core.WsError, 'must not be symlinks'):
+                    user_standing.remove(1)
+                self.assertFalse(rules.exists())
+
+                rules.write_text('["fixture rule"]', encoding='utf-8')
+                with self.assertRaisesRegex(core.WsError, 'must not be symlinks'):
+                    user_standing.list_rules()
+                brief = core.brief(self.root)
+                self.assertIn('User standing rules unavailable: symlink in config.', brief)
+                self.assertNotIn('fixture rule', brief)
 
     def test_user_rule_is_redacted_before_disk_write(self):
         from ws import user_standing

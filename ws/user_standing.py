@@ -22,24 +22,22 @@ def _directory(*, reading=False):
         raise RulesUnavailable('The user config directory must be an absolute path.', 'config path must be absolute')
     path = base / 'ai-dev-workspace'
     rules = path / 'standing-rules.json'
-    present = True
     if reading:
         # Like lexists, see dangling symlinks. Keep permission errors visible.
         try:
             rules.lstat()
         except (FileNotFoundError, NotADirectoryError):
-            present = False
-    if present:
-        # Reads with a file and all writes require storage outside repos and workspaces.
-        resolved = path.resolve()
-        for parent in (resolved, *resolved.parents):
-            if (parent / '.git').exists() or (parent / 'workspace.json').is_file():
-                raise RulesUnavailable('The user config directory must be outside repos and workspaces.',
-                                       'config inside repo or workspace')
+            return None
+    # Reads with a file and all writes require storage outside repos and workspaces.
+    resolved = path.resolve()
+    for parent in (resolved, *resolved.parents):
+        if (parent / '.git').exists() or (parent / 'workspace.json').is_file():
+            raise RulesUnavailable('The user config directory must be outside repos and workspaces.',
+                                   'config inside repo or workspace')
     for part in (base, path, rules, path / '.ws', path / '.ws/lock'):
         if core.is_link(part):
             raise RulesUnavailable('The user config directory and rule file must not be symlinks.', 'symlink in config')
-    return path if present else None
+    return path
 
 
 def list_rules():
