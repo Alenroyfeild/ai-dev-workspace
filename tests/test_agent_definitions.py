@@ -113,6 +113,10 @@ class AgentDefinitionTests(unittest.TestCase):
         glossary = (ROOT / 'docs' / 'GLOSSARY.md').read_text()
         for stem in EXPECTED:
             self.assertIn(f'`{stem}`', team)
+        for heading in ('### Keep or revert', '### Protected benchmark files', '### Loop protocol template'):
+            self.assertIn(heading, team)
+        for field in ('May change:', 'Must not change: bench/checks/', 'Budget:', 'Crash or timeout:', 'Stop when:'):
+            self.assertIn(field, team)
         for term in ('Agent', 'Lead', 'Orchestrator', 'Harness', 'Subagent', 'Skill', 'Hook', 'MCP server', 'Eval'):
             self.assertIn(f'| {term} |', glossary)
 

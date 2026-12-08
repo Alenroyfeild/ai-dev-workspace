@@ -94,6 +94,34 @@ When you tune an agent, skill or `AGENTS.md` against fixed cases, treat each try
 
 A ratchet rejects changes that only pay off after a later step. Test those by hand.
 
+### Protected benchmark files
+
+An agent being scored must not be able to change the score. `.claude/settings.json` runs `.claude/hooks/protect_bench.py` before every Write, Edit, NotebookEdit and Bash call in this repo. It blocks changes to `bench/checks/`, `bench/scenarios/` and `bench/results/`, and blocks when it cannot read the call.
+
+- File tools are checked by resolved path, so `..` and symlinks cannot get around it.
+- Bash commands are checked by pattern. Reads such as `cat`, `grep` and `git diff` pass; anything that might write is blocked. This part is best-effort.
+- To change those files yourself, start Claude Code with `WS_BENCH_EDIT=1 claude`. Do not set it for tuning runs.
+- Check it with `python3 -m unittest discover -s tests -p test_protect_bench_hook.py`.
+
+### Loop protocol template
+
+Before a long-running loop, such as tuning a skill against `bench/`, write its protocol in the task record or a file next to the work. Copy this:
+
+```markdown
+# Loop protocol: <what is being tuned>
+
+Goal: <one score, and which direction is better>
+Cases: <the fixed cases; held-out cases never used for tuning>
+May change: <files>
+Must not change: bench/checks/, bench/scenarios/, bench/results/, <others>
+Budget: <time or tokens per try>, <tries in total>
+Keep a try when: <score improves by at least X>; on a tie keep the simpler change
+Crash or timeout: <log it as a failed try and continue | stop and report>
+Stop when: <budget spent | N tries in a row without improvement>
+Log: <where each try's score and reason go>
+Owner: <who reviews the result>
+```
+
 ## Sources
 
 - [karpathy/autoresearch](https://github.com/karpathy/autoresearch), March 2026: the keep-or-revert loop with a fixed budget and protected scoring code.

@@ -41,6 +41,7 @@ Agent terms used in this repository, in plain words. Each term points to the `ws
 | Term | Meaning | Where to see it |
 |---|---|---|
 | Eval | A fixed set of cases with a pass rule, run the same way every time. | `bench/` |
+| Loop protocol | The written rules for a long-running loop: goal, cases, files it may and must not change, budget, crash and stop rules. | [Agent team](AGENT-TEAM.md#loop-protocol-template) |
 | Golden set | The frozen cases an eval runs on. Keep a held-out part you never tune against. | `bench/README.md` |
 | Grader | The check that scores one case: code or a model with a rubric. | |
 | Trace | The record of every step and tool call in a run. | `ws` run log, `.ws/` |
