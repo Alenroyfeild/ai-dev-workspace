@@ -170,6 +170,19 @@ def python_literal_reads(program):
             yield path.value
 
 
+def _expand_trial_path(value, home):
+    """Expand only known trial-local homes; unknown variables are unverifiable."""
+    match = re.match(r'^(~|\$HOME|\$\{HOME\}|\$CODEX_HOME|\$\{CODEX_HOME\})(?=[/\\]|$)', value)
+    if match:
+        if home is None: return None
+        token = match.group(1)
+        prefix = Path(home) / '.codex' if 'CODEX_HOME' in token else Path(home)
+        value = str(prefix) + value[match.end():]
+    if value.startswith('~') or re.search(r'\$(?:[A-Za-z_][A-Za-z_0-9]*|\{[^}]*\})', value):
+        return None
+    return value
+
+
 def shell_reads(command, cwd, depth=0, home=None):
     if not isinstance(command, str) or depth >= 3:
         return
@@ -203,7 +216,11 @@ def shell_reads(command, cwd, depth=0, home=None):
                 if target is not None:
                     cwd = Path(re.sub(r'^(?:~|\$HOME|\$\{HOME\})', lambda _: str(home or Path.home()), target))
                 continue
-            cwd = cwd / target
+            expanded = _expand_trial_path(target, home)
+            if expanded is None:
+                yield cwd, target, False
+                continue
+            cwd = cwd / expanded
             yield cwd, '.', False
             continue
         for arg in args:
@@ -290,16 +307,21 @@ def _package_read_command(command):
         return False
 
 
-def _session_store_path(path):
+def _session_store_path(path, home_scopes=()):
     """Identify trial-local session stores and the preparation step log."""
-    parts = [part.lower() for part in Path(path).parts]
-    if any(part.lstrip('.') in ('sessions', 'transcripts', 'rollouts') for part in parts):
+    path = Path(path)
+    parts = [part.lower() for part in path.parts]
+    name = path.name.lower()
+    if name == '.step-log':
         return True
-    name = Path(path).name.lower()
-    return (name == '.step-log' or
-            name.endswith('.jsonl') and (name.startswith(('rollout-', 'session-', 'transcript-'))
-                                         or name in ('rollout.jsonl', 'session.jsonl', 'transcript.jsonl')
-                                         or '.claude' in parts and 'projects' in parts))
+    if name.endswith('.jsonl') and (name.startswith(('rollout-', 'session-', 'transcript-'))
+                                      or name in ('rollout.jsonl', 'session.jsonl', 'transcript.jsonl')
+                                      or '.claude' in parts and 'projects' in parts):
+        return True
+    stores = [i for i, part in enumerate(parts) if part.lstrip('.') in ('sessions', 'transcripts', 'rollouts')]
+    if not stores: return False
+    if any(path == home or home in path.parents for home in home_scopes): return True
+    return any(part in ('.claude', '.codex') for i in stores for part in parts[:i])
 
 
 def outside_reads(events, provider, root, home=None, *, trial_root=None):
@@ -309,26 +331,46 @@ def outside_reads(events, provider, root, home=None, *, trial_root=None):
     if root != boundary and root.parent != boundary:
         raise ValueError('Trial workspace must be the audit boundary or its direct child.')
     paths = set()
+    try:
+        home_root = Path(home).resolve() if home is not None else None
+        home_scopes = [home_root] if home_root is not None else []
+        if (home_root is not None and home_root.parent.name.startswith('.trial-home-')
+                and home_root.parent.parent == root):
+            home_scopes.append(home_root.parent)
+    except (OSError, RuntimeError, ValueError):
+        home_scopes = []
+        paths.add('[unresolvable path]')
 
     def add(cwd, name, package_read=False, sensitive_read=True):
-        if not isinstance(name, str) or not name or '\0' in name:
+        if not isinstance(name, str) or not name:
+            return
+        if '\0' in name:
+            paths.add('[unresolvable path]')
             return
         if name == '~':
             paths.add('~')
             return
-        if home is not None:
-            name = re.sub(r'^(?:~|\$HOME|\$\{HOME\})(?=/|$)', lambda _: str(home), name)
-        try:
-            path = (cwd / name).resolve()
-        except (OSError, RuntimeError, ValueError):
+        name = _expand_trial_path(name, home)
+        if name is None:
+            paths.add('[unresolvable path]')
             return
-        codex_root = Path.home().resolve() / '.codex'
-        package_path = codex_root / 'packages'
-        package_root = package_path.resolve()
-        is_package_read = (package_read and not codex_root.is_symlink() and not package_path.is_symlink()
-                           and (path == package_root or package_root in path.parents))
+        try:
+            logical = cwd / name
+            path = logical.resolve()
+        except (OSError, RuntimeError, ValueError):
+            paths.add('[unresolvable path]')
+            return
+        try:
+            codex_root = Path.home().resolve() / '.codex'
+            package_path = codex_root / 'packages'
+            package_root = package_path.resolve()
+            is_package_read = (package_read and not codex_root.is_symlink() and not package_path.is_symlink()
+                               and (path == package_root or package_root in path.parents))
+        except (OSError, RuntimeError, ValueError):
+            paths.add('[unresolvable path]')
+            return
         inside = path == boundary or boundary in path.parents
-        if inside and sensitive_read and (_session_store_path(path.relative_to(boundary)) or _session_store_path(name)):
+        if inside and sensitive_read and (_session_store_path(path, home_scopes) or _session_store_path(logical, home_scopes)):
             paths.add(core.redact(str(path)))
         elif not inside and not read_only_allowed(path) and not is_package_read:
             paths.add(core.redact(str(path)))
@@ -342,7 +384,21 @@ def outside_reads(events, provider, root, home=None, *, trial_root=None):
                 continue
             if item.get('type') == 'command_execution':
                 command = item.get('command')
-                for cwd, path, is_read in shell_reads(command, root, home=home):
+                command_cwd = root
+                if item.get('cwd') is not None:
+                    raw_cwd = item['cwd']
+                    expanded = _expand_trial_path(raw_cwd, home) if isinstance(raw_cwd, str) and raw_cwd else None
+                    if expanded is None:
+                        paths.add('[unresolvable path]')
+                        continue
+                    try:
+                        command_cwd = (root / expanded).resolve()
+                    except (OSError, RuntimeError, ValueError):
+                        paths.add('[unresolvable path]')
+                        continue
+                    if command_cwd != boundary and boundary not in command_cwd.parents:
+                        add(root, expanded, sensitive_read=False)
+                for cwd, path, is_read in shell_reads(command, command_cwd, home=home):
                     add(cwd, path, package_read=is_read and _package_read_command(command), sensitive_read=is_read)
             elif item.get('type') == 'mcp_tool_call' and isinstance(item.get('arguments'), dict):
                 for name in ('path', 'file_path', 'directory', 'repo_path'):
