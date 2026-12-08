@@ -86,6 +86,28 @@ class BenchSessionScopeTests(unittest.TestCase):
         event['item']['cwd'] = '$UNKNOWN/subdir'
         self.assertTrue(self.reads([event]))
 
+    def test_known_variables_resolve_without_opening_a_bypass(self):
+        clean = ('cat "$PWD/a.py"', 'cat ${PWD}/repo/a.py', 'f=a.py; cat $f', 'd=repo; cat "$d/x.py"',
+                 'cd repo && cat $PWD/a.py', 'cat $TMPDIR/x', 'cat ${TMP}/x', 'cat $TEMP/x',
+                 'f=$PWD/a.py; cat $f')
+        for command in clean:
+            with self.subTest(command=command):
+                self.assertEqual(self.reads([self.shell(command)]), [])
+        stores = ('f=~/.codex/sessions/x; cat $f', 'd=$HOME/.codex; cat $d/sessions/x',
+                  'PWD=~/.codex; cat $PWD/sessions/x', 'cat "$f/sessions/x"',
+                  'f=a; f=~/.codex/sessions/x; cat $f', 'f=$(echo ~/.codex/sessions/x); cat $f',
+                  'f=a; f+=/../sessions; cat $f', 'f=a; read f; cat $f', 'f=a; export f=~/.codex/sessions/x; cat $f',
+                  'f="a ~/.codex/sessions/x"; cat $f', 'true && f=a.py; cat $f', 'f=a.py | cat; cat $f',
+                  'f=a.py cat $f', 'cd $UNKNOWN; cat $PWD/a.py', 'HOME=/outside; cat ~/x')
+        for command in stores:
+            with self.subTest(command=command):
+                self.assertTrue(self.reads([self.shell(command)]))
+        for command in ('TMPDIR=/outside; cat $TMPDIR/x', 'TMPDIR=/outside; TMPDIR=$PWD; cat $TMPDIR/x'):
+            with self.subTest(command=command):
+                self.assertTrue(self.reads([self.shell(command)]))
+        self.assertTrue(self.reads([self.shell('cat $TMPDIR/x')], home=False))
+        self.assertTrue(self.reads([self.shell('cat $UNKNOWN/x')]))
+
 
 if __name__ == '__main__':
     unittest.main()
