@@ -233,6 +233,14 @@ def build(root, task_id=None, *, notices=None, mcp=False):
                     break
             output = '\n'.join(lines)
             if len(output) <= MAX_CHARS: break
+    if len(output) > MAX_CHARS and closed_lines:
+        # The closed follow-up is optional context: drop it for a pointer, then for nothing, before failing.
+        at = lines.index(closed_lines[0], 2)
+        pointer = [f'Follow-up after done: omitted for length; ws task show {task["id"]} --section "Follow-up after done"']
+        for replacement in (pointer, []):
+            lines[at:at + len(closed_lines)] = replacement; closed_lines = replacement
+            output = '\n'.join(lines)
+            if len(output) <= MAX_CHARS: break
     if len(output) > MAX_CHARS: raise core.WsError('Resume result exceeds its safety limit.')
     return output
 

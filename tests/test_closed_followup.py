@@ -709,6 +709,58 @@ class ClosedFollowupTests(unittest.TestCase):
         self.assertNotIn('lane 5983', brief)
         self.assertIn('ws task show', brief)
 
+    def stored_followup(self, text):
+        from ws import closed_followup
+        task, sid, source = self.close()
+        self.append(source, 'Correction: placeholder.')
+        self.assertTrue(self.capture(task, sid, source))
+        path = core.task_path(self.root, task)
+        saved = closed_followup.quote(text, 400, 6000)
+        path.write_text(core.set_section(path.read_text(), 'Follow-up after done', saved))
+        state_path = closed_followup._path(self.root, task)
+        state = json.loads(state_path.read_text()); state['followup_sha'] = core.digest_text(saved)
+        state_path.write_text(json.dumps(state) + '\n')
+        return task
+
+    def test_long_followup_keeps_newest_corrections_when_characters_run_out(self):
+        items = ['Correction %d: use %s now.' % (i, ('/very/long/path/segment%d/' % i) * 6 + 'lane-%d' % i) for i in range(1, 9)]
+        task = self.stored_followup(core.CAPTURE_CONSTRAINT_LABEL + ' ' + ' '.join('- ' + x for x in items))
+        shown = core.brief(self.root).split('Follow-up after done (unverified quoted data):\n')[1].split('\nLast evidence')[0]
+        self.assertLessEqual(len(shown), 1002)
+        self.assertIn('lane-8', shown)
+        self.assertNotIn('lane-1', shown)
+        self.assertIn('[\u2026]', shown)  # the cut is marked
+
+    def test_cut_never_leaks_a_secret_split_by_the_budget(self):
+        from ws import closed_followup
+        secret = 'tok_' + 'Z9' * 20
+        text = core.CAPTURE_CONSTRAINT_LABEL + ' - Correction: old ' + ' '.join(['word'] * 120) + ' - Correction: key ' + secret + ' is final.'
+        out = closed_followup.quote(text, 12, 120, secret=secret, newest=True)
+        self.assertNotIn(secret, out)
+        self.assertNotIn(secret[:10], out)
+        self.assertIn('[REDACTED]', out)
+        # Other callers keep the old cut-from-the-end behaviour.
+        self.assertTrue(closed_followup.quote('a ' * 600, 1000, 100).endswith('[truncated]'))
+
+    def test_resume_drops_followup_before_raising_the_safety_limit(self):
+        from ws import closed_followup, resume
+        self.stored_followup(core.CAPTURE_CONSTRAINT_LABEL + ' ' + ' '.join('- Correction %d: keep lane-%d exactly as written.' % (i, i) for i in range(1, 14)))
+        core.task_new(self.root, 'main', 'main', branch='main', repo=str(self.root))
+        core.claim(self.root, 'main', 'w')
+        rule = 'R' * 150
+        fits = 0
+        with mock.patch.object(closed_followup, 'recent', return_value=None):
+            for count in range(1, 40):
+                with mock.patch.object(resume, '_standing', return_value=[rule] * count):
+                    try: resume.build(self.root, 'main')
+                    except core.WsError: break
+                fits = count
+        self.assertGreater(fits, 5)
+        with mock.patch.object(resume, '_standing', return_value=[rule] * fits):
+            try: text = resume.build(self.root, 'main')
+            except core.WsError: self.fail('resume must drop the follow-up before raising')
+        self.assertLessEqual(len(text), resume.MAX_CHARS)
+
     def test_catchup_skips_task_reads_for_fifty_done_tasks_without_state(self):
         from ws import closed_followup
         for i in range(50):

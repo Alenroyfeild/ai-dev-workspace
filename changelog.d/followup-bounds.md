@@ -1,0 +1,1 @@
+Fixed: a long closed-task follow-up now keeps its newest corrections and marks the cut (it used to cut from the end), and `ws resume` drops the follow-up for a short pointer instead of failing with "Resume result exceeds its safety limit".
