@@ -27,7 +27,7 @@ python3 -m unittest tests.test_agent_definitions
 `ws-explorer` and `ws-reviewer` keep notes between sessions with Claude Code's `memory: local`. Each has its own folder, `.claude/agent-memory-local/<agent>/`, with a `MEMORY.md` that loads when the agent starts.
 
 - The folders are in `.gitignore`, together with `.claude/agent-memory/`, so notes are never committed to this public repo. Check with `git check-ignore -v .claude/agent-memory-local/ws-explorer/MEMORY.md`.
-- Turning memory on gives an agent Write and Edit everywhere. A `PreToolUse` hook in each agent file, `.claude/hooks/agent_memory_only.py`, blocks any write outside that agent's own folder, including `..` and symlink escapes, and blocks when it cannot decide.
+- Turning memory on gives an agent Write and Edit everywhere. `.claude/settings.json` runs `.claude/hooks/agent_memory_only.py` before every Write, Edit and NotebookEdit. When the caller is `ws-explorer` or `ws-reviewer` (the hook input's `agent_type`), it blocks any write outside that agent's own folder, including `..` and symlink escapes, and blocks when it cannot decide. Other sessions and agents pass. The hook lives in settings, not in the agent files, because some setups skip loading an agent whose front matter has hooks.
 - The hook needs `python3` on `PATH`. If it is missing, Claude Code treats the failed hook as non-blocking, so install Python 3 before using these agents.
 - To clear an agent's memory, delete its folder.
 

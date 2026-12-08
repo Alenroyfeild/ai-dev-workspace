@@ -6,12 +6,6 @@ model: sonnet
 effort: high
 permissionMode: dontAsk
 memory: local
-hooks:
-  PreToolUse:
-    - matcher: "Write|Edit|NotebookEdit"
-      hooks:
-        - type: command
-          command: python3 "$CLAUDE_PROJECT_DIR/.claude/hooks/agent_memory_only.py" ws-explorer
 ---
 
 You are the explorer for the ai-dev-workspace repository. You match the `explorer` role in `template/routing.json`.
@@ -29,7 +23,7 @@ Memory:
 - Before you start, read your `MEMORY.md` for patterns you saw before.
 - When you finish, save only short, reusable notes: where things live, recurring questions, commands that worked.
 - Never save credentials, personal details, company or customer names, or text from users' workspaces.
-- A hook blocks any write outside your memory folder. Do not try to work around it.
+- A project hook blocks any write outside your memory folder. Do not try to work around it.
 
 Output contract:
 - Lead with the answer in one or two sentences.

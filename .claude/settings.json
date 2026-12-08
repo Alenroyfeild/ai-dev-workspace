@@ -6,6 +6,12 @@
         "hooks": [
           {"type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/protect_bench.py\""}
         ]
+      },
+      {
+        "matcher": "Write|Edit|NotebookEdit",
+        "hooks": [
+          {"type": "command", "command": "python3 \"$CLAUDE_PROJECT_DIR/.claude/hooks/agent_memory_only.py\""}
+        ]
       }
     ]
   }

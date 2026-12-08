@@ -74,14 +74,22 @@ class AgentDefinitionTests(unittest.TestCase):
             with self.subTest(agent=stem):
                 fields, body = self.parsed[stem]
                 self.assertEqual(fields.get('memory'), 'local', 'project memory would be committed to a public repo')
-                hooks = fields.get('hooks', '')
-                self.assertIn('PreToolUse', hooks)
-                self.assertIn('Write|Edit|NotebookEdit', hooks)
-                self.assertIn(f'.claude/hooks/agent_memory_only.py" {stem}', hooks)
+                self.assertNotIn('hooks', fields, 'front-matter hooks stop some setups from loading the agent; wire them in .claude/settings.json')
                 self.assertIn(f'.claude/agent-memory-local/{stem}/', body)
+        self.assertEqual(set(self.guard_agents()), READ_ONLY)
+        settings = json.loads((ROOT / '.claude' / 'settings.json').read_text(encoding='utf-8'))
+        wired = [e for e in settings['hooks']['PreToolUse'] if 'agent_memory_only.py' in json.dumps(e)]
+        self.assertEqual(len(wired), 1)
+        self.assertEqual(set(wired[0]['matcher'].split('|')), {'Write', 'Edit', 'NotebookEdit'})
         for stem, (fields, _) in self.parsed.items():
             if 'memory' in fields:
                 self.assertEqual(fields['memory'], 'local', stem)
+
+    def guard_agents(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('agent_memory_only', GUARD)
+        module = importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+        return module.READ_ONLY_AGENTS
 
     @unittest.skipUnless(shutil.which('git'), 'git not installed')
     def test_agent_memory_folders_are_git_ignored(self):
@@ -132,12 +140,19 @@ class AgentMemoryGuardTests(unittest.TestCase):
         (self.project / '.claude' / 'agent-memory-local' / 'ws-explorer').mkdir(parents=True)
 
     def decide(self, agent, tool_input, raw=None):
-        stdin = io.StringIO(raw if raw is not None else json.dumps({'tool_name': 'Write', 'tool_input': tool_input}))
+        event = {'tool_name': 'Write', 'tool_input': tool_input}
+        if agent is not None: event['agent_type'] = agent
+        stdin = io.StringIO(raw if raw is not None else json.dumps(event))
         stderr = io.StringIO()
         import contextlib
         with contextlib.redirect_stderr(stderr):
-            code = self.guard.main(['guard', agent], stdin, {'CLAUDE_PROJECT_DIR': str(self.project)})
+            code = self.guard.main(stdin, {'CLAUDE_PROJECT_DIR': str(self.project)})
         return code, stderr.getvalue()
+
+    def test_main_session_and_other_agents_are_not_limited(self):
+        for agent in (None, '', 'ws-builder', 'Explore'):
+            with self.subTest(agent=agent):
+                self.assertEqual(self.decide(agent, {'file_path': 'ws/core.py'})[0], 0)
 
     def test_allows_writes_inside_own_memory_folder(self):
         for target in ('.claude/agent-memory-local/ws-explorer/MEMORY.md',
@@ -165,8 +180,7 @@ class AgentMemoryGuardTests(unittest.TestCase):
     def test_fails_closed_on_bad_input(self):
         self.assertEqual(self.decide('ws-explorer', None, raw='{not json')[0], 2)
         self.assertEqual(self.decide('ws-explorer', {})[0], 2)
-        self.assertEqual(self.decide('../ws-explorer', {'file_path': '.claude/agent-memory-local/ws-explorer/M.md'})[0], 2)
-        self.assertEqual(self.decide('', {'file_path': '.claude/agent-memory-local/M.md'})[0], 2)
+        self.assertEqual(self.decide('ws-reviewer', {'file_path': '.claude/agent-memory-local/ws-explorer/M.md'})[0], 2)
 
 
 if __name__ == '__main__':
