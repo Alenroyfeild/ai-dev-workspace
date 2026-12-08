@@ -62,6 +62,39 @@ class ProtectBenchHookTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertEqual(self.decide({'command': command})[0], 2)
 
+    def test_bash_ordinary_work_naming_protected_paths_is_allowed(self):
+        for command in ('git commit -m "fix bench/checks typo"', 'gh pr create --body "touches bench/scenarios"',
+                        'git add bench/checks/foo.py', 'find bench/results -name "*.json"',
+                        'python3 -m bench.rollout_run --output bench/results/x', 'ls bench/checks && python3 foo.py',
+                        'git log -- bench/scenarios; python3 x.py',
+                        "git commit -F - <<'EOF'\nrm bench/checks/a.py > bench/results/x\nEOF"):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide({'command': command})[0], 0)
+
+    def test_bash_more_write_forms_are_blocked(self):
+        for command in ('find bench/checks -delete', 'find bench/checks -name "*.py" -exec rm {} +', 'rm "bench/checks/a.py"',
+                        "mv 'bench/results/a' /tmp/", 'echo x >bench/scenarios/a.json', 'echo x >> bench\\checks\\a.py',
+                        'perl -pi -e s/a/b/ bench/checks/a.py', 'git restore bench/results', 'touch BENCH/Checks/a',
+                        'cd bench/checks && sed -i s/a/b/ lessons.py', 'bash -c "rm bench/checks/a.py"',
+                        'find bench/checks | xargs rm', 'git status; rm -rf ./bench/results/'):
+            with self.subTest(command=command):
+                self.assertEqual(self.decide({'command': command})[0], 2)
+
+    def test_file_tools_compare_case_insensitively(self):
+        for target in ('BENCH/Checks/a.py', 'bench/RESULTS', str(self.project / 'Bench' / 'Scenarios' / 'x.json')):
+            with self.subTest(target=target):
+                self.assertEqual(self.decide({'file_path': target})[0], 2)
+
+    def test_file_tools_protect_other_checkouts_of_this_repo(self):
+        other = Path(tempfile.mkdtemp()).resolve(); self.addCleanup(lambda: __import__('shutil').rmtree(other, True))
+        (other / '.git').mkdir(); (other / 'bench' / 'checks').mkdir(parents=True); (other / 'ws').mkdir()
+        (other / 'ws' / 'core.py').write_text('', encoding='utf-8')
+        self.assertEqual(self.decide({'file_path': str(other / 'bench' / 'checks' / 'a.py')})[0], 2)
+        self.assertEqual(self.decide({'file_path': str(other / 'ws' / 'core.py')})[0], 0)
+        stranger = Path(tempfile.mkdtemp()).resolve(); self.addCleanup(lambda: __import__('shutil').rmtree(stranger, True))
+        (stranger / '.git').mkdir(); (stranger / 'bench' / 'checks').mkdir(parents=True)
+        self.assertEqual(self.decide({'file_path': str(stranger / 'bench' / 'checks' / 'a.py')})[0], 0)
+
     def test_bash_reads_and_unrelated_commands_are_allowed(self):
         for command in ('cat bench/checks/decisions.py', 'grep -rn score bench/checks 2>&1 | head', 'git diff -- bench/scenarios',
                         'ls bench/results >/dev/null', 'python3 -m unittest tests.test_bench', 'sed -i s/a/b/ ws/core.py',

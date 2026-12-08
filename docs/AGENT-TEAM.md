@@ -14,7 +14,7 @@ The three Claude subagents in `.claude/agents/` match roles that `ws` already ro
 | `ws-reviewer` | `reviewer` | Read, Glob, Grep | Only its memory folder | opus |
 | `ws-builder` | `worker` | Read, Glob, Grep, Edit, Write, Bash | In its own worktree only | sonnet |
 
-The lead is your main Claude Code session. It is the only agent that commits, opens PRs or writes task memory.
+The lead is your main Claude Code session. It is the only agent that commits, opens PRs or writes task memory. `ws-builder` is instructed not to commit or push; nothing enforces that.
 
 List them in Claude Code with `/agents`. Check the files are valid with:
 
@@ -98,8 +98,9 @@ A ratchet rejects changes that only pay off after a later step. Test those by ha
 
 An agent being scored must not be able to change the score. `.claude/settings.json` runs `.claude/hooks/protect_bench.py` before every Write, Edit, NotebookEdit and Bash call in this repo. It blocks changes to `bench/checks/`, `bench/scenarios/` and `bench/results/`, and blocks when it cannot read the call.
 
-- File tools are checked by resolved path, so `..` and symlinks cannot get around it.
-- Bash commands are checked by pattern. Reads such as `cat`, `grep` and `git diff` pass; anything that might write is blocked. This part is best-effort.
+- File tools are checked by resolved path, compared without regard to case, so `..`, symlinks and `BENCH/Checks` cannot get around it. Other checkouts and worktrees of this repo are protected too.
+- Bash commands are checked by pattern and only for write signs (`>`, `tee`, `rm`, `mv`, `cp`, `sed -i`, `touch`, `git checkout`, `find -delete` and the like) aimed at a protected path. Ordinary work that merely names one, such as `git commit -m "fix bench/checks typo"`, passes. This part is best-effort.
+- The hook needs `python3` on `PATH`; without it Claude Code treats the failed hook as non-blocking, so nothing is protected.
 - To change those files yourself, start Claude Code with `WS_BENCH_EDIT=1 claude`. Do not set it for tuning runs.
 - Check it with `python3 -m unittest discover -s tests -p test_protect_bench_hook.py`.
 
