@@ -82,8 +82,21 @@ Then:
 - Keep some cases held out, and do not tune against them.
 - Set a budget and a stop rule before you start tuning.
 
+### Keep or revert
+
+When you tune an agent, skill or `AGENTS.md` against fixed cases, treat each try as a ratchet:
+
+1. Write the rules first: which files the try may change, which it must never change (the cases and their graders), the time budget per run, and what to do when a run crashes.
+2. Make each try on its own branch, from the current best commit.
+3. Run the same cases with the same budget. Keep the try only if the score improves. Otherwise reset the branch.
+4. Log every try, kept or not, with its score and why it was dropped, so nobody repeats it. `ws checkpoint APP-1 --note "Do not redo=<try: why it failed>"` records it in task memory.
+5. Prefer the simpler change when scores tie.
+
+A ratchet rejects changes that only pay off after a later step. Test those by hand.
+
 ## Sources
 
+- [karpathy/autoresearch](https://github.com/karpathy/autoresearch), March 2026: the keep-or-revert loop with a fixed budget and protected scoring code.
 - [Google Cloud Tech on X](https://x.com/GoogleCloudTech/status/2129999268446400616): four layers of an agent loop, including an independent reviewer agent and scoring the harness with benchmarks and trace checks.
 - [How Anthropic's engineers turn ideas into AI agents](https://claude.com/resources/articles/how-anthropics-engineers-turn-ideas-into-ai-agents), December 7, 2026: agent specs, splitting work into subagents, evals and hill-climbing.
 - [Harnessing Claude's intelligence](https://claude.com/blog/harnessing-claudes-intelligence), April 2, 2026: harness design rules.
