@@ -2442,7 +2442,7 @@ def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, i
         allowance = min(limit, max(0, remaining - held - len(prefix.split())))
         if not allowance:
             truncated = True; continue
-        if prefix in items:
+        if prefix in items and value == '; '.join(items[prefix]):  # whole items only when nothing was redacted or stripped
             kept = list(items[prefix])  # whole items, oldest dropped first
             while kept and len('; '.join(kept).split()) > allowance: kept.pop(0)
             clipped = '; '.join(kept)

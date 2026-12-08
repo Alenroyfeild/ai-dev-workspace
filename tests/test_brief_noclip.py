@@ -131,3 +131,27 @@ class FullBriefTests(Base):
             self.assertEqual(out.count('`') % 2, 0, (limit, out))
         stray = 'Use the ` mark ' + 'word ' * 40 + 'end'
         self.assertTrue(core._capture_words(stray, 20).startswith('Use the'))
+
+
+class SanitizedItemsTests(BriefNoClipTests):
+    def test_hand_edited_captured_block_never_prints_token_shaped_text(self):
+        core.checkpoint(self.root, 'T-1', 'in_progress', 'Finish the release.')
+        self.capture(CONSTRAINTS, STEP)
+        tokens = ['ghp_' + 'A1b2C3d4' * 5, 'sk-' + 'Zy9x8w7v' * 4, 'xox' + 'b-' + '1234567890-' * 2 + 'AbCdEfGhIj']
+        path = core.task_path(self.root, 'T-1')
+        text = path.read_text()
+        text = text.replace('- Do not add a dependency or touch the public API.', '- Never paste ' + tokens[0] + ' or ' + tokens[1] + ' anywhere.\n- Only use ' + tokens[2] + ' once.')
+        path.write_text(text)
+        brief = self.hook()
+        for token in tokens: self.assertNotIn(token, brief)
+        self.assertIn('[REDACTED]', brief)
+
+    def test_private_blocks_inside_and_across_items_stay_out(self):
+        prefix = core.CAPTURE_CONSTRAINT_PREFIX
+        items = ['Never use lane-red.', 'Only <private>canary-one</private> lane-blue.', 'Do not touch <private>canary-two',
+                 'canary-three</private> the API.', 'Always run the tests.']
+        for budget in (240, 30):
+            out = core._bounded_brief([(prefix, '; '.join(items), 95)], budget=budget, items={prefix: items})
+            self.assertNotIn('canary', out, (budget, out))
+        out = core._bounded_brief([(prefix, '; '.join(items[:1] + items[4:]), 95)], budget=240, items={prefix: items[:1] + items[4:]})
+        self.assertIn('Never use lane-red.; Always run the tests.', out)  # a normal capture keeps the whole-item path
