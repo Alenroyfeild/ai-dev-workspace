@@ -242,7 +242,7 @@ class ResumeTests(Base):
         self.assertIn(NEXT_ACTION, result.stdout)
         self.assertIn('ws checkpoint main --status in_progress --next', result.stdout)
         self.assertIn('ws checkpoint main --status done', result.stdout)
-        self.assertLess(len(result.stdout.split()), 200)
+        self.assertLess(len(result.stdout.split()), core.BRIEF_TOTAL_WORDS)
 
     def test_handoff_and_pickup_point_to_one_resume_read_without_changing_descriptions(self):
         for name, description in (('handoff', 'Use when checkpointing or handing off verified progress.'),
@@ -264,16 +264,16 @@ class ResumeTests(Base):
         self.assertIn('ws checkpoint T-1 --status done', result.stdout)
         self.assertIn(' '.join(['alpha'] * 40), result.stdout)
         self.assertIn(' '.join(['beta'] * 20), result.stdout)
-        self.assertLess(len(result.stdout.split()), 200)
+        self.assertLess(len(result.stdout.split()), core.BRIEF_TOTAL_WORDS)
 
     def test_brief_trimming_accounts_for_newly_omitted_index_items(self):
         from ws import resume
         text = 'Task T-1: Fix crash\n' + '\n'.join(
-            f'[{i}] 2026-11-30 item one two three four five six seven' for i in range(20))
+            f'[{i}] 2026-11-30 item one two three four five six seven' for i in range(30))
         result = resume.brief_with_commands(self.root, text)
         shown = sum(line.startswith('[') and ']' in line for line in result.splitlines())
-        self.assertIn(f'(+{20 - shown} older items: ws task show T-1 --item N)', result)
-        self.assertLess(len(result.split()), 200)
+        self.assertIn(f'(+{30 - shown} older items: ws task show T-1 --item N)', result)
+        self.assertLess(len(result.split()), core.BRIEF_TOTAL_WORDS)
         self.assertIn('ws checkpoint T-1 --status in_progress --next', result)
 
     def test_done_checkpoint_line_executes_without_next_action(self):
@@ -390,4 +390,4 @@ class ResumeTests(Base):
         self.assertIn('ws checkpoint T-1 --status in_progress --next', result.stdout)
         self.assertIn('ws checkpoint T-1 --status done', result.stdout)
         self.assertIn(' '.join(['alpha'] * 40), result.stdout)
-        self.assertLess(len(result.stdout.split()), 200)
+        self.assertLess(len(result.stdout.split()), core.BRIEF_TOTAL_WORDS)

@@ -252,10 +252,10 @@ def brief_with_commands(root, text):
     def words(): return len(('\n'.join(lines + suffix)).split())
     removed_index = 0
     pointer = next((i for i, line in enumerate(lines) if re.match(r'^\(\+\d+ older items: .*\)$', line)), None)
-    if words() >= 200 and pointer is None and any(re.match(r'^\[\d+\] ', line) for line in lines):
+    if words() >= core.BRIEF_TOTAL_WORDS and pointer is None and any(re.match(r'^\[\d+\] ', line) for line in lines):
         lines.append(f'(+0 older items: ws task show {task_id} --item N)')
     # The compact index is optional; reserve and maintain its omitted-item count.
-    while words() >= 200:
+    while words() >= core.BRIEF_TOTAL_WORDS:
         index = next((i for i in range(len(lines) - 1, -1, -1) if re.match(r'^\[\d+\] ', lines[i])), None)
         if index is None: break
         lines.pop(index); removed_index += 1
@@ -266,7 +266,7 @@ def brief_with_commands(root, text):
                 lines[i] = m[1] + str(int(m[2]) + removed_index) + m[3]
                 break
     removed_context = False
-    while words() >= 200:
+    while words() >= core.BRIEF_TOTAL_WORDS:
         index = next((i for i in range(len(lines) - 1, -1, -1) if lines[i].startswith(('Lesson:', 'Lessons:'))), None)
         if index is not None:
             lines.pop(index); removed_context = True; continue
@@ -280,5 +280,5 @@ def brief_with_commands(root, text):
         del lines[start:stop]; removed_context = True
     if removed_context and not any(line.startswith('[truncated:') for line in lines):
         lines.append('[truncated: see task record]')
-        if words() >= 200: return text
+        if words() >= core.BRIEF_TOTAL_WORDS: return text
     return '\n'.join(lines + suffix)

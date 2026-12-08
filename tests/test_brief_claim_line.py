@@ -21,6 +21,6 @@ class BriefClaimLineTests(Base):
                 self.assertIn(expected, brief)
                 lines = brief.splitlines()
                 self.assertEqual(lines[lines.index('Status: in_progress') + 1], expected)
-                self.assertLess(len(brief.split()), 200)
+                self.assertLess(len(brief.split()), core.BRIEF_TOTAL_WORDS)
                 self.assertLessEqual(len(brief), 1999)
                 self.assertEqual(core.task_path(self.root, 'T-1').read_bytes(), before)

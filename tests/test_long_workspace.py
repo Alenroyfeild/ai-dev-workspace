@@ -207,7 +207,7 @@ class LongWorkspaceTests(unittest.TestCase):
         self.assertIsNotNone(marker, result.stdout)
         all_items = core.task_items(self.workspace, 'main')
         self.assertEqual(int(marker.group(1)), len(all_items) - len(lines) - 1)
-        self.assertLessEqual(len(result.stdout.split()), 198)
+        self.assertLess(len(result.stdout.split()), core.BRIEF_TOTAL_WORDS)
         self.assertIn(LATEST_DECISION, result.stdout)
         self.assertIn(NEXT_ACTION, result.stdout)
 
