@@ -61,7 +61,7 @@ Hands-on walkthrough with a throwaway repo: [TUTORIAL.md](TUTORIAL.md).
 ## What you get
 
 **Memory that follows the work**
-- One Markdown record per task: objective, evidence, blockers, next action, handoff. Hooks are configured to capture conversation decisions and inject a short brief (under 200 words) at session start. Historical Claude and Codex sessions exercised some hooks; Cursor, Gemini CLI and VS Code Copilot are fixture-tested (CI). See Client compatibility for limits.
+- One Markdown record per task: objective, evidence, blockers, next action, handoff. Hooks are configured to capture conversation decisions and inject a short brief (under 280 words) at session start. Historical Claude and Codex sessions exercised some hooks; Cursor, Gemini CLI and VS Code Copilot are fixture-tested (CI). See Client compatibility for limits.
 - **Stale-memory check**: the brief warns when files named in the next action changed since it was written, or when the code was rolled back past the checkpoint. It also names files deleted or renamed since the checkpoint and uncommitted edits that were reset away.
 - **Dead ends**: tried-and-failed approaches from the task's Do not redo and Failures sections appear in the brief as `Do not redo:`, so a new session does not retry them.
 - **Lessons** ("what happened → rule"), ranked by the files you are changing, so a mistake made once is not repeated.
@@ -130,7 +130,7 @@ not submitted, with no verified install command. See [plugin limits](ADVANCED.md
 
 **Does it send my code anywhere?** Task memory stays in local files unless you explicitly share it. Your assistant sends prompts to its own provider. Preview gateway delegation sends a redacted brief (at most 400 words) to the `base_url` you configure; the gateway gets no tools or file access ([limits](ADVANCED.md#openai-compatible-gateway-preview)). The kit also checks GitHub for a new release once a day (`WS_OFFLINE=1` turns that check off).
 
-**Does it cost tokens?** The brief is under 200 words. In the benchmark a completion session cost about $0.05 to $0.06 more with the workspace ($0.047 and $0.058 in the two Claude runs in [MEASUREMENTS.md](MEASUREMENTS.md)); the gain is correctness across sessions, not lower spend.
+**Does it cost tokens?** The brief is under 280 words. In the benchmark a completion session cost about $0.05 to $0.06 more with the workspace ($0.047 and $0.058 in the two Claude runs in [MEASUREMENTS.md](MEASUREMENTS.md)); the gain is correctness across sessions, not lower spend.
 
 **Can a team share it?** The workspace is plain files: commit it to a private repo. Claims show who is working on which task. A team can also link a synced folder and read its shared notes, read-only (`ws team link /path/to/shared-folder --folder --attest-private`). See [docs/TEAM.md](TEAM.md).
 

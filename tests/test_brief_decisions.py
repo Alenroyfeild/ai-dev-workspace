@@ -34,7 +34,7 @@ class BriefDecisionTests(Base):
         for decision in ('missing_email', 'invalid_email', 'recovery.py', 'login_rejected'):
             self.assertIn(decision, brief)
         self.assertIn('[truncated: see task record]', brief)
-        self.assertLess(len(brief.split()), 200)
+        self.assertLessEqual(len(brief.split()), core.BRIEF_WORDS + 4)  # budget plus the truncation line
         self.assertEqual(core.task_path(self.root, 'T-1').read_bytes(), before)
 
     def test_rollout_correction_survives_full_checkpoint_and_native_writeback(self):
@@ -63,7 +63,7 @@ class BriefDecisionTests(Base):
                 self.assertIn(fact, text)
         self.assertLess(brief.index('lane-new'), brief.index('Explicit Handoff'))
         self.assertIn('[truncated: see task record]', brief)
-        self.assertLess(len(brief.split()), 200)
+        self.assertLessEqual(len(brief.split()), core.BRIEF_WORDS + 4)  # budget plus the truncation line
         self.assertEqual(core.task_path(self.root, 'R-1').read_bytes(), before)
 
     def test_recorded_explicit_handoff_reaches_brief_and_native_rules(self):
@@ -101,7 +101,7 @@ class BriefDecisionTests(Base):
         self.assertIn('Latest correction: do not add a dependency.', brief)
         self.assertIn('[truncated', brief)
         self.assertNotIn('synthetic123456789abcdef', brief)
-        self.assertLess(len(brief.split()), 200)
+        self.assertLessEqual(len(brief.split()), core.BRIEF_WORDS + 4)  # budget plus the truncation line
 
     def test_numbered_decisions_from_the_benchmark_prompt_all_reach_the_brief(self):
         # Regression: the brief showed none of the four decisions (session instructions used the budget,
@@ -119,4 +119,4 @@ class BriefDecisionTests(Base):
         for decision in ('missing_email', 'invalid_email', 'recovery.py', 'login_rejected'):
             self.assertIn(decision, brief)
         self.assertNotIn('later session', brief)  # session mechanics are not decisions
-        self.assertLess(len(brief.split()), 200)
+        self.assertLessEqual(len(brief.split()), core.BRIEF_WORDS + 4)  # budget plus the truncation line

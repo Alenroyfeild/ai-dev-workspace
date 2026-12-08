@@ -173,7 +173,7 @@ class Smoke:
         missing = [want for want, text in (('decision', 'sqlite'), ('next step', 'migration tests'), ('dead end', 'redis')) if text not in out]
         if missing: raise Fail('brief is missing the ' + ' and '.join(missing))
         words = len(out.split())
-        if words > 200: raise Fail('brief is %d words (limit 200)' % words)
+        if words > 280: raise Fail('brief is %d words (limit 280)' % words)
         return '%d words' % words
 
     def workspace_files(self):
@@ -292,7 +292,7 @@ def run_steps(smoke, mode):
     smoke.step('ws demo', smoke.s_demo)
     if smoke.step('ws start --yes', smoke.s_start):
         smoke.step('ws remember + checkpoint', smoke.s_remember)
-        smoke.step('ws brief (decision, next, dead end, <=200 words)', smoke.s_brief)
+        smoke.step('ws brief (decision, next, dead end, <=280 words)', smoke.s_brief)
         smoke.step('token redaction (ghp_)', smoke.s_redaction, known_blocker='merge PR #211 (Redact bare tokens) before tagging')
         smoke.step('ws doctor --text', smoke.s_doctor)
         smoke.step('ws recap', lambda: smoke.s_text('recap'))

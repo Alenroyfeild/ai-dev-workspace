@@ -1936,7 +1936,7 @@ def _append_line(root, rel, line):
         atomic_write(path, old + (b'' if not old or old.endswith(b'\n') else eol) + line.encode('utf-8') + eol)
 
 
-STANDING_MAX_RULES, STANDING_MAX_WORDS, STANDING_TOTAL_WORDS = 8, 40, 60  # total keeps Next action and Handoff in the 194-word brief
+STANDING_MAX_RULES, STANDING_MAX_WORDS, STANDING_TOTAL_WORDS = 8, 40, 60  # total keeps Next action and Handoff in the brief
 
 
 def standing_rules(root):
@@ -2277,6 +2277,16 @@ def _memory_check(root, task_id, meta, next_action):
     return f'Memory check: written at {saved[:7]}; {"; ".join(parts)} (verify before acting).' if parts else ''
 
 
+def _tick_spans(text):
+    """(start, end) of each backticked value, pairing backticks in order; a final unpaired one is ignored."""
+    ticks = [m.start() for m in re.finditer('`', text)]
+    return list(zip(ticks[0::2], ticks[1::2]))
+
+
+def _inside_tick(spans, pos):
+    return any(a < pos <= b for a, b in spans)
+
+
 def _capture_words(text, limit):
     """Fit text into `limit` words. Over the limit: a short opening label, then `[…]`, then the newest whole
     sentences that fit, so the newest facts are never cut mid-sentence. One sentence longer than the whole budget
@@ -2286,6 +2296,11 @@ def _capture_words(text, limit):
     if len(words) <= limit: return ' '.join(words)
     if limit < 3: return ' '.join(words[-limit:]) if limit else ''
     head = min(8, limit // 3)
+    spans = _tick_spans(text) if '`' in text else []
+    if spans:
+        starts = [m.start() for m in re.finditer(r'\S+', text)]
+        ends = [m.end() for m in re.finditer(r'\S+', text)]
+        while head and _inside_tick(spans, ends[head - 1]): head -= 1  # never end the label inside a value
     sentences = [' '.join(s.split()) for s in re.split(r'(?<=[.!?])\s+', text.strip()) if s.strip()]
     kept, used = [], head + 1  # label words plus the marker
     for sentence in reversed(sentences[1:]):  # the first sentence supplies the label
@@ -2294,7 +2309,10 @@ def _capture_words(text, limit):
         kept.insert(0, sentence); used += size
     if kept:
         return ' '.join(words[:head] + ['[…]'] + kept)
-    return ' '.join(words[:head] + ['[…]'] + words[-(limit - head - 1):])
+    tail = limit - head - 1
+    if spans:
+        while tail and _inside_tick(spans, starts[len(words) - tail]): tail -= 1  # nor start the end inside one
+    return ' '.join(words[:head] + ['[…]'] + words[len(words) - tail:])
 
 
 def _constraint_clauses(text):
@@ -2332,7 +2350,7 @@ def _split_capture_override_clauses(clauses):
     return result
 
 
-def _capture_constraint_order(clauses, limit, *, multiline=False, clip=True):
+def _capture_constraint_order(clauses, limit, *, multiline=False, clip=True, as_items=False):
     """Select newest clauses first for the budget, but present the selected lines chronologically."""
     selected, remaining = [], limit
     for clause in reversed(clauses):
@@ -2345,6 +2363,7 @@ def _capture_constraint_order(clauses, limit, *, multiline=False, clip=True):
         used = len(clipped.split()) + reserve
         remaining -= used
         if len(clipped.split()) < len(clause.split()): break
+    if as_items: return selected
     if multiline: return '\n'.join('- ' + clause for clause in selected)
     return '; '.join(selected)
 
@@ -2386,17 +2405,52 @@ def _saved_lines(value, allowance):
     return '\n'.join(reversed(kept))
 
 
-def _bounded_brief(fields, truncated=False, verbatim=None, budget=194):
-    verbatim = verbatim or {}
-    bounded, remaining = [], budget  # four words reserved for the record pointer
+CAPTURED_STEP_WORDS = 40  # a captured next step is stored and shown whole up to this size
+BRIEF_WORDS = 240  # session-start brief, plus the truncation line
+BRIEF_TOTAL_WORDS = 280  # the hook output: brief plus the exact checkpoint commands (resume.brief_with_commands)
+CAPTURE_CONSTRAINT_PREFIX = f'Captured last session (unverified): {CAPTURE_CONSTRAINT_LABEL}'
+# These fields hold the newest next step and corrections; lower-priority fields give way to them.
+PLAN_WARNING = 'Captured plan differs from saved checkpoint; verify before replacing.'
+_BRIEF_PRIORITY = ('Next action:', 'Captured next step (unverified):', CAPTURE_CORRECTION_LABEL, CAPTURE_CONSTRAINT_PREFIX)
+
+
+def _clip_chars(line, limit):
+    """Join a head and a tail around `[…]`, cutting only at spaces and never inside a backticked value."""
+    half = limit // 2
+    end, start = half, len(line) - (half - 5)
+    if not line[end].isspace() and line.rfind(' ', 0, end) > 0: end = line.rfind(' ', 0, end)
+    if not line[start - 1].isspace() and line.find(' ', start) != -1: start = line.find(' ', start) + 1
+    for a, b in _tick_spans(line):
+        if a < end <= b: end = a
+        if a < start <= b: start = b + 1
+    return line[:end].rstrip() + ' […] ' + line[start:].lstrip()
+
+
+def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, items=None):
+    verbatim, items = verbatim or {}, items or {}
+    bounded, remaining = [], budget
     fields = sorted(fields, key=lambda f: f[0].endswith('team notes:'))  # stable: that hint goes last, so it drops first
-    for prefix, value, limit in fields:
+    pending = {}  # words held back for priority fields not yet placed
+    for index, (prefix, value, limit) in enumerate(fields):
+        if value and (prefix in _BRIEF_PRIORITY or value == PLAN_WARNING):
+            pending[index] = len(prefix.split()) + min(limit, len(value.split()))
+    for index, (prefix, value, limit) in enumerate(fields):
         if not value: continue
+        pending.pop(index, None)
         value = plain_text(value) if prefix in verbatim else redact(strip_private(value))
-        allowance = min(limit, max(0, remaining - len(prefix.split())))
+        held = sum(pending.values())  # later priority fields keep their words, even from earlier ones
+        allowance = min(limit, max(0, remaining - held - len(prefix.split())))
         if not allowance:
             truncated = True; continue
-        if prefix in verbatim:
+        if prefix in items and value == '; '.join(items[prefix]):  # whole items only when nothing was redacted or stripped
+            kept = list(items[prefix])  # whole items, oldest dropped first
+            while kept and len('; '.join(kept).split()) > allowance: kept.pop(0)
+            clipped = '; '.join(kept)
+            truncated |= len(kept) < len(items[prefix])
+        elif not prefix and len(value.split()) <= limit:
+            clipped = ' '.join(value.split()) if len(value.split()) <= allowance else ''  # a fixed warning line is whole or absent
+            truncated |= not clipped
+        elif prefix in verbatim:
             clipped = _saved_lines(value, allowance)
             if not clipped and verbatim[prefix]:
                 # Old records can hold a whole session in a single paragraph.
@@ -2414,7 +2468,7 @@ def _bounded_brief(fields, truncated=False, verbatim=None, budget=194):
                        'Explicit Handoff (saved task record):': 650}
         char_limit = char_limits.get(prefix, 200 if prefix.startswith('Task ') else 0)
         if char_limit and len(line) > char_limit:
-            line = line[:char_limit // 2] + ' […] ' + line[-(char_limit // 2 - 5):]
+            line = _clip_chars(line, char_limit)
             truncated = True
         bounded.append(line); remaining -= len(line.split())
     if truncated: bounded.append('[truncated: see task record]')
@@ -2711,7 +2765,7 @@ def _brief_once(root, task_id=None, hint=False):
     placeholder = section((KIT / 'template/vault/Templates/Task.md').read_text(encoding='utf-8'), 'Handoff')
     explicit = explicit if explicit != placeholder else ''
     decisions = [clause for clause in _constraint_clauses(explicit) if _is_decision_clause(clause)]
-    truncated = False; captured_step = ''; plan_warning = ''; remembered = sum(1 for d in decisions if _is_counted_decision_clause(d)); unverified_count = 0
+    constraint_items = []; truncated = False; captured_step = ''; plan_warning = ''; remembered = sum(1 for d in decisions if _is_counted_decision_clause(d)); unverified_count = 0
     if captured:
         memory = captured[-1]
         constraints, separator, step = memory.partition('\nLast assistant summary / next step: ')
@@ -2736,11 +2790,12 @@ def _brief_once(root, task_id=None, hint=False):
             at = next(i for i, field in enumerate(fields) if field[0] == 'Status:')
             fields.insert(at + 1, quote)
             history.remove(correction)
-        brief_constraints = _capture_constraint_order(history, 70, clip=False)
+        constraint_items = _capture_constraint_order(history, 95, clip=False, as_items=True)
+        brief_constraints = '; '.join(constraint_items)
         if not brief_constraints and history:
             brief_constraints = 'See the task Handoff for captured constraint details.'
-        fields.append((f'Captured last session (unverified): {CAPTURE_CONSTRAINT_LABEL}', brief_constraints, 70))
-        truncated |= len(' '.join(history).split()) > 70
+        fields.append((CAPTURE_CONSTRAINT_PREFIX, brief_constraints, 95))
+        truncated |= len(' '.join(history).split()) > 95
         unverified_count = sum(1 for clause in clauses if _is_captured_decision_clause(clause))
         remembered += unverified_count
         if separator:
@@ -2749,7 +2804,7 @@ def _brief_once(root, task_id=None, hint=False):
             def normalized(value):
                 return re.sub(r'^to\s+', '', ' '.join(value.strip(' \t\n*_`.:').split()).casefold())
             if action and normalized(action[1]) != normalized(next_action):
-                plan_warning = 'Captured plan differs from saved checkpoint; verify before replacing.'
+                plan_warning = PLAN_WARNING
     from . import lesson_rules
     handoff_label = 'Explicit Handoff (saved task record):'
     fields += [(handoff_label, explicit, 75),
@@ -2758,7 +2813,7 @@ def _brief_once(root, task_id=None, hint=False):
                ('Blockers:', sections['Blockers'], 8),
                ('Do not redo:', _dead_ends(sections, template), 32),
                ('', plan_warning, 11),
-               ('Captured next step (unverified):', captured_step, 16),
+               ('Captured next step (unverified):', captured_step, CAPTURED_STEP_WORDS),
                ('', _memory_check(root, task['id'], meta, next_action + '\n' + '\n'.join(decisions)), 18)]
     imported = '\n'.join(filter(None, [sections['Imported memory'], *native_lines]))
     if imported: fields.append(('Imported context (unverified):', imported, 35))
@@ -2798,7 +2853,7 @@ def _brief_once(root, task_id=None, hint=False):
         # Reserve room for the index; verified decisions and saved action come first.
         compact_fields = [field for field in fields if field[0] not in (
             handoff_label, 'Captured last session (unverified): User constraints:',
-            f'Captured last session (unverified): {CAPTURE_CONSTRAINT_LABEL}', 'Captured next step (unverified):')]
+            CAPTURE_CONSTRAINT_PREFIX, 'Captured next step (unverified):')]
         primary = [f for f in compact_fields if f[0].startswith('Task ') or f[0] in ('Status:', 'Claim:', CAPTURE_CORRECTION_LABEL, 'Standing rule:')]
         primary = compact_fields[:1] + [f for f in primary if f != compact_fields[0]]
         primary += [f for f in compact_fields if not f[0] and re.fullmatch(r'\+\d+ standing rules: ws lesson list', f[1])]
@@ -2829,12 +2884,17 @@ def _brief_once(root, task_id=None, hint=False):
         if omitted: index.append(f'(+{omitted} older items: ws task show {task["id"]} --item N)')
         return ('\n'.join([base, *index] + ([split_hint] if split_hint else [])),
                 _summary_line(task['id'], remembered, shown_next if saved_next or hidden_next else '', saved_context, unverified_count))
+    from . import resume
+    # The hook appends the checkpoint commands, which repeat the next action: keep brief plus commands under the total.
+    commands = ' '.join('Checkpoint: ' + c for c in resume.checkpoint_commands(task['id'], next_action if saved_next else ''))
+    words = min(BRIEF_WORDS, BRIEF_TOTAL_WORDS - 5 - len(commands.split()))
     brief = _bounded_brief(fields, truncated, verbatim={
                 handoff_label: explicit,
                 'Next action:': next_action,
                 'Do not redo:': '',
                 CAPTURE_CORRECTION_LABEL: '',
-            }, budget=194 - len(split_hint.split()) if split_hint else 194)
+            }, budget=words - len(split_hint.split()) if split_hint else words,
+            items={CAPTURE_CONSTRAINT_PREFIX: constraint_items} if constraint_items else None)
     if split_hint: brief += '\n' + split_hint
     return (brief,
             _summary_line(task['id'], remembered, shown_next if saved_next or hidden_next else '', saved_context, unverified_count))
@@ -2977,7 +3037,7 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
         return 'no_work_or_memory'
     # Newest corrections get the budget first, but stored clauses remain chronological and explicit about overrides.
     body = CAPTURE_CONSTRAINT_LABEL + '\n' + _capture_constraint_order(decisions, 95, multiline=True)
-    body += '\nLast assistant summary / next step: ' + _capture_words(_captured_step(summary) or summary, 35)
+    body += '\nLast assistant summary / next step: ' + _capture_words(_captured_step(summary) or summary, CAPTURED_STEP_WORDS)
     if _warnings is not None: _warnings.append(warn_if_spaces_look_removed(body, emit=False))
     body = body.replace('<!--', '&lt;!--')
     # Keyed by session: the Stop hook fires every turn, so a session updates its own block instead of adding more.

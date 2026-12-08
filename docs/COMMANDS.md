@@ -10,7 +10,7 @@ These ten core invocations cover nine command paths in the handoff loop. Flag va
 | `ws start --undo` | Remove unchanged repo wiring when leaving the handoff workflow; keeps private memory. |
 | `ws remember "<decision>" [--task ID]` | Save one decision (for example `"use Postgres, not SQLite"`) in your claimed task. The next brief lists it first. Secrets and `<private>` text are removed. |
 | `ws checkpoint <ID> --status <s> --next "<exact next step>" [--note "Section=text"]` | Save status and the exact next step. Status: `backlog`, `ready`, `in_progress`, `review`, `blocked`, `done`. `--note` is repeatable; `ws checkpoint --help` lists valid sections. |
-| `ws brief` | Print task memory in under 200 words: decisions, next action, blockers, matching lessons. The session-start hook runs it for you. |
+| `ws brief` | Print task memory in under 280 words: decisions, next action, blockers, matching lessons. The session-start hook runs it for you. |
 | `ws task new <ID> "<title>" [--objective T] [--branch B] [--repo R]` | Create a task record. |
 | `ws task list` | List task IDs and their saved state before choosing work. |
 | `ws task show <ID> --section "Next action"` | Read saved task text. Repeat `--section` for the evidence, blockers or full handoff. `--item N` prints the numbered decision or captured block exactly as saved; MCP `read_task` accepts `item: N`. |
@@ -54,7 +54,7 @@ Details:
 - `ws status` and `ws doctor` show `Codex goals: N active, M complete` for Codex goals that mention an in-progress task. `ws checkpoint --status done` hints while one is still active. Read-only; close goals in Codex.
 - `ws start` creates `.codex/config.toml` only when absent, with a local undo record. If global Codex config already connects this workspace, start and doctor report "connected". Otherwise an existing project config is never parsed or edited: start prints the MCP block and destination, and start and doctor show **manual step pending** until you paste it yourself. `ws connect codex --write` still edits global config, with a backup. See the [Codex config docs](https://learn.chatgpt.com/docs/config-file/config-basic).
 
-A newly linked teammate's brief includes one recent product, domain and repo knowledge card, labelled untrusted, until their selected task has a saved next action or task memory. These summaries fit the existing 200-word budget; saved private decisions still take precedence. Use `ws know list --layer team` for the catalog.
+A newly linked teammate's brief includes one recent product, domain and repo knowledge card, labelled untrusted, until their selected task has a saved next action or task memory. These summaries fit the existing 280-word budget; saved private decisions still take precedence. Use `ws know list --layer team` for the catalog.
 
 #### Save a correction
 

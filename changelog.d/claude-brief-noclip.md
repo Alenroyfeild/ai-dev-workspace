@@ -1,0 +1,1 @@
+Fixed: the session-start brief no longer cuts the middle of a captured next step or drops its lane, receipt or path (the hook output limit is now 280 words, the brief 240); the newest next step and corrections get their words before lower-priority fields, clipped lines break only at spaces and outside backticks, and the truncation line appears only when something was dropped.
