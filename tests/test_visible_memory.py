@@ -92,6 +92,7 @@ class VisibleMemoryTests(Base):
     def test_cursor_output_keeps_brief_and_adds_checkpoint_commands(self):
         core.claim(self.root, 'T-1', 'synthetic')
         core.remember(self.root, 'use Postgres')
-        expected = core.brief(self.root) + '\nCheckpoint: ws checkpoint T-1 --status done'
+        expected = (core.brief(self.root) + '\nCheckpoint: ws checkpoint T-1 --status in_progress --next "<exact next step>"'
+                    '\nCheckpoint: ws checkpoint T-1 --status done')
         self.assertEqual(self.hook('--client', 'cursor'), {'additional_context': expected})
         self.assertIn('ws checkpoint T-1 --status done', expected)

@@ -2919,7 +2919,7 @@ def _brief_once(root, task_id=None, hint=False):
                 _summary_line(task['id'], remembered, shown_next if saved_next or hidden_next else '', saved_context, unverified_count))
     from . import resume
     # The hook appends the checkpoint commands, which repeat the next action: keep brief plus commands under the total.
-    commands = ' '.join('Checkpoint: ' + c for c in resume.checkpoint_commands(task['id'], next_action if saved_next else ''))
+    commands = ' '.join('Checkpoint: ' + c for c in resume.checkpoint_commands(task['id'], next_action if saved_next else '', unsaved=task['status'] in resume.OFFER_NEXT and not saved_next and not hidden_next))
     words = min(BRIEF_WORDS, BRIEF_TOTAL_WORDS - 5 - len(commands.split()))
     brief = _bounded_brief(fields, truncated, verbatim={
                 handoff_label: explicit,

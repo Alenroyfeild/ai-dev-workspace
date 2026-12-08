@@ -51,10 +51,15 @@ def _saved_action(action, meta):
             and (count > 0 or action != core.section(template, 'Next action')))
 
 
-def checkpoint_commands(task_id, action):
-    """Render executable commands only when the complete action fits safely."""
+OFFER_NEXT = ('ready', 'in_progress')  # a done, review or blocked task is not asked for a next action
+
+
+def checkpoint_commands(task_id, action, unsaved=False):
+    """Render executable commands only when the complete action fits safely.
+    unsaved=True: nothing is saved yet, so offer the in_progress form with the same placeholder `ws claim` shows."""
     ident = shlex.quote(task_id)
     done = f'ws checkpoint {ident} --status done'
+    if unsaved and not action: return [f'ws checkpoint {ident} --status in_progress --next "<exact next step>"', done]
     if not isinstance(action, str) or not action.strip() or len(action) > 400 or core.LINE_BREAK_RE.search(action) or any(ord(c) < 32 or ord(c) == 127 for c in action):
         return [done]
     if core.strip_private(action) != action or core.redact(action) != action:
@@ -210,13 +215,14 @@ def build(root, task_id=None, *, notices=None, mcp=False):
              f'Team context: {team}',
              f'Notices: {notice_text}{refresh}']
     eligible = not record.get('conflicted') and (not meta.get('claimed_by') or core._local_claim_matches(root, task['id'], meta))
-    commands = checkpoint_commands(task['id'], original_action if saved_action and action == original_action else '') if eligible else []
+    commands = checkpoint_commands(task['id'], original_action if saved_action and action == original_action else '',
+                                   unsaved=meta.get('status') in OFFER_NEXT and not _saved_action(original_action, meta)) if eligible else []
     if mcp and not core.WINDOWS: commands = [_mcp_command(command) for command in commands]
-    elif mcp: commands = [_mcp_command(command) if '--next' not in command else 'checkpoint tool with the saved next action' for command in commands]
+    elif mcp: commands = [_mcp_command(command) if '--next' not in command or '<exact next step>' in command else 'checkpoint tool with the saved next action' for command in commands]
     lines += ['Checkpoint: ' + command for command in commands]
     if not eligible:
         lines.append('Checkpoint: unavailable until the task conflict or claim is resolved.')
-    elif len(commands) < 2 and not saved_action:
+    elif not saved_action and (len(commands) < 2 or meta.get('status') in OFFER_NEXT and not _saved_action(original_action, meta)):
         lines.append('Checkpoint: no next action saved yet; checkpoint status in_progress with the real next step before stopping.')
     elif len(commands) < 2:
         lines.append('Checkpoint: exact command unavailable; review the saved next action first.')
@@ -248,7 +254,8 @@ def brief_with_commands(root, text):
     raw = record['text']; safe = core.strip_private(raw); meta = core.parse_meta(safe)
     if meta.get('claimed_by') and not core._local_claim_matches(root, task_id, meta): return text
     action, original = core.section(safe, 'Next action'), core.section(raw, 'Next action')
-    commands = checkpoint_commands(task_id, original if _saved_action(action, meta) and action == original else '')
+    commands = checkpoint_commands(task_id, original if _saved_action(action, meta) and action == original else '',
+                                   unsaved=meta.get('status') in OFFER_NEXT and not _saved_action(original, meta))
     suffix = ['Checkpoint: ' + command for command in commands]
     lines = text.splitlines()
     def words(): return len(('\n'.join(lines + suffix)).split())
