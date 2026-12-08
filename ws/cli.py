@@ -313,7 +313,7 @@ class _CleanStream:
 
 def main(argv=None):
     stderr = sys.stderr
-    sys.stderr = _CleanStream(stderr)
+    if stderr is not None: sys.stderr = _CleanStream(stderr)  # fd 2 closed: sys.stderr is None and print() skips it
     try: return _main(argv)
     finally: sys.stderr = stderr
 

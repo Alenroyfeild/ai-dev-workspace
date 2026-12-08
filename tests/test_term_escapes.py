@@ -21,6 +21,7 @@ TOKEN = 'ghp_' + 'A1b2C3d4' * 5
 
 
 def has_control(text):
+    text = text.replace('\r\n', '\n')  # CRLF pairs are kept on purpose; a lone CR still counts
     return any(c in text for c in '\x1b\x07\x08\r\x7f\x9b\x9d')
 
 
@@ -115,7 +116,8 @@ class OutputTests(Base):
         rollout = self.root / 'rollout.jsonl'
         rollout.write_text('\n'.join(map(json.dumps, rows)))
         self.assertTrue(core.capture_decisions(self.root, str(rollout), 'codex'))
-        self.target.write_text(self.target.read_text().replace('MARKITEM', 'MARKITEM' + EVIL))
+        raw = self.target.read_bytes().replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')  # CRLF on every platform
+        self.target.write_bytes(raw.replace(b'MARKITEM', ('MARKITEM' + EVIL).encode('utf-8')))
         number = next(i for i, item in enumerate(core.task_items(self.root, 'T-1'), 1) if 'MARKITEM' in item)
         kit = Path(__file__).resolve().parents[1]
         result = subprocess.run([sys.executable, str(kit / 'bin/ws'), '--workspace-root', str(self.root), 'task', 'show', 'T-1', '--item', str(number)],
@@ -123,6 +125,7 @@ class OutputTests(Base):
         self.assertEqual(result.returncode, 0, result.stderr)
         text = result.stdout.decode('utf-8')
         self.assertIn('MARKITEM', text)
+        self.assertIn('\r\n', text)
         self.assertFalse(has_control(text))
 
     def test_error_and_notice_text_on_stderr_loses_controls(self):
@@ -168,3 +171,8 @@ class OutputTests(Base):
             with mock.patch.dict(os.environ, {}), redirect_stdout(buffer):
                 cli.out('plain' + OSC_TITLE); cli.out({'k': EVIL})
             self.assertFalse(has_control(buffer.getvalue()))
+
+    def test_closed_stderr_keeps_the_exit_code(self):
+        with mock.patch.object(sys, 'stderr', None), redirect_stdout(io.StringIO()):
+            code = cli.main(['--workspace-root', str(self.root), 'task', 'show', 'NO-SUCH'])
+        self.assertEqual(code, 2)
