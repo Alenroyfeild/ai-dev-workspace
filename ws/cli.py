@@ -325,6 +325,9 @@ def main(argv=None):
     s = sub.add_parser('stats', help='local health numbers for long-lived memory: task sizes, checkpoints, capture, versions (no memory text)'); s.add_argument('--text', action='store_true', help='show a human-readable summary')
     s = sub.add_parser('status', help='workspace overview'); s.add_argument('--text', action='store_true', help='show a human-readable summary')
     s.add_argument('--json', action='store_true', help='print JSON even in a terminal')
+    s = sub.add_parser('trace-check', help='run fast behavior checks on one saved session transcript; read-only, prints no command text')
+    s.add_argument('transcript'); s.add_argument('--client', choices=('claude', 'codex')); s.add_argument('--protect', action='append', help='glob of paths agents must not edit (repeatable)')
+    s.add_argument('--text', action='store_true', help='show a human-readable summary'); s.add_argument('--json', action='store_true', help='print JSON even in a terminal')
     s = sub.add_parser('needs-you', help='list what is waiting on you: reviews, blockers, conflicts, worker runs; read-only')
     s.add_argument('--text', action='store_true', help='show a human-readable list'); s.add_argument('--json', action='store_true', help='print JSON even in a terminal')
     s = sub.add_parser('route', help='resolve an explicit role binding; PATH availability only'); s.add_argument('role', nargs='?', default='lead'); s.add_argument('--text', action='store_true', help='show a human-readable summary')
@@ -650,6 +653,11 @@ def main(argv=None):
             if a.json and not a.text: print(json.dumps(report, indent=2, ensure_ascii=False))
             else: out(text_doctor(report) if a.text or human() else report)
             return 0
+        if a.cmd == 'trace-check':  # no workspace needed: it reads only the named transcript
+            from . import trace_checks
+            report = trace_checks.check_file(a.transcript, a.client, a.protect)
+            out(trace_checks.text(report) if not a.json and (a.text or human()) else report)
+            return 0 if report['passed'] else 1
         if a.cmd == 'audit':
             from . import audit
             report = audit.audit(a.repo)
