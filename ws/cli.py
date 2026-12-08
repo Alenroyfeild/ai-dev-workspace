@@ -328,6 +328,8 @@ def main(argv=None):
     s = sub.add_parser('trace-check', help='run fast behavior checks on one saved session transcript; read-only, prints no command text')
     s.add_argument('transcript'); s.add_argument('--client', choices=('claude', 'codex')); s.add_argument('--protect', action='append', help='glob of paths agents must not edit (repeatable)')
     s.add_argument('--text', action='store_true', help='show a human-readable summary'); s.add_argument('--json', action='store_true', help='print JSON even in a terminal')
+    s = sub.add_parser('needs-you', help='list what is waiting on you: reviews, blockers, conflicts, worker runs; read-only')
+    s.add_argument('--text', action='store_true', help='show a human-readable list'); s.add_argument('--json', action='store_true', help='print JSON even in a terminal')
     s = sub.add_parser('route', help='resolve an explicit role binding; PATH availability only'); s.add_argument('role', nargs='?', default='lead'); s.add_argument('--text', action='store_true', help='show a human-readable summary')
     s = sub.add_parser('delegate', help='prepare bounded work or test the read-only worker'); s.add_argument('task', nargs='?'); s.add_argument('--role'); s.add_argument('--run', action='store_true')
     s.add_argument('--selftest', action='store_true'); s.add_argument('--provider', choices=('codex', 'claude'))
@@ -872,6 +874,10 @@ def main(argv=None):
         if a.cmd == 'status':
             result = core.status(root)
             out(text_status(result) if not a.json and (a.text or human()) else result)
+        elif a.cmd == 'needs-you':
+            from . import needs_you
+            result = needs_you.items(root)
+            out(needs_you.text(result) if not a.json and (a.text or human()) else result)
         elif a.cmd == 'map': out(core.codebase_map(root, a.repo, allow_external=bool(a.repo)))
         elif a.cmd == 'pack':
             from . import packs
