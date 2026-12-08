@@ -183,6 +183,34 @@ def redact(text):
     return URL_CREDENTIALS_RE.sub(r'\1[REDACTED]@', SECRET_RE.sub('[REDACTED]', redact_private_keys(text)))
 
 
+# Terminal control sequences: string types (OSC, DCS, SOS, PM, APC) end at BEL or ST on the same line, so an unterminated one
+# cannot swallow later lines; then CSI, other ESC sequences, and every leftover C0 (not newline or tab), DEL and C1 control.
+TERMINAL_CONTROL_RE = re.compile(
+    r'(?:\x1b[\]PX^_]|[\x90\x98\x9d\x9e\x9f])[^\x07\x1b\x9c\n]*(?:\x07|\x1b\\|\x9c)'
+    r'|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]'
+    r'|\x1b[ -/]*[0-~]?'
+    r'|[\x00-\x08\x0b-\x1f\x7f-\x9f]')
+
+
+def strip_terminal(text):
+    """Remove raw terminal control sequences from text about to be printed; emoji, CJK, combining and right-to-left text stay."""
+    return TERMINAL_CONTROL_RE.sub('', text) if TERMINAL_CONTROL_RE.search(text) else text
+
+
+def printable(text):
+    """Printed text: control sequences removed. Stripping can join the halves of a token an escape split, so changed text is redacted again."""
+    clean = strip_terminal(text)
+    return text if clean == text else redact(clean)
+
+
+def printable_tree(value):
+    """`printable` for every string (and key) inside JSON-shaped data; other values and clean text come back unchanged."""
+    if isinstance(value, str): return printable(value)
+    if isinstance(value, dict): return {printable_tree(k): printable_tree(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)): return [printable_tree(v) for v in value]
+    return value
+
+
 def localize_paths(text, root):
     """Workspace root becomes `.`; other absolute home paths become `~` (Windows separators too)."""
     for base in {str(root), str(Path(root).resolve())}:

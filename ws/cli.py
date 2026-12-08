@@ -78,7 +78,10 @@ def readable(value, indent=''):
 
 
 def out(value):
-    print(value if isinstance(value, str) else readable(value) if human() else json.dumps(value, indent=2, ensure_ascii=False))
+    """The one place printed text passes through: raw terminal controls are removed (JSON text is cleaned value by value, so its structure stays)."""
+    if isinstance(value, str): print(core.printable(value))
+    elif human(): print(core.printable(readable(value)))
+    else: print(json.dumps(core.printable_tree(value), indent=2, ensure_ascii=False))
 
 
 def show(plan, summary):
@@ -650,7 +653,7 @@ def main(argv=None):
                 problem = f'workspace.json is unreadable ({exc}); fix or restore it, or run ws start --undo in a started repo.'
                 report = core.doctor(None, a.mcp)
             if problem: report['workspace_error'] = problem
-            if a.json and not a.text: print(json.dumps(report, indent=2, ensure_ascii=False))
+            if a.json and not a.text: print(json.dumps(core.printable_tree(report), indent=2, ensure_ascii=False))
             else: out(text_doctor(report) if a.text or human() else report)
             return 0
         if a.cmd == 'trace-check':  # no workspace needed: it reads only the named transcript
@@ -990,7 +993,7 @@ def main(argv=None):
             if not a.handoff: raise core.WsError('Nothing to export. Next: pass --handoff [TASK].')
             if a.output:
                 portable_export.write_handoff(root, a.task, a.output); print(f'Wrote {a.output}', file=sys.stderr)
-            else: sys.stdout.write(portable_export.render_handoff(root, a.task))
+            else: sys.stdout.write(core.printable(portable_export.render_handoff(root, a.task)))
         elif a.cmd == 'notices':
             out('\n'.join(f"- {n['message']} → {n['suggest']}" for n in core.notices(root)) or 'Nothing to report.')
         elif a.cmd == 'validate':
@@ -1018,7 +1021,7 @@ def main(argv=None):
                 if res['errors']: return 1
             elif getattr(a, 'item', None) is not None:
                 if a.section or a.start_here: raise core.WsError('--item cannot be combined with --section or --start-here.')
-                sys.stdout.buffer.write(core.task_item(root, a.id, a.item).encode('utf-8'))
+                sys.stdout.buffer.write('\r\n'.join(map(core.printable, core.task_item(root, a.id, a.item).split('\r\n'))).encode('utf-8'))  # CRLF bytes round-trip; any other control goes
             elif getattr(a, 'start_here', False):
                 if a.section: raise core.WsError('--start-here prints the whole page; drop --section, or use --section without --start-here.')
                 out(core.start_here(root, a.id).rstrip('\n'))
@@ -1071,10 +1074,10 @@ def main(argv=None):
                 with saved_locally(): share_gate(sharing.standalone(root, 'decision', a.text))
         elif a.cmd == 'pr-notes':
             result = core.pr_notes(root, a.id, link=not a.no_link)
-            print(json.dumps(result, indent=2, ensure_ascii=False) if a.json else result['markdown'], end='' if not a.json else '\n')
+            print(json.dumps(core.printable_tree(result), indent=2, ensure_ascii=False) if a.json else core.printable(result['markdown']), end='' if not a.json else '\n')
         elif a.cmd == 'recap':
             result = core.recap(root, a.since)
-            print(json.dumps(result, indent=2, ensure_ascii=False) if a.json else result['markdown'], end='' if not a.json else '\n')
+            print(json.dumps(core.printable_tree(result), indent=2, ensure_ascii=False) if a.json else core.printable(result['markdown']), end='' if not a.json else '\n')
         elif a.cmd == 'know':
             from . import knowledge
             if a.action == 'add':
