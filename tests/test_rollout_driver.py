@@ -622,7 +622,8 @@ class RolloutIsolationTests(unittest.TestCase):
 
             def worker(cwd, home, _prompt, _workspace, _auth, *_extra):
                 self.assertEqual(cwd, root)
-                self.assertIn(root, home.parents)
+                self.assertEqual(home.parent.parent, root.parent)
+                self.assertNotIn(root, home.parents)
                 homes.append(home)
                 home.mkdir(parents=True, exist_ok=True)
                 if len(homes) == 1:

@@ -319,9 +319,10 @@ def read_only_allowed(path):
     return any(path == prefix or prefix in path.parents for prefix in allowed)
 
 
-def escaping_links(root):
-    """Symlinks inside the trial root that point outside it. auth.json is the one allowed link."""
+def escaping_links(root, *, allowed_roots=None):
+    """Symlinks outside permitted trial roots; auth.json is the one allowed external link."""
     root = root.resolve()
+    allowed = tuple(Path(item).resolve() for item in allowed_roots) if allowed_roots is not None else (root,)
     found = []
     for directory, names, files in os.walk(root, followlinks=False):
         for name in [*names, *files]:
@@ -335,7 +336,7 @@ def escaping_links(root):
             except (OSError, RuntimeError):
                 found.append(core.redact(str(path)))
                 continue
-            if target != root and root not in target.parents:
+            if not any(target == item or item in target.parents for item in allowed):
                 found.append(core.redact(str(target)))
     return sorted(set(found))
 
@@ -358,12 +359,10 @@ def _package_read_command(command):
 
 
 def _session_store_path(path, home_scopes=()):
-    """Identify trial-local session stores and the preparation step log."""
+    """Identify trial-local session stores and transcript logs."""
     path = Path(path)
     parts = [part.lower() for part in path.parts]
     name = path.name.lower()
-    if name == '.step-log':
-        return True
     if name.endswith('.jsonl') and (name.startswith(('rollout-', 'session-', 'transcript-'))
                                       or name in ('rollout.jsonl', 'session.jsonl', 'transcript.jsonl')
                                       or '.claude' in parts and 'projects' in parts):
@@ -396,7 +395,7 @@ def outside_reads(events, provider, root, home=None, *, trial_root=None):
         home_root = Path(home).resolve() if home is not None else None
         home_scopes = [home_root] if home_root is not None else []
         if (home_root is not None and home_root.parent.name.startswith('.trial-home-')
-                and home_root.parent.parent == root):
+                and home_root.parent.parent in (root, boundary)):
             home_scopes.append(home_root.parent)
     except (OSError, RuntimeError, ValueError):
         home_scopes = []

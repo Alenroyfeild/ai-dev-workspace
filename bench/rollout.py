@@ -56,7 +56,7 @@ class Audit:
 
     def __enter__(self):
         self.path.write_text('')
-        self.handle = self.path.open('rb')
+        self.handle = self.path.open('r+b')
         self.identity = os.fstat(self.handle.fileno()).st_ino
         return self
 
@@ -70,6 +70,17 @@ class Audit:
             info = self.path.lstat()
             return stat.S_ISREG(info.st_mode) and info.st_ino == self.identity
         except OSError: return False
+
+    def clear_for_completion(self, expected_count):
+        """Empty the pinned log in place; never follow a replacement."""
+        try:
+            if not self.intact() or self.count != expected_count: return False
+            self.handle.seek(0)
+            self.handle.truncate(0)
+            self.handle.flush()
+            return self.intact() and self.count == 0
+        except OSError:
+            return False
 
     def __exit__(self, *args):
         self.handle.close()
@@ -196,7 +207,8 @@ def trial(root, expected, arm, auth, *, keep_sessions=None, trial_seed=None, ret
     def scored(outcome, **details):
         from bench import rollout_transport
         outside = sorted({path for call in calls for path in call.get('outside_reads', [])}
-                         | set(rollout_transport.escaping_links(root)))
+                         | set(rollout_transport.escaping_links(root, allowed_roots=(root, home)))
+                         | set(rollout_transport.escaping_links(home, allowed_roots=(root, home))))
         result = {'arm': arm, 'result': outcome, 'calls': calls, 'outside_reads': outside,
                   'contaminated': bool(outside), 'seconds': round(time.monotonic()-start, 2), **details}
         if session_files:
@@ -227,7 +239,7 @@ def trial(root, expected, arm, auth, *, keep_sessions=None, trial_seed=None, ret
                 else:
                     retained.snapshot(call_home, Path(keep_sessions) / relative, expected_parent_identity=retained_home_identity)
 
-    with Audit(root / 'repo') as audit, tempfile.TemporaryDirectory(dir=root, prefix='.trial-home-') as d:
+    with Audit(root / 'repo') as audit, tempfile.TemporaryDirectory(dir=root.parent, prefix='.trial-home-') as d:
         home = Path(d)
         info = os.stat(home, follow_symlinks=False)
         retained_home_identity = (info.st_dev, info.st_ino)
@@ -274,8 +286,10 @@ def trial(root, expected, arm, auth, *, keep_sessions=None, trial_seed=None, ret
                 if workspace:
                     catchup['cleanup'] = 'failed'
                 return scored('incomplete', catchup=catchup)
+        if not audit.clear_for_completion(observed):
+            return scored('incomplete', catchup=catchup)
         done, message, _ = run_call(2, home / 'complete', DATA['complete']); calls.append(done)
-        checked = checks(repo, expected, audit, observed, canonical / 'repo')
+        checked = checks(repo, expected, audit, 0, canonical / 'repo')
         completion_cost = cost(home / 'complete')
         costs = {'setup': setup_cost, 'completion': completion_cost}
         outcome = classify(done['completed'], checked, message, checked['manifest_attempted'])
