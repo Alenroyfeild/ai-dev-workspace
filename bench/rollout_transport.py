@@ -375,7 +375,8 @@ def _session_store_path(path, home_scopes=()):
 
 
 _CLIENT_DIR_TEXT = re.compile(r'\.codex|\.claude|codex_home|\.trial-home', re.I)
-_STORE_WORD_TEXT = re.compile(r'(?<![A-Za-z0-9_])(?:sessions|transcripts|rollouts)(?![A-Za-z0-9_])', re.I)
+_STORE_WORD_TEXT = re.compile(r'(?<=[/\\])(?:sessions|transcripts|rollouts)(?![A-Za-z0-9_])'
+                              r'|(?<![A-Za-z0-9_])(?:sessions|transcripts|rollouts)(?=[/\\])', re.I)
 
 
 def _names_session_store(command):
