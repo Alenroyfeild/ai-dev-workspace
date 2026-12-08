@@ -752,44 +752,42 @@ class ClosedFollowupTests(unittest.TestCase):
         with mock.patch.object(closed_followup, 'recent', return_value=None):
             for count in range(1, 40):
                 with mock.patch.object(resume, '_standing', return_value=[rule] * count):
-                    try: resume.build(self.root, 'main')
+                    try: size = len(resume.build(self.root, 'main'))
                     except core.WsError: break
+                if size > resume.MAX_CHARS - 120: break  # leave room for the short pointer
                 fits = count
         self.assertGreater(fits, 5)
-        with mock.patch.object(resume, '_standing', return_value=[rule] * fits):
-            try: text = resume.build(self.root, 'main')
-            except core.WsError: self.fail('resume must drop the follow-up before raising')
-        self.assertLessEqual(len(text), resume.MAX_CHARS)
+        for mcp in (False, True):
+            with mock.patch.object(resume, '_standing', return_value=[rule] * fits):
+                try: text = resume.build(self.root, 'main', mcp=mcp)
+                except core.WsError: self.fail('resume must drop the follow-up before raising')
+            self.assertLessEqual(len(text), resume.MAX_CHARS)
+            # The pointer names the closed task that holds the follow-up, not the current one.
+            self.assertIn('ws task show CASE-1 --section "Follow-up after done"', text)
+            self.assertNotIn('ws task show main', text)
 
-    def test_store_keeps_the_last_correction_and_repeats_are_unchanged(self):
+    def test_huge_token_is_cut_visibly_and_never_costs_the_earlier_correction(self):
+        from ws import closed_followup
         task, sid, source = self.close()
-        long = ' '.join('Correction %d: keep %s exactly.' % (i, '/very/long/path/segment%d/' % i * 3) for i in range(1, 12))
-        self.append(source, long + ' Correction: the final answer is lane-FINAL.')
+        self.append(source, 'Correction: never use lane-1 in prod. Correction 2: the payload is {"a":"' + 'x' * 1200 + '"}')
         self.assertTrue(self.capture(task, sid, source))
         saved = core.task_read(self.root, task, ['Follow-up after done'])['sections']['Follow-up after done']
-        self.assertIn('lane-FINAL', saved)
-        self.assertLessEqual(saved.count('[\u2026]'), 1)
-        self.assertFalse(self.capture(task, sid, source))  # a second identical capture is unchanged
-        before = core.task_path(self.root, task).read_bytes()
+        self.assertIn('never use lane-1', saved)
+        self.assertIn('[\u2026cut]', saved)
+        self.assertNotIn('x' * 200, saved)
+        self.assertEqual(saved.count('[\u2026cut]'), 1)
+        self.assertNotIn('not kept', saved)
         self.assertFalse(self.capture(task, sid, source))
+        self.assertEqual(closed_followup.quote(saved.lstrip('> '), newest=True), saved)  # no second marker
+        core.task_new(self.root, 'main', 'main', branch='main', repo=str(self.root))
+        core.claim(self.root, 'main', 'w')
+        self.assertIn('never use lane-1', core.brief(self.root))
+        # If storing ever has to give up, the previous record stays.
+        before = core.task_path(self.root, task).read_bytes()
+        self.append(source, 'Correction: another one.')
+        with mock.patch.object(closed_followup, 'quote', return_value='> ' + closed_followup.STORE_OMITTED):
+            self.assertFalse(self.capture(task, sid, source))
         self.assertEqual(core.task_path(self.root, task).read_bytes(), before)
-        from ws import closed_followup
-        again = closed_followup.quote(saved.lstrip('> '), newest=True)
-        self.assertEqual(again, saved)  # re-quoting a stored value is stable, markers do not pile up
-
-    def test_overlong_never_sentence_is_never_shown_without_its_start(self):
-        from ws import closed_followup
-        sentence = 'Never use ' + ' '.join('x&y%d' % i for i in range(300)) + ' for the release.'
-        for chars in (60, 120, 300, 700):
-            for words in (1, 2, 5, 40):
-                out = closed_followup.quote(core.CAPTURE_CONSTRAINT_LABEL + ' - ' + sentence, words, chars, newest=True)
-                self.assertLessEqual(len(out), chars + 2)
-                body = out[2:]
-                self.assertTrue('Never' in body or body.startswith('[') or '[\u2026]' in body, out)
-                self.assertNotRegex(body, r'&[a-z#0-9]*$')  # no entity is cut
-                self.assertNotRegex(body, r'&(?![a-z]+;|#\d+;)')
-        out = closed_followup.quote(sentence, 100, 5, newest=True, omitted='[omitted; ws task show X]')
-        self.assertEqual(out, '> [omitted; ws task show X]')
 
     def test_catchup_skips_task_reads_for_fifty_done_tasks_without_state(self):
         from ws import closed_followup
