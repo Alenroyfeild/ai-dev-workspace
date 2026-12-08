@@ -183,9 +183,37 @@ def _expand_trial_path(value, home):
     return value
 
 
+_VAR_REF = re.compile(r'^\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})')
+_ASSIGNMENT = re.compile(r'^([A-Za-z_]\w*)(\+?)=(.*)$', re.S)
+# Builtins that can rebind variables in ways this reader does not model.
+_VARIABLE_BUILTINS = frozenset((
+    'export', 'declare', 'typeset', 'local', 'readonly', 'read', 'unset', 'eval', 'let',
+    'printf', 'mapfile', 'readarray', 'getopts', 'source', '.', 'set', 'for', 'select', 'shift',
+))
+
+
+def _known_variable(value, env):
+    """Replace a leading variable the command itself fixed; unresolved ones stay unresolvable."""
+    match = _VAR_REF.match(value)
+    if not match:
+        return value
+    name = match.group(1) or match.group(2)
+    if name not in env:
+        return value
+    known = env[name]
+    return '${unresolved}' if known is None else known + value[match.end():]
+
+
 def shell_reads(command, cwd, depth=0, home=None):
     if not isinstance(command, str) or depth >= 3:
         return
+    # Variables whose value is known: the tracked cwd, the runner's temp dir, and plain
+    # literal assignments made earlier in this command. None means "unverifiable".
+    env = {'PWD': str(cwd)}
+    if home is not None:
+        env.update(TMPDIR=str(Path(home) / 'tmp'), TMP=str(Path(home) / 'tmp'), TEMP=str(Path(home) / 'tmp'))
+    assigned = set()
+    previous = ''
     try:
         lexer = shlex.shlex(command, posix=True, punctuation_chars=';&|<>\n')
         lexer.whitespace = ' \t\r'
@@ -199,6 +227,24 @@ def shell_reads(command, cwd, depth=0, home=None):
             continue
         words = commands[start:end]
         start = end + 1
+        before, previous = previous, token
+        if words and any(re.match(r'^HOME\+?=', word) for word in words):
+            yield cwd, '~', False  # `~` follows HOME, which no longer is the trial home
+        if words and any(word in _VARIABLE_BUILTINS for word in words):
+            env = dict.fromkeys(env)
+        if words and all(_ASSIGNMENT.match(word) for word in words):
+            trusted = all(char in ';\n' for char in before + token)
+            for word in words:
+                name, plus, value = _ASSIGNMENT.match(word).groups()
+                value = _known_variable(value, env)
+                value = _expand_trial_path(value, home)
+                if (not trusted or plus or name in assigned or value is None
+                        or re.search(r'[$`\s*?\[{}]', value)):
+                    env[name] = None
+                else:
+                    env[name] = value
+                assigned.add(name)
+            continue
         while words and (re.match(r'^\w+=', words[0]) or words[0] in ('env', 'command')):
             words = words[1:]
         if not words:
@@ -208,6 +254,7 @@ def shell_reads(command, cwd, depth=0, home=None):
         if name in ('bash', 'sh', 'zsh') and len(args) >= 2 and args[0].startswith('-') and 'c' in args[0]:
             yield from shell_reads(args[1], cwd, depth + 1, home)
             continue
+        args = [_known_variable(arg, env) for arg in args]
         if name == 'cd':
             target = next((arg for arg in args if not arg.startswith('-')), None)
             if target is None or re.match(r'^(?:~|\$HOME|\$\{HOME\})(?:/|$)', target):
@@ -215,12 +262,15 @@ def shell_reads(command, cwd, depth=0, home=None):
                 yield cwd, '~' if target is None else target, False
                 if target is not None:
                     cwd = Path(re.sub(r'^(?:~|\$HOME|\$\{HOME\})', lambda _: str(home or Path.home()), target))
+                env['PWD'] = str(cwd)
                 continue
             expanded = _expand_trial_path(target, home)
             if expanded is None:
+                env['PWD'] = None
                 yield cwd, target, False
                 continue
             cwd = cwd / expanded
+            env['PWD'] = str(cwd)
             yield cwd, '.', False
             continue
         for arg in args:
@@ -324,6 +374,17 @@ def _session_store_path(path, home_scopes=()):
     return any(part in ('.claude', '.codex') for i in stores for part in parts[:i])
 
 
+_CLIENT_DIR_TEXT = re.compile(r'\.codex|\.claude|codex_home|\.trial-home', re.I)
+_STORE_WORD_TEXT = re.compile(r'(?<=[/\\])(?:sessions|transcripts|rollouts)(?![A-Za-z0-9_])'
+                              r'|(?<![A-Za-z0-9_])(?:sessions|transcripts|rollouts)(?=[/\\])', re.I)
+
+
+def _names_session_store(command):
+    """Raw-text backstop for shell forms the parser does not follow (subshells, loops, eval)."""
+    return (isinstance(command, str) and bool(_CLIENT_DIR_TEXT.search(command))
+            and bool(_STORE_WORD_TEXT.search(command)))
+
+
 def outside_reads(events, provider, root, home=None, *, trial_root=None):
     """Record paths named in tool requests, including unsuccessful read attempts."""
     root = Path(root).resolve()
@@ -398,8 +459,11 @@ def outside_reads(events, provider, root, home=None, *, trial_root=None):
                         continue
                     if command_cwd != boundary and boundary not in command_cwd.parents:
                         add(root, expanded, sensitive_read=False)
+                found = len(paths)
                 for cwd, path, is_read in shell_reads(command, command_cwd, home=home):
                     add(cwd, path, package_read=is_read and _package_read_command(command), sensitive_read=is_read)
+                if len(paths) == found and _names_session_store(command):
+                    paths.add('[possible session-store read]')
             elif item.get('type') == 'mcp_tool_call' and isinstance(item.get('arguments'), dict):
                 for name in ('path', 'file_path', 'directory', 'repo_path'):
                     add(root, item['arguments'].get(name))
@@ -415,8 +479,11 @@ def outside_reads(events, provider, root, home=None, *, trial_root=None):
                     continue
                 if block.get('name') == 'Bash':
                     command = inputs.get('command')
+                    found = len(paths)
                     for cwd, path, is_read in shell_reads(command, root, home=home):
                         add(cwd, path, package_read=is_read and _package_read_command(command), sensitive_read=is_read)
+                    if len(paths) == found and _names_session_store(command):
+                        paths.add('[possible session-store read]')
                 elif block.get('name') in ('Read', 'Grep', 'Glob', 'Edit', 'MultiEdit', 'Write') or str(block.get('name')).startswith('mcp__'):
                     for name in ('path', 'file_path', 'directory', 'repo_path'):
                         add(root, inputs.get(name), package_read=block.get('name') in ('Read', 'Grep', 'Glob'),

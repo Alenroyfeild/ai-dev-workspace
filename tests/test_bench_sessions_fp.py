@@ -86,6 +86,46 @@ class BenchSessionScopeTests(unittest.TestCase):
         event['item']['cwd'] = '$UNKNOWN/subdir'
         self.assertTrue(self.reads([event]))
 
+    def test_known_variables_resolve_without_opening_a_bypass(self):
+        clean = ('cat "$PWD/a.py"', 'cat ${PWD}/repo/a.py', 'f=a.py; cat $f', 'd=repo; cat "$d/x.py"',
+                 'cd repo && cat $PWD/a.py', 'cat $TMPDIR/x', 'cat ${TMP}/x', 'cat $TEMP/x',
+                 'f=$PWD/a.py; cat $f')
+        for command in clean:
+            with self.subTest(command=command):
+                self.assertEqual(self.reads([self.shell(command)]), [])
+        stores = ('f=~/.codex/sessions/x; cat $f', 'd=$HOME/.codex; cat $d/sessions/x',
+                  'PWD=~/.codex; cat $PWD/sessions/x', 'cat "$f/sessions/x"',
+                  'f=a; f=~/.codex/sessions/x; cat $f', 'f=$(echo ~/.codex/sessions/x); cat $f',
+                  'f=a; f+=/../sessions; cat $f', 'f=a; read f; cat $f', 'f=a; export f=~/.codex/sessions/x; cat $f',
+                  'f="a ~/.codex/sessions/x"; cat $f', 'true && f=a.py; cat $f', 'f=a.py | cat; cat $f',
+                  'f=a.py cat $f', 'cd $UNKNOWN; cat $PWD/a.py', 'HOME=/outside; cat ~/x')
+        for command in stores:
+            with self.subTest(command=command):
+                self.assertTrue(self.reads([self.shell(command)]))
+        for command in ('TMPDIR=/outside; cat $TMPDIR/x', 'TMPDIR=/outside; TMPDIR=$PWD; cat $TMPDIR/x'):
+            with self.subTest(command=command):
+                self.assertTrue(self.reads([self.shell(command)]))
+        self.assertTrue(self.reads([self.shell('cat $TMPDIR/x')], home=False))
+        self.assertTrue(self.reads([self.shell('cat $UNKNOWN/x')]))
+
+    def test_raw_text_backstop_flags_unparsed_session_store_reads(self):
+        for command in ('(cd ~/.codex; cat sessions/x)', 'for D in ~/.codex; do cat $D/sessions/x; done',
+                        'eval "cat ~/.codex/sessions/x"', 'D=~/.codex; (cat $D/sessions/x)',
+                        'cd .CLAUDE && (ls Transcripts/)'):
+            with self.subTest(command=command):
+                self.assertTrue(self.reads([self.shell(command)]))
+        for command in ('cat repo/sessions/x.py', '(cd repo; cat sessions/x.py)', 'ls .codex/hooks.json'):
+            with self.subTest(command=command):
+                self.assertEqual(self.reads([self.shell(command)]), [])
+        for command in ('ws checkpoint BENCH-1 --status in_progress --note "Handoff=future sessions read .codex config"',
+                        'rg -n sessions $HOME/.codex/packages', 'echo "do not read .codex sessions"',
+                        'cat .trial-home-x/HANDOFF.md; grep -rn sessions repo'):
+            with self.subTest(command=command):
+                self.assertNotIn('[possible session-store read]', self.reads([self.shell(command)]))
+        event = {'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'name': 'Bash',
+                 'input': {'command': '(cd ~/.codex; cat sessions/x)'}}]}}
+        self.assertTrue(self.reads([event]))
+
 
 if __name__ == '__main__':
     unittest.main()
