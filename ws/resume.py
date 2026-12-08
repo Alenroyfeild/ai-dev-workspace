@@ -144,9 +144,8 @@ def _team_context(root, task_title, action, handoff):
 
 def _standing(root, user_only=False, mcp=False):
     lines = []
-    fields = core._user_standing_fields(root, include_repo=False) if user_only else core._standing_fields(root)
+    fields = core._user_standing_fields(root, include_repo=not user_only)
     lessons = 'the search_lessons tool' if mcp else 'ws lesson list'  # MCP hints never need a shell (#464)
-    if fields is False: return [f"User standing rules unavailable; {'use' if mcp else 'run'} {lessons}{'' if mcp else ' --user'}."]
     for prefix, value, _ in fields or ():
         value = core.redact(core.strip_private(value))
         if len(value) > 200: value = f'[rule too long for resume; see {lessons}]'

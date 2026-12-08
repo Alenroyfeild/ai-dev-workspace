@@ -6,34 +6,54 @@ from pathlib import Path
 from . import core
 
 
-def _directory():
+class RulesUnavailable(core.WsError):
+    """Give the CLI its existing error and the brief a short, path-free reason."""
+    def __init__(self, message, reason):
+        super().__init__(message)
+        self.reason = reason
+
+
+def _directory(*, reading=False):
     configured = os.environ.get('XDG_CONFIG_HOME')
     if not configured and core.WINDOWS:
         configured = os.environ.get('APPDATA')
     base = Path(configured).expanduser() if configured else Path.home() / '.config'
     if not base.is_absolute():
-        raise core.WsError('The user config directory must be an absolute path.')
+        raise RulesUnavailable('The user config directory must be an absolute path.', 'config path must be absolute')
     path = base / 'ai-dev-workspace'
-    # Refuse existing repo/workspace ancestors; a user-level file must never land in either.
-    resolved = path.resolve()
-    for parent in (resolved, *resolved.parents):
-        if (parent / '.git').exists() or (parent / 'workspace.json').is_file():
-            raise core.WsError('The user config directory must be outside repos and workspaces.')
-    for part in (base, path, path / 'standing-rules.json', path / '.ws', path / '.ws/lock'):
+    rules = path / 'standing-rules.json'
+    present = True
+    if reading:
+        # Like lexists, see dangling symlinks. Keep permission errors visible.
+        try:
+            rules.lstat()
+        except (FileNotFoundError, NotADirectoryError):
+            present = False
+    if present:
+        # Reads with a file and all writes require storage outside repos and workspaces.
+        resolved = path.resolve()
+        for parent in (resolved, *resolved.parents):
+            if (parent / '.git').exists() or (parent / 'workspace.json').is_file():
+                raise RulesUnavailable('The user config directory must be outside repos and workspaces.',
+                                       'config inside repo or workspace')
+    for part in (base, path, rules, path / '.ws', path / '.ws/lock'):
         if core.is_link(part):
-            raise core.WsError('The user config directory and rule file must not be symlinks.')
-    return path
+            raise RulesUnavailable('The user config directory and rule file must not be symlinks.', 'symlink in config')
+    return path if present else None
 
 
 def list_rules():
-    path = _directory() / 'standing-rules.json'
-    if not path.exists(): return []
+    directory = _directory(reading=True)
+    if directory is None: return []
     try:
-        value = json.loads(core.read_exact(path))
+        value = json.loads(core.read_exact(directory / 'standing-rules.json'))
+    except FileNotFoundError:
+        return []  # The file was removed between validation and the read.
     except (ValueError, OSError) as exc:
-        raise core.WsError('Cannot read user standing rules; check the user config file.') from exc
+        raise RulesUnavailable('Cannot read user standing rules; check the user config file.',
+                               'cannot read rule file') from exc
     if not isinstance(value, list) or any(not isinstance(rule, str) for rule in value):
-        raise core.WsError('Invalid user standing rules; check the user config file.')
+        raise RulesUnavailable('Invalid user standing rules; check the user config file.', 'invalid rule file')
     return [core.plain_text(rule) for rule in value]
 
 

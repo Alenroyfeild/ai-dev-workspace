@@ -345,7 +345,7 @@ class ResumeTests(Base):
         from pathlib import Path
         saved = ('Next action:', 'Handoff:', 'Evidence:', 'Matching lessons:', 'Team context:', 'Task: T-1')
         empty = Path(self.tmp.name) / 'empty-workspace'; core.init(empty, 'fixture')
-        with mock.patch.object(core, '_user_standing_fields', return_value=False):
+        with mock.patch.dict('os.environ', {'XDG_CONFIG_HOME': 'relative-config'}):
             no_task = resume.build(empty, mcp=True)
         core.lesson_add(self.root, ' '.join(['longstandingruleword'] * 12), always=True)  # over 200 chars
         for text in (resume.build(self.root, 'T-1', mcp=True), no_task):
@@ -353,7 +353,8 @@ class ResumeTests(Base):
             with self.subTest(text=text[:60]):
                 self.assertEqual([line for line in product if re.search(r'\bws [a-z]', line)], [])
         self.assertIn('use find_task, then claim_task', no_task)
-        self.assertIn('use the search_lessons tool', no_task)
+        self.assertIn('User standing rules unavailable: config path must be absolute.', no_task)
+        self.assertNotIn('use the search_lessons tool', no_task)
         self.assertIn('see the search_lessons tool]', resume.build(self.root, 'T-1', mcp=True))
         for mcp in (True, False):  # a local claim suggests no command in either wording
             self.assertIn('claimed in this workspace: continue\n', resume.build(self.root, 'T-1', mcp=mcp) + '\n')

@@ -6,8 +6,8 @@ from unittest import mock
 
 from mcp import server
 from test_ws import Base
-from testutil import run_ws
-from ws import core
+from testutil import needs_symlinks, run_ws
+from ws import core, user_standing
 
 
 class UserStandingTests(Base):
@@ -121,6 +121,58 @@ class UserStandingTests(Base):
         self.assertNotEqual(result.returncode, 0)
         self.assertFalse((repo / 'ai-dev-workspace').exists())
 
+    def test_missing_rules_in_repo_or_workspace_home_are_silent(self):
+        repo = Path(self.tmp.name) / 'dotfiles'
+        (repo / '.git').mkdir(parents=True)
+        nested = self.root / 'nested-home'
+        nested.mkdir()
+        normal_brief = core.brief(self.root)
+        message = 'The user config directory must be outside repos and workspaces.'
+        for home in (repo, nested):
+            with self.subTest(home=home.name), mock.patch.dict(os.environ, {
+                    'HOME': str(home), 'USERPROFILE': str(home), 'XDG_CONFIG_HOME': '', 'APPDATA': ''}):
+                listing = self.cli('list', '--user')
+                self.assertEqual(listing.returncode, 0, listing.stderr)
+                self.assertIn('No user standing rules.', listing.stdout)
+                self.assertEqual(core.brief(self.root).encode(), normal_brief.encode())
+                for args in (('add', '--always', '--user', 'Never put user rules in a repo.'),
+                             ('remove', '--user', '1')):
+                    refused = self.cli(*args)
+                    self.assertNotEqual(refused.returncode, 0)
+                    self.assertIn(message, refused.stderr)
+                self.assertFalse((home / '.config').exists())
+
+    def test_existing_rules_in_workspace_still_refuse_reads_and_name_the_cause(self):
+        config = self.root / '.config'
+        rules = config / 'ai-dev-workspace' / 'standing-rules.json'
+        rules.parent.mkdir(parents=True)
+        rules.write_text('["local-fixture rule"]', encoding='utf-8')
+        with mock.patch.dict(os.environ, {'XDG_CONFIG_HOME': str(config)}):
+            result = self.cli('list', '--user')
+            brief = core.brief(self.root)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('The user config directory must be outside repos and workspaces.', result.stderr)
+        self.assertIn('User standing rules unavailable: config inside repo or workspace.', brief)
+        self.assertNotIn('ws lesson list --user', brief)
+        self.assertNotIn('local-fixture rule', brief)
+
+    @needs_symlinks
+    def test_reads_refuse_a_dangling_rule_file_and_an_empty_linked_directory(self):
+        config = Path(os.environ['XDG_CONFIG_HOME'])
+        directory = config / 'ai-dev-workspace'
+        directory.mkdir(parents=True)
+        link = directory / 'standing-rules.json'
+        link.symlink_to(Path(self.tmp.name) / 'missing.json')
+        with self.assertRaisesRegex(core.WsError, 'must not be symlinks'):
+            user_standing.list_rules()
+        link.unlink()
+        directory.rmdir()
+        target = Path(self.tmp.name) / 'empty-target'
+        target.mkdir()
+        directory.symlink_to(target, target_is_directory=True)
+        with self.assertRaisesRegex(core.WsError, 'must not be symlinks'):
+            user_standing.list_rules()
+
     def test_user_rule_is_redacted_before_disk_write(self):
         from ws import user_standing
         secret = 'api_key=' + 'abcdefghijklmnop12345678'
@@ -198,7 +250,10 @@ class UserStandingTests(Base):
         path.write_text('invalid JSON', encoding='utf-8')
         brief = core.brief(self.root)
         self.assertIn('No in-progress task.', brief)
-        self.assertIn('User standing rules unavailable', brief)
+        warning, = (line for line in brief.splitlines() if line.startswith('User standing rules unavailable'))
+        self.assertEqual(warning, 'User standing rules unavailable: cannot read rule file.')
+        self.assertLessEqual(len(warning.split()), 10)
+        self.assertNotIn('ws lesson list --user', brief)
         result = self.cli('list', '--user')
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(path.read_text(encoding='utf-8'), 'invalid JSON')
