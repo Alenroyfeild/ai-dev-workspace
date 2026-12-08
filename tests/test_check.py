@@ -1,5 +1,9 @@
 import json
+import shlex
+import subprocess
 import sys
+import unittest
+from pathlib import Path
 
 from test_ws import Base
 from testutil import run_ws
@@ -116,80 +120,38 @@ class CheckFuseTests(Base):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(core.task_read(self.root, 'T-1', ['Next action'])['meta']['status'], 'done')
 
-    def test_status_done_with_passing_command_saves_done_without_next(self):
-        core.checkpoint(self.root, 'T-1', 'in_progress', 'Run the focused check.')
-        result = self._check('--status', 'done', '--', sys.executable, '-c', 'print("final ok")')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('final ok', result.stdout)
-        self.assertIn('status done', result.stderr)
-        saved = core.task_read(self.root, 'T-1', ['Next action'])
-        self.assertEqual(saved['meta']['status'], 'done')
-        self.assertEqual(saved['sections']['Next action'], '')
 
-    def test_status_done_needs_no_saved_next_action(self):
-        core.checkpoint(self.root, 'T-1', 'done')
-        result = self._check('--status', 'done', '--', sys.executable, '-c', 'print(1)')
+@unittest.skipIf(sys.platform == 'win32', 'uses a POSIX shell')
+class FinalTestThenDoneTests(Base):
+    """`<test> && ws checkpoint --status done`: the finish form the instructions name."""
+    def setUp(self):
+        super().setUp()
+        core.claim(self.root, 'T-1', 'synthetic')
+        core.checkpoint(self.root, 'T-1', 'in_progress', 'Run the final test.')
+
+    def shell(self, test_code):
+        ws = Path(__file__).resolve().parent.parent / 'bin/ws'
+        line = (f'{shlex.quote(sys.executable)} -c {shlex.quote(test_code)} && '
+                f'{shlex.quote(str(ws))} --workspace-root {shlex.quote(str(self.root))} checkpoint T-1 --status done')
+        return subprocess.run(['sh', '-c', line], capture_output=True, text=True)
+
+    def test_passing_test_saves_done(self):
+        result = self.shell('print("ok")')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(core.task_read(self.root, 'T-1', ['Next action'])['meta']['status'], 'done')
 
-    def test_status_done_with_failing_command_never_saves_done(self):
-        result = self._check('--status', 'done', '--', sys.executable, '-c', 'print("bad"); raise SystemExit(9)')
-        self.assertEqual(result.returncode, 9)
-        saved = core.task_read(self.root, 'T-1', ['Failures', 'Next action'])
-        self.assertEqual(saved['meta']['status'], 'in_progress')
-        self.assertIn('exit code 9', saved['sections']['Failures'])
-        self.assertEqual(saved['sections']['Next action'], 'Run the focused check.')
+    def test_failing_test_leaves_task_unchanged(self):
+        before = core.task_read(self.root, 'T-1', ['Next action'])
+        result = self.shell('raise SystemExit(6)')
+        self.assertEqual(result.returncode, 6)
+        after = core.task_read(self.root, 'T-1', ['Next action'])
+        self.assertEqual(after['meta']['status'], 'in_progress')
+        self.assertEqual(after['sha'], before['sha'])
 
-    def test_status_done_failure_on_done_task_without_next_still_saves_in_progress(self):
-        core.checkpoint(self.root, 'T-1', 'done')
-        result = self._check('--status', 'done', '--', sys.executable, '-c', 'raise SystemExit(4)')
-        self.assertEqual(result.returncode, 4)
-        saved = core.task_read(self.root, 'T-1', ['Next action'])
-        self.assertEqual(saved['meta']['status'], 'in_progress')
-        self.assertTrue(saved['sections']['Next action'].strip())
-
-    def test_other_statuses_with_a_command_are_still_refused_and_nothing_runs(self):
-        marker = self.root / 'ran.txt'
-        code = f'open({str(marker)!r}, "w").write("x")'
-        for status in ('review', 'in_progress'):
-            with self.subTest(status=status):
-                result = self._check('--status', status, '--', sys.executable, '-c', code)
-                self.assertNotEqual(result.returncode, 0)
-                self.assertIn('omit `--status`', result.stderr + result.stdout)
-                self.assertFalse(marker.exists())
-
-    def test_instruction_text_finishes_with_one_check_call(self):
+    def test_instruction_wording_names_the_form(self):
         template = (core.KIT / 'template/AGENTS.md').read_text(encoding='utf-8')
         handoff = (core.KIT / 'skills/handoff/SKILL.md').read_text(encoding='utf-8')
-        for text in (template, handoff):
-            self.assertIn('ws check --status done -- <', text)
+        self.assertIn('[<last> &&] ws checkpoint --status done', template)
         self.assertIn('nothing new: skip', template)
-        self.assertIn('ws checkpoint <ID> --status done` when there is no test to run', handoff)
-        self.assertNotIn('done: explicit `ws checkpoint', template)
-
-    def test_done_pass_with_no_saved_next_leaves_next_empty(self):
-        core.checkpoint(self.root, 'T-1', 'done')
-        result = self._check('--status', 'done', '--', sys.executable, '-c', 'print(1)')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        saved = core.task_read(self.root, 'T-1', ['Next action'])
-        self.assertEqual(saved['meta']['status'], 'done')
-        self.assertEqual(saved['sections']['Next action'], '')
-
-    def test_done_pass_clears_saved_next(self):
-        result = self._check('--status', 'done', '--', sys.executable, '-c', 'print(1)')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(core.task_read(self.root, 'T-1', ['Next action'])['sections']['Next action'], '')
-
-    def test_done_pass_keeps_explicit_next_even_if_equal_to_saved(self):
-        result = self._check('--next', 'Run the focused check.', '--status', 'done', '--', sys.executable, '-c', 'print(1)')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        saved = core.task_read(self.root, 'T-1', ['Next action'])
-        self.assertEqual(saved['meta']['status'], 'done')
-        self.assertEqual(saved['sections']['Next action'], 'Run the focused check.')
-
-    def test_done_fail_prefers_explicit_next(self):
-        result = self._check('--next', 'Look at the log.', '--status', 'done', '--', sys.executable, '-c', 'raise SystemExit(2)')
-        self.assertEqual(result.returncode, 2)
-        saved = core.task_read(self.root, 'T-1', ['Next action'])
-        self.assertEqual(saved['meta']['status'], 'in_progress')
-        self.assertEqual(saved['sections']['Next action'], 'Look at the log.')
+        self.assertIn('`<test> && ws checkpoint <ID> --status done`', handoff)
+        self.assertIn('with no test, `ws checkpoint <ID> --status done` alone', handoff)
