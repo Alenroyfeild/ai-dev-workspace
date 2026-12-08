@@ -207,6 +207,9 @@ class LongWorkspaceTests(unittest.TestCase):
         self.assertIsNotNone(marker, result.stdout)
         all_items = core.task_items(self.workspace, 'main')
         self.assertEqual(int(marker.group(1)), len(all_items) - len(lines) - 1)
+        commands = [l for l in result.stdout.splitlines() if l.startswith('Checkpoint: ')]
+        brief_words = len(result.stdout.split()) - sum(len(l.split()) for l in commands)
+        self.assertLessEqual(brief_words, 194)  # the compact index keeps its own 194-word bound; commands come on top
         self.assertLess(len(result.stdout.split()), core.BRIEF_TOTAL_WORDS)
         self.assertIn(LATEST_DECISION, result.stdout)
         self.assertIn(NEXT_ACTION, result.stdout)

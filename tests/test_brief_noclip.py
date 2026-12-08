@@ -83,3 +83,51 @@ class BriefNoClipTests(Base):
         self.assertNotIn('canary', brief)
         self.assertNotIn(secret, brief)
         self.assertIn(STEP[:60], brief)
+
+
+def words(n, tag):
+    return ' '.join('%s%d' % (tag, i) for i in range(n))
+
+
+class FullBriefTests(Base):
+    def setUp(self):
+        Base.setUp(self)
+        core.claim(self.root, 'T-1', 'fixture')
+
+    capture = BriefNoClipTests.capture
+    hook = BriefNoClipTests.hook
+
+    STEP37 = ('Next step: set `repo/release.json` to lane `lane-blue` and receipt `%s` for rows `[2,4]` then run '
+              '`bin/release-check` and report its output to the reviewer before touching anything else today, then stop and wait for the reviewer to answer.' % RECEIPT)
+
+    def full(self):
+        self.assertEqual(len(self.STEP37.split()), 37)
+        core.checkpoint(self.root, 'T-1', 'in_progress', words(43, 'act') + '.',
+                        notes={'Evidence': 'first proof line\nsecond proof line\nthird proof line',
+                               'Blockers': words(19, 'blk') + '.',
+                               'Do not redo': words(29, 'dnr') + '.',
+                               'Handoff': '\n'.join('line %d' % i for i in range(40))})
+        self.capture(CONSTRAINTS, self.STEP37)
+        return self.hook()
+
+    def test_full_brief_keeps_step_warning_and_newest_constraints_whole(self):
+        brief = self.full()
+        self.assertIn(self.STEP37, brief)
+        self.assertIn(core.PLAN_WARNING, brief)
+        self.assertLess(len(brief.split()), core.BRIEF_TOTAL_WORDS)
+        constraints = next(l for l in brief.splitlines() if l.startswith('Captured last session'))
+        self.assertTrue(constraints.endswith(CONSTRAINTS[-1]), constraints)  # newest kept; any cut is whole oldest items
+        self.assertNotIn('[…]', constraints)
+
+    def test_fixed_warning_lines_are_whole_or_absent(self):
+        for budget in range(20, 60):
+            out = core._bounded_brief([('', 'filler ' * 15, 20), ('', core.PLAN_WARNING, 11)], budget=budget)
+            self.assertTrue(core.PLAN_WARNING in out or 'differs' not in out, out)
+
+    def test_capture_words_never_ends_inside_a_backticked_value(self):
+        text = 'Set `' + ' '.join('part%d' % i for i in range(30)) + '` now. ' + 'filler ' * 40 + 'end'
+        for limit in range(3, 40):
+            out = core._capture_words(text, limit)
+            self.assertEqual(out.count('`') % 2, 0, (limit, out))
+        stray = 'Use the ` mark ' + 'word ' * 40 + 'end'
+        self.assertTrue(core._capture_words(stray, 20).startswith('Use the'))
