@@ -196,8 +196,11 @@ def build(root, task_id=None, *, notices=None, mcp=False):
     lessons = _visible_lessons(root, safe_task)
     notice_text = _notice_text(notices, mcp)
     team = _team_context(root, safe_title, action, handoff)
+    from . import closed_followup
+    closed = closed_followup.recent(root, ignore_task=task['id']) if closed_followup.empty_branch(root, task, include_start=True) else None
+    closed_lines = closed_followup.render(closed).splitlines()[1:] if closed else []  # drop its repeated safety line
     lines = [SAFETY, f'Task: {_clean(task["id"], 100)} — {_clean(safe_title, 120)}',
-             f'State: {_clean(status, 30)}; {_clean(claim, 120) or "unclaimed"}'] + _standing(root, mcp=mcp) + [
+             f'State: {_clean(status, 30)}; {_clean(claim, 120) or "unclaimed"}'] + closed_lines + _standing(root, mcp=mcp) + [
              f'Next action: {_clean(action, 240) if saved_action else "Not saved yet"}',
              f'Blockers: {_clean(core.section(safe, "Blockers"), 240) or "None"}',
              f'Last checkpoint: {checkpoint} (count {count})',
