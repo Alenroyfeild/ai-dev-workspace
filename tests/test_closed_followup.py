@@ -761,6 +761,36 @@ class ClosedFollowupTests(unittest.TestCase):
             except core.WsError: self.fail('resume must drop the follow-up before raising')
         self.assertLessEqual(len(text), resume.MAX_CHARS)
 
+    def test_store_keeps_the_last_correction_and_repeats_are_unchanged(self):
+        task, sid, source = self.close()
+        long = ' '.join('Correction %d: keep %s exactly.' % (i, '/very/long/path/segment%d/' % i * 3) for i in range(1, 12))
+        self.append(source, long + ' Correction: the final answer is lane-FINAL.')
+        self.assertTrue(self.capture(task, sid, source))
+        saved = core.task_read(self.root, task, ['Follow-up after done'])['sections']['Follow-up after done']
+        self.assertIn('lane-FINAL', saved)
+        self.assertLessEqual(saved.count('[\u2026]'), 1)
+        self.assertFalse(self.capture(task, sid, source))  # a second identical capture is unchanged
+        before = core.task_path(self.root, task).read_bytes()
+        self.assertFalse(self.capture(task, sid, source))
+        self.assertEqual(core.task_path(self.root, task).read_bytes(), before)
+        from ws import closed_followup
+        again = closed_followup.quote(saved.lstrip('> '), newest=True)
+        self.assertEqual(again, saved)  # re-quoting a stored value is stable, markers do not pile up
+
+    def test_overlong_never_sentence_is_never_shown_without_its_start(self):
+        from ws import closed_followup
+        sentence = 'Never use ' + ' '.join('x&y%d' % i for i in range(300)) + ' for the release.'
+        for chars in (60, 120, 300, 700):
+            for words in (1, 2, 5, 40):
+                out = closed_followup.quote(core.CAPTURE_CONSTRAINT_LABEL + ' - ' + sentence, words, chars, newest=True)
+                self.assertLessEqual(len(out), chars + 2)
+                body = out[2:]
+                self.assertTrue('Never' in body or body.startswith('[') or '[\u2026]' in body, out)
+                self.assertNotRegex(body, r'&[a-z#0-9]*$')  # no entity is cut
+                self.assertNotRegex(body, r'&(?![a-z]+;|#\d+;)')
+        out = closed_followup.quote(sentence, 100, 5, newest=True, omitted='[omitted; ws task show X]')
+        self.assertEqual(out, '> [omitted; ws task show X]')
+
     def test_catchup_skips_task_reads_for_fifty_done_tasks_without_state(self):
         from ws import closed_followup
         for i in range(50):
