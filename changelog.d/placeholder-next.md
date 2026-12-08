@@ -1,0 +1,1 @@
+Fixed: `ws checkpoint` and `ws check` (CLI and MCP) now refuse a next action that is only the hint placeholder `<exact next step>` or `<exact next action>`, with a one-line message to write the real next step; `ws check` refuses before running the command and nothing is saved. Text that merely contains the phrase is still allowed.

@@ -1618,11 +1618,21 @@ def release(root, task_id, worker=None, token=None):
     return {'task': task_id, 'released': True}
 
 
+PLACEHOLDER_NEXT = ('<exact next step>', '<exact next action>')
+
+
+def refuse_placeholder_next(next_action):
+    """Our own hint text is not a next action; text that merely contains the phrase is fine."""
+    if isinstance(next_action, str) and next_action.strip().lower() in PLACEHOLDER_NEXT:
+        raise WsError('Pass the real next step: the next action cannot be only the hint placeholder.')
+
+
 def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=None, token=None, notes=None):
     status = STATUS_ALIASES.get(status.strip().lower(), status.strip().lower())
     if status not in STATUSES:
         raise WsError(f'Status must be one of: {", ".join(STATUSES)}')
     next_action = plain_text(next_action)
+    refuse_placeholder_next(next_action)
     if status != 'done' and not next_action.strip():
         raise WsError('Next action is required: pass --next with exactly what the next person or AI should do (optional for done).')
     with lock(root):

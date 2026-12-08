@@ -67,6 +67,7 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
     next_action = next_action if next_action is not None else snapshot['sections']['Next action']
     if not next_action:
         raise core.WsError('No saved next action; pass `--next "<exact next action>"` before running the check.')
+    core.refuse_placeholder_next(core.plain_text(next_action))  # before anything runs
 
     code = _stream(command)
     note_values = dict(notes or {})
