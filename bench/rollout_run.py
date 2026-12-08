@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from datetime import datetime, timezone
 from collections import Counter
 from pathlib import Path
 from ws import core
@@ -225,18 +226,67 @@ def publish_sessions(retained, session_files):
             stream.write(base64.b64decode(content, validate=True))
 
 
+RESUME_KEYS = ('provider', 'model', 'effort', 'seed', 'n', 'kit', 'kit_dirty', 'verbatim_kit', 'verbatim_kit_dirty', 'arm_order', 'runs')
+
+
+def load_partial(path):
+    """Read and validate a partial paired result; nothing on disk changes."""
+    path = Path(path)
+    if path.is_symlink() or any(part.startswith(('ws-rollout-', 'candidate-')) for part in path.resolve().parts):
+        raise ValueError('--resume file must be a regular file outside any trial directory.')
+    try:
+        data = json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        raise ValueError('--resume file is missing or is not valid JSON.') from None
+    missing = [key for key in RESUME_KEYS if not isinstance(data, dict) or key not in data]
+    if missing:
+        raise ValueError('--resume file lacks ' + ', '.join(missing) + '; files from before resumable output cannot be resumed.')
+    order, runs, seen = data['arm_order'], data['runs'], set()
+    if not (isinstance(order, list) and isinstance(runs, list) and isinstance(data['n'], int) and len(order) == data['n']
+            and isinstance(data.get('resumed_attempts', []), list) and isinstance(data.get('resumes', []), list)):
+        raise ValueError('--resume file is corrupt.')
+    for row in runs:
+        key = (row.get('seed_index'), row.get('arm')) if isinstance(row, dict) else None
+        if (key is None or not isinstance(key[0], int) or isinstance(key[0], bool) or not 0 <= key[0] < len(order)
+                or key[1] not in order[key[0]] or key in seen or not isinstance(row.get('result'), str)):
+            raise ValueError('--resume file is corrupt.')
+        seen.add(key)
+    return data
+
+
+def check_resume(result, partial):
+    """Refuse unless this run is configured exactly like the partial one."""
+    for key in RESUME_KEYS[:-1]:
+        if result.get(key) != partial[key]:
+            raise ValueError(f'--resume refused: {key} differs from the partial file.')
+    if result['kit_dirty'] or result['verbatim_kit_dirty']:
+        raise ValueError('--resume refused: the runner and candidate checkouts must both be clean.')
+    if not any(not is_scored(row) for row in partial['runs']) and all(
+            (index, arm) in {(row['seed_index'], row['arm']) for row in partial['runs']}
+            for index, order in enumerate(partial['arm_order']) for arm in order):
+        raise ValueError('--resume refused: the partial file has nothing left to run.')
+
+
 def run_trials(benchmark, args, auth):
+    resume = getattr(args, 'resume', None)
+    if resume and getattr(args, 'keep_sessions', None) is not None:
+        raise ValueError('--resume cannot be combined with --keep-sessions.')
+    partial = load_partial(resume) if resume else None
     if args.output.exists() or args.output.is_symlink():
-        raise ValueError('Choose a new output path so workers cannot read earlier results there.')
+        if not (partial and not args.output.is_symlink() and args.output.resolve() == Path(resume).resolve()):
+            raise ValueError('Choose a new output path so workers cannot read earlier results there.')
+    n = args.n if args.n is not None or not partial else partial['n']
+    seed = args.seed if args.seed is not None or not partial else partial['seed']
     retained = getattr(args, 'keep_sessions', None)
     if retained is not None:
         from bench import keep_sessions
         retained = keep_sessions.validate_destination(retained)
         publish_sessions(retained, {})
-    base_seed = args.seed if args.seed is not None else random.SystemRandom().getrandbits(64)
+    base_seed = seed if seed is not None else random.SystemRandom().getrandbits(64)
     claude = os.environ.get('WS_BENCH_PROVIDER') == 'claude'
-    result = {'model': 'sonnet' if claude else 'gpt-6-luna', 'effort': 'default' if claude else 'high', 'seed': base_seed, 'n': args.n,
-              'kit': benchmark.run.command(['git', 'rev-parse', 'HEAD'], benchmark.run.KIT).stdout.strip(), 'runs': []}
+    result = {'model': 'sonnet' if claude else 'gpt-6-luna', 'effort': 'default' if claude else 'high', 'provider': 'claude' if claude else 'codex', 'seed': base_seed, 'n': n,
+              'kit': benchmark.run.command(['git', 'rev-parse', 'HEAD'], benchmark.run.KIT).stdout.strip(), 'runs': [],
+              'resumed_attempts': [], 'resumes': []}
     candidate = getattr(args, 'verbatim_kit', None)
     if candidate:
         _, result['kit_dirty'] = read_candidate_head(benchmark, benchmark.run.KIT)
@@ -252,13 +302,26 @@ def run_trials(benchmark, args, auth):
             raise ValueError('--paired-only requires --verbatim-kit.')
         arms = ['markdown', 'verbatim']
     # Rotating puts each arm in each position once per full cycle.
-    result['arm_order'] = [arms[i % len(arms):] + arms[:i % len(arms)] for i in range(args.n)]
+    result['arm_order'] = [arms[i % len(arms):] + arms[:i % len(arms)] for i in range(n)]
     session_files = {}
     failures = 0
+    pending, done = {}, set()
+    if partial:
+        check_resume(result, partial)
+        # Scored trials are carried over untouched; transport failures wait to be superseded by a rerun.
+        result['runs'] = [row for row in partial['runs'] if is_scored(row)]
+        pending = {(row['seed_index'], row['arm']): row for row in partial['runs'] if not is_scored(row)}
+        done = {(row['seed_index'], row['arm']) for row in result['runs']}
+        result['resumed_attempts'] = list(partial.get('resumed_attempts', []))
+        first = next((index for index, order in enumerate(result['arm_order']) if any((index, arm) not in done for arm in order)), None)
+        result['resumes'] = list(partial.get('resumes', [])) + [{'count': len(partial.get('resumes', [])) + 1,
+            'time': datetime.now(timezone.utc).isoformat(timespec='seconds'), 'first_seed_index': first}]
     try:
         for number, order in enumerate(result['arm_order']):
             expected = benchmark.seed(base_seed + number)
             for arm in order:
+                if (number, arm) in done:
+                    continue
                 with tempfile.TemporaryDirectory(prefix='ws-rollout-') as directory:
                     root = Path(directory).resolve() / 'workspace'
                     options = {'trial_root': Path(directory)}
@@ -281,10 +344,12 @@ def run_trials(benchmark, args, auth):
                     record['handoff_truncated'] = handoff_truncated(record)
                 record.update(seed_index=number, arm=arm, passed=is_pass(record) if is_scored(record) else None)
                 result['runs'].append(record)
+                if (number, arm) in pending:
+                    result['resumed_attempts'].append(pending.pop((number, arm)))
                 failures = transport_failures(record.get('calls', []), failures)
                 if not result.get('stopped') and failures >= 2:
                     result['stopped'] = 'two consecutive transport failures'
-                print(f'Recorded trial {len(result["runs"])} of {args.n * len(arms)}', flush=True)
+                print(f'Recorded trial {len(result["runs"])} of {n * len(arms)}', flush=True)
                 if result.get('stopped'):
                     break
             if result.get('stopped'):
@@ -294,6 +359,9 @@ def run_trials(benchmark, args, auth):
         raise
     finally:
         # No scored records, seeds or retained logs are published until the final worker exits.
+        if partial:  # failures that were never rerun stay in the cohort; keep the original seed and arm order
+            result['runs'] += pending.values()
+            result['runs'].sort(key=lambda row: (row['seed_index'], result['arm_order'][row['seed_index']].index(row['arm'])))
         result['summary'] = summarize(result)
         save(args.output, result)
         if retained is not None:
@@ -305,19 +373,22 @@ def main():
     p = argparse.ArgumentParser(description=__doc__); p.add_argument('-n', type=int)
     p.add_argument('--verbatim-kit', type=Path, help='candidate checkout for the fourth handoff arm')
     p.add_argument('--paired-only', action='store_true', help='run only markdown and verbatim')
+    p.add_argument('--resume', type=Path, help='partial paired result to continue: only failed or unattempted trials run')
     p.add_argument('--seed', type=int); p.add_argument('--output', type=Path, required=True)
     p.add_argument('--keep-sessions', type=Path, help='retain synthetic Codex session and request logs in DIR/arm/seed/call')
     p.add_argument('--provider', choices=('codex', 'claude'), default='codex', help='claude runs Claude Code sonnet with its saved transcripts kept, as for a real user')
     args = p.parse_args()
     if args.paired_only and not args.verbatim_kit: p.error('--paired-only requires --verbatim-kit.')
-    if args.n is None: args.n = 30 if args.paired_only else 10 if args.verbatim_kit else 5
-    if args.output.exists() or args.output.is_symlink(): p.error('--output must be a new path.')
+    if args.resume and not args.paired_only: p.error('--resume needs --paired-only.')
+    if args.resume and args.keep_sessions: p.error('--resume cannot be combined with --keep-sessions.')
+    if args.n is None and not args.resume: args.n = 30 if args.paired_only else 10 if args.verbatim_kit else 5
+    if not args.resume and (args.output.exists() or args.output.is_symlink()): p.error('--output must be a new path.')
     if args.keep_sessions and args.provider != 'codex': p.error('--keep-sessions supports Codex trials only.')
     if args.keep_sessions is not None:
         from bench import keep_sessions
         try: args.keep_sessions = keep_sessions.validate_destination(args.keep_sessions)
         except ValueError as exc: p.error(str(exc))
-    if os.name == 'nt' or args.n < 5 or not shutil.which(args.provider): p.error('Needs POSIX process isolation, the selected CLI and n >= 5; no installs or fallback.')
+    if os.name == 'nt' or (args.n is not None and args.n < 5) or not shutil.which(args.provider): p.error('Needs POSIX process isolation, the selected CLI and n >= 5; no installs or fallback.')
     if args.verbatim_kit:
         args.verbatim_kit = args.verbatim_kit.resolve()
         if not (args.verbatim_kit / 'ws/core.py').is_file():
@@ -328,6 +399,7 @@ def main():
     try:
         completed = run_trials(rollout, args, auth)
     except ValueError as exc:
+        if args.resume: p.error(str(exc))
         if args.keep_sessions is not None and isinstance(exc, keep_sessions.UnsafeDestination): p.error(str(exc))
         raise
     if not completed: raise SystemExit(2)
