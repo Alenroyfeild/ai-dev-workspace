@@ -2731,7 +2731,7 @@ def _brief_once(root, task_id=None, hint=False):
         shown = [f"{t['id']} ({redact(t['claimed_by'])})" for t in others if t['id'] != task_id][:3]
         return ['Others working: ' + ', '.join(shown)] if shown else []
     from . import closed_followup
-    placeholder = task and not guard and closed_followup.empty_branch(root, task)
+    placeholder = task and not guard and closed_followup.empty_branch(root, task, include_start=True)
     closed = None
     if placeholder or (not task and not task_id):
         closed = closed_followup.recent(root, ignore_task=task['id'] if placeholder else None)
@@ -2740,7 +2740,7 @@ def _brief_once(root, task_id=None, hint=False):
         if placeholder:
             rules = [(f"Task {task['id']}:", task['title'], 10),
                      ('Status:', task['status'], 1), ('Claim:', task['claim'], 12)] + rules
-        return closed_followup.render(closed, _bounded_brief(rules, budget=120)), ''
+        return closed_followup.render(closed, _bounded_brief(rules, budget=120), next_hint=bool(placeholder) and not task['id'].startswith('BR-')), ''
     if not task:
         from . import knowledge
         fields = [('', guard or open_hint or ('No in-progress task. ' + (_branch_hint(root) or f'Find or create the task before working: {NEW_TASK_STEP}.')), 194)]
@@ -3060,7 +3060,8 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
         return 'no_work_or_memory'
     # Newest corrections get the budget first, but stored clauses remain chronological and explicit about overrides.
     body = CAPTURE_CONSTRAINT_LABEL + '\n' + _capture_constraint_order(decisions, 95, multiline=True)
-    body += '\nLast assistant summary / next step: ' + _capture_words(_captured_step(summary) or summary, CAPTURED_STEP_WORDS)
+    # A closed task's follow-up keeps only the user's words; the assistant paraphrase has altered exact identifiers.
+    if not followup: body += '\nLast assistant summary / next step: ' + _capture_words(_captured_step(summary) or summary, CAPTURED_STEP_WORDS)
     if _warnings is not None: _warnings.append(warn_if_spaces_look_removed(body, emit=False))
     body = body.replace('<!--', '&lt;!--')
     # Keyed by session: the Stop hook fires every turn, so a session updates its own block instead of adding more.

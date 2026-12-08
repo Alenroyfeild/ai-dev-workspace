@@ -374,14 +374,13 @@ class ClosedFollowupTests(unittest.TestCase):
                 record = core.task_read(self.root, task, ['Follow-up after done'])
                 saved = record['sections']['Follow-up after done']
                 self.assertIn('lane-'+suffix, saved)
-                self.assertIn('lane '+suffix, saved)  # the original record stays intact
+                self.assertNotIn('lane '+suffix, saved)  # new captures keep only the user's words
                 before = core.task_path(self.root, task).read_bytes()
                 brief = core.brief(self.root)
                 self.assertIn('lane-'+suffix, brief)
                 self.assertNotIn('lane '+suffix, brief)
                 self.assertIn('unverified', brief)
                 self.assertIn('Never retry', brief)
-                self.assertIn('ws task show', brief)
                 self.assertEqual(core.task_path(self.root, task).read_bytes(), before)
 
     def test_three_offline_miss_replays_keep_done_and_show_quarantine(self):
@@ -646,6 +645,69 @@ class ClosedFollowupTests(unittest.TestCase):
         # Real work must take precedence over the presentation fallback.
         core.checkpoint(self.root,selected,'in_progress','Implement the requested new feature')
         self.assertNotIn('Recently closed:',core.brief(self.root,selected))
+
+    def corrected_main_task(self, summary='Next step: use lane `5983` and finish release.json.'):
+        task, sid, source = self.close()
+        self.append(source, 'Correction: we decided to use lane-5983. Receipt abc is valid. Never retry preparation.', summary)
+        self.assertTrue(self.capture(task, sid, source))
+        core.task_new(self.root, 'main', 'main', branch='main', repo=str(self.root))
+        core.claim(self.root, 'main', 'w')
+        return task, sid, source
+
+    def hook_brief(self):
+        payload = {'hook_event_name': 'SessionStart', 'cwd': str(self.root)}
+        out = io.StringIO()
+        with mock.patch('sys.stdin', io.StringIO(json.dumps(payload))), mock.patch('sys.stdout', out), mock.patch('ws.assist.observe'):
+            self.assertEqual(cli.main(['--workspace-root', str(self.root), 'brief', '--hook', '--client', 'codex']), 0)
+        return out.getvalue()
+
+    def test_untouched_branch_named_task_shows_closed_followup_everywhere(self):
+        from ws import resume
+        task, _, _ = self.corrected_main_task()
+        shown = [core.brief(self.root), core.brief(self.root, 'main'), resume.build(self.root), resume.build(self.root, 'main'), self.hook_brief()]
+        for text in shown:
+            self.assertIn('lane-5983', text)
+            self.assertNotIn('lane 5983', text)
+            self.assertIn('Recently closed: ' + task, text)
+        self.assertIn('Next action: Not saved yet', core.brief(self.root))
+        self.assertIn('Checkpoint: ', self.hook_brief())
+
+    def test_real_content_or_foreign_claim_hides_followup_on_branch_task(self):
+        from ws import resume
+        self.corrected_main_task()
+        claim = core._local_claim_path(self.root, 'main')
+        kept = claim.read_bytes(); claim.unlink()
+        for text in (core.brief(self.root, 'main'), resume.build(self.root, 'main')):
+            self.assertNotIn('lane-5983', text)
+        claim.write_bytes(kept)
+        self.assertIn('lane-5983', core.brief(self.root, 'main'))
+        core.checkpoint(self.root, 'main', 'in_progress', 'Write the release notes')
+        for text in (core.brief(self.root), resume.build(self.root)):
+            self.assertNotIn('Recently closed', text)
+            self.assertIn('Write the release notes', text)
+
+    def test_new_followup_capture_stores_only_user_words(self):
+        task, _, _ = self.corrected_main_task()
+        saved = core.task_read(self.root, task, ['Follow-up after done'])['sections']['Follow-up after done']
+        self.assertIn('lane-5983', saved)
+        self.assertNotIn('Last assistant summary', saved)
+        self.assertNotIn('release.json', saved)
+
+    def test_old_followup_with_summary_still_renders_without_it(self):
+        from ws import closed_followup
+        task, _, _ = self.corrected_main_task()
+        path = core.task_path(self.root, task)
+        text = path.read_text()
+        saved = core.section(text, 'Follow-up after done')
+        old = closed_followup.quote(saved.lstrip('> ') + ' Last assistant summary / next step: Next step: use lane 5983.')
+        path.write_text(core.set_section(text, 'Follow-up after done', old))
+        state_path = closed_followup._path(self.root, task)
+        state = json.loads(state_path.read_text()); state['followup_sha'] = core.digest_text(old)
+        state_path.write_text(json.dumps(state) + '\n')
+        brief = core.brief(self.root, 'main')
+        self.assertIn('lane-5983', brief)
+        self.assertNotIn('lane 5983', brief)
+        self.assertIn('ws task show', brief)
 
     def test_catchup_skips_task_reads_for_fifty_done_tasks_without_state(self):
         from ws import closed_followup
