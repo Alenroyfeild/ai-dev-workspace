@@ -108,6 +108,19 @@ class BenchSessionScopeTests(unittest.TestCase):
         self.assertTrue(self.reads([self.shell('cat $TMPDIR/x')], home=False))
         self.assertTrue(self.reads([self.shell('cat $UNKNOWN/x')]))
 
+    def test_raw_text_backstop_flags_unparsed_session_store_reads(self):
+        for command in ('(cd ~/.codex; cat sessions/x)', 'for D in ~/.codex; do cat $D/sessions/x; done',
+                        'eval "cat ~/.codex/sessions/x"', 'D=~/.codex; (cat $D/sessions/x)',
+                        'cd .CLAUDE && (ls Transcripts)'):
+            with self.subTest(command=command):
+                self.assertTrue(self.reads([self.shell(command)]))
+        for command in ('cat repo/sessions/x.py', '(cd repo; cat sessions/x.py)', 'ls .codex/hooks.json'):
+            with self.subTest(command=command):
+                self.assertEqual(self.reads([self.shell(command)]), [])
+        event = {'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'name': 'Bash',
+                 'input': {'command': '(cd ~/.codex; cat sessions/x)'}}]}}
+        self.assertTrue(self.reads([event]))
+
 
 if __name__ == '__main__':
     unittest.main()

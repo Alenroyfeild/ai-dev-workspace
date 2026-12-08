@@ -374,6 +374,16 @@ def _session_store_path(path, home_scopes=()):
     return any(part in ('.claude', '.codex') for i in stores for part in parts[:i])
 
 
+_CLIENT_DIR_TEXT = re.compile(r'\.codex|\.claude|codex_home|\.trial-home', re.I)
+_STORE_WORD_TEXT = re.compile(r'(?<![A-Za-z0-9_])(?:sessions|transcripts|rollouts)(?![A-Za-z0-9_])', re.I)
+
+
+def _names_session_store(command):
+    """Raw-text backstop for shell forms the parser does not follow (subshells, loops, eval)."""
+    return (isinstance(command, str) and bool(_CLIENT_DIR_TEXT.search(command))
+            and bool(_STORE_WORD_TEXT.search(command)))
+
+
 def outside_reads(events, provider, root, home=None, *, trial_root=None):
     """Record paths named in tool requests, including unsuccessful read attempts."""
     root = Path(root).resolve()
@@ -448,8 +458,11 @@ def outside_reads(events, provider, root, home=None, *, trial_root=None):
                         continue
                     if command_cwd != boundary and boundary not in command_cwd.parents:
                         add(root, expanded, sensitive_read=False)
+                found = len(paths)
                 for cwd, path, is_read in shell_reads(command, command_cwd, home=home):
                     add(cwd, path, package_read=is_read and _package_read_command(command), sensitive_read=is_read)
+                if len(paths) == found and _names_session_store(command):
+                    paths.add('[possible session-store read]')
             elif item.get('type') == 'mcp_tool_call' and isinstance(item.get('arguments'), dict):
                 for name in ('path', 'file_path', 'directory', 'repo_path'):
                     add(root, item['arguments'].get(name))
@@ -465,8 +478,11 @@ def outside_reads(events, provider, root, home=None, *, trial_root=None):
                     continue
                 if block.get('name') == 'Bash':
                     command = inputs.get('command')
+                    found = len(paths)
                     for cwd, path, is_read in shell_reads(command, root, home=home):
                         add(cwd, path, package_read=is_read and _package_read_command(command), sensitive_read=is_read)
+                    if len(paths) == found and _names_session_store(command):
+                        paths.add('[possible session-store read]')
                 elif block.get('name') in ('Read', 'Grep', 'Glob', 'Edit', 'MultiEdit', 'Write') or str(block.get('name')).startswith('mcp__'):
                     for name in ('path', 'file_path', 'directory', 'repo_path'):
                         add(root, inputs.get(name), package_read=block.get('name') in ('Read', 'Grep', 'Glob'),
