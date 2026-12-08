@@ -1,0 +1,1 @@
+Changed: when a task has no saved next action, the start brief, hooks, `ws resume` and the MCP brief now offer `ws checkpoint ID --status in_progress --next "<exact next step>"` before the done command, the same placeholder `ws claim` shows. Tasks whose saved action cannot be rendered safely keep the done-only line.

@@ -337,7 +337,8 @@ class ResumeTests(Base):
         core.claim(self.root, 'T-2', 'synthetic')
         text = resume.build(self.root, 'T-2')
         self.assertIn('Next action: Not saved', text)
-        self.assertNotIn('--status in_progress --next', text)
+        self.assertNotIn('--next "Follow', text)  # only the placeholder, never template text, is offered
+        self.assertIn('--next "<exact next step>"', text)
         self.assertIn('ws checkpoint T-2 --status done', text)
 
     def test_mcp_brief_names_no_shell_command_outside_saved_text(self):
@@ -365,6 +366,25 @@ class ResumeTests(Base):
         for text in (resume.build(self.root, 'T-2'), resume.build(self.root, 'T-2', mcp=True)):
             self.assertIn('no next action saved yet', text)
             self.assertNotIn('review the saved next action', text)
+
+    def test_unsaved_next_action_offers_in_progress_form_first(self):
+        placeholder = 'ws checkpoint T-2 --status in_progress --next "<exact next step>"'
+        self.assertEqual(resume.checkpoint_commands('T-2', '', unsaved=True), [placeholder, 'ws checkpoint T-2 --status done'])
+        # An action that exists but cannot be rendered keeps the done-only line.
+        self.assertEqual(resume.checkpoint_commands('T-2', 'unsafe\x00action', unsaved=False), ['ws checkpoint T-2 --status done'])
+        self.assertEqual(resume.checkpoint_commands('T-2', '', unsaved=False), ['ws checkpoint T-2 --status done'])
+        core.task_new(self.root, 'T-2', 'Unstarted task')
+        core.claim(self.root, 'T-2', 'synthetic')
+        text = resume.build(self.root, 'T-2')
+        self.assertLess(text.index(placeholder), text.index('Checkpoint: ws checkpoint T-2 --status done'))
+        self.assertIn('no next action saved yet', text)
+        mcp = resume.build(self.root, 'T-2', mcp=True)
+        self.assertIn('checkpoint tool with {"id": "T-2", "status": "in_progress", "next": "<exact next step>"}', mcp)
+        with mock.patch.object(core, 'WINDOWS', True):
+            self.assertIn('"next": "<exact next step>"', resume.build(self.root, 'T-2', mcp=True))
+        brief = resume.brief_with_commands(self.root, core.brief(self.root, 'T-2'))
+        self.assertIn(placeholder, brief)
+        self.assertLess(len(brief.split()), core.BRIEF_TOTAL_WORDS)
 
     def test_mcp_names_tools_with_the_exact_saved_action(self):
         action = 'run tests; $(echo x) "quoted"'
