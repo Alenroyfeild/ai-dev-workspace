@@ -186,10 +186,10 @@ def redact(text):
 # Terminal control sequences: string types (OSC, DCS, SOS, PM, APC) end at BEL or ST on the same line, so an unterminated one
 # cannot swallow later lines; then CSI, other ESC sequences, and every leftover C0 (not newline or tab), DEL and C1 control.
 TERMINAL_CONTROL_RE = re.compile(
-    r'(?:\x1b[\]PX^_]|[\x90\x98\x9d\x9e\x9f])[^\x07\x1b\x9c\n]*(?:\x07|\x1b\\|\x9c)'
+    r'(?:\x1b[\]PX^_]|[\x90\x98\x9d\x9e\x9f])[^\x07\x1b\x80-\x9f\n]*(?:\x07|\x1b\\|\x9c)'
     r'|(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]'
     r'|\x1b[ -/]*[0-~]?'
-    r'|[\x00-\x08\x0b-\x1f\x7f-\x9f]')
+    r'|\r(?!\n)|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]')
 
 
 def strip_terminal(text):

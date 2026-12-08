@@ -2,6 +2,10 @@
 import io
 import json
 import os
+import subprocess
+import sys
+import time
+from pathlib import Path
 from contextlib import redirect_stdout
 from unittest import mock
 
@@ -36,6 +40,18 @@ class StripTests(Base):
         self.assertIs(core.printable(text), text)
         self.assertEqual(core.printable_tree({'a': [text, 1, None]}), {'a': [text, 1, None]})
 
+    def test_crlf_pairs_stay_and_clean_text_is_not_redacted_again(self):
+        text = 'one\r\ntwo ' + TOKEN[:8] + ' ' + 'x\r\n'
+        self.assertIs(core.printable(text), text)
+        self.assertEqual(core.printable('a\rb\r\nc'), 'ab\r\nc')
+        self.assertEqual(core.printable_tree({'k': text}), {'k': text})
+
+    def test_hostile_lines_are_stripped_in_linear_time(self):
+        for text in ('\x9d' * 200000, '\x90' * 200000, '\x1b]' * 100000, '\x1b]' + 'a' * 200000, '\x9b1' * 100000, '\x1b[' * 100000):
+            start = time.monotonic()
+            core.strip_terminal(text)
+            self.assertLess(time.monotonic() - start, 5, repr(text[:6]))
+
     def test_a_token_split_by_an_escape_is_redacted_after_stripping(self):
         split = TOKEN[:12] + '\x1b[0m' + TOKEN[12:]
         self.assertNotIn(TOKEN, core.printable('use ' + split))
@@ -57,16 +73,68 @@ class OutputTests(Base):
         result = run_ws('--workspace-root', self.root, *args, **kw)
         return result.stdout + result.stderr
 
-    def test_text_commands_print_no_controls_from_a_hand_edited_task(self):
-        self.edit('Next action', EVIL)
-        self.edit('Handoff', 'Decision: keep ' + EVIL)
-        self.edit('Blockers', 'Waiting ' + EVIL)
-        self.target.write_text(core.set_meta(self.target.read_text(), {'title': 'Title' + OSC_TITLE}))
-        for args in (('brief',), ('brief', '--hook', '--client', 'codex'), ('needs-you', '--text'), ('status', '--text'),
-                     ('task', 'show', 'T-1'), ('task', 'show', 'T-1', '--start-here'), ('task', 'show', 'T-1', '--section', 'Next action'),
-                     ('task', 'list'), ('resume', 'T-1'), ('export', '--handoff', 'T-1'), ('search', 'Finish'), ('recap',), ('pr-notes', 'T-1')):
+    def test_text_commands_print_the_edited_text_without_controls(self):
+        self.edit('Next action', 'MARKNEXT ' + EVIL)
+        self.edit('Handoff', 'Decision: MARKHAND keep ' + EVIL)
+        self.edit('Blockers', 'MARKBLOCK ' + EVIL)
+        self.target.write_text(core.set_meta(self.target.read_text(), {'title': 'MARKTITLE' + OSC_TITLE}))
+        for args, marker in ((('brief',), 'MARKNEXT'), (('brief', '--hook', '--client', 'codex'), 'MARKNEXT'),
+                             (('task', 'show', 'T-1'), 'MARKNEXT'), (('task', 'show', 'T-1', '--start-here'), 'MARKNEXT'),
+                             (('task', 'show', 'T-1', '--section', 'Next action'), 'MARKNEXT'), (('task', 'list'), 'MARKNEXT'),
+                             (('resume', 'T-1'), 'MARKNEXT'), (('export', '--handoff', 'T-1'), 'MARKNEXT'),
+                             (('search', 'MARKHAND'), 'MARKHAND'), (('recap',), 'MARKHAND'), (('pr-notes', 'T-1'), 'MARKHAND')):
             with self.subTest(args=args):
-                self.assertFalse(has_control(self.ws(*args)), args)
+                out = self.ws(*args, input=json.dumps({'hook_event_name': 'SessionStart', 'source': 'startup'}))
+                self.assertIn(marker, out)
+                self.assertFalse(has_control(out), args)
+
+    def test_blocked_task_lists_print_the_edited_text_without_controls(self):
+        core.checkpoint(self.root, 'T-1', 'blocked', 'placeholder')
+        self.edit('Next action', 'MARKNEXT ' + EVIL)
+        self.edit('Blockers', 'MARKBLOCK ' + EVIL)
+        for args, marker in ((('needs-you', '--text'), 'MARKBLOCK'), (('status', '--text'), 'MARKNEXT')):
+            with self.subTest(args=args):
+                out = self.ws(*args)
+                self.assertIn(marker, out)
+                self.assertFalse(has_control(out), args)
+
+    def test_notices_print_saved_feedback_text_without_controls(self):
+        self.ws('feedback', 'add', 'MARKFEED note')
+        path = next(p for p in Path(self.root).rglob('*') if p.is_file() and 'MARKFEED' in p.read_text(errors='ignore') and '.git' not in p.parts)
+        path.write_text(path.read_text().replace('MARKFEED', 'MARKFEED' + OSC_TITLE + CSI))
+        out = self.ws('notices')
+        self.assertIn('MARKFEED', out)
+        self.assertFalse(has_control(out))
+
+    def test_task_item_prints_a_captured_item_without_controls(self):
+        rows = [{'type': 'response_item', 'payload': {'type': 'message', 'role': 'user',
+                 'content': [{'type': 'input_text', 'text': 'Use lane lane-blue only; MARKITEM stays.'}]}},
+                {'type': 'response_item', 'payload': {'type': 'function_call', 'name': 'Read'}},
+                {'type': 'response_item', 'payload': {'type': 'message', 'role': 'assistant',
+                 'content': [{'type': 'output_text', 'text': 'Next step: run the focused tests now.'}]}}]
+        rollout = self.root / 'rollout.jsonl'
+        rollout.write_text('\n'.join(map(json.dumps, rows)))
+        self.assertTrue(core.capture_decisions(self.root, str(rollout), 'codex'))
+        self.target.write_text(self.target.read_text().replace('MARKITEM', 'MARKITEM' + EVIL))
+        number = next(i for i, item in enumerate(core.task_items(self.root, 'T-1'), 1) if 'MARKITEM' in item)
+        kit = Path(__file__).resolve().parents[1]
+        result = subprocess.run([sys.executable, str(kit / 'bin/ws'), '--workspace-root', str(self.root), 'task', 'show', 'T-1', '--item', str(number)],
+                                env=os.environ.copy(), capture_output=True, timeout=120)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        text = result.stdout.decode('utf-8')
+        self.assertIn('MARKITEM', text)
+        self.assertFalse(has_control(text))
+
+    def test_error_and_notice_text_on_stderr_loses_controls(self):
+        def noisy(_value): print('MARKERR ' + EVIL, file=sys.stderr); print(TOKEN[:9] + '\x1b[0m' + TOKEN[9:], file=sys.stderr)
+        with mock.patch.object(cli, 'out', noisy):
+            result = run_ws('--workspace-root', self.root, 'notices')
+        self.assertIn('MARKERR Fix it now', result.stderr)
+        self.assertFalse(has_control(result.stderr))
+        self.assertNotIn(TOKEN, result.stderr)
+        result = run_ws('--workspace-root', self.root, 'task', 'show', 'NO-SUCH')  # the shared error print
+        self.assertIn('ws:', result.stderr)
+        self.assertNotEqual(sys.stderr.__class__.__name__, '_CleanStream')  # main puts the real stream back
 
     def test_json_output_is_cleaned_value_by_value(self):
         self.edit('Next action', EVIL)
