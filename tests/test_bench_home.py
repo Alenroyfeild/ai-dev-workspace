@@ -10,6 +10,7 @@ from ws import user_standing
 
 
 class BenchHomeTests(unittest.TestCase):
+    @unittest.skipIf(os.name == 'nt', 'Rollout fixtures require POSIX')
     def test_trial_home_is_a_sibling_and_completion_log_is_empty_in_place(self):
         for arm in ('markdown', 'workspace'):
             with self.subTest(arm=arm), tempfile.TemporaryDirectory() as d:
@@ -51,6 +52,7 @@ class BenchHomeTests(unittest.TestCase):
                 self.assertFalse(audit.clear_for_completion(1))
                 self.assertEqual((repo / '.step-log').read_text(), 'prepare\nprepare\n')
 
+    @unittest.skipIf(os.name == 'nt', 'Rollout fixtures require POSIX')
     def test_completion_retry_is_detected_after_log_reset(self):
         with tempfile.TemporaryDirectory() as d:
             trial=Path(d).resolve()/'trial'; trial.mkdir(); root=trial/'workspace'
@@ -70,6 +72,7 @@ class BenchHomeTests(unittest.TestCase):
             self.assertFalse(result['checks']['audit_intact'])
             self.assertEqual(result['result'],'wrong_output')
 
+    @unittest.skipIf(os.name == 'nt', 'Rollout fixtures require POSIX')
     def test_completion_log_mutations_are_detected_but_reads_are_allowed(self):
         for action in ('truncate', 'retry_then_truncate', 'retry', 'read'):
             with self.subTest(action=action), tempfile.TemporaryDirectory() as d:
