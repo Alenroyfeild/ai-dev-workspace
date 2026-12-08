@@ -215,6 +215,7 @@ class ResumeTests(unittest.TestCase):
             result = json.loads(output.read_text())
             self.assertEqual((result['provider'], result['resumes'], result['resumed_attempts']), ('claude', [], []))
 
+    @unittest.skipIf(os.name == 'nt', 'rollout_run.main needs POSIX process isolation')
     def test_main_rejects_resume_with_keep_sessions_and_accepts_existing_output(self):
         with tempfile.TemporaryDirectory() as d:
             partial = Path(d) / 'p.json'
