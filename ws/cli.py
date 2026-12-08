@@ -1066,7 +1066,7 @@ def _main(argv=None):
                 raise core.WsError(f'--note needs SECTION=TEXT; got "{bad[0]}".')
             notes = dict(n.split('=', 1) for n in a.note)
             if command:
-                if a.status is not None and core.STATUS_ALIASES.get(a.status.strip().lower(), a.status.strip().lower()) != 'done':
+                if a.status is not None and a.status != 'done':
                     raise core.WsError('With a command, status comes from its exit code; omit `--status` (only `--status done` is allowed: done if it passes, in_progress if it fails).')
                 from . import check as check_command
                 return check_command.run(root, a.id, command, a.next, a.expected_sha, a.worker, a.token, notes, finish=a.status is not None)

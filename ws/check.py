@@ -66,8 +66,9 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
     snapshot = core.task_read(root, task_id, ['Next action'])
     if snapshot.get('conflicted'):
         raise core.WsError(core.conflict_hint(task_id))
+    given_next = next_action
     saved_next = snapshot['sections']['Next action']
-    next_action = next_action if next_action is not None else saved_next
+    next_action = given_next if given_next is not None else saved_next
     if not next_action and not finish:
         raise core.WsError('No saved next action; pass `--next "<exact next action>"` before running the check.')
 
@@ -84,8 +85,9 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         sha = expected_sha if expected_sha is not None else after['sha']
         if code == 0:
             status = 'done' if finish or after['meta'].get('status') == 'done' else 'review'
-        if finish and code == 0 and next_action == saved_next and next_action: next_action = ''  # done keeps no old next step
-        elif finish and not next_action: next_action = 'Fix the failing check and run it again.'
+        if finish:  # like `ws checkpoint --status done`: a given --next is kept; the saved one is not carried into done
+            if code == 0: next_action = given_next or ''
+            else: next_action = given_next or saved_next or 'Fix the failing check and run it again.'
         core.checkpoint(root, task_id, status, next_action, sha, worker, token, note_values)
         print(f'ws check: checkpoint saved with status {status}.', file=sys.stderr)
     except (core.WsError, OSError) as exc:

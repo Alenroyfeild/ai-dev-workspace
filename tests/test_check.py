@@ -166,3 +166,30 @@ class CheckFuseTests(Base):
         self.assertIn('nothing new: skip', template)
         self.assertIn('ws checkpoint <ID> --status done` when there is no test to run', handoff)
         self.assertNotIn('done: explicit `ws checkpoint', template)
+
+    def test_done_pass_with_no_saved_next_leaves_next_empty(self):
+        core.checkpoint(self.root, 'T-1', 'done')
+        result = self._check('--status', 'done', '--', sys.executable, '-c', 'print(1)')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        saved = core.task_read(self.root, 'T-1', ['Next action'])
+        self.assertEqual(saved['meta']['status'], 'done')
+        self.assertEqual(saved['sections']['Next action'], '')
+
+    def test_done_pass_clears_saved_next(self):
+        result = self._check('--status', 'done', '--', sys.executable, '-c', 'print(1)')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(core.task_read(self.root, 'T-1', ['Next action'])['sections']['Next action'], '')
+
+    def test_done_pass_keeps_explicit_next_even_if_equal_to_saved(self):
+        result = self._check('--next', 'Run the focused check.', '--status', 'done', '--', sys.executable, '-c', 'print(1)')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        saved = core.task_read(self.root, 'T-1', ['Next action'])
+        self.assertEqual(saved['meta']['status'], 'done')
+        self.assertEqual(saved['sections']['Next action'], 'Run the focused check.')
+
+    def test_done_fail_prefers_explicit_next(self):
+        result = self._check('--next', 'Look at the log.', '--status', 'done', '--', sys.executable, '-c', 'raise SystemExit(2)')
+        self.assertEqual(result.returncode, 2)
+        saved = core.task_read(self.root, 'T-1', ['Next action'])
+        self.assertEqual(saved['meta']['status'], 'in_progress')
+        self.assertEqual(saved['sections']['Next action'], 'Look at the log.')
