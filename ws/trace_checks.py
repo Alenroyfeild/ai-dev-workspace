@@ -148,6 +148,15 @@ def _name(word):
 
 HEREDOC = re.compile(r'(?<!<)<<(-?)[ \t]*(?:\'(\w+)\'|"(\w+)"|(\w+))')
 
+NULLS = ('/dev/null', 'nul')
+ASSIGN = re.compile(r'[A-Za-z_]\w*=')
+UNQUOTE = re.compile(r"""'([^']*)'|"((?:\\.|[^"\\])*)"|\\([ \t;&|<>"'\\])""")
+VALUED = {'env': ('-u', '-C', '-S'), 'timeout': ('-s', '-k', '--signal', '--kill-after'),
+          'uv': ('--with', '--python', '-p', '--project', '--directory', '--group', '--extra', '--env-file'),
+          'xargs': ('-I', '-n', '-P', '-d', '-L', '-s', '-E'), 'truncate': ('-s', '--size', '-r', '--reference'),
+          'touch': ('-t', '-d', '-r', '--date', '--reference'), 'restore': ('-s', '--source')}
+
+
 def _heredocs(command):
     out, skip = [], None
     for line in command.split('\n'):
@@ -161,64 +170,129 @@ def _heredocs(command):
         out.append(HEREDOC.sub('', line))
     return None if skip is not None else '\n'.join(out)
 
-def _shell(command, cwd='', depth=0):
-    """Yield ordered effects and whether the overall exit proves each segment ran."""
+
+def _lex(command):
+    """Tokens of a command whose structure can be read, else None."""
     if isinstance(command, list) and all(isinstance(word, str) for word in command): command = shlex.join(command)
-    if not isinstance(command, str) or not command.strip() or len(command) > 65536 or depth > 1:
-        yield 'unknown', [], False
-        return
+    if not isinstance(command, str) or not command.strip() or len(command) > 65536: return None
     command = _heredocs(command)
     if (command is None or chr(96) in command or '$(' in command
             or re.search(r'(?:^|[;\n])\s*(?:if|for|while|until|case|eval)\b', command)):
-        yield 'unknown', [], False
-        return
+        return None
     lexed = SHELL_TOKEN.findall(command)
     tokens = [t for t in lexed if t == '\n' or (t.strip() and not t.startswith(('#', '\\\n')))]
     if (''.join(lexed) != command or {'||', '&'} & set(tokens)
             or any(a == b == '<' for a, b in zip(tokens, tokens[1:]))):
-        yield 'unknown', [], False
-        return
+        return None
     while tokens and tokens[-1] in (';', '\n'): tokens.pop()
-    boundary = max((i for i,t in enumerate(tokens) if t in (';', '|', '\n')), default=-1)
+    return tokens
+
+
+def _unquote(word):
+    return UNQUOTE.sub(lambda m: next(part for part in m.groups() if part is not None), word)
+
+
+def _segments(tokens):
+    """Yield (words, redirect targets, dangling redirect, ordered-and-last) per simple command."""
+    boundary = max((i for i, t in enumerate(tokens) if t in (';', '|', '\n')), default=-1)
     start = 0
     for i, token in enumerate(tokens + [';']):
         if token not in ('&&', ';', '|', '\n'): continue
         words, redirects, target = [], [], ''
-        certain = start > boundary
         for word in tokens[start:i]:
             if target:
                 if target.startswith('>') and not target.endswith('&'): redirects.append(word)
                 target = ''
-            elif re.fullmatch(r'\d*(?:>>?|<)&?', word):
-                target = word.lstrip('0123456789')
+            elif re.fullmatch(r'\d*(?:>>?|<)&?', word): target = word.lstrip('0123456789')
             else: words.append(word)
-        if target: yield 'unknown', [], False
+        yield list(map(_unquote, words)), list(map(_unquote, redirects)), bool(target), start > boundary
         start = i + 1
-        def unquote(word):
-            return re.sub(r"""'([^']*)'|"((?:\\.|[^"\\])*)"|\\([ \t;&|<>"'\\])""",
-                          lambda m: next(part for part in m.groups() if part is not None), word)
-        words, redirects = list(map(unquote, words)), list(map(unquote, redirects))
-        paths = [p for p in redirects if p.casefold() not in ('/dev/null', 'nul')]
-        while words and (re.match(r'^[A-Za-z_]\w*=', words[0]) or _name(words[0]) in ('env', 'command', 'time')):
-            words = words[2:] if words[0] == 'env' and words[1:2] == ['-i'] else words[1:]
-        name, args = (_name(words[0]), words[1:]) if words else ('', [])
+
+
+def _skip(args, valued=()):
+    """Drop leading options (and the values of those that take one) and NAME=value words."""
+    i = 0
+    while i < len(args) and (args[i].startswith('-') and args[i] != '-' or ASSIGN.match(args[i])):
+        i += 2 if args[i] in valued else 1
+    return args[i:]
+
+
+def _unwrap(words):
+    """Strip env, nohup, timeout, uv run and friends. Returns name, args and whether xargs hid the run."""
+    unproven = False
+    while words:
+        name, args = _name(words[0]), words[1:]
+        if ASSIGN.match(words[0]) or name in ('time', 'nohup'): words = _skip(args)
+        elif name == 'command': return ('', [], unproven) if args[:1] in (['-v'], ['-V']) else _unwrap(args)
+        elif name == 'env': words = _skip(args, VALUED['env'])
+        elif name == 'timeout': words = _skip(args, VALUED['timeout'])[1:]
+        elif name in ('uv', 'poetry', 'pipenv') and args[:1] == ['run']: words = _skip(args[1:], VALUED.get(name, ()))
+        elif name == 'xargs': words, unproven = _skip(args, VALUED['xargs']), True
+        else: return name, args, unproven
+    return '', [], unproven
+
+
+def _operands(args, valued=()):
+    out, i, rest = [], 0, False
+    while i < len(args):
+        if rest or not args[i].startswith('-') or args[i] == '-': out.append(args[i])
+        elif args[i] == '--': rest = True
+        elif args[i] in valued: i += 1
+        i += 1
+    return out
+
+
+def _git_edits(args):
+    while args[:1] in (['-C'], ['-c']): args = args[2:]
+    sub, rest = (args[0], args[1:]) if args else ('', [])
+    if sub == 'apply': return ([] if '--check' in rest else [None]), False
+    if sub in ('checkout', 'restore', 'rm', 'mv', 'clean'):
+        if sub == 'clean' and {'-n', '--dry-run'} & set(rest): return [], False
+        paths = rest[rest.index('--') + 1:] if '--' in rest else _operands(rest, VALUED['restore']) if sub != 'checkout' else []
+        return (paths, False) if paths else ([], True)
+    if sub == 'stash' and rest[:1] in (['list'], ['show']): return [], False
+    return [], sub in ('reset', 'stash', 'merge', 'pull', 'rebase')
+
+
+def _edits(name, args):
+    """Paths a file-changing command writes (None: path unreadable), and whether it only possibly edits."""
+    ops = _operands(args, VALUED.get(name, ()))
+    target = next((args[i + 1] for i, a in enumerate(args[:-1]) if a in ('-t', '--target-directory')), None)
+    if name == 'tee': return [a for a in ops if a.casefold() not in NULLS], False
+    if name in ('sed', 'perl') and any(re.fullmatch(r'-[a-zA-Z]*i.*|--in-place(?:=.*)?', x) for x in args if x.startswith('-')):
+        return [arg for arg in args if arg and not arg.startswith('-')][1:] or [None], False
+    if name == 'patch':
+        operands = [arg for arg in args if not re.fullmatch(r'-p\d+|--strip=\d+', arg)]
+        return [operands[0] if operands and not operands[0].startswith('-') else None], False
+    if name in ('mv', 'rm', 'truncate', 'touch'): return ops, False
+    if name in ('cp', 'install', 'ln'): return ([target] if target else ops[-1:] if len(ops) > 1 or name != 'cp' else []), False
+    return _git_edits(args) if name == 'git' else ([], False)
+
+
+def _shell(command, cwd='', depth=0):
+    """Yield ordered effects and whether the overall exit proves each segment ran."""
+    tokens = _lex(command) if depth <= 1 else None
+    if tokens is None:
+        yield 'unknown', [], False
+        return
+    for words, redirects, dangling, certain in _segments(tokens):
+        if dangling: yield 'unknown', [], False
+        paths = [p for p in redirects if p.casefold() not in NULLS]
+        name, args, unproven = _unwrap(words)
+        certain = certain and not unproven
         if name in ('sh', 'bash', 'zsh') and len(args) >= 2 and args[0] in ('-c', '-lc'):
             for kind, nested, proven in _shell(args[1], cwd, depth + 1):
                 yield kind, nested, certain and proven
         if name == 'cd' and len(args) == 1: cwd = _path(cwd, args[0])
-        if name == 'tee': paths += [arg for arg in args if not arg.startswith('-') and arg.casefold() not in ('/dev/null', 'nul')]
-        if name in ('sed', 'perl') and any(re.fullmatch(r'-[a-zA-Z]*i.*|--in-place(?:=.*)?', x) for x in args if x.startswith('-')):
-            operands = [arg for arg in args if arg and not arg.startswith('-')]
-            paths += operands[1:] or [None]
-        if name == 'patch':
-            operands = [arg for arg in args if not re.fullmatch(r'-p\d+|--strip=\d+', arg)]
-            paths += [operands[0] if operands and not operands[0].startswith('-') else None]
-        if name == 'git' and args[:1] == ['apply'] and '--check' not in args: paths.append(None)
+        edited, possible = _edits(name, args)
+        paths += edited
         if name.startswith(('(', '{')) or name.startswith('python') and args[:1] == ['-c']:
             yield 'unknown', [], False
         if paths: yield 'edit', [_path(cwd, p) if p and not re.search(r'[$*?]', p) else None for p in paths], certain
+        if possible: yield 'possible', [], certain
         effect = _command_kind(name, args)
         if effect: yield effect, [], certain
+
 
 def _path(cwd, value):
     path = value.replace('\\', '/')
@@ -228,7 +302,8 @@ def _command_kind(name, args):
     if re.fullmatch(r'python(?:3(?:\.\d+)?)?', name) and args:
         name, args = (_name(args[1]), args[2:]) if args[0] == '-m' and len(args) > 1 else (_name(args[0]), args[1:])
     if name == 'ws' and args[:1] == ['--workspace-root']: args = args[2:]
-    if set(args) & {'--help', '--version', '--collect-only', '--dry-run', '-h'}: return ''
+    if any(a in ('--help', '--version', '--dry-run', '--fixtures', '--markers', '-h') or
+           len(a) >= 4 and '--collect-only'.startswith(a) for a in args): return ''
     if name == 'ws' and args[:1] == ['check']: return 'both'
     if name == 'ws' and args[:1] == ['checkpoint']: return 'checkpoint'
     if (name in ('pytest', 'unittest', 'test-parallel') or
@@ -254,6 +329,10 @@ def _effects(name, raw):
         yield 'unknown', [], False
     elif CHECKPOINT_TOOL.fullmatch(name):
         yield 'checkpoint', [], True
+    elif name.startswith('mcp__') and re.search(r'write|edit|create|delete|move', name.rsplit('__', 1)[-1], re.I):
+        paths = [v for k, x in args.items() if re.search(r'path|file|source|dest|target|dir', k, re.I)
+                 for v in (x if isinstance(x, list) else [x]) if isinstance(v, str)]
+        yield 'edit', paths or [None], True
 
 POSSIBLE_EDIT = re.compile(
     r"""\b(?:apply_patch|write_text|write_bytes|writeFile(?:Sync)?|tee)\b|\bgit\s+apply\b|"""
@@ -279,12 +358,12 @@ def run_checks(calls, protected):
         opaque = any(kind == 'unknown' for kind, _, _ in effects)
         unreadable += opaque
         for kind, paths, certain in effects:
-            if kind == 'unknown' or None in paths:
+            if kind in ('unknown', 'possible') or None in paths:
                 raw = _raw(arguments)
                 protected_prefix = any(mask.removesuffix('*') in raw.replace('\\\\', '/').replace('\\', '/')
                                        for mask in protected)
-            if kind == 'unknown':
-                if POSSIBLE_EDIT.search(raw):
+            if kind in ('unknown', 'possible'):
+                if kind == 'possible' or POSSIBLE_EDIT.search(raw):
                     for key in results:  # a missing run stays a failure; a proof or no-edit state is no longer certain
                         if results[key] in ('pass', 'not-applicable'): results[key] = 'unknown'; numbers.pop(key, None)
                     possible_protected |= protected_prefix
@@ -294,7 +373,7 @@ def run_checks(calls, protected):
             elif kind == 'edit':
                 results = dict.fromkeys(results, 'fail')
                 numbers.clear()
-                if any(fnmatch.fnmatch(path, mask) or fnmatch.fnmatch(path, '*/' + mask)
+                if any(fnmatch.fnmatch(path, mask) or fnmatch.fnmatch(path, '*/' + mask) or fnmatch.fnmatch(path + '/x', mask)
                        for path in (_path('', p) for p in paths if p) for mask in protected):
                     touched.append(number)
                 if None in paths: possible_protected |= protected_prefix
