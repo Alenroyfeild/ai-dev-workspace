@@ -78,7 +78,10 @@ def readable(value, indent=''):
 
 
 def out(value):
-    print(value if isinstance(value, str) else readable(value) if human() else json.dumps(value, indent=2, ensure_ascii=False))
+    """The one place printed text passes through: raw terminal controls are removed (JSON text is cleaned value by value, so its structure stays)."""
+    if isinstance(value, str): print(core.printable(value))
+    elif human(): print(core.printable(readable(value)))
+    else: print(json.dumps(core.printable_tree(value), indent=2, ensure_ascii=False))
 
 
 def show(plan, summary):
@@ -301,7 +304,21 @@ class WsParser(argparse.ArgumentParser):
 RELOAD_NOTE = 'Note: running assistant sessions and MCP servers keep the old code until you start a new session or reload MCP connections.'
 
 
+class _CleanStream:
+    """stderr reaches the same terminal as stdout: every write loses raw terminal controls (and is redacted again if that changed it)."""
+    def __init__(self, stream): self._stream = stream
+    def write(self, text): return self._stream.write(core.printable(text) if isinstance(text, str) else text)
+    def __getattr__(self, name): return getattr(self._stream, name)
+
+
 def main(argv=None):
+    stderr = sys.stderr
+    if stderr is not None: sys.stderr = _CleanStream(stderr)  # fd 2 closed: sys.stderr is None and print() skips it
+    try: return _main(argv)
+    finally: sys.stderr = stderr
+
+
+def _main(argv=None):
     if core.WINDOWS:  # the pip/pipx `ws` script skips bin/ws, whose cp1252 pipes cannot carry non-ASCII text
         for stream in (sys.stdin, sys.stdout, sys.stderr): getattr(stream, 'reconfigure', lambda **_: None)(encoding='utf-8')
     p = WsParser(prog='ws', description='AI Dev Workspace: shared memory and coordination for AI-assisted development.',
@@ -579,15 +596,15 @@ def main(argv=None):
             if result and result.get('undone'):
                 message = ('Kept edited repo wiring; ' if result.get('partial') else 'Removed repo wiring; ')
                 message += ('private memory deleted at ' if result.get('memory_deleted') else 'private memory kept at ') + result['root']
-                print(message)
+                out(message)
                 return 2 if result.get('partial') else 0
             if result:
-                print(('Partial setup: ' if result.get('partial') else 'Already set up: ' if result['already'] else 'Set up: ') + result['root'] + '; assistants: ' + (', '.join(result['assistants']) or 'none detected') + ('; Codex: ' + result.get('codex_status', 'connected')))
+                out(('Partial setup: ' if result.get('partial') else 'Already set up: ' if result['already'] else 'Set up: ') + result['root'] + '; assistants: ' + (', '.join(result['assistants']) or 'none detected') + ('; Codex: ' + result.get('codex_status', 'connected')))
                 if result['already'] and a.assistants is None and not {'claude', 'codex'}.issubset(result['assistants']):
-                    print('To add assistants, run ws start --assistants claude,codex (include the assistants you want).')
-                print('Open this repo in Claude or Codex as usual; trust local hooks/MCP when asked.')
-                print('Next: ' + ('task ' + result['task'] if result['task'] else 'no saved task') + ' (' + result['branch'] + '); work normally and save a checkpoint before stopping.')
-                if result.get('starter'): print(f"Looks like {repo.STARTERS[result['starter']]}: ws pack add {result['starter']} adds a few starter rules (optional).")
+                    out('To add assistants, run ws start --assistants claude,codex (include the assistants you want).')
+                out('Open this repo in Claude or Codex as usual; trust local hooks/MCP when asked.')
+                out('Next: ' + ('task ' + result['task'] if result['task'] else 'no saved task') + ' (' + result['branch'] + '); work normally and save a checkpoint before stopping.')
+                if result.get('starter'): out(f"Looks like {repo.STARTERS[result['starter']]}: ws pack add {result['starter']} adds a few starter rules (optional).")
                 if repo.plugin_duplicates(Path(result['root']), only=result.get('repo')):
                     print('Note: the ai-dev-workspace Claude Code plugin is also enabled, so Claude gets two briefs per session. Disable the plugin, or run ws start --undo here.', file=sys.stderr)
             return 2 if result and result.get('partial') else 0
@@ -600,9 +617,9 @@ def main(argv=None):
             collision_notices(cfg)
             for connection in cfg.get('connections', []):
                 if connection['client'] == 'codex':
-                    print('codex: not connected yet; run `ws connect codex` if you use Codex.')
+                    out('codex: not connected yet; run `ws connect codex` if you use Codex.')
                 else:
-                    print(f"{connection['client']}: {connection.get('note', 'already connected')}")
+                    out(f"{connection['client']}: {connection.get('note', 'already connected')}")
             out(f"Workspace '{cfg['name']}' created in {Path(a.dir).resolve()} (packs: {', '.join(cfg['packs']) or 'none'}).\n"
                 f"Next: cd {a.dir} && ws connect claude   (or codex, cursor, vscode, gemini)\n"
                 f"Then: ws task new <ID> \"<title>\" && ws claim <ID>   — guide: docs/SETUP.md")
@@ -650,7 +667,7 @@ def main(argv=None):
                 problem = f'workspace.json is unreadable ({exc}); fix or restore it, or run ws start --undo in a started repo.'
                 report = core.doctor(None, a.mcp)
             if problem: report['workspace_error'] = problem
-            if a.json and not a.text: print(json.dumps(report, indent=2, ensure_ascii=False))
+            if a.json and not a.text: print(json.dumps(core.printable_tree(report), indent=2, ensure_ascii=False))
             else: out(text_doctor(report) if a.text or human() else report)
             return 0
         if a.cmd == 'trace-check':  # no workspace needed: it reads only the named transcript
@@ -990,7 +1007,7 @@ def main(argv=None):
             if not a.handoff: raise core.WsError('Nothing to export. Next: pass --handoff [TASK].')
             if a.output:
                 portable_export.write_handoff(root, a.task, a.output); print(f'Wrote {a.output}', file=sys.stderr)
-            else: sys.stdout.write(portable_export.render_handoff(root, a.task))
+            else: sys.stdout.write(core.printable(portable_export.render_handoff(root, a.task)))
         elif a.cmd == 'notices':
             out('\n'.join(f"- {n['message']} → {n['suggest']}" for n in core.notices(root)) or 'Nothing to report.')
         elif a.cmd == 'validate':
@@ -1018,7 +1035,7 @@ def main(argv=None):
                 if res['errors']: return 1
             elif getattr(a, 'item', None) is not None:
                 if a.section or a.start_here: raise core.WsError('--item cannot be combined with --section or --start-here.')
-                sys.stdout.buffer.write(core.task_item(root, a.id, a.item).encode('utf-8'))
+                sys.stdout.buffer.write(core.printable(core.task_item(root, a.id, a.item)).encode('utf-8'))
             elif getattr(a, 'start_here', False):
                 if a.section: raise core.WsError('--start-here prints the whole page; drop --section, or use --section without --start-here.')
                 out(core.start_here(root, a.id).rstrip('\n'))
@@ -1071,10 +1088,10 @@ def main(argv=None):
                 with saved_locally(): share_gate(sharing.standalone(root, 'decision', a.text))
         elif a.cmd == 'pr-notes':
             result = core.pr_notes(root, a.id, link=not a.no_link)
-            print(json.dumps(result, indent=2, ensure_ascii=False) if a.json else result['markdown'], end='' if not a.json else '\n')
+            print(json.dumps(core.printable_tree(result), indent=2, ensure_ascii=False) if a.json else core.printable(result['markdown']), end='' if not a.json else '\n')
         elif a.cmd == 'recap':
             result = core.recap(root, a.since)
-            print(json.dumps(result, indent=2, ensure_ascii=False) if a.json else result['markdown'], end='' if not a.json else '\n')
+            print(json.dumps(core.printable_tree(result), indent=2, ensure_ascii=False) if a.json else core.printable(result['markdown']), end='' if not a.json else '\n')
         elif a.cmd == 'know':
             from . import knowledge
             if a.action == 'add':
