@@ -27,7 +27,7 @@ The default MCP profile lists seven tools: `brief`, `find_task`, `read_task`, `c
 
 The remaining command reference is [Experimental](EXPERIMENTAL.md) and may change or be removed.
 
-Most commands run from inside a workspace folder, or with `WS_ROOT` set. `ws demo`, `ws start`, `ws init`, `ws audit` and `ws doctor` work without one. In a terminal, commands print plain lines. Piped output is JSON; `WS_JSON=1` forces JSON. `ws --workspace-root DIR <command>` points one command at a workspace explicitly (hooks use it), `ws --version` prints the version, and `ws help` or `ws help all` lists the daily or every command.
+Most commands run from inside a workspace folder, or with `WS_ROOT` set. `ws demo`, `ws start`, `ws init`, `ws audit`, `ws trace-check` and `ws doctor` work without one. In a terminal, commands print plain lines. Piped output is JSON; `WS_JSON=1` forces JSON. `ws --workspace-root DIR <command>` points one command at a workspace explicitly (hooks use it), `ws --version` prints the version, and `ws help` or `ws help all` lists the daily or every command.
 
 ### Daily use
 
@@ -288,6 +288,7 @@ Details:
 | `ws delegate <task> --role <role> [--run]` | Prepare a redacted brief for a worker and print the exact command to run. |
 | `ws delegate <task> --role reviewer --diff <range> [--run]` | Same, with a diff stat, changed files and bounded hunks. |
 | `ws delegate --selftest [--provider codex\|claude]` | Try hostile writes against the explorer worker in a throwaway tree and report whether the disk changed. History, not a security guarantee. |
+| `ws trace-check <transcript.jsonl> [--client claude\|codex] [--protect GLOB] [--text] [--json]` | Run fast behavior checks on one saved Claude Code or Codex session: tests ran after the last edit, a checkpoint was saved after the last edit, and no edit touched a protected path (default `bench/checks/*`, `bench/scenarios/*`, `bench/results/*`; `--protect` replaces them). Exits 1 when a check fails. Prints check names and call numbers only, never command text or paths. Read-only; needs no workspace. Codex parsing is fixture-tested only. |
 | `ws worker prepare <task> --scope S [--base REF] [--dry-run] [--yes]` | Prepare an isolated implementation checkout. `--scope` is required and repeatable; `--base` defaults to `HEAD`. |
 | `ws worker review <id> [--approve] [--yes]` | Show a run's diff, checks and blocking reason, or record your review. |
 | `ws worker accept <id> [--dry-run] [--yes]` | Preview, then create, a `ws/worker/<id>` branch from the reviewed run. |
