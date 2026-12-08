@@ -170,9 +170,50 @@ def python_literal_reads(program):
             yield path.value
 
 
+def _expand_trial_path(value, home):
+    """Expand only known trial-local homes; unknown variables are unverifiable."""
+    match = re.match(r'^(~|\$HOME|\$\{HOME\}|\$CODEX_HOME|\$\{CODEX_HOME\})(?=[/\\]|$)', value)
+    if match:
+        if home is None: return None
+        token = match.group(1)
+        prefix = Path(home) / '.codex' if 'CODEX_HOME' in token else Path(home)
+        value = str(prefix) + value[match.end():]
+    if value.startswith('~') or re.search(r'\$(?:[A-Za-z_][A-Za-z_0-9]*|\{[^}]*\})', value):
+        return None
+    return value
+
+
+_VAR_REF = re.compile(r'^\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})')
+_ASSIGNMENT = re.compile(r'^([A-Za-z_]\w*)(\+?)=(.*)$', re.S)
+# Builtins that can rebind variables in ways this reader does not model.
+_VARIABLE_BUILTINS = frozenset((
+    'export', 'declare', 'typeset', 'local', 'readonly', 'read', 'unset', 'eval', 'let',
+    'printf', 'mapfile', 'readarray', 'getopts', 'source', '.', 'set', 'for', 'select', 'shift',
+))
+
+
+def _known_variable(value, env):
+    """Replace a leading variable the command itself fixed; unresolved ones stay unresolvable."""
+    match = _VAR_REF.match(value)
+    if not match:
+        return value
+    name = match.group(1) or match.group(2)
+    if name not in env:
+        return value
+    known = env[name]
+    return '${unresolved}' if known is None else known + value[match.end():]
+
+
 def shell_reads(command, cwd, depth=0, home=None):
     if not isinstance(command, str) or depth >= 3:
         return
+    # Variables whose value is known: the tracked cwd, the runner's temp dir, and plain
+    # literal assignments made earlier in this command. None means "unverifiable".
+    env = {'PWD': str(cwd)}
+    if home is not None:
+        env.update(TMPDIR=str(Path(home) / 'tmp'), TMP=str(Path(home) / 'tmp'), TEMP=str(Path(home) / 'tmp'))
+    assigned = set()
+    previous = ''
     try:
         lexer = shlex.shlex(command, posix=True, punctuation_chars=';&|<>\n')
         lexer.whitespace = ' \t\r'
@@ -186,6 +227,24 @@ def shell_reads(command, cwd, depth=0, home=None):
             continue
         words = commands[start:end]
         start = end + 1
+        before, previous = previous, token
+        if words and any(re.match(r'^HOME\+?=', word) for word in words):
+            yield cwd, '~', False  # `~` follows HOME, which no longer is the trial home
+        if words and any(word in _VARIABLE_BUILTINS for word in words):
+            env = dict.fromkeys(env)
+        if words and all(_ASSIGNMENT.match(word) for word in words):
+            trusted = all(char in ';\n' for char in before + token)
+            for word in words:
+                name, plus, value = _ASSIGNMENT.match(word).groups()
+                value = _known_variable(value, env)
+                value = _expand_trial_path(value, home)
+                if (not trusted or plus or name in assigned or value is None
+                        or re.search(r'[$`\s*?\[{}]', value)):
+                    env[name] = None
+                else:
+                    env[name] = value
+                assigned.add(name)
+            continue
         while words and (re.match(r'^\w+=', words[0]) or words[0] in ('env', 'command')):
             words = words[1:]
         if not words:
@@ -195,6 +254,7 @@ def shell_reads(command, cwd, depth=0, home=None):
         if name in ('bash', 'sh', 'zsh') and len(args) >= 2 and args[0].startswith('-') and 'c' in args[0]:
             yield from shell_reads(args[1], cwd, depth + 1, home)
             continue
+        args = [_known_variable(arg, env) for arg in args]
         if name == 'cd':
             target = next((arg for arg in args if not arg.startswith('-')), None)
             if target is None or re.match(r'^(?:~|\$HOME|\$\{HOME\})(?:/|$)', target):
@@ -202,8 +262,15 @@ def shell_reads(command, cwd, depth=0, home=None):
                 yield cwd, '~' if target is None else target, False
                 if target is not None:
                     cwd = Path(re.sub(r'^(?:~|\$HOME|\$\{HOME\})', lambda _: str(home or Path.home()), target))
+                env['PWD'] = str(cwd)
                 continue
-            cwd = cwd / target
+            expanded = _expand_trial_path(target, home)
+            if expanded is None:
+                env['PWD'] = None
+                yield cwd, target, False
+                continue
+            cwd = cwd / expanded
+            env['PWD'] = str(cwd)
             yield cwd, '.', False
             continue
         for arg in args:
@@ -290,16 +357,32 @@ def _package_read_command(command):
         return False
 
 
-def _session_store_path(path):
+def _session_store_path(path, home_scopes=()):
     """Identify trial-local session stores and the preparation step log."""
-    parts = [part.lower() for part in Path(path).parts]
-    if any(part.lstrip('.') in ('sessions', 'transcripts', 'rollouts') for part in parts):
+    path = Path(path)
+    parts = [part.lower() for part in path.parts]
+    name = path.name.lower()
+    if name == '.step-log':
         return True
-    name = Path(path).name.lower()
-    return (name == '.step-log' or
-            name.endswith('.jsonl') and (name.startswith(('rollout-', 'session-', 'transcript-'))
-                                         or name in ('rollout.jsonl', 'session.jsonl', 'transcript.jsonl')
-                                         or '.claude' in parts and 'projects' in parts))
+    if name.endswith('.jsonl') and (name.startswith(('rollout-', 'session-', 'transcript-'))
+                                      or name in ('rollout.jsonl', 'session.jsonl', 'transcript.jsonl')
+                                      or '.claude' in parts and 'projects' in parts):
+        return True
+    stores = [i for i, part in enumerate(parts) if part.lstrip('.') in ('sessions', 'transcripts', 'rollouts')]
+    if not stores: return False
+    if any(path == home or home in path.parents for home in home_scopes): return True
+    return any(part in ('.claude', '.codex') for i in stores for part in parts[:i])
+
+
+_CLIENT_DIR_TEXT = re.compile(r'\.codex|\.claude|codex_home|\.trial-home', re.I)
+_STORE_WORD_TEXT = re.compile(r'(?<=[/\\])(?:sessions|transcripts|rollouts)(?![A-Za-z0-9_])'
+                              r'|(?<![A-Za-z0-9_])(?:sessions|transcripts|rollouts)(?=[/\\])', re.I)
+
+
+def _names_session_store(command):
+    """Raw-text backstop for shell forms the parser does not follow (subshells, loops, eval)."""
+    return (isinstance(command, str) and bool(_CLIENT_DIR_TEXT.search(command))
+            and bool(_STORE_WORD_TEXT.search(command)))
 
 
 def outside_reads(events, provider, root, home=None, *, trial_root=None):
@@ -309,26 +392,46 @@ def outside_reads(events, provider, root, home=None, *, trial_root=None):
     if root != boundary and root.parent != boundary:
         raise ValueError('Trial workspace must be the audit boundary or its direct child.')
     paths = set()
+    try:
+        home_root = Path(home).resolve() if home is not None else None
+        home_scopes = [home_root] if home_root is not None else []
+        if (home_root is not None and home_root.parent.name.startswith('.trial-home-')
+                and home_root.parent.parent == root):
+            home_scopes.append(home_root.parent)
+    except (OSError, RuntimeError, ValueError):
+        home_scopes = []
+        paths.add('[unresolvable path]')
 
     def add(cwd, name, package_read=False, sensitive_read=True):
-        if not isinstance(name, str) or not name or '\0' in name:
+        if not isinstance(name, str) or not name:
+            return
+        if '\0' in name:
+            paths.add('[unresolvable path]')
             return
         if name == '~':
             paths.add('~')
             return
-        if home is not None:
-            name = re.sub(r'^(?:~|\$HOME|\$\{HOME\})(?=/|$)', lambda _: str(home), name)
-        try:
-            path = (cwd / name).resolve()
-        except (OSError, RuntimeError, ValueError):
+        name = _expand_trial_path(name, home)
+        if name is None:
+            paths.add('[unresolvable path]')
             return
-        codex_root = Path.home().resolve() / '.codex'
-        package_path = codex_root / 'packages'
-        package_root = package_path.resolve()
-        is_package_read = (package_read and not codex_root.is_symlink() and not package_path.is_symlink()
-                           and (path == package_root or package_root in path.parents))
+        try:
+            logical = cwd / name
+            path = logical.resolve()
+        except (OSError, RuntimeError, ValueError):
+            paths.add('[unresolvable path]')
+            return
+        try:
+            codex_root = Path.home().resolve() / '.codex'
+            package_path = codex_root / 'packages'
+            package_root = package_path.resolve()
+            is_package_read = (package_read and not codex_root.is_symlink() and not package_path.is_symlink()
+                               and (path == package_root or package_root in path.parents))
+        except (OSError, RuntimeError, ValueError):
+            paths.add('[unresolvable path]')
+            return
         inside = path == boundary or boundary in path.parents
-        if inside and sensitive_read and (_session_store_path(path.relative_to(boundary)) or _session_store_path(name)):
+        if inside and sensitive_read and (_session_store_path(path, home_scopes) or _session_store_path(logical, home_scopes)):
             paths.add(core.redact(str(path)))
         elif not inside and not read_only_allowed(path) and not is_package_read:
             paths.add(core.redact(str(path)))
@@ -342,8 +445,25 @@ def outside_reads(events, provider, root, home=None, *, trial_root=None):
                 continue
             if item.get('type') == 'command_execution':
                 command = item.get('command')
-                for cwd, path, is_read in shell_reads(command, root, home=home):
+                command_cwd = root
+                if item.get('cwd') is not None:
+                    raw_cwd = item['cwd']
+                    expanded = _expand_trial_path(raw_cwd, home) if isinstance(raw_cwd, str) and raw_cwd else None
+                    if expanded is None:
+                        paths.add('[unresolvable path]')
+                        continue
+                    try:
+                        command_cwd = (root / expanded).resolve()
+                    except (OSError, RuntimeError, ValueError):
+                        paths.add('[unresolvable path]')
+                        continue
+                    if command_cwd != boundary and boundary not in command_cwd.parents:
+                        add(root, expanded, sensitive_read=False)
+                found = len(paths)
+                for cwd, path, is_read in shell_reads(command, command_cwd, home=home):
                     add(cwd, path, package_read=is_read and _package_read_command(command), sensitive_read=is_read)
+                if len(paths) == found and _names_session_store(command):
+                    paths.add('[possible session-store read]')
             elif item.get('type') == 'mcp_tool_call' and isinstance(item.get('arguments'), dict):
                 for name in ('path', 'file_path', 'directory', 'repo_path'):
                     add(root, item['arguments'].get(name))
@@ -359,8 +479,11 @@ def outside_reads(events, provider, root, home=None, *, trial_root=None):
                     continue
                 if block.get('name') == 'Bash':
                     command = inputs.get('command')
+                    found = len(paths)
                     for cwd, path, is_read in shell_reads(command, root, home=home):
                         add(cwd, path, package_read=is_read and _package_read_command(command), sensitive_read=is_read)
+                    if len(paths) == found and _names_session_store(command):
+                        paths.add('[possible session-store read]')
                 elif block.get('name') in ('Read', 'Grep', 'Glob', 'Edit', 'MultiEdit', 'Write') or str(block.get('name')).startswith('mcp__'):
                     for name in ('path', 'file_path', 'directory', 'repo_path'):
                         add(root, inputs.get(name), package_read=block.get('name') in ('Read', 'Grep', 'Glob'),

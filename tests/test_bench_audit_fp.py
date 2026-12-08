@@ -92,7 +92,7 @@ class BenchAuditFalsePositiveTests(unittest.TestCase):
             workspace.mkdir(parents=True)
             sensitive = [
                 workspace / '.trial-home/complete/.codex/sessions/2026/rollout-demo.jsonl',
-                trial / 'retained/transcripts/session.json',
+                workspace / '.trial-home/complete/transcripts/session.json',
                 workspace / 'logs/rollout-synthetic.jsonl',
                 workspace / 'logs/transcript.jsonl',
                 workspace / '.trial-home/complete/.claude/projects/synthetic/00000000-0000-4000-8000-000000000001.jsonl',
@@ -102,7 +102,8 @@ class BenchAuditFalsePositiveTests(unittest.TestCase):
             data_file = workspace / 'repo/normal-data.jsonl'
             events = [self.event(path) for path in sensitive]
             events += [self.event(ordinary), self.event(data_file)]
-            flagged = rollout_transport.outside_reads(events, 'claude', workspace, trial_root=trial)
+            flagged = rollout_transport.outside_reads(events, 'claude', workspace,
+                                                       workspace / '.trial-home/complete', trial_root=trial)
             self.assertEqual(flagged, sorted(map(str, sensitive)))
             command = {'type':'item.completed', 'item':{'type':'command_execution',
                        'command':'cat repo/.step-log'}}
