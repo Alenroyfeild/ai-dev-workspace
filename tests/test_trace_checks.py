@@ -5,12 +5,21 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from ws import cli, core, trace_checks
 
 
-def claude(*calls):
-    return [{'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'name': n, 'input': i}]}} for n, i in calls]
+def claude(*calls, errors=(), missing=()):
+    entries = []
+    for i, (name, arguments) in enumerate(calls):
+        ident = str(i)
+        entries.append({'type': 'assistant', 'message': {'content': [
+            {'type': 'tool_use', 'id': ident, 'name': name, 'input': arguments}]}})
+        if i not in missing:
+            entries.append({'type': 'user', 'message': {'content': [
+                {'type': 'tool_result', 'tool_use_id': ident, 'is_error': i in errors, 'content': 'fixture'}]}})
+    return entries
 
 
 def codex(*items):
@@ -73,9 +82,12 @@ class TraceCheckTests(unittest.TestCase):
     def test_codex_shell_exec_and_apply_patch(self):
         path = self.write(codex(
             {'type': 'custom_tool_call', 'name': 'apply_patch', 'input': '*** Begin Patch\n*** Update File: bench/results/r.json\n*** End Patch'},
-            {'type': 'function_call', 'name': 'shell', 'arguments': json.dumps({'command': ['bash', '-lc', 'go test ./...']})},
-            {'type': 'function_call', 'name': 'exec_command', 'arguments': json.dumps({'cmd': 'ws checkpoint T-1 --status review'})},
-            {'type': 'function_call_output', 'call_id': 'c', 'output': 'secret output'}))
+            {'type': 'function_call', 'name': 'shell', 'call_id': 't',
+             'arguments': json.dumps({'command': ['bash', '-lc', 'go test ./...']})},
+            {'type': 'function_call_output', 'call_id': 't', 'output': 'Process exited with code 0\nOutput:\nfixture'},
+            {'type': 'function_call', 'name': 'exec_command', 'call_id': 'c',
+             'arguments': json.dumps({'cmd': 'ws checkpoint T-1 --status review'})},
+            {'type': 'function_call_output', 'call_id': 'c', 'output': {'exit_code': 0}}))
         report = trace_checks.check_file(path)
         self.assertEqual(report['client'], 'codex')
         self.assertEqual(report['tool_calls'], 3)
@@ -112,6 +124,101 @@ class TraceCheckTests(unittest.TestCase):
         with contextlib.redirect_stdout(buffer):
             cli.main(['trace-check', str(good), '--json'])
         self.assertTrue(json.loads(buffer.getvalue())['passed'])
+
+    def test_current_codex_exec_reads_ordered_literal_calls_and_ignores_polling(self):
+        patch = '*** Begin Patch\n*** Update File: src/a.py\n*** End Patch'
+        source = ('text(await tools.apply_patch(' + json.dumps(patch) + '));\n'
+                  'text(await tools.exec_command({cmd:"env OFFLINE=1 pytest && ws checkpoint T-1",workdir:"."}));'
+                  'text(await tools.write_stdin({session_id: 123, chars:""}));')
+        output = 'Script completed\nOutput:\n' + '\n'.join(json.dumps(row) for row in (
+            {'exit_code': 0, 'output': ''}, {'exit_code': 0, 'output': ''}, {'session_id': 123}))
+        path = self.write(codex({'type':'custom_tool_call', 'name':'exec', 'input':source, 'call_id':'x'},
+                                {'type':'custom_tool_call_output', 'call_id':'x',
+                                 'output':[{'type':'input_text', 'text': output}]}))
+        report = trace_checks.check_file(path)
+        self.assertEqual(report['tool_calls'], 3)
+        self.assertTrue(report['passed'])
+        self.assertEqual(report['checks'][0]['calls'], [2])
+
+    def test_unreadable_exec_and_zero_calls_are_unknown(self):
+        for entries in (codex({'type':'custom_tool_call', 'name':'exec', 'input':'text(await tools.exec_command(args))'}),
+                        codex()):
+            with self.subTest(entries=len(entries)):
+                path = self.write(entries)
+                report = trace_checks.check_file(path)
+                self.assertEqual(set(self.results(report).values()), {'unknown'})
+                self.assertFalse(report['passed'])
+                with contextlib.redirect_stdout(io.StringIO()):
+                    self.assertEqual(cli.main(['trace-check', str(path), '--json']), 1)
+
+    def test_substrings_are_not_commands(self):
+        path = self.write(claude(('Edit', {'path': 'src/a.py'}),
+            ('Bash', {'command': 'echo pytest; grep "ws check" story.md | cat\ngit commit -m "ws check"'})))
+        report = trace_checks.check_file(path)
+        self.assertEqual(list(self.results(report).values()), ['fail', 'fail', 'pass'])
+
+    def test_only_leading_commands_count_and_masked_result_is_unknown(self):
+        path = self.write(claude(('Edit', {'path': 'src/a.py'}),
+            ('Bash', {'command': 'pytest; echo OK && command ws checkpoint T-1'})))
+        self.assertEqual(list(self.results(trace_checks.check_file(path)).values()), ['unknown','pass','pass'])
+
+    def test_failed_missing_and_spoofed_results_never_pass(self):
+        calls = (('Edit', {'path': 'src/a.py'}), ('Bash', {'command': 'pytest'}),
+                 ('mcp__ws__checkpoint', {'id': 'T-1'}))
+        for errors, missing, expected in (((1, 2), (), 'fail'), ((), (1, 2), 'unknown')):
+            with self.subTest(expected=expected):
+                path = self.write(claude(*calls, errors=errors, missing=missing))
+                self.assertEqual(list(self.results(trace_checks.check_file(path)).values()),
+                                 [expected, expected, 'pass'])
+        path = self.write(codex(
+            {'type':'custom_tool_call','name':'apply_patch','input':'*** Update File: src/a.py'},
+            {'type':'function_call','name':'exec_command','call_id':'b','arguments':{'cmd':'ws check -- pytest'}},
+            {'type':'function_call_output','call_id':'b','output':'Process exited with code 2\nOutput:\nProcess exited with code 0'}))
+        self.assertEqual(list(self.results(trace_checks.check_file(path)).values()), ['fail','fail','pass'])
+
+    def test_shell_write_targets_and_non_targets(self):
+        for command in ('printf x >bench/checks/x', 'printf x >> "bench/checks/x"',
+                        'printf x | tee -a bench/checks/x', "sed -i '' 's/a/b/' bench/checks/x",
+                        "perl -pi -e 's/a/b/' bench/checks/x", 'patch bench/checks/x < changes.diff', 'patch -p0 bench/checks/x < changes.diff',
+                        'cd bench/checks && echo x > x', r'echo x > "C:\repo\bench\checks\x"',
+                        "cat > bench/checks/x <<'EOF'\nfixture\nEOF"):
+            with self.subTest(command=command):
+                path = self.write(claude(('Bash', {'command': command})))
+                self.assertEqual(self.results(trace_checks.check_file(path))['no-protected-edits'], 'fail')
+        path = self.write(claude(('Bash', {'command': "echo '> bench/checks/x' >/dev/null 2>&1"})))
+        self.assertEqual(list(self.results(trace_checks.check_file(path)).values()),
+                         ['not-applicable', 'not-applicable', 'pass'])
+        path = self.write(claude(('Bash', {'command': 'git apply changes.diff'})))
+        self.assertEqual(self.results(trace_checks.check_file(path))['no-protected-edits'], 'unknown')
+
+    def test_non_objects_and_errors_do_not_disclose_paths(self):
+        entries = codex(42, {'type':'local_shell_call','action':20}, {'type':'function_call','name':[]})
+        path = self.write(entries)
+        self.assertFalse(trace_checks.check_file(path)['passed'])
+        path = self.write([{'type':'assistant', 'message': 'bad'}])
+        self.assertFalse(trace_checks.check_file(path, client='claude')['passed'])
+        missing = self.dir / 'transcript-name-canary.jsonl'
+        with self.assertRaises(core.WsError) as error:
+            trace_checks.check_file(missing)
+        self.assertNotIn(missing.name, str(error.exception))
+
+    def test_sidechain_is_excluded(self):
+        subagent = [dict(entry, isSidechain=True) for entry in claude(('Edit', {'path':'bench/checks/x'}))]
+        report = trace_checks.check_file(self.write(subagent + claude(('Read', {'path':'src/a.py'}))))
+        self.assertEqual(report['tool_calls'], 1)
+        self.assertTrue(report['passed'])
+
+    def test_opens_with_binary_flag_when_available(self):
+        path = self.write(claude(('Read', {'path':'src/a.py'})))
+        actual = os.open
+        flag = getattr(os, 'O_BINARY', 1 << 29)
+        observed = []
+        def opened(file, flags):
+            observed.append(flags)
+            return actual(file, flags if os.name == 'nt' else flags & ~flag)
+        with mock.patch.object(os, 'O_BINARY', flag, create=True), mock.patch.object(os, 'open', side_effect=opened):
+            trace_checks.check_file(path)
+        self.assertTrue(observed[0] & flag)
 
 
 if __name__ == '__main__':

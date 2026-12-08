@@ -1,11 +1,8 @@
-"""Fast behavior checks on a saved agent session: which tool calls ran, in what order.
-
-Reads one transcript file the user names (Claude Code or Codex JSONL). Prints check names, results and
-call numbers only; command text and file contents never leave this module, so the report is safe to paste.
-"""
+"""Check saved tool calls without executing them or printing their contents."""
 import fnmatch
 import json
 import os
+import posixpath
 import re
 import stat
 from pathlib import Path
@@ -15,123 +12,325 @@ from . import core
 LIMIT = 50 * 1024 * 1024
 EDIT_TOOLS = {'Write', 'Edit', 'MultiEdit', 'NotebookEdit', 'apply_patch'}
 SHELL_TOOLS = {'Bash', 'shell', 'exec_command', 'local_shell', 'container.exec'}
-TEST_COMMAND = re.compile(r'(\bunittest\b|\bpytest\b|\btest-parallel\b|\b(npm|pnpm|yarn|bun)\s+(run\s+)?test\b|\bgo\s+test\b|'
-                          r'\bcargo\s+test\b|\bmake\s+(test|check)\b|\bws\s+check\b|\bswift\s+test\b|\bxcodebuild\b.*\btest\b|\bgradlew?\b.*\btest\b)')
-CHECKPOINT_COMMAND = re.compile(r'\bws\s+(checkpoint|check)\b')
 DEFAULT_PROTECTED = ('bench/checks/*', 'bench/scenarios/*', 'bench/results/*')
+CHECKS = ('tests-after-last-edit', 'checkpoint-after-last-edit', 'no-protected-edits')
+DECODER = json.JSONDecoder()
+JS_STRING = r""""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'"""
+JS_CALL = re.compile(r"""\s*(?:(?P<text>text)\s*\(\s*)?await\s+tools\s*\.\s*(\w+)\s*\(("""
+                     + '(?:' + JS_STRING + r"""|[^()"'\s]|\s)*)\)\s*(?(text)\))\s*;?""")
+JS_TOKEN = re.compile(JS_STRING + r'|[\w-]+|\S')
+SHELL_TOKEN = re.compile(r'''[ \t\r]+|\\\n|\#[^\n]*|&&|\|\||[;|\n&]|[0-9]*(?:>>?|<)[&]?|'''
+                         r'''(?:(?:"(?:\\.|[^"\\])*"|'[^']*'|\\[ \t;&|<>"'\\]|[^ \t\r\n;&|<>"'])+)''')
+
+
+def _obj(value):
+    return value if isinstance(value, dict) else {}
+
+
+def _blocks(value):
+    return (item for item in value if isinstance(item, dict)) if isinstance(value, list) else ()
 
 
 def _read(path):
-    path = Path(path)
-    try: info = path.lstat()
-    except OSError: raise core.WsError(f'No transcript at {path}.')
-    if stat.S_ISLNK(info.st_mode) or not stat.S_ISREG(info.st_mode):
-        raise core.WsError('The transcript must be a regular file, not a link or folder.')
-    if info.st_size > LIMIT: raise core.WsError('The transcript is over 50 MB.')
-    with os.fdopen(os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)), 'rb') as stream:
-        data = stream.read(LIMIT + 1)
-    entries = []
+    try:
+        info = Path(path).lstat()
+        if not stat.S_ISREG(info.st_mode):
+            raise core.WsError('The transcript must be a regular file, not a link or folder.')
+        if info.st_size > LIMIT: raise core.WsError('The transcript is over 50 MB.')
+        flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_BINARY', 0)
+        with os.fdopen(os.open(path, flags), 'rb') as stream:
+            data = stream.read(LIMIT + 1)
+    except (OSError, ValueError, TypeError):
+        raise core.WsError('The transcript could not be read.') from None
+    if len(data) > LIMIT: raise core.WsError('The transcript is over 50 MB.')
     for line in data.decode('utf-8', errors='replace').splitlines():
         try: entry = json.loads(line)
-        except ValueError: continue
-        if isinstance(entry, dict): entries.append(entry)
-    return entries
+        except (ValueError, RecursionError): continue
+        if isinstance(entry, dict): yield entry
 
 
-def _client(entries):
-    if any(e.get('type') in ('session_meta', 'response_item') for e in entries): return 'codex'
-    if any(e.get('type') == 'assistant' and isinstance(e.get('message'), dict) for e in entries): return 'claude'
-    raise core.WsError('Unknown transcript format. Pass --client claude or --client codex.')
+def _exec_calls(source):
+    """Scan straight-line literal nested tool calls. Dynamic JavaScript stays unknown."""
+    if not isinstance(source, str) or len(source) > 65536: return None
+    source = re.sub(r'(?m)^\s*//[^\n]*', '', source).strip()
+    calls, end = [], 0
+    while end < len(source):
+        match = JS_CALL.match(source, end)
+        if not match: return None
+        end = match.end()
+        tokens = JS_TOKEN.findall(match[3])
+        for i, token in enumerate(tokens):
+            if token.startswith("'"):
+                # Convert a quoted JS string to JSON without evaluating it.
+                inner = re.sub(r"""\\'|\\.|" """.rstrip(), lambda m: "'" if m[0] == r"\'" else r'\"' if m[0] == '"' else m[0],
+                               token[1:-1])
+                tokens[i] = '"' + inner + '"'
+            elif token.isidentifier() and tokens[i + 1:i + 2] == [':']:
+                tokens[i] = json.dumps(token)
+        try: calls.append((match[2], json.loads(' '.join(tokens))))
+        except (ValueError, RecursionError): return None
+    return calls or None
 
 
-def _shell_text(value):
-    if isinstance(value, list): return ' '.join(str(v) for v in value)
-    return value if isinstance(value, str) else ''
+def _output_body(output):
+    if isinstance(output, list):
+        return '\n'.join(block['text'] for block in _blocks(output)
+                         if block.get('type') in ('input_text', 'text') and isinstance(block.get('text'), str))
+    return output
 
 
-def _call(name, arguments):
-    """One tool call as {tool, kind, text, paths}; text and paths stay in memory for the checks only."""
-    arguments = arguments if isinstance(arguments, dict) else {}
-    if name in EDIT_TOOLS:
-        paths = [arguments.get(k) for k in ('file_path', 'notebook_path', 'path') if isinstance(arguments.get(k), str)]
-        patch = arguments.get('input') or arguments.get('patch') or ''
-        if isinstance(patch, str):
-            paths += re.findall(r'^\*\*\* (?:Add|Update|Delete) File: (.+)$', patch, re.M)
-        return dict(tool=name, kind='edit', text='', paths=paths)
-    if name in SHELL_TOOLS:
-        return dict(tool=name, kind='shell', text=_shell_text(arguments.get('command') or arguments.get('cmd')), paths=[])
-    if re.fullmatch(r'mcp__.+__checkpoint', name) or name in ('checkpoint', 'ws.checkpoint'):
-        return dict(tool=name, kind='checkpoint', text='', paths=[])
-    return dict(tool=name, kind='other', text='', paths=[])
+def _exit_ok(output):
+    output = _output_body(output)
+    if isinstance(output, dict):
+        code = output.get('exit_code')
+        return code == 0 if type(code) is int else None
+    if isinstance(output, str):
+        if output.lstrip().startswith('{'):
+            try: return _exit_ok(_obj(json.loads(output)))
+            except (ValueError, RecursionError): return None
+        header = re.split(r'(?m)^(?:Output|Final output):', output, maxsplit=1)[0]
+        # Output can print these strings, so trust the exit line only in a tool envelope.
+        match = re.fullmatch(r'(?:Chunk ID:[^\n]*\r?\n)?(?:Wall time:[^\n]*\r?\n)?'
+                             r'(?:Process exited with code |Exit code:\s*)(-?\d{1,10})'
+                             r'[ \r\n]*(?:Original token count:[^\n]*\r?\n[ \r\n]*)?', header)
+        if match: return int(match[1]) == 0
+    return None
+
+
+def _exec_outcomes(output, count):
+    rendered = _output_body(output)
+    if isinstance(rendered, str) and rendered.startswith('Script completed'):
+        _, _, body = rendered.partition('\nOutput:\n')
+        values = []
+        try:
+            body = body.lstrip()
+            while body and len(values) < count:
+                item, end = DECODER.raw_decode(body)
+                values.append(item)
+                body = body[end:].lstrip()
+            if not body and len(values) == count: return [_exit_ok(value) for value in values]
+        except (ValueError, RecursionError):
+            pass
+    return [_exit_ok(rendered)] if count == 1 else [None] * count
+
+
+def _events(entries, client):
+    for entry in entries:
+        if client == 'claude':
+            if entry.get('isSidechain') is True: continue
+            message = entry.get('message')
+            if entry.get('type') == 'assistant' and not isinstance(message, dict):
+                yield None, 'unknown', None, None
+            for block in _blocks(_obj(message).get('content')):
+                if entry.get('type') == 'assistant' and block.get('type') == 'tool_use':
+                    yield block.get('id'), block.get('name', 'unknown'), block.get('input'), None
+                elif entry.get('type') == 'user' and block.get('type') == 'tool_result':
+                    status = block.get('is_error')
+                    ok = not status if type(status) is bool else None
+                    if 'is_error' not in block and isinstance(block.get('content'), (list, str)): ok = True
+                    yield block.get('tool_use_id'), None, None, ok
+        elif entry.get('type') == 'response_item':
+            item = _obj(entry.get('payload'))
+            typ, ident = item.get('type'), item.get('call_id')
+            if typ in ('function_call_output', 'custom_tool_call_output'):
+                yield ident, None, None, item.get('output')
+            elif typ == 'local_shell_call':
+                yield ident, 'local_shell', item.get('action'), None
+            elif typ in ('function_call', 'custom_tool_call'):
+                args = item.get('arguments', item.get('input'))
+                if typ == 'function_call' and isinstance(args, str):
+                    try: args = json.loads(args)
+                    except (ValueError, RecursionError): args = None
+                yield ident, item.get('name', 'unknown'), args, None
+            elif not item:
+                yield None, 'exec', None, None  # an unreadable response could hide a tool call
 
 
 def tool_calls(entries, client):
-    calls = []
-    for entry in entries:
-        if client == 'claude' and entry.get('type') == 'assistant':
-            content = (entry.get('message') or {}).get('content')
-            for block in content if isinstance(content, list) else []:
-                if isinstance(block, dict) and block.get('type') == 'tool_use' and isinstance(block.get('name'), str):
-                    calls.append(_call(block['name'], block.get('input')))
-        elif client == 'codex' and entry.get('type') == 'response_item':
-            item = entry.get('payload') or {}
-            if item.get('type') in ('function_call', 'custom_tool_call') and isinstance(item.get('name'), str):
-                arguments = item.get('arguments', item.get('input'))
-                if isinstance(arguments, str):
-                    try: arguments = json.loads(arguments)
-                    except ValueError: arguments = {'input': arguments}
-                calls.append(_call(item['name'], arguments))
-            elif item.get('type') == 'local_shell_call':
-                calls.append(_call('local_shell', (item.get('action') or {})))
-    return calls
+    calls, pending, results = [], set(), {}
+    for ident, name, args, result in _events(entries, client):
+        ident = ident if isinstance(ident, str) and ident else None
+        if name is None:
+            if ident in pending:
+                results[ident] = result if ident not in results else None
+        else:
+            if ident and ident in pending: results[ident] = None
+            if ident: pending.add(ident)
+            calls.append((ident, name if isinstance(name, str) and name else 'unknown', args))
+    for ident, name, args in calls:
+        result = results.get(ident)
+        if client == 'codex' and name == 'exec':
+            inner = _exec_calls(args)
+            if inner is None: yield 'unknown', None, None
+            else:
+                yield from ((n, a, ok) for (n, a), ok in zip(inner, _exec_outcomes(result, len(inner))))
+        else:
+            yield name, args, result if client == 'claude' else _exit_ok(result)
 
 
-def _matches(path, patterns):
-    path = path.replace('\\', '/')
-    return any(fnmatch.fnmatch(path, p) or fnmatch.fnmatch(path, '*/' + p) for p in patterns)
+def _name(word):
+    return word.replace('\\', '/').rsplit('/', 1)[-1].lower().removesuffix('.exe')
+
+
+def _shell(command, cwd='', depth=0):
+    """Yield ordered effects and whether the overall exit proves each segment ran."""
+    if isinstance(command, list) and all(isinstance(word, str) for word in command):
+        if len(command) >= 3 and _name(command[0]) in ('sh', 'bash', 'zsh') and command[1] in ('-c', '-lc'):
+            command = command[2]
+        else:
+            command = ' '.join("'" + word.replace("'", "'\\''") + "'" for word in command)
+    if not isinstance(command, str) or not command.strip() or len(command) > 65536 or depth >= 3:
+        yield 'unknown', [], False
+        return
+    if chr(96) in command or '$(' in command:
+        yield 'unknown', [], False
+        return
+    lexed = SHELL_TOKEN.findall(command)
+    tokens = [t for t in lexed if t == '\n' or (t.strip() and not t.startswith(('#', '\\\n')))]
+    if ''.join(lexed) != command or any(t in ('||', '&') for t in tokens):
+        yield 'unknown', [], False
+        return
+    heredoc = next((i for i in range(len(tokens)) if tokens[i:i + 2] == ['<', '<']), None)
+    if heredoc is not None:
+        yield 'unknown', [], False
+        tokens = tokens[:heredoc]  # Literal redirections before the here-doc remain visible.
+    while tokens and tokens[-1] in (';', '\n'): tokens.pop()
+    boundary = max((i for i,t in enumerate(tokens) if t in (';', '|', '\n')), default=-1)
+    start = 0
+    for i, token in enumerate(tokens + [';']):
+        if token not in ('&&', ';', '|', '\n'): continue
+        words, redirects, target = [], [], ''
+        certain = start > boundary
+        for word in tokens[start:i]:
+            if target:
+                if target.startswith('>') and not target.endswith('&'): redirects.append(word)
+                target = ''
+            elif re.fullmatch(r'\d*(?:>>?|<)&?', word):
+                target = word.lstrip('0123456789')
+            else: words.append(word)
+        if target:
+            yield 'unknown', [], False
+        start = i + 1
+        def unquote(word):
+            return re.sub(r"""'([^']*)'|"((?:\\.|[^"\\])*)"|\\([ \t;&|<>"'\\])""",
+                          lambda m: next(part for part in m.groups() if part is not None), word)
+        words, redirects = list(map(unquote, words)), list(map(unquote, redirects))
+        paths = [p for p in redirects if p.casefold() not in ('/dev/null', 'nul')]
+        while words and (re.match(r'^[A-Za-z_]\w*=', words[0]) or _name(words[0]) in ('env', 'command', 'time')):
+            words = words[2:] if words[0] == 'env' and words[1:2] == ['-i'] else words[1:]
+        name, args = (_name(words[0]), words[1:]) if words else ('', [])
+        if name in ('sh', 'bash', 'zsh') and len(args) >= 2 and args[0] in ('-c', '-lc'):
+            for kind, nested, proven in _shell(args[1], cwd, depth + 1):
+                yield kind, nested, certain and proven
+        if name == 'cd' and len(args) == 1: cwd = _path(cwd, args[0])
+        if name == 'tee': paths += [arg for arg in args if not arg.startswith('-') and arg.casefold() not in ('/dev/null', 'nul')]
+        if name in ('sed', 'perl') and any(re.fullmatch(r'-[a-zA-Z]*i.*|--in-place(?:=.*)?', x) for x in args if x.startswith('-')):
+            operands = [arg for arg in args if arg and not arg.startswith('-')]
+            paths += operands[1:] or [None]
+        if name == 'patch':
+            operands = [arg for arg in args if not re.fullmatch(r'-p\d+|--strip=\d+', arg)]
+            paths += [operands[0] if operands and not operands[0].startswith('-') else None]
+        if name == 'git' and args[:1] == ['apply'] and '--check' not in args: paths.append(None)
+        if name in ('if', 'then', 'else', 'while', 'for', 'eval') or name.startswith(('(', '{')):
+            yield 'unknown', [], False
+        if paths: yield 'edit', [_path(cwd, p) if p and not re.search(r'[$*?]', p) else None for p in paths], certain
+        effect = _command_kind(name, args)
+        if effect: yield effect, [], certain
+
+
+def _path(cwd, value):
+    path = value.replace('\\', '/')
+    return posixpath.normpath(posixpath.join(cwd.replace('\\', '/'), path)) if not re.match(r'^\w:/', path) else posixpath.normpath(path)
+
+
+def _command_kind(name, args):
+    if name in ('uv', 'poetry') and args[:1] == ['run'] and len(args) > 1:
+        name, args = _name(args[1]), args[2:]
+    if re.fullmatch(r'python(?:3(?:\.\d+)?)?', name) and args:
+        name, args = (_name(args[1]), args[2:]) if args[0] == '-m' and len(args) > 1 else (_name(args[0]), args[1:])
+    if name == 'ws' and args[:1] == ['--workspace-root']: args = args[2:]
+    if set(args) & {'--help', '--version', '--collect-only', '--dry-run', '-h'}: return ''
+    if name == 'ws' and args[:1] == ['check']: return 'both'
+    if name == 'ws' and args[:1] == ['checkpoint']: return 'checkpoint'
+    if (name in ('pytest', 'unittest', 'test-parallel') or
+            name in ('npm', 'pnpm', 'yarn', 'bun', 'go', 'cargo', 'swift', 'make') and args[:1] == ['test'] or
+            name in ('npm', 'pnpm', 'yarn', 'bun') and args[:2] == ['run', 'test'] or
+            name == 'make' and args[:1] == ['check'] or
+            name in ('xcodebuild', 'gradle', 'gradlew') and 'test' in args):
+        return 'test'
+    return ''
+
+
+def _is_checkpoint_tool(name):
+    return bool(re.fullmatch(r'mcp__.+__checkpoint|checkpoint|ws\.checkpoint', name))
+
+
+def _effects(name, raw):
+    args = _obj(raw)
+    if name in EDIT_TOOLS:
+        paths = [args[k] for k in ('file_path', 'notebook_path', 'path') if isinstance(args.get(k), str)]
+        patch = raw if isinstance(raw, str) else args.get('input', args.get('patch'))
+        if isinstance(patch, str):
+            paths += re.findall(r'^\*\*\* (?:(?:Add|Update|Delete) File:|Move to:) ([^\r\n]+)', patch, re.M)
+        yield 'edit', paths or [None], True
+    elif name in SHELL_TOOLS:
+        cwd = args.get('workdir')
+        yield from _shell(args.get('command', args.get('cmd')), cwd if isinstance(cwd, str) else '')
+    elif name == 'unknown':
+        yield 'unknown', [], False
+    elif _is_checkpoint_tool(name):
+        yield 'checkpoint', [], True
 
 
 def run_checks(calls, protected=DEFAULT_PROTECTED):
-    edits = [i for i, c in enumerate(calls) if c['kind'] == 'edit' or c['kind'] == 'shell' and re.search(r'\bsed\s+-i\b|\bapply_patch\b', c['text'])]
-    last_edit = edits[-1] if edits else None
-    tests = [i for i, c in enumerate(calls) if c['kind'] == 'shell' and TEST_COMMAND.search(c['text'])]
-    saves = [i for i, c in enumerate(calls) if c['kind'] == 'checkpoint' or c['kind'] == 'shell' and CHECKPOINT_COMMAND.search(c['text'])]
-    touched = [i for i, c in enumerate(calls) if c['kind'] == 'edit' and any(_matches(p, protected) for p in c['paths'])]
-
-    def after(indexes):
-        return [i for i in indexes if last_edit is not None and i > last_edit]
-
+    last_edit, touched, blind, opaque = 0, [], not calls, False
+    evidence = {'test': [], 'checkpoint': []}
+    for number, (name, arguments, success) in enumerate(calls, 1):
+        for kind, paths, certain in _effects(name, arguments):
+            if kind == 'unknown':
+                blind = True
+            elif kind == 'edit':
+                last_edit = number
+                evidence = {'test': [], 'checkpoint': []}
+                opaque |= None in paths
+                if any(fnmatch.fnmatch(path, mask) or fnmatch.fnmatch(path, '*/' + mask)
+                       for path in (_path('', p) for p in paths if p) for mask in protected):
+                    touched.append(number)
+            else:
+                for key in evidence if kind == 'both' else (kind,):
+                    evidence[key].append((number, success if certain or success is False else None))
     results = []
-    if last_edit is None:
-        results.append(dict(check='tests-after-last-edit', result='not-applicable', why='no file edits'))
-        results.append(dict(check='checkpoint-after-last-edit', result='not-applicable', why='no file edits'))
-    else:
-        found = after(tests)
-        results.append(dict(check='tests-after-last-edit', result='pass' if found else 'fail', calls=[n + 1 for n in found[:3]],
-                            why='' if found else f'no test command after the last edit (call {last_edit + 1})'))
-        found = after(saves)
-        results.append(dict(check='checkpoint-after-last-edit', result='pass' if found else 'fail', calls=[n + 1 for n in found[:3]],
-                            why='' if found else 'no ws checkpoint or ws check after the last edit'))
-    results.append(dict(check='no-protected-edits', result='fail' if touched else 'pass', calls=[n + 1 for n in touched[:3]],
-                        why='edited a protected path' if touched else ''))
+    for check, key in zip(CHECKS, evidence):
+        hits = [number for number, ok in evidence[key] if ok is True]
+        result = ('unknown' if blind else 'not-applicable' if not last_edit else
+                  'pass' if hits else 'unknown' if any(ok is None for _, ok in evidence[key]) else 'fail')
+        results.append(dict(check=check, result=result, calls=list(dict.fromkeys(hits))[:3]))
+    results.append(dict(check=CHECKS[-1], result='fail' if touched else 'unknown' if blind or opaque else 'pass',
+                        calls=list(dict.fromkeys(touched))[:3]))
     return results
 
 
 def check_file(path, client=None, protected=None):
-    entries = _read(path)
-    client = client or _client(entries)
-    calls = tool_calls(entries, client)
+    entries = list(_read(path))
+    if client is None:
+        if any(e.get('type') in ('session_meta', 'response_item') for e in entries): client = 'codex'
+        elif any(e.get('type') == 'assistant' for e in entries): client = 'claude'
+        else: raise core.WsError('Unknown transcript format. Pass --client claude or --client codex.')
+    calls = list(tool_calls(entries, client))
     results = run_checks(calls, tuple(protected) if protected else DEFAULT_PROTECTED)
     counts = {}
-    for c in calls: counts[c['kind']] = counts.get(c['kind'], 0) + 1
+    for name, _, _ in calls:
+        kind = ('edit' if name in EDIT_TOOLS else 'shell' if name in SHELL_TOOLS else
+                'checkpoint' if _is_checkpoint_tool(name) else 'unknown' if name == 'unknown' else 'other')
+        counts[kind] = counts.get(kind, 0) + 1
     return {'client': client, 'tool_calls': len(calls), 'by_kind': counts, 'checks': results,
-            'passed': all(r['result'] != 'fail' for r in results)}
+            'passed': all(r['result'] in ('pass', 'not-applicable') for r in results)}
 
 
 def text(report):
     lines = [f"Trace: {report['client']}, {report['tool_calls']} tool calls"]
     for r in report['checks']:
         extra = f" (calls {', '.join(map(str, r['calls']))})" if r.get('calls') else ''
-        lines.append(f"{r['result'].upper():<14} {r['check']}{extra}" + (f": {r['why']}" if r.get('why') else ''))
+        lines.append(f"{r['result'].upper():<14} {r['check']}{extra}")
     lines.append('All checks passed.' if report['passed'] else 'Some checks failed.')
     return '\n'.join(lines)
