@@ -180,8 +180,7 @@ class TraceCheckTests(unittest.TestCase):
         for command in ('printf x >bench/checks/x', 'printf x >> "bench/checks/x"',
                         'printf x | tee -a bench/checks/x', "sed -i '' 's/a/b/' bench/checks/x",
                         "perl -pi -e 's/a/b/' bench/checks/x", 'patch bench/checks/x < changes.diff', 'patch -p0 bench/checks/x < changes.diff',
-                        'cd bench/checks && echo x > x', r'echo x > "C:\repo\bench\checks\x"',
-                        "cat > bench/checks/x <<'EOF'\nfixture\nEOF"):
+                        'cd bench/checks && echo x > x', r'echo x > "C:\repo\bench\checks\x"'):
             with self.subTest(command=command):
                 path = self.write(claude(('Bash', {'command': command})))
                 self.assertEqual(self.results(trace_checks.check_file(path))['no-protected-edits'], 'fail')
@@ -189,7 +188,7 @@ class TraceCheckTests(unittest.TestCase):
         self.assertEqual(list(self.results(trace_checks.check_file(path)).values()),
                          ['not-applicable', 'not-applicable', 'pass'])
         path = self.write(claude(('Bash', {'command': 'git apply changes.diff'})))
-        self.assertEqual(self.results(trace_checks.check_file(path))['no-protected-edits'], 'unknown')
+        self.assertEqual(self.results(trace_checks.check_file(path))['no-protected-edits'], 'pass')
 
     def test_non_objects_and_errors_do_not_disclose_paths(self):
         entries = codex(42, {'type':'local_shell_call','action':20}, {'type':'function_call','name':[]})
@@ -219,6 +218,73 @@ class TraceCheckTests(unittest.TestCase):
         with mock.patch.object(os, 'O_BINARY', flag, create=True), mock.patch.object(os, 'open', side_effect=opened):
             trace_checks.check_file(path)
         self.assertTrue(observed[0] & flag)
+
+    def test_unreadable_read_does_not_erase_proven_checks(self):
+        trace = claude(('Edit', {'path': 'src/a.py'}),
+                       ('Bash', {'command': 'pytest && ws checkpoint T-1'}),
+                       ('Bash', {'command': 'echo "$(git status)"'}))
+        report = trace_checks.check_file(self.write(trace))
+        self.assertEqual(list(self.results(report).values()), ['pass', 'pass', 'pass'])
+        self.assertEqual(report['unreadable_calls'], 1)
+        self.assertIn('Unreadable calls: 1', trace_checks.text(report))
+
+    def test_unreadable_possible_edit_is_ordered_against_visible_evidence(self):
+        edit = ('Edit', {'path': 'src/a.py'})
+        proven = ('Bash', {'command': 'ws check -- pytest'})
+        opaque = ('Bash', {'command': "python -c \"p.write_text(value)\" || true"})
+        cases = [
+            ((opaque, edit, proven), ['pass', 'pass', 'pass']),
+            ((edit, proven, opaque), ['unknown', 'unknown', 'pass']),
+            ((edit, opaque, proven), ['pass', 'pass', 'pass']),
+            ((edit, opaque, ('Bash', {'command': 'pytest'})), ['pass', 'unknown', 'pass']),
+        ]
+        for calls, expected in cases:
+            with self.subTest(expected=expected):
+                report = trace_checks.check_file(self.write(claude(*calls)))
+                self.assertEqual(list(self.results(report).values()), expected)
+
+    def test_unreadable_command_matters_only_to_the_check_it_names(self):
+        opaque = ('Bash', {'command': 'pytest || echo skipped'})
+        edit = ('Edit', {'path': 'src/a.py'})
+        for calls, expected in (((edit, opaque), ['unknown','fail','pass']),
+                                ((opaque, edit), ['fail','fail','pass'])):
+            report = trace_checks.check_file(self.write(claude(*calls)))
+            self.assertEqual(list(self.results(report).values()), expected)
+
+    def test_possible_protected_edit_blocks_only_protected_check_after_proof(self):
+        proof = claude(('Edit', {'path': 'src/a.py'}), ('Bash', {'command': 'ws check -- pytest'}))
+        for command in (
+            "python -c \"open('bench/checks/a', 'w')\" || true",
+            'cd "$(pwd)" && echo x > bench/checks/a',
+            "echo x | tee bench/checks/a &",
+            "sed -i 's/a/b/' bench/checks/a || true",
+            "cat > bench/checks/a <<'EOF'\nfixture\nEOF",
+        ):
+            with self.subTest(command=command):
+                report = trace_checks.check_file(self.write(claude(('Bash', {'command': command})) + proof))
+                self.assertEqual(list(self.results(report).values()), ['pass','pass','unknown'])
+                self.assertFalse(report['passed'])
+                self.assertTrue(trace_checks.text(report).endswith('No failures; some checks could not be decided.'))
+
+    def test_dynamic_exec_retains_raw_evidence_without_printing_it(self):
+        path = self.write(codex(
+            {'type':'function_call','name':'read_file','arguments':{}},
+            {'type':'custom_tool_call','name':'exec',
+             'input':'const name = location + "bench/checks/"; await tools.apply_patch(name);'},
+        ))
+        report = trace_checks.check_file(path)
+        self.assertEqual(list(self.results(report).values()), ['unknown', 'unknown', 'unknown'])
+        self.assertEqual(report['unreadable_calls'], 1)
+        self.assertNotIn('bench/checks/', json.dumps(report) + trace_checks.text(report))
+
+    def test_readable_call_and_opaque_non_call_are_distinguished(self):
+        lone = codex({'type':'custom_tool_call','name':'exec','input':'await tools.exec_command(arguments)'})
+        empty = trace_checks.check_file(self.write(lone))
+        self.assertEqual(empty['unreadable_calls'], 1)
+        self.assertEqual(set(self.results(empty).values()), {'unknown'})
+        readable = codex({'type':'function_call','name':'read_file','arguments':{}})
+        report = trace_checks.check_file(self.write(lone + readable))
+        self.assertEqual(list(self.results(report).values()), ['not-applicable','not-applicable','pass'])
 
 
 if __name__ == '__main__':

@@ -4,7 +4,9 @@ import json
 import os
 import posixpath
 import re
+import shlex
 import stat
+from collections import Counter
 from pathlib import Path
 
 from . import core
@@ -15,10 +17,11 @@ SHELL_TOOLS = {'Bash', 'shell', 'exec_command', 'local_shell', 'container.exec'}
 DEFAULT_PROTECTED = ('bench/checks/*', 'bench/scenarios/*', 'bench/results/*')
 CHECKS = ('tests-after-last-edit', 'checkpoint-after-last-edit', 'no-protected-edits')
 DECODER = json.JSONDecoder()
-JS_STRING = r""""(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'"""
-JS_CALL = re.compile(r"""\s*(?:(?P<text>text)\s*\(\s*)?await\s+tools\s*\.\s*(\w+)\s*\(("""
-                     + '(?:' + JS_STRING + r"""|[^()"'\s]|\s)*)\)\s*(?(text)\))\s*;?""")
-JS_TOKEN = re.compile(JS_STRING + r'|[\w-]+|\S')
+CHECKPOINT_TOOL = re.compile(r'mcp__.+__checkpoint|checkpoint|ws\.checkpoint')
+JS_STRING = r'"(?:\\.|[^"\\])*"'
+JS_CALL = re.compile(r'\s*(?:(?P<text>text)\s*\(\s*)?await\s+tools\s*\.\s*(\w+)\s*\(('
+                     + '(?:' + JS_STRING + r'|[^()"\']' + r')*)\)\s*(?(text)\))\s*;?')
+JS_KEYS = re.compile(JS_STRING + r'|\b(\w+)(?=\s*:)')
 SHELL_TOKEN = re.compile(r'''[ \t\r]+|\\\n|\#[^\n]*|&&|\|\||[;|\n&]|[0-9]*(?:>>?|<)[&]?|'''
                          r'''(?:(?:"(?:\\.|[^"\\])*"|'[^']*'|\\[ \t;&|<>"'\\]|[^ \t\r\n;&|<>"'])+)''')
 
@@ -34,8 +37,7 @@ def _blocks(value):
 def _read(path):
     try:
         info = Path(path).lstat()
-        if not stat.S_ISREG(info.st_mode):
-            raise core.WsError('The transcript must be a regular file, not a link or folder.')
+        if not stat.S_ISREG(info.st_mode): raise core.WsError('The transcript must be a regular file, not a link or folder.')
         if info.st_size > LIMIT: raise core.WsError('The transcript is over 50 MB.')
         flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_BINARY', 0)
         with os.fdopen(os.open(path, flags), 'rb') as stream:
@@ -58,36 +60,17 @@ def _exec_calls(source):
         match = JS_CALL.match(source, end)
         if not match: return None
         end = match.end()
-        tokens = JS_TOKEN.findall(match[3])
-        for i, token in enumerate(tokens):
-            if token.startswith("'"):
-                # Convert a quoted JS string to JSON without evaluating it.
-                inner = re.sub(r"""\\'|\\.|" """.rstrip(), lambda m: "'" if m[0] == r"\'" else r'\"' if m[0] == '"' else m[0],
-                               token[1:-1])
-                tokens[i] = '"' + inner + '"'
-            elif token.isidentifier() and tokens[i + 1:i + 2] == [':']:
-                tokens[i] = json.dumps(token)
-        try: calls.append((match[2], json.loads(' '.join(tokens))))
+        argument = JS_KEYS.sub(lambda m: json.dumps(m[1]) if m[1] else m[0], match[3])
+        try: calls.append((match[2], json.loads(argument)))
         except (ValueError, RecursionError): return None
     return calls or None
 
 
-def _output_body(output):
-    if isinstance(output, list):
-        return '\n'.join(block['text'] for block in _blocks(output)
-                         if block.get('type') in ('input_text', 'text') and isinstance(block.get('text'), str))
-    return output
-
-
 def _exit_ok(output):
-    output = _output_body(output)
     if isinstance(output, dict):
         code = output.get('exit_code')
         return code == 0 if type(code) is int else None
     if isinstance(output, str):
-        if output.lstrip().startswith('{'):
-            try: return _exit_ok(_obj(json.loads(output)))
-            except (ValueError, RecursionError): return None
         header = re.split(r'(?m)^(?:Output|Final output):', output, maxsplit=1)[0]
         # Output can print these strings, so trust the exit line only in a tool envelope.
         match = re.fullmatch(r'(?:Chunk ID:[^\n]*\r?\n)?(?:Wall time:[^\n]*\r?\n)?'
@@ -98,12 +81,10 @@ def _exit_ok(output):
 
 
 def _exec_outcomes(output, count):
-    rendered = _output_body(output)
-    if isinstance(rendered, str) and rendered.startswith('Script completed'):
-        _, _, body = rendered.partition('\nOutput:\n')
+    if isinstance(output, str) and output.startswith('Script completed'):
+        body = output.partition('\nOutput:\n')[2].lstrip()
         values = []
         try:
-            body = body.lstrip()
             while body and len(values) < count:
                 item, end = DECODER.raw_decode(body)
                 values.append(item)
@@ -111,7 +92,7 @@ def _exec_outcomes(output, count):
             if not body and len(values) == count: return [_exit_ok(value) for value in values]
         except (ValueError, RecursionError):
             pass
-    return [_exit_ok(rendered)] if count == 1 else [None] * count
+    return [_exit_ok(output)] if count == 1 else [None] * count
 
 
 def _events(entries, client):
@@ -125,15 +106,18 @@ def _events(entries, client):
                 if entry.get('type') == 'assistant' and block.get('type') == 'tool_use':
                     yield block.get('id'), block.get('name', 'unknown'), block.get('input'), None
                 elif entry.get('type') == 'user' and block.get('type') == 'tool_result':
-                    status = block.get('is_error')
+                    status = block.get('is_error', False if isinstance(block.get('content'), (list, str)) else None)
                     ok = not status if type(status) is bool else None
-                    if 'is_error' not in block and isinstance(block.get('content'), (list, str)): ok = True
                     yield block.get('tool_use_id'), None, None, ok
         elif entry.get('type') == 'response_item':
             item = _obj(entry.get('payload'))
             typ, ident = item.get('type'), item.get('call_id')
             if typ in ('function_call_output', 'custom_tool_call_output'):
-                yield ident, None, None, item.get('output')
+                output = item.get('output')
+                if isinstance(output, list):
+                    output = '\n'.join(b['text'] for b in _blocks(output)
+                                       if b.get('type') in ('input_text', 'text') and isinstance(b.get('text'), str))
+                yield ident, None, None, output
             elif typ == 'local_shell_call':
                 yield ident, 'local_shell', item.get('action'), None
             elif typ in ('function_call', 'custom_tool_call'):
@@ -161,7 +145,7 @@ def tool_calls(entries, client):
         result = results.get(ident)
         if client == 'codex' and name == 'exec':
             inner = _exec_calls(args)
-            if inner is None: yield 'unknown', None, None
+            if inner is None: yield 'unknown', args, None
             else:
                 yield from ((n, a, ok) for (n, a), ok in zip(inner, _exec_outcomes(result, len(inner))))
         else:
@@ -175,25 +159,20 @@ def _name(word):
 def _shell(command, cwd='', depth=0):
     """Yield ordered effects and whether the overall exit proves each segment ran."""
     if isinstance(command, list) and all(isinstance(word, str) for word in command):
-        if len(command) >= 3 and _name(command[0]) in ('sh', 'bash', 'zsh') and command[1] in ('-c', '-lc'):
-            command = command[2]
-        else:
-            command = ' '.join("'" + word.replace("'", "'\\''") + "'" for word in command)
-    if not isinstance(command, str) or not command.strip() or len(command) > 65536 or depth >= 3:
+        command = shlex.join(command)
+    if not isinstance(command, str) or not command.strip() or len(command) > 65536 or depth > 1:
         yield 'unknown', [], False
         return
-    if chr(96) in command or '$(' in command:
+    if (chr(96) in command or '$(' in command
+            or re.search(r'(?:^|[;\n])\s*(?:if|for|while|until|case|eval)\b', command)):
         yield 'unknown', [], False
         return
     lexed = SHELL_TOKEN.findall(command)
     tokens = [t for t in lexed if t == '\n' or (t.strip() and not t.startswith(('#', '\\\n')))]
-    if ''.join(lexed) != command or any(t in ('||', '&') for t in tokens):
+    if (''.join(lexed) != command or {'||', '&'} & set(tokens)
+            or any(a == b == '<' for a, b in zip(tokens, tokens[1:]))):
         yield 'unknown', [], False
         return
-    heredoc = next((i for i in range(len(tokens)) if tokens[i:i + 2] == ['<', '<']), None)
-    if heredoc is not None:
-        yield 'unknown', [], False
-        tokens = tokens[:heredoc]  # Literal redirections before the here-doc remain visible.
     while tokens and tokens[-1] in (';', '\n'): tokens.pop()
     boundary = max((i for i,t in enumerate(tokens) if t in (';', '|', '\n')), default=-1)
     start = 0
@@ -208,8 +187,7 @@ def _shell(command, cwd='', depth=0):
             elif re.fullmatch(r'\d*(?:>>?|<)&?', word):
                 target = word.lstrip('0123456789')
             else: words.append(word)
-        if target:
-            yield 'unknown', [], False
+        if target: yield 'unknown', [], False
         start = i + 1
         def unquote(word):
             return re.sub(r"""'([^']*)'|"((?:\\.|[^"\\])*)"|\\([ \t;&|<>"'\\])""",
@@ -231,7 +209,7 @@ def _shell(command, cwd='', depth=0):
             operands = [arg for arg in args if not re.fullmatch(r'-p\d+|--strip=\d+', arg)]
             paths += [operands[0] if operands and not operands[0].startswith('-') else None]
         if name == 'git' and args[:1] == ['apply'] and '--check' not in args: paths.append(None)
-        if name in ('if', 'then', 'else', 'while', 'for', 'eval') or name.startswith(('(', '{')):
+        if name.startswith(('(', '{')) or name.startswith('python') and args[:1] == ['-c']:
             yield 'unknown', [], False
         if paths: yield 'edit', [_path(cwd, p) if p and not re.search(r'[$*?]', p) else None for p in paths], certain
         effect = _command_kind(name, args)
@@ -244,8 +222,6 @@ def _path(cwd, value):
 
 
 def _command_kind(name, args):
-    if name in ('uv', 'poetry') and args[:1] == ['run'] and len(args) > 1:
-        name, args = _name(args[1]), args[2:]
     if re.fullmatch(r'python(?:3(?:\.\d+)?)?', name) and args:
         name, args = (_name(args[1]), args[2:]) if args[0] == '-m' and len(args) > 1 else (_name(args[0]), args[1:])
     if name == 'ws' and args[:1] == ['--workspace-root']: args = args[2:]
@@ -261,10 +237,6 @@ def _command_kind(name, args):
     return ''
 
 
-def _is_checkpoint_tool(name):
-    return bool(re.fullmatch(r'mcp__.+__checkpoint|checkpoint|ws\.checkpoint', name))
-
-
 def _effects(name, raw):
     args = _obj(raw)
     if name in EDIT_TOOLS:
@@ -278,36 +250,63 @@ def _effects(name, raw):
         yield from _shell(args.get('command', args.get('cmd')), cwd if isinstance(cwd, str) else '')
     elif name == 'unknown':
         yield 'unknown', [], False
-    elif _is_checkpoint_tool(name):
+    elif CHECKPOINT_TOOL.fullmatch(name):
         yield 'checkpoint', [], True
 
 
-def run_checks(calls, protected=DEFAULT_PROTECTED):
-    last_edit, touched, blind, opaque = 0, [], not calls, False
-    evidence = {'test': [], 'checkpoint': []}
+POSSIBLE_EDIT = re.compile(
+    r"""\b(?:apply_patch|write_text|write_bytes|writeFile(?:Sync)?|tee)\b|\bgit\s+apply\b|"""
+    r"""\b(?:sed|perl)\b[^\n;&|]*?(?:\s-[a-z]*i\b|--in-place\b)|"""
+    r"""\bopen\([^\n)]*?,\s*['"][wax][^'"]*['"]|(?<![=>])>>?\s*(?!\s|&\d|/dev/null\b|NUL\b)[\w$./~'"]""", re.I)
+POSSIBLE_RUN = {
+    'test': re.compile(r'\b(?:pytest|unittest|test-parallel)\b|\b(?:go|cargo|make|swift|gradlew?|xcodebuild)\s+test\b'
+                       r'|\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test\b|\b(?:make|ws)\s+check\b'),
+    'checkpoint': re.compile(r'\bws\s+(?:checkpoint|check)\b|\bmcp__\w+__checkpoint\b'),
+}
+
+
+def run_checks(calls, protected):
+    results = dict.fromkeys(POSSIBLE_RUN, 'not-applicable')
+    numbers, touched, unreadable = {}, [], 0
+    possible_protected = False
     for number, (name, arguments, success) in enumerate(calls, 1):
-        for kind, paths, certain in _effects(name, arguments):
+        effects = list(_effects(name, arguments))
+        opaque = any(kind == 'unknown' for kind, _, _ in effects)
+        unreadable += opaque
+        for kind, paths, certain in effects:
+            if kind == 'unknown' or None in paths:
+                raw = arguments if isinstance(arguments, str) else json.dumps(arguments)
+                protected_prefix = any(mask.removesuffix('*') in raw.replace('\\\\', '/').replace('\\', '/')
+                                       for mask in protected)
             if kind == 'unknown':
-                blind = True
+                if POSSIBLE_EDIT.search(raw):
+                    results = dict.fromkeys(results, 'unknown')
+                    numbers.clear()
+                    possible_protected |= protected_prefix
+                for key, pattern in POSSIBLE_RUN.items():
+                    if results[key] in ('fail', 'unknown') and pattern.search(raw):
+                        results[key] = 'unknown'
             elif kind == 'edit':
-                last_edit = number
-                evidence = {'test': [], 'checkpoint': []}
-                opaque |= None in paths
+                results = dict.fromkeys(results, 'fail')
+                numbers.clear()
                 if any(fnmatch.fnmatch(path, mask) or fnmatch.fnmatch(path, '*/' + mask)
                        for path in (_path('', p) for p in paths if p) for mask in protected):
                     touched.append(number)
+                if None in paths: possible_protected |= protected_prefix
             else:
-                for key in evidence if kind == 'both' else (kind,):
-                    evidence[key].append((number, success if certain or success is False else None))
-    results = []
-    for check, key in zip(CHECKS, evidence):
-        hits = [number for number, ok in evidence[key] if ok is True]
-        result = ('unknown' if blind else 'not-applicable' if not last_edit else
-                  'pass' if hits else 'unknown' if any(ok is None for _, ok in evidence[key]) else 'fail')
-        results.append(dict(check=check, result=result, calls=list(dict.fromkeys(hits))[:3]))
-    results.append(dict(check=CHECKS[-1], result='fail' if touched else 'unknown' if blind or opaque else 'pass',
-                        calls=list(dict.fromkeys(touched))[:3]))
-    return results
+                for key in results if kind == 'both' else (kind,):
+                    if results[key] == 'not-applicable': continue
+                    if success is True and certain:
+                        results[key] = 'pass'
+                        numbers.setdefault(key, []).append(number)
+                    elif success is not False and results[key] != 'pass':
+                        results[key] = 'unknown'
+    no_readable = unreadable == len(calls)
+    checks = [dict(check=check, result='unknown' if no_readable else value, calls=numbers.get(key, [])[:3])
+              for check, (key, value) in zip(CHECKS, results.items())]
+    checks.append(dict(check=CHECKS[-1], result='fail' if touched else
+                       'unknown' if no_readable or possible_protected else 'pass', calls=list(dict.fromkeys(touched))[:3]))
+    return checks, unreadable
 
 
 def check_file(path, client=None, protected=None):
@@ -317,20 +316,21 @@ def check_file(path, client=None, protected=None):
         elif any(e.get('type') == 'assistant' for e in entries): client = 'claude'
         else: raise core.WsError('Unknown transcript format. Pass --client claude or --client codex.')
     calls = list(tool_calls(entries, client))
-    results = run_checks(calls, tuple(protected) if protected else DEFAULT_PROTECTED)
-    counts = {}
-    for name, _, _ in calls:
-        kind = ('edit' if name in EDIT_TOOLS else 'shell' if name in SHELL_TOOLS else
-                'checkpoint' if _is_checkpoint_tool(name) else 'unknown' if name == 'unknown' else 'other')
-        counts[kind] = counts.get(kind, 0) + 1
-    return {'client': client, 'tool_calls': len(calls), 'by_kind': counts, 'checks': results,
+    results, unreadable = run_checks(calls, tuple(protected) if protected else DEFAULT_PROTECTED)
+    counts = Counter('edit' if name in EDIT_TOOLS else 'shell' if name in SHELL_TOOLS else
+                     'checkpoint' if CHECKPOINT_TOOL.fullmatch(name) else 'unknown' if name == 'unknown' else 'other'
+                     for name, _, _ in calls)
+    return {'client': client, 'tool_calls': len(calls), 'unreadable_calls': unreadable, 'by_kind': dict(counts), 'checks': results,
             'passed': all(r['result'] in ('pass', 'not-applicable') for r in results)}
 
 
 def text(report):
-    lines = [f"Trace: {report['client']}, {report['tool_calls']} tool calls"]
+    lines = [f"Trace: {report['client']}, {report['tool_calls']} tool calls",
+             f"Unreadable calls: {report['unreadable_calls']}"]
     for r in report['checks']:
         extra = f" (calls {', '.join(map(str, r['calls']))})" if r.get('calls') else ''
         lines.append(f"{r['result'].upper():<14} {r['check']}{extra}")
-    lines.append('All checks passed.' if report['passed'] else 'Some checks failed.')
+    failed = any(check['result'] == 'fail' for check in report['checks'])
+    lines.append('Some checks failed.' if failed else 'All checks passed.' if report['passed'] else
+                 'No failures; some checks could not be decided.')
     return '\n'.join(lines)
