@@ -386,6 +386,23 @@ class ResumeTests(Base):
         self.assertIn(placeholder, brief)
         self.assertLess(len(brief.split()), core.BRIEF_TOTAL_WORDS)
 
+    def test_only_ready_and_in_progress_tasks_are_offered_the_in_progress_form(self):
+        core.task_new(self.root, 'T-2', 'Unstarted task')
+        core.claim(self.root, 'T-2', 'synthetic')
+        path = core.task_path(self.root, 'T-2')
+        original = path.read_text()
+        for status, offered in (('ready', True), ('in_progress', True), ('done', False), ('review', False), ('blocked', False)):
+            path.write_text(core.set_meta(original, {'status': status}))
+            with self.subTest(status=status):
+                outputs = [resume.build(self.root, 'T-2'), resume.build(self.root, 'T-2', mcp=True),
+                           resume.brief_with_commands(self.root, 'Task T-2: Unstarted task\nNext action: Not saved yet.')]
+                for text in outputs:
+                    commands = [l for l in text.splitlines() if l.startswith('Checkpoint:') and 'no next action' not in l]
+                    self.assertEqual(any('in_progress' in l for l in commands), offered, text)
+                    self.assertRegex(text, r'status.{1,5}done')
+                self.assertEqual('no next action saved yet' in outputs[0], True)
+                self.assertEqual(resume.checkpoint_commands('T-2', ''), ['ws checkpoint T-2 --status done'])
+
     def test_mcp_names_tools_with_the_exact_saved_action(self):
         action = 'run tests; $(echo x) "quoted"'
         core.checkpoint(self.root, 'T-1', 'in_progress', action)
