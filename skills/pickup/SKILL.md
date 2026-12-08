@@ -4,7 +4,7 @@ description: Use when resuming saved work or asking status or blockers without a
 compatibility: Requires ws on PATH (pipx install ai-dev-workspace) and a Git repository initialized with ws start.
 ---
 
-If an injected brief already has the needed context, use it without another read; request only sections needed and missing from the brief. Otherwise use `ws resume [ID]` once, or MCP `brief` with optional `id`. Without an injected brief, use that same one-call read for task state, next action, blockers, latest checkpoint, matching lessons and local notices. The result says when `ws notices` can refresh. Read task sections or the full record only if needed. Do not reread the whole vault.
+When an injected brief has the active task, exact next action and evidence, go straight to work. If a named field is missing or conflicting, use one scoped `ws resume [ID]`; search lessons or the vault only if that read leaves a relevant gap. MCP `brief` is an alternative only when configured. Without an injected brief, use one `ws resume [ID]` for task state, next action, blockers, latest checkpoint, lessons and local notices. Read only further sections needed; do not reread the vault.
 
 Before continuing, compare the repository and environment state against the saved handoff to check for drift:
 - compare the current branch and working tree (`git status -sb`) with the saved handoff
