@@ -58,14 +58,17 @@ def _stream(command):
     return process.wait()
 
 
-def run(root, task_id, command, next_action=None, expected_sha=None, worker=None, token=None, notes=None):
-    """Run the command, then checkpoint its result without guessing a next action."""
+def run(root, task_id, command, next_action=None, expected_sha=None, worker=None, token=None, notes=None, finish=False):
+    """Run the command, then checkpoint its result without guessing a next action.
+
+    finish=True (`--status done`): a passing command saves done, a failing one saves in_progress."""
     task_id = core.claimed_task_id(root, task_id, 'pass the ID: `ws check <id> -- <command>`')
     snapshot = core.task_read(root, task_id, ['Next action'])
     if snapshot.get('conflicted'):
         raise core.WsError(core.conflict_hint(task_id))
-    next_action = next_action if next_action is not None else snapshot['sections']['Next action']
-    if not next_action:
+    saved_next = snapshot['sections']['Next action']
+    next_action = next_action if next_action is not None else saved_next
+    if not next_action and not finish:
         raise core.WsError('No saved next action; pass `--next "<exact next action>"` before running the check.')
 
     code = _stream(command)
@@ -80,7 +83,9 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
             raise core.WsError(core.conflict_hint(task_id))
         sha = expected_sha if expected_sha is not None else after['sha']
         if code == 0:
-            status = 'done' if after['meta'].get('status') == 'done' else 'review'
+            status = 'done' if finish or after['meta'].get('status') == 'done' else 'review'
+        if finish and code == 0 and next_action == saved_next and next_action: next_action = ''  # done keeps no old next step
+        elif finish and not next_action: next_action = 'Fix the failing check and run it again.'
         core.checkpoint(root, task_id, status, next_action, sha, worker, token, note_values)
         print(f'ws check: checkpoint saved with status {status}.', file=sys.stderr)
     except (core.WsError, OSError) as exc:

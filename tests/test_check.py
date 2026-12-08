@@ -115,3 +115,54 @@ class CheckFuseTests(Base):
         result = self._check('--next', 'Nothing.', '--expected-sha', sha, '--', sys.executable, '-c', 'print(1)')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(core.task_read(self.root, 'T-1', ['Next action'])['meta']['status'], 'done')
+
+    def test_status_done_with_passing_command_saves_done_without_next(self):
+        core.checkpoint(self.root, 'T-1', 'in_progress', 'Run the focused check.')
+        result = self._check('--status', 'done', '--', sys.executable, '-c', 'print("final ok")')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('final ok', result.stdout)
+        self.assertIn('status done', result.stderr)
+        saved = core.task_read(self.root, 'T-1', ['Next action'])
+        self.assertEqual(saved['meta']['status'], 'done')
+        self.assertEqual(saved['sections']['Next action'], '')
+
+    def test_status_done_needs_no_saved_next_action(self):
+        core.checkpoint(self.root, 'T-1', 'done')
+        result = self._check('--status', 'done', '--', sys.executable, '-c', 'print(1)')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(core.task_read(self.root, 'T-1', ['Next action'])['meta']['status'], 'done')
+
+    def test_status_done_with_failing_command_never_saves_done(self):
+        result = self._check('--status', 'done', '--', sys.executable, '-c', 'print("bad"); raise SystemExit(9)')
+        self.assertEqual(result.returncode, 9)
+        saved = core.task_read(self.root, 'T-1', ['Failures', 'Next action'])
+        self.assertEqual(saved['meta']['status'], 'in_progress')
+        self.assertIn('exit code 9', saved['sections']['Failures'])
+        self.assertEqual(saved['sections']['Next action'], 'Run the focused check.')
+
+    def test_status_done_failure_on_done_task_without_next_still_saves_in_progress(self):
+        core.checkpoint(self.root, 'T-1', 'done')
+        result = self._check('--status', 'done', '--', sys.executable, '-c', 'raise SystemExit(4)')
+        self.assertEqual(result.returncode, 4)
+        saved = core.task_read(self.root, 'T-1', ['Next action'])
+        self.assertEqual(saved['meta']['status'], 'in_progress')
+        self.assertTrue(saved['sections']['Next action'].strip())
+
+    def test_other_statuses_with_a_command_are_still_refused_and_nothing_runs(self):
+        marker = self.root / 'ran.txt'
+        code = f'open({str(marker)!r}, "w").write("x")'
+        for status in ('review', 'in_progress'):
+            with self.subTest(status=status):
+                result = self._check('--status', status, '--', sys.executable, '-c', code)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('omit `--status`', result.stderr + result.stdout)
+                self.assertFalse(marker.exists())
+
+    def test_instruction_text_finishes_with_one_check_call(self):
+        template = (core.KIT / 'template/AGENTS.md').read_text(encoding='utf-8')
+        handoff = (core.KIT / 'skills/handoff/SKILL.md').read_text(encoding='utf-8')
+        for text in (template, handoff):
+            self.assertIn('ws check --status done -- <', text)
+        self.assertIn('nothing new: skip', template)
+        self.assertIn('ws checkpoint <ID> --status done` when there is no test to run', handoff)
+        self.assertNotIn('done: explicit `ws checkpoint', template)

@@ -1,0 +1,1 @@
+Changed: `ws check --status done -- <test>` finishes a task in one call: a passing test saves `done` (no `--next` needed), a failing one saves `in_progress` and keeps its exit code. The agent instruction block and the handoff skill now say to run the final test once this way instead of a plain run, a second run through `ws check` and a separate done checkpoint.

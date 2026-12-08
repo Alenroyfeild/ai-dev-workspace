@@ -457,10 +457,11 @@ def _main(argv=None):
     check = sub.add_parser('check', help='run a check and save its result with one checkpoint',
                            description='Run a command, stream at most 64 KiB of output, then checkpoint its result. '
                                        'Pass an exact --next when no next action is already saved. '
+                                       'With --status done, a passing command saves done and a failing one saves in_progress. '
                                        'Without a command, use the plain checkpoint options.')
     check.add_argument('--task', dest='id', help='task ID (default: your only claimed task)')
     check.add_argument('--next', default=None, help='exact next action; defaults to the saved next action')
-    check.add_argument('--status', choices=core.STATUSES, help='required when no command is supplied')
+    check.add_argument('--status', choices=core.STATUSES, help='required when no command is supplied; with a command only `done` (finish: done on pass, in_progress on fail)')
     check.add_argument('--expected-sha'); check.add_argument('--worker'); check.add_argument('--token')
     check.add_argument('--note', action='append', default=[], metavar='SECTION=TEXT')
     check.add_argument('command', nargs=argparse.REMAINDER, help='command after --')
@@ -1065,9 +1066,10 @@ def _main(argv=None):
                 raise core.WsError(f'--note needs SECTION=TEXT; got "{bad[0]}".')
             notes = dict(n.split('=', 1) for n in a.note)
             if command:
-                if a.status is not None: raise core.WsError('With a command, status comes from its exit code; omit `--status`.')
+                if a.status is not None and core.STATUS_ALIASES.get(a.status.strip().lower(), a.status.strip().lower()) != 'done':
+                    raise core.WsError('With a command, status comes from its exit code; omit `--status` (only `--status done` is allowed: done if it passes, in_progress if it fails).')
                 from . import check as check_command
-                return check_command.run(root, a.id, command, a.next, a.expected_sha, a.worker, a.token, notes)
+                return check_command.run(root, a.id, command, a.next, a.expected_sha, a.worker, a.token, notes, finish=a.status is not None)
             if a.status is None: raise core.WsError('Without a command, pass `--status` as with `ws checkpoint`.')
             out(core.checkpoint(root, a.id, a.status, a.next or '', a.expected_sha, a.worker, a.token, notes))
         elif a.cmd == 'checkpoint':

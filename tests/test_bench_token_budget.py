@@ -11,7 +11,7 @@ class WorkspaceInstructionBudgetTests(unittest.TestCase):
                          'ws task new', 'ws claim', 'foreign claim', 'stop and ask', '1 writer',
                          'ws notices', 'only after', 'go straight to work', 'ws resume ID',
                          'search only if',
-                         'ws remember', 'ws digest', 'ws run log', 'ws checkpoint',
+                         'ws remember', 'ws digest', 'ws run log', 'ws check --status done',
                          'ws lesson add', 'ws feedback add', 'no company/client',
                          'Never commit or push', 'preserve edits', '/thinkbeforeact'):
             with self.subTest(required=required):
@@ -87,4 +87,6 @@ class WorkspaceInstructionBudgetTests(unittest.TestCase):
         self.assertIn('ws check [--next "..."] -- <last>', text)
         self.assertIn('failure=wip', text)
         self.assertNotIn('&& ws checkpoint', text)
-        self.assertIn('done: explicit `ws checkpoint --status done`', text)
+        self.assertIn('done: explicit `ws check --status done -- <last>`', text)
+        self.assertIn('else test once via `ws check', text)
+        self.assertNotIn('ws checkpoint --status done', text)

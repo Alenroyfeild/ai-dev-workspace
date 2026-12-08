@@ -36,5 +36,5 @@ class RulesFewerCallsTests(Base):
         text = self.rules()
         self.assertIn('Nontrivial code: need/reuse/risk gate', text)
         self.assertIn('ws check [--next "..."] -- <last>', text)
-        self.assertIn('ws checkpoint --status done', text)
+        self.assertIn('ws check --status done -- <last>', text)
         self.assertLessEqual(len(text), 1000)

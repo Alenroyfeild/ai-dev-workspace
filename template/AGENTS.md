@@ -6,5 +6,5 @@ Nontrivial code: need/reuse/risk gate(flag/version)/numbered plan+checks+proof;C
 Decisions: ws remember;logs: ws digest
 Delegating: ws run log per step;solo: skip
 Never commit or push unless asked this turn;preserve edits
-Stop: nothing new: skip;else `ws check [--next "..."] -- <last>` (failure=wip; existing next used);done: explicit `ws checkpoint --status done`. Mistakes: ws lesson add.
+Stop: nothing new: skip;else test once via `ws check [--next "..."] -- <last>` (failure=wip);done: explicit `ws check --status done -- <last>`. Mistakes: ws lesson add.
 Friction: offer ws feedback add;yes to save;no company/client data.
