@@ -54,6 +54,21 @@ def stopped_partial(test, d):
 
 
 class ResumeTests(unittest.TestCase):
+    def test_partial_from_prior_fixture_cannot_resume(self):
+        with tempfile.TemporaryDirectory() as d:
+            partial = stopped_partial(self, d)
+            before = json.loads(partial.read_text())
+            self.assertTrue(before.get('fixture_version'))
+            old = dict(before)
+            old.pop('fixture_version')
+            partial.write_text(json.dumps(old))
+            with self.assertRaisesRegex(ValueError, 'fixture_version'):
+                Fixture(d).run(Path(d) / 'out.json', resume=partial, n=None, seed=None)
+            changed = dict(before, fixture_version='older-fixture')
+            partial.write_text(json.dumps(changed))
+            with self.assertRaisesRegex(ValueError, 'fixture_version'):
+                Fixture(d).run(Path(d) / 'out.json', resume=partial, n=None, seed=None)
+
     def test_resume_reruns_only_failed_or_missing_trials_in_original_order(self):
         with tempfile.TemporaryDirectory() as d:
             partial = stopped_partial(self, d)
