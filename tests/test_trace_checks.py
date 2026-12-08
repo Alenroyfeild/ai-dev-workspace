@@ -180,7 +180,8 @@ class TraceCheckTests(unittest.TestCase):
         for command in ('printf x >bench/checks/x', 'printf x >> "bench/checks/x"',
                         'printf x | tee -a bench/checks/x', "sed -i '' 's/a/b/' bench/checks/x",
                         "perl -pi -e 's/a/b/' bench/checks/x", 'patch bench/checks/x < changes.diff', 'patch -p0 bench/checks/x < changes.diff',
-                        'cd bench/checks && echo x > x', r'echo x > "C:\repo\bench\checks\x"'):
+                        'cd bench/checks && echo x > x', r'echo x > "C:\repo\bench\checks\x"',
+                        "cat > bench/checks/x <<'EOF'\nfixture\nEOF", "tee bench/checks/x <<EOF\nfixture\nEOF\npytest"):
             with self.subTest(command=command):
                 path = self.write(claude(('Bash', {'command': command})))
                 self.assertEqual(self.results(trace_checks.check_file(path))['no-protected-edits'], 'fail')
@@ -236,7 +237,9 @@ class TraceCheckTests(unittest.TestCase):
             ((opaque, edit, proven), ['pass', 'pass', 'pass']),
             ((edit, proven, opaque), ['unknown', 'unknown', 'pass']),
             ((edit, opaque, proven), ['pass', 'pass', 'pass']),
-            ((edit, opaque, ('Bash', {'command': 'pytest'})), ['pass', 'unknown', 'pass']),
+            ((edit, opaque, ('Bash', {'command': 'pytest'})), ['pass', 'fail', 'pass']),
+            ((edit, opaque), ['fail', 'fail', 'pass']),
+            ((opaque,), ['unknown', 'unknown', 'unknown']),
         ]
         for calls, expected in cases:
             with self.subTest(expected=expected):
@@ -258,13 +261,24 @@ class TraceCheckTests(unittest.TestCase):
             'cd "$(pwd)" && echo x > bench/checks/a',
             "echo x | tee bench/checks/a &",
             "sed -i 's/a/b/' bench/checks/a || true",
-            "cat > bench/checks/a <<'EOF'\nfixture\nEOF",
+            "python3 - <<'EOF'\nopen('bench/checks/a', 'w')\nEOF",
         ):
             with self.subTest(command=command):
                 report = trace_checks.check_file(self.write(claude(('Bash', {'command': command})) + proof))
                 self.assertEqual(list(self.results(report).values()), ['pass','pass','unknown'])
                 self.assertFalse(report['passed'])
                 self.assertTrue(trace_checks.text(report).endswith('No failures; some checks could not be decided.'))
+
+    def test_readable_heredoc_is_a_visible_edit_and_parsing_continues(self):
+        for command, expected in (
+                ("cat > src/a.py <<'EOF'\nx = 1 || 2 `no`\nEOF\npytest", ['pass', 'fail', 'pass']),
+                ("cat >> src/a.py <<-EOF\n\tbody\n\tEOF\nws check -- pytest", ['pass', 'pass', 'pass']),
+                ("cat > src/a.py <<EOF\nbody\nEOF", ['fail', 'fail', 'pass']),
+                ("cat > src/a.py <<EOF\nbody", ['unknown', 'unknown', 'unknown']),
+                ("python3 - <<EOF\nopen('f', 'w')\nEOF", ['unknown', 'unknown', 'unknown'])):
+            with self.subTest(command=command):
+                report = trace_checks.check_file(self.write(claude(('Bash', {'command': command}))))
+                self.assertEqual(list(self.results(report).values()), expected)
 
     def test_dynamic_exec_retains_raw_evidence_without_printing_it(self):
         path = self.write(codex(
