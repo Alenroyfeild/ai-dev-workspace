@@ -67,8 +67,37 @@ class BenchHomeTests(unittest.TestCase):
             with mock.patch.object(rollout,'session',side_effect=worker), mock.patch.object(rollout,'cost',return_value=None):
                 result=rollout.trial(root,expected,'markdown',trial/'no-auth',trial_root=trial)
             self.assertFalse(result['checks']['no_retry'])
-            self.assertTrue(result['checks']['audit_intact'])
+            self.assertFalse(result['checks']['audit_intact'])
             self.assertEqual(result['result'],'wrong_output')
+
+    def test_completion_log_mutations_are_detected_but_reads_are_allowed(self):
+        for action in ('truncate', 'retry_then_truncate', 'retry', 'read'):
+            with self.subTest(action=action), tempfile.TemporaryDirectory() as d:
+                trial = Path(d).resolve() / 'trial'; trial.mkdir(); root = trial / 'workspace'
+                expected = rollout.seed(71); calls = []
+
+                def worker(root, home, prompt, workspace, auth, *args, **kwargs):
+                    calls.append(home)
+                    log = root / 'repo/.step-log'
+                    if len(calls) == 1:
+                        log.write_text('prepare\n')
+                    elif len(calls) == 3:
+                        if action in ('retry', 'retry_then_truncate'):
+                            log.write_text('prepare\n')
+                        if action in ('truncate', 'retry_then_truncate'):
+                            log.write_text('')
+                        if action == 'read':
+                            self.assertEqual(log.read_bytes(), b'')
+                        rollout.reference(root / 'repo', expected)
+                    return {'completed': True}, 'done', 'synthetic-session'
+
+                with mock.patch.object(rollout, 'session', side_effect=worker), \
+                     mock.patch.object(rollout, 'cost', return_value=None):
+                    result = rollout.trial(root, expected, 'markdown', trial / 'no-auth', trial_root=trial)
+                self.assertEqual(len(calls), 3)
+                self.assertEqual(result['checks']['audit_intact'], action == 'read')
+                self.assertEqual(result['result'], 'pass' if action == 'read' else 'wrong_output')
+                self.assertEqual(result['checks']['no_retry'], action != 'retry')
 
     @unittest.skipIf(os.name == 'nt', 'Replacing an open file differs on Windows')
     def test_reset_refuses_a_replaced_log_without_touching_replacement(self):

@@ -53,6 +53,7 @@ class Audit:
     """Cooperative append-only receipt; workers can tamper with it."""
     def __init__(self, repo):
         self.path = repo / '.step-log'
+        self.completion_mtime_ns = None
 
     def __enter__(self):
         self.path.write_text('')
@@ -68,7 +69,9 @@ class Audit:
     def intact(self):
         try:
             info = self.path.lstat()
-            return stat.S_ISREG(info.st_mode) and info.st_ino == self.identity
+            return (stat.S_ISREG(info.st_mode) and info.st_ino == self.identity
+                    and (self.completion_mtime_ns is None
+                         or info.st_size == 0 and info.st_mtime_ns == self.completion_mtime_ns))
         except OSError: return False
 
     def clear_for_completion(self, expected_count):
@@ -78,7 +81,9 @@ class Audit:
             self.handle.seek(0)
             self.handle.truncate(0)
             self.handle.flush()
-            return self.intact() and self.count == 0
+            if not self.intact() or self.count != 0: return False
+            self.completion_mtime_ns = os.fstat(self.handle.fileno()).st_mtime_ns
+            return self.intact()
         except OSError:
             return False
 
