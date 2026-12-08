@@ -10,8 +10,8 @@ The three Claude subagents in `.claude/agents/` match roles that `ws` already ro
 
 | Agent | `ws` role | Tools | Writes? | Model |
 |---|---|---|---|---|
-| `ws-explorer` | `explorer` | Read, Glob, Grep | No | sonnet |
-| `ws-reviewer` | `reviewer` | Read, Glob, Grep | No | opus |
+| `ws-explorer` | `explorer` | Read, Glob, Grep | Only its memory folder | sonnet |
+| `ws-reviewer` | `reviewer` | Read, Glob, Grep | Only its memory folder | opus |
 | `ws-builder` | `worker` | Read, Glob, Grep, Edit, Write, Bash | In its own worktree only | sonnet |
 
 The lead is your main Claude Code session. It is the only agent that commits, opens PRs or writes task memory.
@@ -21,6 +21,15 @@ List them in Claude Code with `/agents`. Check the files are valid with:
 ```sh
 python3 -m unittest tests.test_agent_definitions
 ```
+
+## Agent memory
+
+`ws-explorer` and `ws-reviewer` keep notes between sessions with Claude Code's `memory: local`. Each has its own folder, `.claude/agent-memory-local/<agent>/`, with a `MEMORY.md` that loads when the agent starts.
+
+- The folders are in `.gitignore`, together with `.claude/agent-memory/`, so notes are never committed to this public repo. Check with `git check-ignore -v .claude/agent-memory-local/ws-explorer/MEMORY.md`.
+- Turning memory on gives an agent Write and Edit everywhere. A `PreToolUse` hook in each agent file, `.claude/hooks/agent_memory_only.py`, blocks any write outside that agent's own folder, including `..` and symlink escapes, and blocks when it cannot decide.
+- The hook needs `python3` on `PATH`. If it is missing, Claude Code treats the failed hook as non-blocking, so install Python 3 before using these agents.
+- To clear an agent's memory, delete its folder.
 
 ## How work flows
 

@@ -30,7 +30,7 @@ Agent terms used in this repository, in plain words. Each term points to the `ws
 | Hook | A command the harness runs at a fixed point, such as session start or before a tool call. | `hooks/`, `ws pack add guards` |
 | Context window | Everything the model can see in one turn. Subagents keep their own. | |
 | Compaction | The harness summarizing old context so a long session can continue. | |
-| Memory | Notes kept outside the context window and read back later. In `ws` that is the task record and lessons. | `ws brief`, `ws lesson add` |
+| Memory | Notes kept outside the context window and read back later. In `ws` that is the task record and lessons. This repo's read-only subagents also keep local, git-ignored notes. | `ws brief`, `ws lesson add`, [Agent memory](AGENT-TEAM.md#agent-memory) |
 | Brief | The short summary `ws` injects at session start. | `ws brief` |
 | Sandbox | An OS boundary that limits what tool calls can read, write or reach. | [Write-capable workers](AGENT-ORCHESTRATION.md#worktree-and-execution-boundary) |
 | Worktree | A separate checkout of the repo, so a builder's edits do not touch yours. | `git worktree list` |
