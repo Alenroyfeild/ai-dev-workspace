@@ -13,7 +13,7 @@ Agent terms used in this repository, in plain words. Each term points to the `ws
 | Role | A named job with its own provider preference and model tier: `lead`, `planner`, `worker`, `explorer`, `reviewer`, `local`. | `template/routing.json`, `ws route explorer` |
 | Worker | An agent that does one bounded piece of work and reports back. It cannot accept its own work. | `ws delegate APP-1 --role worker` |
 | Explorer | A read-only worker that searches and reports evidence. | `ws delegate APP-1 --role explorer`, `.claude/agents/ws-explorer.md` |
-| Reviewer | A read-only worker that reports regressions as `UNVERIFIED file:line: problem. fix.` lines. | `ws delegate APP-1 --role reviewer`, `.claude/agents/ws-reviewer.md` |
+| Reviewer | A read-only worker, in a fresh context separate from the builder, that reports regressions as `UNVERIFIED file:line: problem. fix.` lines. | `ws delegate APP-1 --role reviewer`, `.claude/agents/ws-reviewer.md` |
 | Builder | This repo's Claude subagent for the `worker` role. It edits in its own git worktree and never commits. | `.claude/agents/ws-builder.md` |
 | Subagent | An agent the lead starts with its own fresh context, tools and instructions. Only its final answer returns to the lead. | `.claude/agents/*.md` |
 | Agent definition | A Markdown file with front matter (`name`, `description`, `tools`, `model`) whose body is the subagent's instructions. | `.claude/agents/` |
@@ -46,4 +46,5 @@ Agent terms used in this repository, in plain words. Each term points to the `ws
 | Trace | The record of every step and tool call in a run. | `ws` run log, `.ws/` |
 | Hill-climbing | Run the eval, group the failures, fix the biggest group, rerun to catch regressions. | [Agent team](AGENT-TEAM.md#checking-and-improving-agents) |
 | Shadow mode | Running an agent beside the current process without acting on its output, then comparing. | |
+| Behavior check | A fast test on a trace, such as "the agent ran the tests before finishing". | [Agent team](AGENT-TEAM.md#checking-and-improving-agents) |
 | Regression | Something that worked before a change and fails after it. | `ws delegate APP-1 --role reviewer` |

@@ -72,6 +72,11 @@ class AgentDefinitionTests(unittest.TestCase):
         self.assertIn('UNVERIFIED file:line: problem. fix.', source)
         self.assertIn('UNVERIFIED file:line: problem. fix.', self.parsed['ws-reviewer'][1])
 
+    def test_reviewer_is_independent_of_the_author(self):
+        body = self.parsed['ws-reviewer'][1]
+        self.assertIn('independent', body)
+        self.assertIn("Do not trust the author's summary", body)
+
     def test_agent_docs_list_every_agent(self):
         team = (ROOT / 'docs' / 'AGENT-TEAM.md').read_text()
         glossary = (ROOT / 'docs' / 'GLOSSARY.md').read_text()
