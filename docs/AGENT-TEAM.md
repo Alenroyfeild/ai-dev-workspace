@@ -33,10 +33,12 @@ python3 -m unittest tests.test_agent_definitions
 
 ## How work flows
 
-1. The lead reads the task and `AGENTS.md`, then writes a short plan.
-2. The lead sends bounded questions to `ws-explorer`. Each answer comes back with `file:line` evidence.
-3. The lead hands one planned change to `ws-builder`. It edits in a git worktree and runs the focused tests.
-4. The lead sends the diff to `ws-reviewer`. Each finding is one `UNVERIFIED file:line: problem. fix.` line.
+The lead does the work itself by default. Subagents are optional: use one when a part of the task needs its own context, not because the task has a role for it.
+
+1. The lead reads the task and `AGENTS.md`, then writes the goal, why it matters and how to tell it is done.
+2. For a broad search that would fill the lead's context, the lead may send bounded questions to `ws-explorer`. Each answer comes back with `file:line` evidence.
+3. For a change the lead does not want in its own context, it may hand it to `ws-builder`. It edits in a git worktree and runs the focused tests.
+4. When the change is finished, the lead sends the whole diff to `ws-reviewer` once. Each finding is one `UNVERIFIED file:line: problem. fix.` line. Do not review every step.
 5. The lead checks the findings, reruns the focused tests, then commits and opens the PR to `dev`.
 
 The reviewer is independent of the builder. It starts in a fresh context, reads the diff itself and does not trust the builder's summary. For a second opinion from another model, run `ws delegate APP-1 --role reviewer --diff HEAD~1..HEAD`, which routes to the provider set in `template/routing.json`.
@@ -67,6 +69,11 @@ Keep `description` short. Claude loads every agent's description at session star
 - Use a subagent for isolated work that would fill the lead's context, such as a broad search or a review.
 - Gate actions that are hard to undo. Tags, releases, publishing and force-pushes need the maintainer's yes.
 - After each model upgrade, ask what scaffolding is no longer needed, and remove it if the checks still pass.
+- Give the goal, the reason and the completion criteria. Prescribe steps only where their order or completeness matters.
+- Write instructions in plain case. All-caps words such as MUST, CRITICAL or IMPORTANT act as an uncalibrated effort signal and raise cost; use the assistant's effort setting instead. `tests/test_instruction_style.py` checks the instructions this repo ships.
+- Check finished work once against its completion criteria. Do not add "double-check" steps or a reviewer on every tool call. Send a specific failure back and limit retries.
+- Show the real time and token limits a run should plan around, and say whether speed or thoroughness matters more. Keep hard limits as backstops.
+- Give unattended runs a way to report a problem with the task or environment: `ws checkpoint <ID> --status blocked --note "Blockers=<what is missing>"`. `ws needs-you` lists it.
 
 ## Checking and improving agents
 
@@ -128,5 +135,6 @@ Owner: <who reviews the result>
 - [karpathy/autoresearch](https://github.com/karpathy/autoresearch), March 2026: the keep-or-revert loop with a fixed budget and protected scoring code.
 - [Google Cloud Tech on X](https://x.com/GoogleCloudTech/status/2129999268446400616): four layers of an agent loop, including an independent reviewer agent and scoring the harness with benchmarks and trace checks.
 - [How Anthropic's engineers turn ideas into AI agents](https://claude.com/resources/articles/how-anthropics-engineers-turn-ideas-into-ai-agents), December 7, 2026: agent specs, splitting work into subagents, evals and hill-climbing.
+- [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/), December 8, 2026: remove scaffolding newer models no longer need, such as verification rituals, mandatory delegation, emphasis words and hidden resource limits.
 - [Harnessing Claude's intelligence](https://claude.com/blog/harnessing-claudes-intelligence), April 2, 2026: harness design rules.
 - [Claude Code subagents](https://code.claude.com/docs/en/sub-agents): agent file format and fields.
