@@ -27,17 +27,48 @@ class FinishNudgeTests(Base):
         proc = run_ws('nudge', '--hook', *args, cwd=self.root,
                       input=json.dumps({'hook_event_name': event, 'session_id': session_id}))
         self.assertEqual(proc.returncode, 0, proc.stderr)
+        if event == 'PreCompact' and not args: return proc.stdout.strip()
         return json.loads(proc.stdout) if proc.stdout.strip() else {}
+
+    def test_precompact_stale_claim_is_plain_summary_instruction(self):
+        self.make_stale()
+        result = run_ws('nudge', '--hook', cwd=self.root,
+                        input=json.dumps({'hook_event_name': 'PreCompact', 'session_id': 'session-test'}))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Keep in the summary:', result.stdout)
+        self.assertIn('T-1', result.stdout)
+        self.assertIn('ws checkpoint T-1 --status in_progress --next "<exact next step>"', result.stdout)
+        self.assertNotIn('systemMessage', result.stdout)
+        with self.assertRaises(json.JSONDecodeError): json.loads(result.stdout)
+
+    def test_precompact_preserves_repeat_guard_without_inventing_a_checkpoint(self):
+        with mock.patch.object(core, 'nudge', return_value='Task T-1: stop: two failed attempts'):
+            result = run_ws('nudge', '--hook', cwd=self.root,
+                            input=json.dumps({'hook_event_name': 'PreCompact', 'session_id': 'session-test'}))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, 'Keep in the summary: Task T-1: stop: two failed attempts\n')
+
+    def test_session_end_still_uses_json_system_message(self):
+        with mock.patch.object(core, 'nudge', return_value='synthetic reminder'):
+            result = run_ws('nudge', '--hook', cwd=self.root,
+                            input=json.dumps({'hook_event_name': 'SessionEnd', 'session_id': 'session-test'}))
+        self.assertEqual(json.loads(result.stdout), {'systemMessage': 'synthetic reminder'})
+
+    def test_precompact_without_a_stale_claim_is_empty(self):
+        result = run_ws('nudge', '--hook', cwd=self.root,
+                        input=json.dumps({'hook_event_name': 'PreCompact', 'session_id': 'session-test'}))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, '')
 
     def test_pause_is_scoped_to_session_and_resume_restores_its_nudge(self):
         self.make_stale()
         future = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=31)).isoformat()
         with mock.patch.object(core, 'now', return_value=future):
             self.assertEqual(self.nudge_hook('session-a', '--pause'), {})
-            self.assertEqual(self.nudge_hook('session-a'), {})
-            self.assertIn('T-1', self.nudge_hook('session-b')['systemMessage'])
+            self.assertEqual(self.nudge_hook('session-a'), '')
+            self.assertIn('T-1', self.nudge_hook('session-b'))
             self.assertEqual(self.nudge_hook('session-a', '--resume'), {})
-            self.assertIn('T-1', self.nudge_hook('session-a')['systemMessage'])
+            self.assertIn('T-1', self.nudge_hook('session-a'))
 
     def test_pause_expires_after_24_hours(self):
         self.make_stale()
@@ -46,17 +77,17 @@ class FinishNudgeTests(Base):
             self.nudge_hook('session-a', '--pause')
         later = (now + datetime.timedelta(hours=24, seconds=1)).isoformat()
         with mock.patch.object(core, 'now', return_value=later):
-            self.assertIn('T-1', self.nudge_hook('session-a')['systemMessage'])
+            self.assertIn('T-1', self.nudge_hook('session-a'))
 
     def test_shell_pause_binds_to_first_hook_session_and_resume_clears_it(self):
         self.make_stale()
         future = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=31)).isoformat()
         with mock.patch.object(core, 'now', return_value=future):
             self.shell_nudge('--pause')
-            self.assertEqual(self.nudge_hook('session-a'), {})
-            self.assertIn('T-1', self.nudge_hook('session-b')['systemMessage'])
+            self.assertEqual(self.nudge_hook('session-a'), '')
+            self.assertIn('T-1', self.nudge_hook('session-b'))
             self.shell_nudge('--resume')
-            self.assertIn('T-1', self.nudge_hook('session-a')['systemMessage'])
+            self.assertIn('T-1', self.nudge_hook('session-a'))
 
     def test_pending_pause_expires_after_10_minutes(self):
         self.make_stale()
@@ -65,7 +96,7 @@ class FinishNudgeTests(Base):
             self.shell_nudge('--pause')
         later = (now + datetime.timedelta(minutes=10, seconds=1)).isoformat()
         with mock.patch.object(core, 'now', return_value=later):
-            self.assertIn('T-1', self.nudge_hook('session-a')['systemMessage'])
+            self.assertIn('T-1', self.nudge_hook('session-a'))
 
     def test_paused_session_still_gets_repeat_guard(self):
         core.nudge_pause(self.root, 'session-a', paused=True)
