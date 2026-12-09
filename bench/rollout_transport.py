@@ -319,8 +319,31 @@ def read_only_allowed(path):
     return any(path == prefix or prefix in path.parents for prefix in allowed)
 
 
-def escaping_links(root, *, allowed_roots=None):
-    """Symlinks outside permitted trial roots; auth.json is the one allowed external link."""
+# Codex puts launcher links (the binary under another name) in `<CODEX_HOME>/tmp/arg0[-macos]/codex-arg0*/`
+# and may leave them behind after an abnormal exit. Names and place come from the Codex binary's strings
+# and from real `~/.codex/tmp` folders; the target is always the installed Codex binary.
+_LAUNCHER_NAMES = frozenset(('apply_patch', 'applypatch', 'codex-execve-wrapper'))
+_LAUNCHER_FOLDERS = frozenset(('arg0', 'arg0-macos'))
+
+
+def _codex_launcher_link(path, root, binary):
+    """True only for Codex's own launcher link in the trial's Codex temp folder, resolving to `binary`."""
+    parts = path.relative_to(root).parts
+    if len(parts) < 5 or parts[-5:-3] != ('.codex', 'tmp') or parts[-3] not in _LAUNCHER_FOLDERS:
+        return False
+    if not parts[-2].startswith('codex-arg0') or parts[-1] not in _LAUNCHER_NAMES:
+        return False
+    try:
+        return path.resolve() == Path(binary).resolve()
+    except (OSError, RuntimeError):
+        return False
+
+
+def escaping_links(root, *, allowed_roots=None, launcher_binary=None):
+    """Symlinks outside permitted trial roots; auth.json is the one allowed external link.
+
+    With `launcher_binary` (the installed Codex binary) Codex's own leftover launcher links are ignored.
+    """
     root = root.resolve()
     allowed = tuple(Path(item).resolve() for item in allowed_roots) if allowed_roots is not None else (root,)
     found = []
@@ -330,6 +353,8 @@ def escaping_links(root, *, allowed_roots=None):
             if not path.is_symlink():
                 continue
             if path.name == 'auth.json' and path.parent.name == '.codex':
+                continue
+            if launcher_binary is not None and _codex_launcher_link(path, root, launcher_binary):
                 continue
             try:
                 target = path.resolve()

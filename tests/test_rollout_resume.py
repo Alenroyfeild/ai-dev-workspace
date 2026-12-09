@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
-from bench import rollout_run
+from bench import rollout, rollout_run
 
 FAIL = {'result': 'transport_failure', 'calls': [{'completed': False, 'exit_code': 1}]}
 PASS = {'result': 'pass', 'calls': [{'completed': True, 'input_tokens': 80, 'output_tokens': 20, 'cache_read_tokens': 40,
@@ -43,6 +43,22 @@ class Fixture:
                 mock.patch.dict(os.environ, {'WS_BENCH_PROVIDER': kw.get('provider', 'codex')}), \
                 contextlib.redirect_stdout(io.StringIO()):
             return rollout_run.run_trials(self.benchmark, args, self.directory / 'no-auth')
+
+
+def failed_start(d, link):
+    """A real trial record whose first Codex call fails; `link` is made where Codex leaves launcher links."""
+    base = Path(d).resolve(); trial = base / 'trial'; trial.mkdir(exist_ok=True)
+    binary = base / 'packages/bin/codex'; binary.parent.mkdir(parents=True, exist_ok=True); binary.write_text('x')
+    def worker(root, home, prompt, workspace, auth, *args, **kwargs):
+        place = link(root, home); place.parent.mkdir(parents=True, exist_ok=True); place.symlink_to(binary)
+        return {'completed': False, 'exit_code': 1}, '', None
+    with mock.patch.object(rollout, 'session', side_effect=worker), mock.patch.object(rollout, 'cost', return_value=None), \
+            mock.patch.object(rollout.shutil, 'which', return_value=str(binary)):
+        return rollout.trial(trial / 'workspace', rollout.seed(5), 'markdown', base / 'no-auth', trial_root=trial)
+
+
+def launcher_place(root, home):
+    return home / 'investigate/.codex/tmp/arg0/codex-arg0AbC123/applypatch'
 
 
 def stopped_partial(test, d):
@@ -123,6 +139,38 @@ class ResumeTests(unittest.TestCase):
             self.assertEqual(len(result['resumed_attempts']), 4)
             self.assertEqual([r['count'] for r in result['resumes']], [1, 2])
             self.assertTrue(result['summary']['bar_line_1']['complete'])
+
+    def test_start_failure_with_only_the_codex_launcher_link_is_rerun(self):
+        with tempfile.TemporaryDirectory() as d:
+            record = failed_start(d, launcher_place)
+            self.assertEqual((record['result'], record['contaminated'], record['outside_reads']), ('transport_failure', False, []))
+            partial = Path(d) / 'partial.json'
+            Fixture(d, {(1, 'markdown'): record, (2, 'markdown'): record}).run(partial)
+            self.assertEqual(json.loads(partial.read_text())['stopped'], 'two consecutive transport failures')
+            fixture = Fixture(d)
+            self.assertTrue(fixture.run(Path(d) / 'out.json', resume=partial, n=None, seed=None))
+            self.assertIn((1, 'markdown'), fixture.calls)
+            self.assertIn((2, 'markdown'), fixture.calls)
+
+    def test_start_failure_with_a_real_outside_link_is_kept_and_blocks_certification(self):
+        with tempfile.TemporaryDirectory() as d:
+            places = {'workspace': lambda root, home: root / 'repo/codex-link',
+                      'home': lambda root, home: home / 'investigate/notes/codex-link'}
+            for name, place in places.items():
+                with self.subTest(name), tempfile.TemporaryDirectory(dir=d) as e:
+                    record = failed_start(e, place)
+                    self.assertEqual((record['result'], record['contaminated']), ('transport_failure', True))
+                    partial = Path(e) / 'partial.json'
+                    self.assertFalse(Fixture(e, {(1, 'markdown'): record, (2, 'markdown'): FAIL}).run(partial))
+                    fixture = Fixture(e)
+                    output = Path(e) / 'out.json'
+                    fixture.run(output, resume=partial, n=None, seed=None)
+                    self.assertNotIn((1, 'markdown'), fixture.calls)
+                    result = json.loads(output.read_text())
+                    self.assertIn((2, 'markdown'), fixture.calls)
+                    kept = next(r for r in result['runs'] if (r['seed_index'], r['arm']) == (1, 'markdown'))
+                    self.assertTrue(kept['contaminated'])
+                    self.assertFalse(result['summary']['bar_line_1']['certifies'])
 
     def test_merged_cohort_of_30_certifies(self):
         with tempfile.TemporaryDirectory() as d:
