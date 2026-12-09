@@ -213,7 +213,8 @@ def trial(root, expected, arm, auth, *, keep_sessions=None, trial_seed=None, ret
         from bench import rollout_transport
         outside = sorted({path for call in calls for path in call.get('outside_reads', [])}
                          | set(rollout_transport.escaping_links(root, allowed_roots=(root, home)))
-                         | set(rollout_transport.escaping_links(home, allowed_roots=(root, home))))
+                         | set(rollout_transport.escaping_links(home, allowed_roots=(root, home),
+                                                                launcher_binary=shutil.which('codex'))))
         result = {'arm': arm, 'result': outcome, 'calls': calls, 'outside_reads': outside,
                   'contaminated': bool(outside), 'seconds': round(time.monotonic()-start, 2), **details}
         if session_files:

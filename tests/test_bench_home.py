@@ -144,6 +144,43 @@ class BenchHomeTests(unittest.TestCase):
             self.assertEqual(rollout_transport.escaping_links(home, allowed_roots=(root, home)),
                              [str(Path(d).resolve() / 'outside')])
 
+    @unittest.skipIf(os.name == 'nt', 'Symlink probe requires POSIX')
+    def test_codex_launcher_links_are_ignored_only_in_codex_temp_resolving_to_the_binary(self):
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d).resolve()
+            binary = base / 'packages/bin/codex'; binary.parent.mkdir(parents=True); binary.write_text('x')
+            other = base / 'other/codex'; other.parent.mkdir(); other.write_text('y')
+            home = base / 'home'; (home / 'investigate/.codex/tmp/arg0/codex-arg0AbC123').mkdir(parents=True)
+            (home / 'investigate/.codex/tmp/arg0-macos/codex-arg0XyZ').mkdir(parents=True)
+            for folder in ('arg0/codex-arg0AbC123', 'arg0-macos/codex-arg0XyZ'):
+                for name in ('apply_patch', 'applypatch', 'codex-execve-wrapper'):
+                    (home / 'investigate/.codex/tmp' / folder / name).symlink_to(binary)
+            links = lambda **kw: rollout_transport.escaping_links(home, allowed_roots=(home,), launcher_binary=binary, **kw)
+            self.assertEqual(links(), [])
+            # Without the option nothing is ignored, so existing callers behave as before.
+            self.assertEqual(rollout_transport.escaping_links(home, allowed_roots=(home,)), [str(binary)])
+            # Same binary linked elsewhere in home, in a wrong folder or under another name: still flagged.
+            (home / 'investigate/notes').symlink_to(binary)
+            (home / 'investigate/.codex/tmp/arg0/codex-arg0AbC123/helper').symlink_to(binary)
+            (home / 'investigate/.codex/tmp/arg0/loose').symlink_to(binary)
+            (home / 'investigate/.codex/tmp/other/codex-arg0Q').mkdir(parents=True)
+            (home / 'investigate/.codex/tmp/other/codex-arg0Q/applypatch').symlink_to(binary)
+            (home / 'investigate/.codex/tmp/arg0/codex-arg0AbC123/apply_patch').unlink()
+            self.assertEqual(links(), [str(binary)])
+            # A launcher-named link to another target is flagged.
+            (home / 'investigate/.codex/tmp/arg0/codex-arg0AbC123/apply_patch').symlink_to(other)
+            self.assertEqual(links(), sorted([str(binary), str(other)]))
+        with tempfile.TemporaryDirectory() as d:
+            # Every single misplaced link alone is flagged.
+            base = Path(d).resolve(); binary = base / 'codex'; binary.write_text('x')
+            for relative in ('workspace/notes', 'home/investigate/.codex/tmp/arg0/loose',
+                             'home/investigate/.codex/arg0/codex-arg0A/applypatch',
+                             'home/investigate/.codex/tmp/arg0/other-dir/applypatch'):
+                link = base / relative; link.parent.mkdir(parents=True, exist_ok=True); link.symlink_to(binary)
+                self.assertEqual(rollout_transport.escaping_links(base, allowed_roots=(base / 'x',), launcher_binary=binary),
+                                 [str(binary)], relative)
+                link.unlink()
+
     def test_step_log_read_is_not_a_session_store_but_home_sessions_still_are(self):
         with tempfile.TemporaryDirectory() as d:
             trial = Path(d).resolve() / 'trial'; root = trial / 'workspace'
