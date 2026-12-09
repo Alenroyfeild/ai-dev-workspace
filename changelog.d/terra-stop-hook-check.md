@@ -1,1 +1,1 @@
-Fixed: Stop reminders recognize ws check and align checkpoint hints with the task objective.
+Fixed: Stop reminders recognize ws check and give objective-aware checkpoint guidance.

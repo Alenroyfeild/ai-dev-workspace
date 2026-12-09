@@ -58,7 +58,7 @@ def checkpoint_commands(task_id, action, unsaved=False):
     """Render executable commands only when the complete action fits safely.
     unsaved=True: nothing is saved yet, so offer the in_progress form with the same placeholder `ws claim` shows."""
     ident = shlex.quote(task_id)
-    done = f'objective met: [<test> &&] ws checkpoint {ident} --status done'
+    done = f'ws checkpoint {ident} --status done'
     if unsaved and not action: return [f'ws checkpoint {ident} --status in_progress --next "<exact next step>"', done]
     if not isinstance(action, str) or not action.strip() or len(action) > 400 or core.LINE_BREAK_RE.search(action) or any(ord(c) < 32 or ord(c) == 127 for c in action):
         return [done]
@@ -160,12 +160,10 @@ def _standing(root, user_only=False, mcp=False):
 
 def _mcp_command(command):
     """Name the MCP checkpoint tool instead of a shell command (#464: MCP hints never need a shell)."""
-    done = command.startswith('objective met: [<test> &&] ')
-    if done: command = command.removeprefix('objective met: [<test> &&] ')
     parts = shlex.split(command)
     args = {'id': parts[2], 'status': parts[parts.index('--status') + 1]}
     if '--next' in parts: args['next'] = parts[parts.index('--next') + 1]
-    return ('objective met; optional final test; ' if done else '') + 'checkpoint tool with ' + json.dumps(args, ensure_ascii=False)
+    return 'checkpoint tool with ' + json.dumps(args, ensure_ascii=False)
 
 
 def build(root, task_id=None, *, notices=None, mcp=False):
