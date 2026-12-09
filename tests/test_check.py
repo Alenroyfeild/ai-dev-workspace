@@ -1,5 +1,9 @@
 import json
+import shlex
+import subprocess
 import sys
+import unittest
+from pathlib import Path
 
 from test_ws import Base
 from testutil import run_ws
@@ -115,3 +119,49 @@ class CheckFuseTests(Base):
         result = self._check('--next', 'Nothing.', '--expected-sha', sha, '--', sys.executable, '-c', 'print(1)')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(core.task_read(self.root, 'T-1', ['Next action'])['meta']['status'], 'done')
+
+
+@unittest.skipIf(sys.platform == 'win32', 'uses a POSIX shell')
+class FinalTestThenDoneTests(Base):
+    """`<test> && ws checkpoint --status done`: the finish form the instructions name."""
+    def setUp(self):
+        super().setUp()
+        core.claim(self.root, 'T-1', 'synthetic')
+        core.checkpoint(self.root, 'T-1', 'in_progress', 'Run the final test.')
+
+    def shell(self, test_code):
+        ws = Path(__file__).resolve().parent.parent / 'bin/ws'
+        line = (f'{shlex.quote(sys.executable)} -c {shlex.quote(test_code)} && '
+                f'{shlex.quote(str(ws))} --workspace-root {shlex.quote(str(self.root))} checkpoint T-1 --status done')
+        return subprocess.run(['sh', '-c', line], capture_output=True, text=True)
+
+    def test_passing_test_saves_done(self):
+        result = self.shell('print("ok")')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(core.task_read(self.root, 'T-1', ['Next action'])['meta']['status'], 'done')
+
+    def test_failing_test_leaves_task_unchanged(self):
+        before = core.task_read(self.root, 'T-1', ['Next action'])
+        result = self.shell('raise SystemExit(6)')
+        self.assertEqual(result.returncode, 6)
+        after = core.task_read(self.root, 'T-1', ['Next action'])
+        self.assertEqual(after['meta']['status'], 'in_progress')
+        self.assertEqual(after['sha'], before['sha'])
+
+    def test_instruction_wording_names_the_form(self):
+        template = (core.KIT / 'template/AGENTS.md').read_text(encoding='utf-8')
+        handoff = (core.KIT / 'skills/handoff/SKILL.md').read_text(encoding='utf-8')
+        self.assertIn('[<test> &&] ws checkpoint --status done', template)
+        self.assertIn('nothing new: skip', template)
+        self.assertIn('runs it: no one-shots', template)
+        self.assertIn('objective met', template)
+        self.assertIn('repeatable test', handoff)
+        self.assertIn('never a command that must run once', handoff)
+        self.assertIn('task Objective', handoff)
+        self.assertIn('ws checkpoint --status in_progress --next', handoff)
+        commands = (core.KIT / 'docs/COMMANDS.md').read_text(encoding='utf-8')
+        self.assertIn('repeatable test', commands)
+        self.assertIn('never a command that must run once', commands)
+        self.assertIn('task Objective', commands)
+        self.assertIn('`<test> && ws checkpoint <ID> --status done`', handoff)
+        self.assertIn('with no test, `ws checkpoint <ID> --status done` alone', handoff)

@@ -7,6 +7,7 @@ class WorkspaceInstructionBudgetTests(unittest.TestCase):
     def test_workspace_instructions_remain_compact_and_actionable(self):
         text = (core.KIT / 'template/AGENTS.md').read_text(encoding='utf-8')
         self.assertLessEqual(len(text), 1000)
+        self.assertIn('offer ws feedback add', text)
         for required in ('capture:false', 'ws task find', 'Next action', 'Blockers', 'Handoff',
                          'ws task new', 'ws claim', 'foreign claim', 'stop and ask', '1 writer',
                          'ws notices', 'only after', 'go straight to work', 'ws resume ID',
@@ -84,7 +85,7 @@ class WorkspaceInstructionBudgetTests(unittest.TestCase):
         self.assertIn('nothing new: skip', text)
         self.assertIn('unless asked this turn', text)
         self.assertIn('install/apply only after yes', text)
-        self.assertIn('ws check [--next "..."] -- <last>', text)
+        self.assertIn('ws check [--next "..."] -- <test>', text)
         self.assertIn('failure=wip', text)
         self.assertNotIn('&& ws checkpoint', text)
-        self.assertIn('done: explicit `ws checkpoint --status done`', text)
+        self.assertIn('objective met: `[<test> &&] ws checkpoint --status done`', text)
