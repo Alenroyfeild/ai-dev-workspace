@@ -370,7 +370,10 @@ def _sync_feedback(root, fetch):
             if url not in active:
                 continue
             existing = current.get(url, {})
-            if existing.get('observed_at', 0) > observed_at:
+            # A nested or concurrent sync may finish after our fetch began but
+            # share the same coarse clock tick (notably on Windows). Accept the
+            # fetched value only if this issue record is still our snapshot.
+            if existing != old.get(url, {}):
                 continue
             current[url] = record
             accepted.add(url)

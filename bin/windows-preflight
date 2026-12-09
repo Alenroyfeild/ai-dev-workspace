@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Flag evidence-backed Windows hazards in selected files or the dev diff."""
+import ast
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+
+ALLOW = re.compile(r"windows-preflight:\s*allow\s+(W\d{3})\s+--\s*(\S.*)")
+
+
+def changed_files():
+    result = subprocess.run(['git', 'diff', '--name-only', 'origin/dev'], text=True,
+                            capture_output=True)
+    if result.returncode:
+        raise RuntimeError('fetch origin/dev before running the default preflight')
+    return [Path(line) for line in result.stdout.splitlines() if line.strip()]
+
+
+def findings(path):
+    try:
+        text = path.read_text(encoding='utf-8')
+    except (OSError, UnicodeError):
+        return []
+    allowed = {rule for rule, reason in ALLOW.findall(text) if len(reason.strip()) >= 8}
+    found = []
+
+    if path.as_posix().endswith('ws/cli.py'):
+        for number, line in enumerate(text.splitlines(), 1):
+            if re.search(r"print\(core\.printable\(value\)\)", line):
+                found.append((number, 'W001', 'CRLF-preserving task text can double carriage returns on Windows stdout.'))
+
+    if path.name == 'support.py' and path.parent.name == 'ws':
+        for number, line in enumerate(text.splitlines(), 1):
+            if re.search(r"existing\.get\(['\"]observed_at['\"],\s*0\)\s*>\s*observed_at", line):
+                found.append((number, 'W003', 'A timestamp-only stale-write guard can lose a race when Windows clock ticks tie.'))
+
+    if 'tests' in path.parts and path.suffix == '.py':
+        try:
+            tree = ast.parse(text)
+        except SyntaxError:
+            tree = None
+        if tree is not None:
+            for node in ast.walk(tree):
+                if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or not node.name.startswith('test_'):
+                    continue
+                segment = ast.get_source_segment(text, node) or ''
+                audit_fixture = node.name.startswith('test_audit_') or node.name == 'test_tool_reads_of_internal_session_stores_are_flagged'
+                if not (re.search(r"rollout_run\.main\(", segment)
+                        or audit_fixture and re.search(r"/dev/null|/usr/bin/env", segment)):
+                    continue
+                decorators = '\n'.join(ast.get_source_segment(text, decorator) or '' for decorator in node.decorator_list)
+                windows_skip = re.search(r"skipIf\s*\(\s*(?:os\.name|__import__\(['\"]os['\"]\)\.name)\s*==\s*['\"]nt['\"]", decorators)
+                if windows_skip:
+                    continue
+                found.append((node.lineno, 'W002', 'POSIX rollout entry point or path-audit fixture needs a Windows skip guard.'))
+
+    return [(line, rule, reason) for line, rule, reason in found if rule not in allowed]
+
+
+def main(argv=None):
+    files = [Path(arg) for arg in (argv if argv is not None else sys.argv[1:])]
+    if not files:
+        try:
+            files = changed_files()
+        except RuntimeError as exc:
+            print(f'windows-preflight: {exc}', file=sys.stderr)
+            return 2
+    problems = 0
+    for path in files:
+        for line, rule, reason in findings(path):
+            print(f'{path}:{line}: {rule} {reason}')
+            problems += 1
+    if problems:
+        print(f'windows-preflight: {problems} finding(s)')
+        return 1
+    print(f'windows-preflight: clean ({len(files)} file(s))')
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

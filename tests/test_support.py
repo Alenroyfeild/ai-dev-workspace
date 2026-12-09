@@ -272,7 +272,10 @@ class FeedbackReleaseSyncTests(unittest.TestCase):
             support.sync_feedback(self.root, lambda _: {'state': 'open'})
             return {'state': 'closed', 'closed_at': CLOSED}
 
-        self.assertEqual(support.sync_feedback(self.root, slow)['closed'], [])
+        # Windows clocks can return the same time_ns value for nested syncs;
+        # equality must not let the slower response overwrite the newer record.
+        with patch.object(support.time, 'time_ns', return_value=123):
+            self.assertEqual(support.sync_feedback(self.root, slow)['closed'], [])
         self.assertFalse(core.feedback_items(self.root)[0]['done'])
         current = json.loads(self.sidecar.read_text(encoding='utf-8'))['issues'][self.url]
         self.assertEqual(current['state'], 'open')
