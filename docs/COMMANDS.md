@@ -335,7 +335,7 @@ Routing, permission and cost settings: [ADVANCED.md](ADVANCED.md). `ws route` av
 
 - `ws run log` takes `--result ok|failed|rejected|accepted|skipped` (default `ok`), `--model`, `--tokens-in N`, `--tokens-out N`, `--seconds N`, `--note`, `--worker-role`, `--effort`, `--files N`, `--verdict accepted|changes|rejected` and `--findings N`. Repeat `--check "<command>=<exit code>"` per check. Counts must not be negative.
 - Checks are reported by you; commands are never executed. Records append to `vault/Runs/<task>.jsonl`. Log real token counts only when you have them; omitted counts stay zero.
-- Two consecutive steps on one task with failed or rejected results, `changes` or `rejected` verdicts, or nonzero check codes make `ws brief` and `ws nudge` warn: "stop: two failed attempts, re-diagnose before trying again". A later nonfailing step on that task clears it. The guard is advisory.
+- Two consecutive steps on one task with failed or rejected results, `changes` or `rejected` verdicts, or nonzero check codes make `ws brief` and `ws nudge` warn: "the last two delegated runs failed. Read the failure evidence and change one thing before another run.". A later nonfailing step on that task clears it. The guard is advisory.
 
 #### MCP tools
 
