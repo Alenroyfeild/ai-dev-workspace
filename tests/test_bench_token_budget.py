@@ -7,14 +7,14 @@ class WorkspaceInstructionBudgetTests(unittest.TestCase):
     def test_workspace_instructions_remain_compact_and_actionable(self):
         text = (core.KIT / 'template/AGENTS.md').read_text(encoding='utf-8')
         self.assertLessEqual(len(text), 1000)
-        self.assertIn('offer ws feedback add', text)
+        self.assertIn('Offer `ws feedback add`', text)
         for required in ('capture:false', 'ws task find', 'Next action', 'Blockers', 'Handoff',
-                         'ws task new', 'ws claim', 'foreign claim', 'stop and ask', '1 writer',
-                         'ws notices', 'only after', 'go straight to work', 'ws resume ID',
-                         'search only if',
+                         'ws task new', 'ws claim', 'foreign claim', 'stop and ask', 'one writer per checkout',
+                         'ws notices', 'only after yes', 'go straight to work', 'ws resume',
+                         'search only if the gap remains',
                          'ws remember', 'ws digest', 'ws run log', 'ws checkpoint',
-                         'ws lesson add', 'ws feedback add', 'no company/client',
-                         'Never commit or push', 'preserve edits', '/thinkbeforeact'):
+                         'ws lesson add', 'ws feedback add', 'company/client details',
+                         'Never commit or push', 'Preserve edits', '/thinkbeforeact'):
             with self.subTest(required=required):
                 self.assertIn(required, text)
 
@@ -26,12 +26,11 @@ class WorkspaceInstructionBudgetTests(unittest.TestCase):
         self.assertNotIn('Claim before changes: `ws claim <ID>`.', start)
         self.assertNotIn('Offer `ws notices` once;', start)
         self.assertNotIn('Before redoing, use `ws search', start)
-        self.assertIn('if brief flags', start)
-        self.assertIn('Task+exact Next action+evidence', start)
-        self.assertIn('search only if', start)
-        self.assertIn('No hooks', start)
-        self.assertIn('once without hooks', start)
-        self.assertIn("local claim: skip find/show/claim", start)
+        self.assertIn('when the brief asks', start)
+        self.assertIn('task, exact Next action and evidence', start)
+        self.assertIn('search only if the gap remains', start)
+        self.assertIn('Without hooks', start)
+        self.assertIn('check once', start)
         self.assertIn('ws task find', start)
         self.assertIn('ws claim', start)
         self.assertIn('foreign claim: stop and ask', start)
@@ -82,10 +81,12 @@ class WorkspaceInstructionBudgetTests(unittest.TestCase):
 
     def test_stop_rule_chains_one_checkpoint_only_after_changes(self):
         text = (core.KIT / 'template/AGENTS.md').read_text(encoding='utf-8')
-        self.assertIn('nothing new: skip', text)
+        self.assertIn('nothing changed', text)
         self.assertIn('unless asked this turn', text)
-        self.assertIn('install/apply only after yes', text)
+        self.assertIn('Install or apply only after yes', text)
         self.assertIn('ws check [--next "..."] -- <test>', text)
-        self.assertIn('failure=wip', text)
-        self.assertNotIn('&& ws checkpoint', text)
-        self.assertIn('objective met: `[<test> &&] ws checkpoint --status done`', text)
+        self.assertIn('`--` separates ws options from the test command', text)
+        self.assertIn('safe to repeat', text)
+        self.assertIn('failure saves `in_progress`', text)
+        self.assertIn('`[<test> &&] ws checkpoint --status done`', text)
+        self.assertIn('mistakes with `ws lesson add`', text)

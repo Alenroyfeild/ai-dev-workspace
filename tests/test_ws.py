@@ -603,14 +603,23 @@ class TaskTests(Base):
         again = core.claim(self.root, 'T-1', 'claude-main')
         self.assertTrue(again['resumed'])
         self.assertEqual((again['worker'], again['token']), ('dev', first['token']))
-        self.assertIn('claimed in this workspace', core.task_find(self.root, 'T-1')[0]['claim'])
-        self.assertIn('claimed in this workspace', core.task_read(self.root, 'T-1', ['Next action'])['claim'])
+        self.assertEqual(core.task_find(self.root, 'T-1')[0]['claim'], 'yours (this workspace)')
+        self.assertEqual(core.task_read(self.root, 'T-1', ['Next action'])['claim'], 'yours (this workspace)')
         core.checkpoint(self.root, 'T-1', 'in_progress', 'Continue')
-        self.assertIn('Claim: claimed in this workspace', core.brief(self.root))
+        self.assertIn('Claim: yours (this workspace)', core.brief(self.root))
         (self.root / '.ws/claims/T-1.json').unlink()  # as on another machine: no local claim file
         self.assertIn('ask before taking over', core.task_find(self.root, 'T-1')[0]['claim'])
         with self.assertRaises(core.WsError):
             core.claim(self.root, 'T-1', 'claude-main')
+
+    def test_branch_task_does_not_repeat_id_as_title_in_brief(self):
+        core.task_new(self.root, 'main', 'main', branch='main', repo=str(self.root))
+        core.claim(self.root, 'main', 'fixture')
+        core.checkpoint(self.root, 'main', 'in_progress', 'Inspect the branch task.')
+        brief = core.brief(self.root, 'main')
+        task_line = next(line for line in brief.splitlines() if line.startswith('Task '))
+        self.assertEqual(task_line, 'Task main:')
+        self.assertNotIn('Task main: main', brief)
 
     def test_stale_checkpoint_rejected_and_next_required(self):
         sha = core.task_read(self.root, 'T-1')['sha']
@@ -798,14 +807,14 @@ class KnowledgeTests(Base):
         core.task_new(self.root, 'T-2', 'Other task')
         core.run_log(self.root, 'T-1', 'first', 'codex', result='failed')
         core.run_log(self.root, 'T-2', 'other', 'codex', result='failed')
-        self.assertNotIn('stop: two failed attempts', core.brief(self.root))
+        self.assertNotIn('last two delegated runs failed', core.brief(self.root))
         core.run_log(self.root, 'T-1', 'second', 'codex', verdict='changes')
         for message in (core.brief(self.root), core.nudge(self.root)):
             self.assertIn('T-1', message)
-            self.assertIn('stop: two failed attempts, re-diagnose before trying again', message)
+            self.assertIn('last two delegated runs failed', message)
         self.assertLess(len(core.brief(self.root).split()), 200)
         core.run_log(self.root, 'T-1', 'diagnosed', 'codex', verdict='accepted')
-        self.assertNotIn('stop: two failed attempts', core.brief(self.root))
+        self.assertNotIn('last two delegated runs failed', core.brief(self.root))
         self.assertEqual(core.nudge(self.root), '')
 
     def test_repeat_guard_ignores_finished_tasks_and_torn_lines(self):
@@ -814,9 +823,9 @@ class KnowledgeTests(Base):
         with (self.root / 'vault/Runs/T-1.jsonl').open('a') as stream:
             stream.write('{torn line\n')
         core.run_log(self.root, 'T-1', 'second', 'codex', result='failed')
-        self.assertIn('stop: two failed attempts', core.brief(self.root))
+        self.assertIn('last two delegated runs failed', core.brief(self.root))
         core.checkpoint(self.root, 'T-1', 'done', 'Nothing left')
-        self.assertNotIn('stop: two failed attempts', core.brief(self.root))
+        self.assertNotIn('last two delegated runs failed', core.brief(self.root))
         self.assertEqual(core.nudge(self.root), '')
 
     def test_doctor_mcp_reports_unexecutable_command(self):

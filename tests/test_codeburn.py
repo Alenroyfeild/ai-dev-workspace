@@ -36,7 +36,7 @@ class CodeburnTests(Base):
         self.assertEqual(entry['at'], data['records'][0]['timestamp'])
         self.assertNotIn(str(self.root), json.dumps(entry))
         self.assertEqual(path.read_bytes(), before)
-        self.assertIn('stop: two failed attempts', core.brief(self.root))
+        self.assertIn('last two delegated runs failed', core.brief(self.root))
 
     def test_import_skips_ambiguous_other_projects_and_invalid_counts(self):
         data, export = self.fixture(); core.task_new(self.root, 'T-2', 'Same-window task')

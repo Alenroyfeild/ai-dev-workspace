@@ -152,6 +152,8 @@ class FinalTestThenDoneTests(Base):
         template = (core.KIT / 'template/AGENTS.md').read_text(encoding='utf-8')
         handoff = (core.KIT / 'skills/handoff/SKILL.md').read_text(encoding='utf-8')
         self.assertIn('[<test> &&] ws checkpoint --status done', template)
+        self.assertIn('`--` separates ws options from the test command', template)
+        self.assertIn('failure saves `in_progress`', template)
         self.assertIn('nothing new: skip', template)
         self.assertIn('runs it: no one-shots', template)
         self.assertIn('objective met', template)

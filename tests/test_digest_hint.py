@@ -106,6 +106,7 @@ class DigestHintTests(Base):
                 if not packs: self.assertEqual(out, {}); continue
                 self.assertEqual(set(out), {'hookSpecificOutput'})
                 message = out['hookSpecificOutput']['additionalContext']
-                self.assertIn('Tool output is over 16 bytes', message); self.assertIn('ws digest <file>', message)
+                self.assertIn('That output was over 16 bytes', message); self.assertIn('ws digest <file>', message)
+                self.assertIn('save it to a file', message); self.assertIn('instead of reading it back', message)
                 self.assertNotIn('PRIVATE', result.stdout)
                 self.assertEqual(before, {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()})
