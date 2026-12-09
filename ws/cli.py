@@ -990,6 +990,11 @@ def _main(argv=None):
                     idle = uses == []
                     message = message or unrecorded_work(root, uses or [])
                     out({'decision': 'block', 'reason': message} if message and not payload.get('stop_hook_active') and not idle else {})
+                elif payload.get('hook_event_name') == 'PreCompact' and message:
+                    stale = re.fullmatch(r'Please checkpoint (' + core.ID_RE.pattern + r') with its current progress and exact next action before stopping\.', message)
+                    suffix = (f' After compaction, run `ws checkpoint {stale.group(1)} --status in_progress --next "<exact next step>"`.'
+                              if stale else '')
+                    out(f'Keep in the summary: {message}{suffix}')
                 elif message:
                     out({'systemMessage': message})
             elif message:
