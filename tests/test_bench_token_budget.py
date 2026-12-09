@@ -40,31 +40,29 @@ class WorkspaceInstructionBudgetTests(unittest.TestCase):
         handoff = (core.KIT / 'skills/handoff/SKILL.md').read_text(encoding='utf-8')
         pickup = (core.KIT / 'skills/pickup/SKILL.md').read_text(encoding='utf-8')
         self.assertIn('one checkpoint per stop point', handoff)
-        self.assertIn('active task, exact next action and evidence', handoff)
-        self.assertIn('go straight to work', handoff)
-        self.assertIn('one scoped `ws resume [ID]`', handoff)
-        self.assertIn('search lessons or the vault only if that read leaves a relevant gap', handoff)
-        self.assertIn('Without an injected brief', handoff)
-        self.assertIn('MCP `brief` is an alternative only when configured', handoff)
-        self.assertIn('ask if the task is ambiguous', handoff)
         self.assertIn('active task, exact next action and evidence', pickup)
         self.assertIn('go straight to work', pickup)
         self.assertIn('one scoped `ws resume [ID]`', pickup)
         self.assertIn('search lessons or the vault only if that read leaves a relevant gap', pickup)
         self.assertIn('Without an injected brief', pickup)
         self.assertIn('MCP `brief` is an alternative only when configured', pickup)
+        self.assertIn("Save this session's verified state", handoff)
+        self.assertIn('If the task ID is unknown, run one `ws resume` first.', handoff)
+        self.assertNotIn('go straight to work', handoff)
+        self.assertNotIn('MCP `brief`', handoff)
 
     def test_complete_brief_goes_straight_to_work_before_lookup(self):
         template = (core.KIT / 'template/AGENTS.md').read_text(encoding='utf-8')
         pickup = (core.KIT / 'skills/pickup/SKILL.md').read_text(encoding='utf-8')
         handoff = (core.KIT / 'skills/handoff/SKILL.md').read_text(encoding='utf-8')
-        for text in (pickup, handoff):
-            with self.subTest(text=text[:20]):
-                self.assertIn('active task, exact next action and evidence', text)
-                self.assertIn('go straight to work', text)
-                self.assertIn('a named field is missing or conflicting', text)
-                self.assertIn('one scoped `ws resume [ID]`', text)
-                self.assertIn('search lessons or the vault only if that read leaves a relevant gap', text)
+        for phrase in ('active task, exact next action and evidence', 'go straight to work',
+                       'a named field is missing or conflicting', 'one scoped `ws resume [ID]`',
+                       'search lessons or the vault only if that read leaves a relevant gap'):
+            self.assertIn(phrase, pickup)
+        self.assertIn("Save this session's verified state", handoff)
+        self.assertNotIn('active task, exact next action and evidence', handoff)
+        self.assertNotIn('go straight to work', handoff)
+        self.assertIn('If the task ID is unknown, run one `ws resume` first.', handoff)
         self.assertIn('Task+exact Next action+evidence', template)
         self.assertIn('go straight to work', template)
         self.assertIn('Gap/conflict', template)
@@ -78,7 +76,11 @@ class WorkspaceInstructionBudgetTests(unittest.TestCase):
         for name in ('pickup', 'handoff'):
             text = (core.KIT / f'skills/{name}/SKILL.md').read_text(encoding='utf-8')
             self.assertNotIn('to read that section', text)
-            self.assertIn('use one scoped `ws resume [ID]`;', text)
+        self.assertIn('use one scoped `ws resume [ID]`;',
+                      (core.KIT / 'skills/pickup/SKILL.md').read_text(encoding='utf-8'))
+        handoff = (core.KIT / 'skills/handoff/SKILL.md').read_text(encoding='utf-8')
+        self.assertIn('If the task ID is unknown, run one `ws resume` first.', handoff)
+        self.assertNotIn('one scoped `ws resume [ID]`', handoff)
 
     def test_stop_rule_chains_one_checkpoint_only_after_changes(self):
         text = (core.KIT / 'template/AGENTS.md').read_text(encoding='utf-8')
