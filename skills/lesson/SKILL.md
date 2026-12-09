@@ -1,6 +1,6 @@
 ---
 name: lesson
-description: Use when saving approved mistake lesson.
+description: Use when the user asks to save a lesson or rule from a mistake (for example "add a lesson" or "remember not to do that again").
 compatibility: Requires ws on PATH (pipx install ai-dev-workspace) and a Git repository initialized with ws start.
 ---
 

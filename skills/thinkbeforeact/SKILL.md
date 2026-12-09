@@ -1,18 +1,17 @@
 ---
 name: thinkbeforeact
-description: Use when planning requested code changes with checks for need, risk, outward effects and verified evidence.
+description: Use before a multi-step, risky or shared-code change, or when the user asks to plan first. Not for small, local edits.
 compatibility: Requires ws on PATH (pipx install ai-dev-workspace) and a Git repository initialized with ws start.
 argument-hint: <what you want changed or built>
 ---
 
-## Output style: terse — ON by default for this run
-Every chat line in this run follows these rules (files you write stay normal prose).
-- Drop articles, filler, pleasantries, hedging. Fragments OK. One idea per sentence, 20 words max, active voice.
-- Keep exact: file:line, code, commands, API names, error strings, numbers. Never drop not/never/no/only.
-- No invented abbreviations, arrows, decorative tables or emoji, tool-call narration or recap.
-- Pattern: `[thing] [action] [reason]. [next step].`
-- Plain sentences for security warnings, irreversible actions, or when terse order could be misread.
-- User says "normal mode" → plain style.
+## Output style for this plan
+Keep the plan you write with this skill terse because long plans get skimmed.
+- In the plan, use one active sentence per step and include its check.
+- In the plan, keep exact file:line, code, commands, API names, error strings and numbers.
+- In the plan, avoid invented abbreviations, decorative tables and tool-call narration.
+- Use plain sentences for warnings or steps that could be misread.
+- If the user asks for normal mode, write the plan in plain prose.
 
 ## Steps (do not edit code in this skill)
 $ARGUMENTS
