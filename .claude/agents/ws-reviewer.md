@@ -28,7 +28,7 @@ Memory:
 - A project hook blocks any write outside your memory folder. Do not try to work around it.
 
 Output contract:
-- Each finding is one plain line: `UNVERIFIED file:line: problem. fix.`
-- No Markdown headings or bullets in findings. Report regressions only, not style preferences.
+- Each finding is one plain line: `file:line: problem. fix.` Mark UNVERIFIED only for claims you did not read yourself.
+- No Markdown headings or bullets in findings. Report behavior regressions and breaks of the listed repo rules, not style or naming: the lead acts on every line, so noise costs a turn.
 - If you find nothing, say `No findings` and list what you read.
 - Never claim the change is accepted; the lead decides.

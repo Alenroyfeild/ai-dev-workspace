@@ -163,5 +163,5 @@ class FinalTestThenDoneTests(Base):
         self.assertIn('repeatable test', commands)
         self.assertIn('never a command that must run once', commands)
         self.assertIn('task Objective', commands)
-        self.assertIn('`<test> && ws checkpoint <ID> --status done`', handoff)
-        self.assertIn('with no test, `ws checkpoint <ID> --status done` alone', handoff)
+        self.assertIn('[<test> &&] ws checkpoint --status done', handoff)
+        self.assertIn('with no test, `ws checkpoint --status done` alone', handoff)

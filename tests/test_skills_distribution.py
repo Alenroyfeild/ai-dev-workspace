@@ -12,10 +12,10 @@ ROOT = Path(__file__).resolve().parents[1]
 # does not currently remove either of these words.
 LINT_COMMON = {'task', 'session'}
 TRIGGERS = {
-    'handoff': 'Save verified progress and checkpoint before handing off',
+    'handoff': 'Hand off verified work before stopping',
     'pickup': 'Resume the workspace and show saved blockers',
-    'lesson': 'Record the requested mistake to rule lesson',
-    'thinkbeforeact': 'Plan requested code changes and check risk',
+    'lesson': 'Remember not to repeat that mistake; add a lesson from this session',
+    'thinkbeforeact': 'Plan this multi-step change before I start',
 }
 
 
@@ -128,6 +128,36 @@ class SkillDistributionTests(unittest.TestCase):
         self.assertRegex(text, r"(?i)attach|inspection")
         self.assertRegex(text, r"(?i)checks run")
         self.assertRegex(text, r"(?i)risks")
+
+    def test_handoff_opens_with_current_session_and_preserves_finish_commands(self):
+        text = (ROOT / "skills/handoff/SKILL.md").read_text(encoding="utf-8")
+        body = text.split("---\n", 2)[2].lstrip()
+        opening = body.split("\n\n", 1)[0]
+        self.assertEqual(opening.splitlines()[0], "Save this session's verified state for the next session.")
+        self.assertIn("If the task ID is unknown, run one `ws resume` first.", opening)
+        self.assertNotIn("go straight to work", opening)
+        self.assertIn('`ws check --task <ID> --next "<exact next action>" -- <test>`', body)
+        self.assertIn('[<test> &&] ws checkpoint --status done', body)
+        self.assertIn('Objective is met', body)
+
+    def test_thinkbeforeact_description_and_terse_style_are_plan_scoped(self):
+        path = ROOT / "skills/thinkbeforeact/SKILL.md"
+        text = path.read_text(encoding="utf-8")
+        description = lint_description(text).lower()
+        for phrase in ("multi-step", "risky", "shared-code", "asked to plan", "not for small local edits"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, description)
+        style = text.split("## Output style", 1)[1].split("## Steps", 1)[0].lower()
+        self.assertIn("plan you write with this skill", style)
+        self.assertIn("long plans get skimmed", style)
+        self.assertNotIn("every chat line in this run", style)
+
+    def test_lesson_description_has_user_typed_triggers(self):
+        text = (ROOT / "skills/lesson/SKILL.md").read_text(encoding="utf-8")
+        description = lint_description(text).lower()
+        self.assertIn("users say", description)
+        self.assertIn("add a lesson", description)
+        self.assertIn("that was a mistake", description)
 
     def test_pickup_skill_checks_for_environment_drift_before_continuing(self):
         text = (ROOT / "skills/pickup/SKILL.md").read_text(encoding="utf-8")

@@ -23,5 +23,6 @@ class ContextTrimTests(Base):
         desc = lambda n: re.search(r'^description: (.*)$', (core.KIT / 'skills' / n / 'SKILL.md').read_text(encoding='utf-8'), re.M)[1]
         self.assertIn('status', desc('pickup'))
         self.assertIn('without a task', desc('pickup'))
-        self.assertIn('checkpoint', desc('handoff'))
-        self.assertIn('approved', desc('lesson'))
+        self.assertIn('handing off', desc('handoff'))
+        self.assertIn('add a lesson', desc('lesson'))
+        self.assertIn('that was a mistake', desc('lesson'))
