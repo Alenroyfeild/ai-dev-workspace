@@ -108,8 +108,10 @@ class AgentDefinitionTests(unittest.TestCase):
 
     def test_reviewer_uses_the_ws_delegate_finding_format(self):
         source = (ROOT / 'ws' / 'orchestration.py').read_text()
-        self.assertIn('UNVERIFIED file:line: problem. fix.', source)
-        self.assertIn('UNVERIFIED file:line: problem. fix.', self.parsed['ws-reviewer'][1])
+        self.assertIn('file:line: problem. fix.', source)
+        self.assertIn('file:line: problem. fix.', self.parsed['ws-reviewer'][1])
+        self.assertIn('only for claims you did not read', self.parsed['ws-reviewer'][1])
+        self.assertIn('behavior regressions and breaks of the listed repo rules', self.parsed['ws-reviewer'][1])
 
     def test_reviewer_is_independent_of_the_author(self):
         body = self.parsed['ws-reviewer'][1]

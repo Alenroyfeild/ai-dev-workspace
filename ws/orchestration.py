@@ -323,14 +323,39 @@ def delegate(root, task_id, role, run=False, diff=None):
         allowed = [Path(root).resolve()] + [core.repo_path(root, p) for p in core.config(root).get('repos', [])]
         if not any(paths[0] == p or p in paths[0].parents for p in allowed):
             raise core.WsError('Review repository is outside declared roots; add it to workspace.json repos, then run ws delegate again.')
-    body = '# Bounded delegation (UNVERIFIED)\nLead decides and reviews; workers do bounded work. Read only allowed paths; no credentials or external services.\n'
+    read_only = role in ('explorer', 'reviewer')
+    body = '# Bounded delegation\nLead decides and reviews; workers do bounded work. Read allowed paths only; no credentials or external services.\n'
+    contract = '\n## Allowed paths\n. (task repository)\n\n## Output contract\n'
+    contract += ('Report files changed and checks actually performed; report blockers. ' if role == 'worker'
+                 else 'Report findings with file:line and checks actually performed; report blockers. ')
+    contract += 'Mark UNVERIFIED only for claims you did not read yourself. '
+    if read_only: contract += 'Do not implement, commit, accept or change task memory.\n'
+    elif role == 'worker': contract += 'Never commit, push or merge.\n'
+    if role == 'reviewer':
+        contract += ('Read AGENTS.md, CONTRIBUTING.md, and changelog.d/README.md. '
+                     'Each finding must be one plain line: file:line: problem. fix. No Markdown headings or bullets. '
+                     'Report behavior regressions and breaks of the listed repo rules, not style or naming: '
+                     'the lead acts on every line, so noise costs a turn. Never claim acceptance.\n')
+    if not binding.get('gateway'):
+        contract += f"\n## Limits\nTime limit: {timeout_ok(binding['timeout_seconds'])} seconds, then the run is stopped. Before that, return what you have and name what blocks you.\n"
     limits = (40, 30, 15, 40) if diff is not None else (80, 60, 30, 100)
-    for (section, text), limit in zip(task['sections'].items(), limits):
-        body += f'\n## {section}\n' + ' '.join(text.split()[:limit]) + '\n'
-    body += '\n## Allowed paths\n. (task repository)\n\n## Output contract\nUNVERIFIED findings with file:line and checks actually performed; report blockers. Do not implement, commit, accept or change task memory.\n'
-    if role == 'reviewer': body += 'Each finding must be one plain line: UNVERIFIED file:line: problem. fix. No Markdown headings or bullets. Review regressions only; never claim acceptance.\n'
-    if not binding.get('gateway'):  # a gateway's timeout is per network wait, not per run, so it states no run limit
-        body += f"\n## Limits\nTime limit: {timeout_ok(binding['timeout_seconds'])} seconds, then the run is stopped. Before that, return what you have and name what blocks you.\n"
+    sections = [(name, text.split()) for name, text in task['sections'].items()]
+    counts = [min(len(words), limit) for (_, words), limit in zip(sections, limits)]
+    def render_sections():
+        result = ''
+        for (name, words), count in zip(sections, counts):
+            result += f'\n## {name}\n' + ' '.join(words[:count])
+            if count < len(words):
+                result += f' [cut; full text: ws task show {shlex.quote(task_id)} --section "{name}"]'
+            result += '\n'
+        return result
+    # Reserve space for diff labels and truncation markers as well as the section pointers.
+    limit = 385 if diff is not None else 400
+    while len((body + render_sections() + contract).split()) > limit:
+        index = max(range(len(counts)), key=lambda i: counts[i])
+        if not counts[index]: raise core.WsError('Brief scope exceeds 400 words; shorten repository paths.')
+        counts[index] -= 1
+    body += render_sections() + contract
     if diff is not None:
         budget = max(0, (385 - len(body.split())) // 3)
         for label, text in review_diff(paths[0], diff).items():
@@ -390,7 +415,7 @@ def delegate(root, task_id, role, run=False, diff=None):
         # A timeout is a failed attempt like any other: it is labelled, logged and the next provider is tried.
         status = 'ok' if code == 0 else 'failed'
         attempts.append({'provider': provider, 'status': 'timeout' if code == TIMEOUT_CODE else status, 'exit_code': code})
-        note = 'Worker output unverified; lead must review.' + ('' if usage_known else ' usage unavailable.')
+        note = 'Worker output requires lead review.' + ('' if usage_known else ' usage unavailable.')
         if code != 0:
             detail = ' '.join(core.plain_text(rendered).split()[:12])[:100]
             note = f'Provider exited {code}; {detail or "no error detail"}. ' + note
@@ -399,7 +424,7 @@ def delegate(root, task_id, role, run=False, diff=None):
         selected = candidate
         if not claim_held():
             # Stop at once: no further provider is started. Earlier rows stay; this attempt's output is kept too.
-            with core.lock(root): core.atomic_write(output, 'UNVERIFIED worker output\n' + rendered)
+            with core.lock(root): core.atomic_write(output, 'Worker output (lead review required)\n' + rendered)
             raise core.WsError('Claim changed during delegation; output saved, task evidence not changed.')
         if code == 0: break
     if selected is None:
@@ -408,7 +433,7 @@ def delegate(root, task_id, role, run=False, diff=None):
     binding = selected
     model, effort = binding['model'], binding['effort']
     with core.lock(root):
-        core.atomic_write(output, 'UNVERIFIED worker output\n' + rendered)
+        core.atomic_write(output, 'Worker output (lead review required)\n' + rendered)
         path = core.task_path(root, task_id); text = core.read_exact(path); current = core.parse_meta(text)
         if current.get('claimed_by') and (worker != current['claimed_by'] or token != current.get('claim_token')):
             raise core.WsError('Claim changed during delegation; output saved, task evidence not changed.')

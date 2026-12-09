@@ -87,6 +87,43 @@ class OrchestrationTests(Base):
             for label in ('Diff stat', 'Changed files', 'Bounded hunks'): self.assertIn(label, text)
             self.assertLessEqual(len(text.split()), 400)
 
+    def test_delegate_contracts_preserve_roles_and_point_to_full_sections(self):
+        record = orchestration.brief_task(self.root, 'T-1')
+        record['sections'] = {name: ' '.join(f'word{i}' for i in range(180))
+                              for name in ('Objective', 'Next action', 'Blockers', 'Evidence')}
+        with self.fake(), mock.patch.object(orchestration, 'brief_task', return_value=record), \
+             mock.patch.object(orchestration, 'review_diff', return_value={'Diff stat': 'small'}):
+            for role in ('reviewer', 'explorer', 'worker'):
+                for diff in ((None, 'HEAD') if role == 'reviewer' else (None,)):
+                    with self.subTest(role=role, diff=diff):
+                        result = orchestration.delegate(self.root, 'T-1', role, diff=diff)
+                        text = Path(result['brief']).read_text()
+                        self.assertTrue(text.startswith('# Bounded delegation\n'))
+                        self.assertLessEqual(len(text.split()), 400)
+                        for section in record['sections']:
+                            self.assertIn(f'ws task show T-1 --section "{section}"', text)
+                        self.assertIn('Read allowed paths only', text)
+                        if role == 'worker':
+                            self.assertIn('Report files changed and checks actually performed', text)
+                            self.assertIn('Never commit, push or merge.', text)
+                            self.assertNotIn('Do not implement, commit, accept or change task memory', text)
+                            self.assertNotIn('Read only allowed paths', text)
+                        else:
+                            self.assertIn('Do not implement, commit, accept or change task memory', text)
+                        if role == 'reviewer':
+                            self.assertIn('behavior regressions and breaks of the listed repo rules', text)
+                            self.assertIn('only for claims you did not read', text)
+
+    def test_reviewer_counts_legacy_and_current_findings(self):
+        for output in ('UNVERIFIED a.py:3: issue. fix.', 'a.py:3: issue. fix.'):
+            with self.subTest(output=output), self.fake(), \
+                 mock.patch.object(orchestration, 'worker_run', return_value=(0, output, 0, 0, True)):
+                result = orchestration.delegate(self.root, 'T-1', 'reviewer', run=True)
+                self.assertEqual(result['findings'], 1)
+                content = Path(result['output']).read_text()
+                self.assertTrue(content.startswith('Worker output (lead review required)\n'))
+                self.assertIn(output, content)
+
     def fake(self, code='import sys; print("UNVERIFIED sample.py:1 synthetic finding")'):
         directory = self.root / 'bin'; directory.mkdir(exist_ok=True)
         for name in ('codex', 'ollama'): self.executable(directory, name, code)
