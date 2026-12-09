@@ -103,6 +103,26 @@ class FinishNudgeTests(Base):
             with self.subTest(uses=[u['name'] for u in uses]):
                 self.assertEqual(cli.unrecorded_work(self.root, uses), '')
 
+    def test_only_executed_ws_check_or_checkpoint_suppresses_reminder(self):
+        core.claim(self.root, 'T-1', 'synthetic')
+        for command in ('ws check -- x', 'ws check --next "y" -- x',
+                        'ws --workspace-root /tmp/memory check -- x', 'ws --workspace-root=/tmp/memory check -- x',
+                        'ws check -- pytest --help', 'ws checkpoint T-1 --status done',
+                        'true && ws check -- x'):
+            with self.subTest(command=command):
+                self.assertEqual(cli.unrecorded_work(self.root, [use('Edit'), use('Bash', command=command)]), '')
+        for command in ('echo "ws check -- x"', 'cat /tmp/ws/check', 'echo ws checkpoint',
+                        'ws checking -- x', 'echo /tmp/ws/checkpoint'):
+            with self.subTest(command=command):
+                self.assertIn('Files changed', cli.unrecorded_work(self.root, [use('Edit'), use('Bash', command=command)]))
+
+    def test_stop_reminder_names_repeatable_check_and_objective(self):
+        core.claim(self.root, 'T-1', 'synthetic')
+        text = cli.unrecorded_work(self.root, [use('Edit')])
+        for expected in ('ws check [--next "..."] -- <test>', 'ws checkpoint T-1 --status in_progress --next "..."',
+                         'objective met', '[<test> &&] ws checkpoint T-1 --status done'):
+            self.assertIn(expected, text)
+
     def test_several_local_claims_are_ambiguous(self):
         core.task_new(self.root, 'T-2', 'Second synthetic task')
         core.claim(self.root, 'T-1', 'synthetic'); core.claim(self.root, 'T-2', 'synthetic')
