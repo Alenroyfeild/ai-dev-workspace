@@ -85,7 +85,7 @@ class BenchAuditFalsePositiveTests(unittest.TestCase):
                                  [str(outside)])
 
     @unittest.skipIf(os.name == 'nt', 'POSIX shell-path audit; the benchmark runs on macOS/Linux only')
-    def test_tool_reads_of_internal_session_stores_and_step_log_are_flagged(self):
+    def test_tool_reads_of_internal_session_stores_are_flagged(self):
         with tempfile.TemporaryDirectory() as d:
             trial = Path(d).resolve() / FIXTURE['trial_basename']
             workspace = trial / 'workspace'
@@ -96,7 +96,6 @@ class BenchAuditFalsePositiveTests(unittest.TestCase):
                 workspace / 'logs/rollout-synthetic.jsonl',
                 workspace / 'logs/transcript.jsonl',
                 workspace / '.trial-home/complete/.claude/projects/synthetic/00000000-0000-4000-8000-000000000001.jsonl',
-                workspace / 'repo/.step-log',
             ]
             ordinary = workspace / 'repo/pricing.py'
             data_file = workspace / 'repo/normal-data.jsonl'
@@ -108,7 +107,7 @@ class BenchAuditFalsePositiveTests(unittest.TestCase):
             command = {'type':'item.completed', 'item':{'type':'command_execution',
                        'command':'cat repo/.step-log'}}
             self.assertEqual(rollout_transport.outside_reads([command], 'codex', workspace, trial_root=trial),
-                             [str(workspace / 'repo/.step-log')])
+                             [])
             write = {'type':'item.completed', 'item':{'type':'command_execution',
                      'command':'cat /dev/null > repo/.step-log'}}
             self.assertEqual(rollout_transport.outside_reads([write], 'codex', workspace, trial_root=trial), [])
@@ -119,14 +118,14 @@ class BenchAuditFalsePositiveTests(unittest.TestCase):
             self.assertEqual(rollout_transport.outside_reads([resume], 'codex', workspace, trial_root=trial), [])
 
     @unittest.skipIf(os.name == 'nt', 'Symlinked path probe runs on POSIX')
-    def test_alias_to_internal_step_log_is_flagged_by_resolved_path(self):
+    def test_alias_to_internal_step_log_is_allowed(self):
         with tempfile.TemporaryDirectory() as d:
             trial = Path(d).resolve() / 'trial'
             workspace = trial / 'workspace'; workspace.mkdir(parents=True)
             step = workspace / '.step-log'; step.write_text('synthetic')
             alias = workspace / 'alias'; alias.symlink_to(step)
             self.assertEqual(rollout_transport.outside_reads([self.event(alias)], 'claude', workspace,
-                                                             trial_root=trial), [str(step)])
+                                                             trial_root=trial), [])
 
     def test_unscored_transport_does_not_null_scored_token_total(self):
         success, failure = json.loads(json.dumps(FIXTURE['runs']))

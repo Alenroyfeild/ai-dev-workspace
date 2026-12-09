@@ -76,12 +76,14 @@ class DefaultBranchTaskTests(unittest.TestCase):
         for task, claim, checkpoint in zip(('BENCH-1', 'BENCH-2'), commands[::2], commands[1::2]):
             self.assertEqual(claim, 'ws claim ' + task)
             self.assertTrue(checkpoint.startswith('ws checkpoint ' + task + ' --status '))
+            self.assertIn('<exact next action>', checkpoint)
+            checkpoint = checkpoint.replace('<exact next action>', 'Continue fixture')  # the bare placeholder is refused
             for command in (claim, checkpoint):
                 with mock.patch.dict(os.environ, USER='fixture', USERNAME='fixture'), \
                         contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
                     self.assertEqual(cli.main(['--workspace-root', str(self.root), *shlex.split(command)[1:]]), 0)
             self.assertEqual(core.sole_local_claim(self.root), '')
-            self.assertEqual(core.task_read(self.root, task, ['Next action'])['sections']['Next action'], '<exact next action>')
+            self.assertEqual(core.task_read(self.root, task, ['Next action'])['sections']['Next action'], 'Continue fixture')
 
     def test_origin_head_default_and_feature_branch_compatibility(self):
         self.git('switch', '-qc', 'integration')

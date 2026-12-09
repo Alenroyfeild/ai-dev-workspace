@@ -1618,11 +1618,21 @@ def release(root, task_id, worker=None, token=None):
     return {'task': task_id, 'released': True}
 
 
+PLACEHOLDER_NEXT = ('<exact next step>', '<exact next action>')
+
+
+def refuse_placeholder_next(next_action):
+    """Our own hint text is not a next action; text that merely contains the phrase is fine."""
+    if isinstance(next_action, str) and next_action.strip().lower() in PLACEHOLDER_NEXT:
+        raise WsError('Pass the real next step: the next action cannot be only the hint placeholder.')
+
+
 def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=None, token=None, notes=None):
     status = STATUS_ALIASES.get(status.strip().lower(), status.strip().lower())
     if status not in STATUSES:
         raise WsError(f'Status must be one of: {", ".join(STATUSES)}')
     next_action = plain_text(next_action)
+    refuse_placeholder_next(next_action)
     if status != 'done' and not next_action.strip():
         raise WsError('Next action is required: pass --next with exactly what the next person or AI should do (optional for done).')
     with lock(root):
@@ -2731,7 +2741,7 @@ def _brief_once(root, task_id=None, hint=False):
         shown = [f"{t['id']} ({redact(t['claimed_by'])})" for t in others if t['id'] != task_id][:3]
         return ['Others working: ' + ', '.join(shown)] if shown else []
     from . import closed_followup
-    placeholder = task and not guard and closed_followup.empty_branch(root, task)
+    placeholder = task and not guard and closed_followup.empty_branch(root, task, include_start=True)
     closed = None
     if placeholder or (not task and not task_id):
         closed = closed_followup.recent(root, ignore_task=task['id'] if placeholder else None)
@@ -2740,7 +2750,7 @@ def _brief_once(root, task_id=None, hint=False):
         if placeholder:
             rules = [(f"Task {task['id']}:", task['title'], 10),
                      ('Status:', task['status'], 1), ('Claim:', task['claim'], 12)] + rules
-        return closed_followup.render(closed, _bounded_brief(rules, budget=120)), ''
+        return closed_followup.render(closed, _bounded_brief(rules, budget=120), next_hint=bool(placeholder) and not task['id'].startswith('BR-')), ''
     if not task:
         from . import knowledge
         fields = [('', guard or open_hint or ('No in-progress task. ' + (_branch_hint(root) or f'Find or create the task before working: {NEW_TASK_STEP}.')), 194)]
@@ -2909,7 +2919,7 @@ def _brief_once(root, task_id=None, hint=False):
                 _summary_line(task['id'], remembered, shown_next if saved_next or hidden_next else '', saved_context, unverified_count))
     from . import resume
     # The hook appends the checkpoint commands, which repeat the next action: keep brief plus commands under the total.
-    commands = ' '.join('Checkpoint: ' + c for c in resume.checkpoint_commands(task['id'], next_action if saved_next else ''))
+    commands = ' '.join('Checkpoint: ' + c for c in resume.checkpoint_commands(task['id'], next_action if saved_next else '', unsaved=task['status'] in resume.OFFER_NEXT and not saved_next and not hidden_next))
     words = min(BRIEF_WORDS, BRIEF_TOTAL_WORDS - 5 - len(commands.split()))
     brief = _bounded_brief(fields, truncated, verbatim={
                 handoff_label: explicit,
@@ -3060,7 +3070,8 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
         return 'no_work_or_memory'
     # Newest corrections get the budget first, but stored clauses remain chronological and explicit about overrides.
     body = CAPTURE_CONSTRAINT_LABEL + '\n' + _capture_constraint_order(decisions, 95, multiline=True)
-    body += '\nLast assistant summary / next step: ' + _capture_words(_captured_step(summary) or summary, CAPTURED_STEP_WORDS)
+    # A closed task's follow-up keeps only the user's words; the assistant paraphrase has altered exact identifiers.
+    if not followup: body += '\nLast assistant summary / next step: ' + _capture_words(_captured_step(summary) or summary, CAPTURED_STEP_WORDS)
     if _warnings is not None: _warnings.append(warn_if_spaces_look_removed(body, emit=False))
     body = body.replace('<!--', '&lt;!--')
     # Keyed by session: the Stop hook fires every turn, so a session updates its own block instead of adding more.

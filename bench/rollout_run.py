@@ -226,7 +226,8 @@ def publish_sessions(retained, session_files):
             stream.write(base64.b64decode(content, validate=True))
 
 
-RESUME_KEYS = ('provider', 'model', 'effort', 'seed', 'n', 'kit', 'kit_dirty', 'verbatim_kit', 'verbatim_kit_dirty', 'arm_order', 'runs')
+FIXTURE_VERSION = 'bench-home-v1'
+RESUME_KEYS = ('fixture_version', 'provider', 'model', 'effort', 'seed', 'n', 'kit', 'kit_dirty', 'verbatim_kit', 'verbatim_kit_dirty', 'arm_order', 'runs')
 
 
 def load_partial(path):
@@ -284,7 +285,7 @@ def run_trials(benchmark, args, auth):
         publish_sessions(retained, {})
     base_seed = seed if seed is not None else random.SystemRandom().getrandbits(64)
     claude = os.environ.get('WS_BENCH_PROVIDER') == 'claude'
-    result = {'model': 'sonnet' if claude else 'gpt-6-luna', 'effort': 'default' if claude else 'high', 'provider': 'claude' if claude else 'codex', 'seed': base_seed, 'n': n,
+    result = {'fixture_version': FIXTURE_VERSION, 'model': 'sonnet' if claude else 'gpt-6-luna', 'effort': 'default' if claude else 'high', 'provider': 'claude' if claude else 'codex', 'seed': base_seed, 'n': n,
               'kit': benchmark.run.command(['git', 'rev-parse', 'HEAD'], benchmark.run.KIT).stdout.strip(), 'runs': [],
               'resumed_attempts': [], 'resumes': []}
     candidate = getattr(args, 'verbatim_kit', None)
