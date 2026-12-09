@@ -245,12 +245,15 @@ class ResumeTests(Base):
         self.assertLess(len(result.stdout.split()), core.BRIEF_TOTAL_WORDS)
 
     def test_handoff_and_pickup_point_to_one_resume_read_without_changing_descriptions(self):
-        for name, description in (('handoff', 'Use when checkpointing or handing off verified progress.'),
+        for name, description in (('handoff', 'Use when handing off verified work.'),
                                   ('pickup', 'Use when resuming saved work or asking status or blockers without a task.')):
             text = (core.KIT / 'skills' / name / 'SKILL.md').read_text(encoding='utf-8')
             self.assertIn('description: ' + description, text)
             self.assertIn('ws resume', text)
-            self.assertIn('MCP `brief`', text)
+            if name == 'pickup':
+                self.assertIn('MCP `brief`', text)
+            else:
+                self.assertNotIn('MCP `brief`', text)
 
     def test_brief_keeps_commands_and_safety_rules_when_budget_is_full(self):
         core.lesson_add(self.root, ' '.join(['alpha'] * 40), always=True)

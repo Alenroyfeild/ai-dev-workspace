@@ -1,6 +1,6 @@
 ---
 name: thinkbeforeact
-description: Use before a multi-step, risky or shared-code change, or when the user asks to plan first. Not for small, local edits.
+description: Use when asked to plan, or before multi-step, risky or shared-code changes; not for small local edits.
 compatibility: Requires ws on PATH (pipx install ai-dev-workspace) and a Git repository initialized with ws start.
 argument-hint: <what you want changed or built>
 ---

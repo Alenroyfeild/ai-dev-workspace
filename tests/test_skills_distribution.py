@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # does not currently remove either of these words.
 LINT_COMMON = {'task', 'session'}
 TRIGGERS = {
-    'handoff': 'Save verified progress and checkpoint before handing off',
+    'handoff': 'Hand off verified work before stopping',
     'pickup': 'Resume the workspace and show saved blockers',
     'lesson': 'Remember not to repeat that mistake; add a lesson from this session',
     'thinkbeforeact': 'Plan this multi-step change before I start',
@@ -137,14 +137,14 @@ class SkillDistributionTests(unittest.TestCase):
         self.assertIn("If the task ID is unknown, run one `ws resume` first.", opening)
         self.assertNotIn("go straight to work", opening)
         self.assertIn('`ws check --task <ID> --next "<exact next action>" -- <test>`', body)
-        self.assertIn('`[<test> &&] ws checkpoint <ID> --status done`', body)
+        self.assertIn('[<test> &&] ws checkpoint --status done', body)
         self.assertIn('Objective is met', body)
 
     def test_thinkbeforeact_description_and_terse_style_are_plan_scoped(self):
         path = ROOT / "skills/thinkbeforeact/SKILL.md"
         text = path.read_text(encoding="utf-8")
         description = lint_description(text).lower()
-        for phrase in ("multi-step", "risky", "shared-code", "asks to plan", "not for small, local edits"):
+        for phrase in ("multi-step", "risky", "shared-code", "asked to plan", "not for small local edits"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, description)
         style = text.split("## Output style", 1)[1].split("## Steps", 1)[0].lower()
@@ -155,9 +155,9 @@ class SkillDistributionTests(unittest.TestCase):
     def test_lesson_description_has_user_typed_triggers(self):
         text = (ROOT / "skills/lesson/SKILL.md").read_text(encoding="utf-8")
         description = lint_description(text).lower()
-        self.assertIn("user asks", description)
+        self.assertIn("users say", description)
         self.assertIn("add a lesson", description)
-        self.assertIn("remember not to", description)
+        self.assertIn("that was a mistake", description)
 
     def test_pickup_skill_checks_for_environment_drift_before_continuing(self):
         text = (ROOT / "skills/pickup/SKILL.md").read_text(encoding="utf-8")

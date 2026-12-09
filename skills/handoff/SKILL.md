@@ -1,12 +1,12 @@
 ---
 name: handoff
-description: Use when checkpointing or handing off verified progress.
+description: Use when handing off verified work.
 compatibility: Requires ws on PATH (pipx install ai-dev-workspace) and a Git repository initialized with ws start.
 ---
 
 Save this session's verified state for the next session.
 If the task ID is unknown, run one `ws resume` first.
-For the current session, use one checkpoint per stop point. `ws check --task <ID> --next "<exact next action>" -- <test>` runs the test and saves its result; choose a repeatable test, never a command that must run once. With no test to run, use `ws checkpoint <ID> --status in_progress --next "..."`. The task is done only when its Objective is met. When that Objective is met, run `[<test> &&] ws checkpoint <ID> --status done`; set done only when the final test passes. With no test, `ws checkpoint <ID> --status done` alone, without `--next`; for unfinished work, keep `in_progress` and an exact `--next`. From verified work, run `ws checkpoint <ID> --status <current-status> --next "<exact unfinished step>" --note "Evidence=<checklist items below>" --note "Blockers=<blockers or None>"`. If an approach was tried and failed or was rejected this session, add `--note "Do not redo=<approach: why it failed>"` so the next session, in any assistant, skips it. Preserve still-relevant evidence; never invent checks or include secrets/private identifiers.
+For the current session, use one checkpoint per stop point. `ws check --task <ID> --next "<exact next action>" -- <test>` runs the test and saves its result; choose a repeatable test, never a command that must run once. With no test to run, use `ws checkpoint --status in_progress --next "..."`. The task Objective must be met; this request alone does not mean the task is done. When the Objective is met, run `[<test> &&] ws checkpoint --status done`; set done only when the final test passes; with no test, `ws checkpoint --status done` alone, without `--next`; for unfinished work, keep `in_progress` and an exact `--next`. From verified work, run `ws checkpoint <ID> --status <current-status> --next "<exact unfinished step>" --note "Evidence=<checklist items below>" --note "Blockers=<blockers or None>"`. If an approach was tried and failed or was rejected this session, add `--note "Do not redo=<approach: why it failed>"` so the next session, in any assistant, skips it. Preserve still-relevant evidence; never invent checks or include secrets/private identifiers.
 
 In the Evidence note, record verified progress using this handoff checklist:
 - working tree: `git status -sb` and unpushed commits
