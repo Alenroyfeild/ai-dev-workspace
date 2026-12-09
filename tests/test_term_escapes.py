@@ -74,6 +74,10 @@ class OutputTests(Base):
         result = run_ws('--workspace-root', self.root, *args, **kw)
         return result.stdout + result.stderr
 
+    def test_windows_stdout_normalizes_preserved_crlf_before_text_translation(self):
+        self.assertEqual(cli._stdout_text('one\r\ntwo\r\n', windows=True), 'one\ntwo\n')
+        self.assertEqual(cli._stdout_text('one\r\ntwo\r\n', windows=False), 'one\r\ntwo\r\n')
+
     def test_text_commands_print_the_edited_text_without_controls(self):
         self.edit('Next action', 'MARKNEXT ' + EVIL)
         self.edit('Handoff', 'Decision: MARKHAND keep ' + EVIL)

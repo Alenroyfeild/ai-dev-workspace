@@ -79,9 +79,16 @@ def readable(value, indent=''):
 
 def out(value):
     """The one place printed text passes through: raw terminal controls are removed (JSON text is cleaned value by value, so its structure stays)."""
-    if isinstance(value, str): print(core.printable(value))
-    elif human(): print(core.printable(readable(value)))
+    if isinstance(value, str): print(_stdout_text(core.printable(value)))
+    elif human(): print(_stdout_text(core.printable(readable(value))))
     else: print(json.dumps(core.printable_tree(value), indent=2, ensure_ascii=False))
+
+
+def _stdout_text(value, windows=None):
+    """Avoid writing CRCRLF when Windows translates newlines on stdout."""
+    if windows is None:
+        windows = os.name == 'nt'
+    return value.replace('\r\n', '\n') if windows else value
 
 
 def show(plan, summary):
