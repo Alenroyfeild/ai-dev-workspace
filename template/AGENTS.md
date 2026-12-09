@@ -1,9 +1,10 @@
-Read narrowly.
-Hooks apply unless `capture:false`. A brief or local claim skips lookup. Without hooks, run `ws task find` and read Next action, Blockers, Handoff. Run `ws claim` before edits unless local. Foreign claim: stop and ask.
-`ws notices`: offer once if flagged, once without hooks. Install or apply only after yes.
-A brief with task, exact Next action and evidence: go straight to work. For a gap, run one scoped `ws resume ID`; search only if it remains.
-Nontrivial code: `/thinkbeforeact`.
-Delegating: `ws run log` per step; solo: skip.
-Never commit or push unless asked this turn. Preserve edits.
-Stop: skip if no change. Else `ws check [--next "..."] -- <test>`; `--` separates ws options from the test command; it reruns, so keep it safe to repeat; failure saves `in_progress`. Objective met: `[<test> &&] ws checkpoint --status done`. Mistakes: `ws lesson add`.
-Friction: offer `ws feedback add`; save only on yes; no company/client details.
+Read narrow
+Brief/local claim: skip find/show/claim;No hooks:ws task find;Next/Blockers/Handoff;else ws task new;then ws resume ID;ws claim before edits unless local claim;foreign claim: stop and ask;1 writer/checkout;Hooks unless capture:false
+ws notices:offer if brief flags,once without hooks;offer missing tools once;install/apply only after yes
+Task+exact Next action+evidence:go straight to work;Gap/conflict:one scoped `ws resume ID`;search only if gap stays
+Nontrivial code: need/reuse/risk gate(flag/version)/numbered plan+checks+proof;Claude /thinkbeforeact
+Decisions: ws remember;logs: ws digest
+Delegating:ws run log per step;solo: skip
+Never commit or push unless asked this turn;preserve edits
+Stop:nothing new: skip;else `ws check [--next "..."] -- <test>` (runs it: no one-shots;failure=wip);objective met: `[<test> &&] ws checkpoint --status done`. Mistakes: ws lesson add.
+Friction: offer ws feedback add;yes to save;no company/client data.

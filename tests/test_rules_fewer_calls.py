@@ -23,20 +23,18 @@ class RulesFewerCallsTests(Base):
 
     def test_template_keeps_all_safety_pins(self):
         text = self.rules()
-        for pin in ('unless asked this turn', 'Install or apply only after yes', 'Foreign claim',
-                    'stop and ask', '/thinkbeforeact'):
+        for pin in ('unless asked this turn', 'install/apply only after yes', 'foreign claim: stop and ask',
+                    '1 writer/checkout', 'ws claim before edits unless local claim', '/thinkbeforeact'):
             with self.subTest(pin=pin):
                 self.assertIn(pin, text)
 
     def test_first_line_has_no_workspace_json(self):
-        self.assertEqual(self.rules().splitlines()[0], 'Read narrowly.')
+        self.assertEqual(self.rules().splitlines()[0], 'Read narrow')
         self.assertNotIn('workspace.json', self.rules())
 
     def test_code_gate_is_scoped_and_stop_has_a_full_example(self):
         text = self.rules()
-        self.assertIn('Nontrivial code', text)
+        self.assertIn('Nontrivial code: need/reuse/risk gate', text)
         self.assertIn('ws check [--next "..."] -- <test>', text)
         self.assertIn('[<test> &&] ws checkpoint --status done', text)
-        self.assertIn('`--` separates ws options from the test command', text)
-        self.assertIn('failure saves `in_progress`', text)
         self.assertLessEqual(len(text), 1000)
