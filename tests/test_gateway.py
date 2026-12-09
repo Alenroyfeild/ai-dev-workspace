@@ -79,6 +79,7 @@ class GatewayTests(Base):
         with self.environ(HTTP_PROXY='http://127.0.0.1:9', http_proxy='http://127.0.0.1:9'):
             result = orchestration.delegate(self.root, 'T-1', 'explorer', run=True)
         self.assertEqual(result['exit_code'], 0)
+        self.assertNotIn('Time limit', Path(result['brief']).read_text())  # a gateway timeout is per network wait, not a run limit
         self.assertEqual(len(fake.requests), 1)
         request = fake.requests[0]
         self.assertEqual(request['path'], '/v1/chat/completions')

@@ -160,6 +160,7 @@ class OrchestrationTests(Base):
             for section in ('Objective', 'Next action', 'Blockers', 'Evidence', 'Allowed paths', 'Output contract'):
                 self.assertIn(section, text)
             self.assertLessEqual(len(text.split()), 400)
+            self.assertIn('## Limits\nTime limit: 600 seconds, then the run is stopped.', text)  # the worker sees the real limit
             self.assertIn('read-only', prepared['command'])
             with self.assertRaises(core.WsError): orchestration.delegate(self.root, 'T-1', 'worker', run=True)
             result = orchestration.delegate(self.root, 'T-1', 'explorer', run=True)
@@ -237,6 +238,7 @@ class OrchestrationTests(Base):
             result = orchestration.delegate(self.root, 'T-1', 'explorer', run=True)
         self.assertEqual(result['exit_code'], 0)
         self.assertEqual([(a['provider'], a['status']) for a in result['provider_attempts']], [('codex', 'timeout'), ('claude', 'ok')])
+        self.assertIn('Time limit: 5 seconds', Path(result['brief']).read_text())  # the brief names the configured limit
         entries = core.run_entries(self.root, 'T-1')
         self.assertEqual([(e['provider'], e['result']) for e in entries], [('codex', 'failed'), ('claude', 'ok')])
         self.assertIn('timed out', entries[0]['note'])

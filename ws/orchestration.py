@@ -329,6 +329,8 @@ def delegate(root, task_id, role, run=False, diff=None):
         body += f'\n## {section}\n' + ' '.join(text.split()[:limit]) + '\n'
     body += '\n## Allowed paths\n. (task repository)\n\n## Output contract\nUNVERIFIED findings with file:line and checks actually performed; report blockers. Do not implement, commit, accept or change task memory.\n'
     if role == 'reviewer': body += 'Each finding must be one plain line: UNVERIFIED file:line: problem. fix. No Markdown headings or bullets. Review regressions only; never claim acceptance.\n'
+    if not binding.get('gateway'):  # a gateway's timeout is per network wait, not per run, so it states no run limit
+        body += f"\n## Limits\nTime limit: {timeout_ok(binding['timeout_seconds'])} seconds, then the run is stopped. Before that, return what you have and name what blocks you.\n"
     if diff is not None:
         budget = max(0, (385 - len(body.split())) // 3)
         for label, text in review_diff(paths[0], diff).items():
