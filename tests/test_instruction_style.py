@@ -41,7 +41,7 @@ def style_problems(text):
 
 class InstructionStyleTests(unittest.TestCase):
     def test_glob_finds_every_kind_of_instruction_file(self):
-        names = {str(p.relative_to(KIT)) for p in instruction_files()}
+        names = {p.relative_to(KIT).as_posix() for p in instruction_files()}
         for expected in ('template/AGENTS.md', 'rules/ai-dev-workspace.mdc',
                          'skills/thinkbeforeact/SKILL.md',
                          'packs/behavior/AGENTS.snippet.md',
@@ -53,7 +53,7 @@ class InstructionStyleTests(unittest.TestCase):
         for path in instruction_files():
             problems = style_problems(path.read_text(encoding='utf-8'))
             if problems:
-                found[str(path.relative_to(KIT))] = problems
+                found[path.relative_to(KIT).as_posix()] = problems
         self.assertEqual(found, {}, 'Write these in plain case and state the reason instead; '
                          'see docs/AGENT-TEAM.md "Harness rules".')
 
