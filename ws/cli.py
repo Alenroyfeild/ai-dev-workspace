@@ -249,14 +249,29 @@ def unrecorded_work(root, uses):
     """Ask once for a checkpoint when this session edited files but never updated its task."""
     def recorded(use):
         name, data = str(use.get('name', '')), use.get('input') if isinstance(use.get('input'), dict) else {}
-        return (name.endswith('__checkpoint') or name == 'Skill' and data.get('skill') == 'handoff'
-                or name == 'Bash' and 'ws checkpoint' in str(data.get('command', '')))
+        if name.endswith('__checkpoint') or name == 'Skill' and data.get('skill') == 'handoff': return True
+        if name != 'Bash': return False
+        from . import trace_checks
+        command = data.get('command', '')
+        if any(kind in ('both', 'checkpoint') for kind, _, _ in trace_checks._shell(command)): return True
+        tokens = trace_checks._lex(command)
+        if tokens is None: return False
+        for words, _, dangling, _ in trace_checks._segments(tokens):
+            name, args, unproven = trace_checks._unwrap(words)
+            if name != 'ws' or dangling or unproven: continue
+            if args[:1] == ['--workspace-root']: args = args[2:]
+            elif args and args[0].startswith('--workspace-root='): args = args[1:]
+            if not args or args[0] not in ('check', 'checkpoint'): continue
+            options = args[1:args.index('--')] if '--' in args else args[1:]
+            if not {'--help', '-h', '--dry-run'} & set(options): return True
+        return False
     if not any(use.get('name') in ('Edit', 'Write', 'MultiEdit', 'NotebookEdit') for use in uses) or any(map(recorded, uses)):
         return ''
     task = core.sole_local_claim(root)
-    return (f'Files changed this session but {task} was not updated. Before stopping, run '
-            f'`ws checkpoint {task} --status in_progress|review|done --next "<exact next action>"` '
-            f'(done if the task is finished). Skip only if these edits were unrelated to {task}.') if task else ''
+    return (f'Files changed this session but {task} was not updated. Unfinished: '
+            f'`ws check [--next "..."] -- <test>` or `ws checkpoint {task} --status in_progress --next "..."`. '
+            f'If objective met: `[<test> &&] ws checkpoint {task} --status done`. '
+            f'Skip only if these edits were unrelated to {task}.') if task else ''
 
 
 def mcp_main():

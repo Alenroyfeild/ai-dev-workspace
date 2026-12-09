@@ -90,11 +90,17 @@ class ResumeTests(Base):
         self.assertNotIn('--status in_progress --next', result)
         self.assertIn('exact command unavailable', result)
 
+    def test_done_hint_requires_objective_and_optional_final_test(self):
+        core.claim(self.root, 'T-1', 'fixture')
+        output = resume.build(self.root, 'T-1')
+        self.assertIn('objective met', output)
+        self.assertIn('[<test> &&] ws checkpoint T-1 --status done', output)
+
     def test_windows_quote_characters_fall_back_to_the_done_line(self):
         with mock.patch.object(core, 'WINDOWS', True):
-            self.assertEqual(resume.checkpoint_commands('T-1', "keep the user's quote"), ['ws checkpoint T-1 --status done'])
+            self.assertEqual(resume.checkpoint_commands('T-1', "keep the user's quote"), ['objective met: [<test> &&] ws checkpoint T-1 --status done'])
             self.assertEqual(resume.checkpoint_commands('T-1', 'Write the migration'),
-                             ['ws checkpoint T-1 --status in_progress --next "Write the migration"', 'ws checkpoint T-1 --status done'])
+                             ['ws checkpoint T-1 --status in_progress --next "Write the migration"', 'objective met: [<test> &&] ws checkpoint T-1 --status done'])
 
     @unittest.skipIf(core.WINDOWS, 'Windows renders quote characters as the done line only (test above)')
     def test_ready_checkpoint_command_preserves_the_exact_action(self):
@@ -279,8 +285,8 @@ class ResumeTests(Base):
     def test_done_checkpoint_line_executes_without_next_action(self):
         import shlex
         text = resume.build(self.root, 'T-1')
-        command = next(line.removeprefix('Checkpoint: ') for line in text.splitlines()
-                       if line == 'Checkpoint: ws checkpoint T-1 --status done')
+        command = next(line.removeprefix('Checkpoint: objective met: [<test> &&] ') for line in text.splitlines()
+                       if line == 'Checkpoint: objective met: [<test> &&] ws checkpoint T-1 --status done')
         result = run_ws('--workspace-root', self.root, *shlex.split(command)[1:])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(core.task_read(self.root, 'T-1', ['Next action'])['meta']['status'], 'done')
@@ -369,14 +375,14 @@ class ResumeTests(Base):
 
     def test_unsaved_next_action_offers_in_progress_form_first(self):
         placeholder = 'ws checkpoint T-2 --status in_progress --next "<exact next step>"'
-        self.assertEqual(resume.checkpoint_commands('T-2', '', unsaved=True), [placeholder, 'ws checkpoint T-2 --status done'])
+        self.assertEqual(resume.checkpoint_commands('T-2', '', unsaved=True), [placeholder, 'objective met: [<test> &&] ws checkpoint T-2 --status done'])
         # An action that exists but cannot be rendered keeps the done-only line.
-        self.assertEqual(resume.checkpoint_commands('T-2', 'unsafe\x00action', unsaved=False), ['ws checkpoint T-2 --status done'])
-        self.assertEqual(resume.checkpoint_commands('T-2', '', unsaved=False), ['ws checkpoint T-2 --status done'])
+        self.assertEqual(resume.checkpoint_commands('T-2', 'unsafe\x00action', unsaved=False), ['objective met: [<test> &&] ws checkpoint T-2 --status done'])
+        self.assertEqual(resume.checkpoint_commands('T-2', '', unsaved=False), ['objective met: [<test> &&] ws checkpoint T-2 --status done'])
         core.task_new(self.root, 'T-2', 'Unstarted task')
         core.claim(self.root, 'T-2', 'synthetic')
         text = resume.build(self.root, 'T-2')
-        self.assertLess(text.index(placeholder), text.index('Checkpoint: ws checkpoint T-2 --status done'))
+        self.assertLess(text.index(placeholder), text.index('Checkpoint: objective met: [<test> &&] ws checkpoint T-2 --status done'))
         self.assertIn('no next action saved yet', text)
         mcp = resume.build(self.root, 'T-2', mcp=True)
         self.assertIn('checkpoint tool with {"id": "T-2", "status": "in_progress", "next": "<exact next step>"}', mcp)
@@ -401,7 +407,7 @@ class ResumeTests(Base):
                     self.assertEqual(any('in_progress' in l for l in commands), offered, text)
                     self.assertRegex(text, r'status.{1,5}done')
                 self.assertEqual('no next action saved yet' in outputs[0], True)
-                self.assertEqual(resume.checkpoint_commands('T-2', ''), ['ws checkpoint T-2 --status done'])
+                self.assertEqual(resume.checkpoint_commands('T-2', ''), ['objective met: [<test> &&] ws checkpoint T-2 --status done'])
 
     def test_mcp_names_tools_with_the_exact_saved_action(self):
         action = 'run tests; $(echo x) "quoted"'
