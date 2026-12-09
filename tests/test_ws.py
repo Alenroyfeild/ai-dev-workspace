@@ -260,7 +260,7 @@ class TaskTests(Base):
         core.claim(self.root, 'T-2', 'fixture-worker')
         brief = core.brief(self.root)
         self.assertIn('Task T-2: Fix the synthetic crash', brief)
-        self.assertIn('Next action: Not saved yet', brief)
+        self.assertIn('Next action: No next action saved yet', brief)
 
     def test_brief_uses_local_claim_token_not_claim_display_text(self):
         core.task_new(self.root, 'T-2', 'Local claim by token')
@@ -283,7 +283,7 @@ class TaskTests(Base):
         text = core.set_meta(text, {'status': 'in_progress', 'checkpoint_count': 1})
         core.atomic_write(path, core.set_section(text, 'Next action', ''))
         self.assertEqual(core.task_read(self.root, 'T-2', ['Next action'])['meta']['status'], 'in_progress')
-        self.assertIn('Next action: Not saved yet', core.brief(self.root))
+        self.assertIn('Next action: No next action saved yet', core.brief(self.root))
 
     def test_new_task_uses_only_configured_repo_when_unambiguous(self):
         repo = self.root / 'repo'
@@ -415,7 +415,7 @@ class TaskTests(Base):
             capture_output=True, text=True, timeout=10)
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertIn('Next action: Verify the synthetic violet guard', run.stdout)
-        self.assertIn('ask before starting work', run.stdout)
+        self.assertIn('summarise and ask what to do', run.stdout)
         self.assertLess(len(run.stdout.split()), 200)
         self.assertEqual(before, {p.relative_to(root): p.read_bytes()
                                   for p in root.rglob('*') if p.is_file()})
@@ -578,7 +578,7 @@ class TaskTests(Base):
         ws('claim', 'APP-123')
         brief = ws('brief').stdout
         self.assertIn('Task APP-123:', brief)
-        self.assertIn('Next action: Not saved yet', brief)
+        self.assertIn('Next action: No next action saved yet', brief)
         self.assertEqual(core.config(root)['name'], 'myapp-ws')
         self.assertEqual(core.task_read(root, 'APP-123', ['Next action'])['meta']['claimed_by'], 'quickstart-user')
 

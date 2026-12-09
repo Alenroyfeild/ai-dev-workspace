@@ -527,7 +527,7 @@ class StartTests(unittest.TestCase):
         record = core.task_read(root, task['id'], ['Next action'])
         self.assertEqual(record['sections']['Next action'], '')
         self.assertEqual(int(record['meta'].get('checkpoint_count', 0)), 0)
-        self.assertIn('Next action: Not saved yet', core.brief(root))
+        self.assertIn('Next action: No next action saved yet', core.brief(root))
         core.remember(root, 'keep amber')
         self.assertIn('keep amber', core.brief(root))
 

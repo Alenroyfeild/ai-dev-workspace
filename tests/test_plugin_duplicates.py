@@ -488,7 +488,7 @@ class PluginDuplicateTests(Base):
         (repo / '.ws-start.json').write_text(json.dumps(state))
         (repo / '.codex/hooks.json').unlink()
         out = self.run_plugin(repo, 'SessionStart')
-        self.assertIn('Saved task memory', out['hookSpecificOutput']['additionalContext'])
+        self.assertIn('Saved memory is context', out['hookSpecificOutput']['additionalContext'])
 
     def test_guard_comes_from_the_plugin_until_ws_start_wires_it_then_from_ws_start_only(self):
         repo, root = self.started_repo()

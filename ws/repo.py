@@ -588,9 +588,11 @@ def _json(text, name):
     except ValueError as exc: raise core.WsError(f'Repo setup stopped; nothing was changed. {name} is not valid JSON ({exc}); JSON comments are not supported. Fix or move that file, then run ws start again.') from None
 
 
-def memory_instructions(where, command):
-    """The instruction text ws start writes into each client's rules file; `where` names the memory, `command` runs ws."""
-    return (f'Private task memory: {where}\nAt session start, run `{command} brief` unless saved task memory is already in context. Follow the current request. Save verified decisions and next actions with `{command} checkpoint`.\n'
+def memory_instructions(where, command, hooks_installed=False):
+    """Instructions written into client rules files; the hook supplies the brief when installed."""
+    startup = ('The session-start hook loads saved task memory. ' if hooks_installed else
+               f'At session start, run `{command} brief` unless saved task memory is already in context. ')
+    return (f'Private task memory: {where}\n{startup}Follow the current request. Save verified decisions and next actions with `ws checkpoint`.\n'
             'When the user states a decision or corrects an earlier one, call the MCP `remember` tool with it; for a correction, say what it replaces.\n')
 
 
@@ -607,18 +609,21 @@ def plugin_cursor_rule():
 def render(repo, root, clients, prior, plugin=False):
     """Repo wiring for this kit, built on each file's bytes from before ws (prior(name) -> bytes or None)."""
     command = core.command_line([core.python_command(), str(core.KIT / 'bin/ws'), '--workspace-root', str(root)])
-    instructions = memory_instructions(root, command)
+    def instructions_for(client):
+        installed = not (plugin and client == 'claude') and bool(core.memory_hooks(root, client).get('hooks', {}).get('SessionStart'))
+        return memory_instructions(root, command, hooks_installed=installed)
     desired = {}
-    for name, prefix in (('CLAUDE.local.md', '@AGENTS.md\n' if (repo / 'AGENTS.md').is_file() else ''), ('AGENTS.override.md', 'Read AGENTS.md for repo rules when it exists.\n')):
+    for name, prefix, client in (('CLAUDE.local.md', '@AGENTS.md\n' if (repo / 'AGENTS.md').is_file() else '', 'claude'),
+                                 ('AGENTS.override.md', 'Read AGENTS.md for repo rules when it exists.\n', 'codex')):
         if (name == 'CLAUDE.local.md' and 'claude' not in clients) or (name == 'AGENTS.override.md' and 'codex' not in clients): continue
-        desired[name] = (prior(name) or b'') + ('\n' + prefix + instructions).encode()
+        desired[name] = (prior(name) or b'') + ('\n' + prefix + instructions_for(client)).encode()
     for client, name in (('cursor', '.cursor/rules/ws-current-task.mdc'), ('copilot', '.github/copilot-instructions.md'), ('gemini', 'GEMINI.md'), ('antigravity', 'GEMINI.md')):
         if client not in clients: continue
         if subprocess.check_output(['git', '-C', str(repo), 'ls-files', '--', name], encoding='utf-8', errors='replace').strip():
             print('Keeping tracked instructions: ' + name, file=sys.stderr); continue
         prefix = '---\nalwaysApply: true\n---\n' if client == 'cursor' else ''
         previous = prior(name) or b''
-        desired[name] = previous + (('\n' if previous else prefix) + instructions).encode()
+        desired[name] = previous + (('\n' if previous else prefix) + instructions_for(client)).encode()
     for client, name in (('claude', '.claude/settings.local.json'), ('codex', '.codex/hooks.json'), ('cursor', '.cursor/hooks.json'), ('copilot', '.github/hooks/ws.json'), ('gemini', '.gemini/settings.json'), ('antigravity', '.agents/hooks.json')):
         if client not in clients: continue
         data = _json(prior(name) or b'{}', name)

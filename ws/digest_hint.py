@@ -4,7 +4,7 @@ from . import core
 
 
 def _advice(size):
-    message = f'Tool output is {size} bytes. If it is saved in a workspace or linked repo file, use ws digest <file> or the digest_file MCP tool before rereading the full output.'
+    message = f'That output was {size} bytes. If you need it again, save it to a file and run ws digest <file> instead of reading it back.'
     return {'hookSpecificOutput': {'hookEventName': 'PostToolUse', 'additionalContext': message}}
 
 

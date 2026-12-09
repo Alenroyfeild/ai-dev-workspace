@@ -1,0 +1,1 @@
+Changed: The workspace rules, the brief and generated setup text are plainer. The stop line says `--` separates ws options from the test command, the test reruns so it must be safe to repeat, and a failure saves `in_progress`. One wording covers "no next action saved". A local claim reads "yours (this workspace)". Hook installs no longer add a start-up `ws brief` line.

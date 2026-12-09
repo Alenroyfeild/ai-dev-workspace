@@ -669,7 +669,7 @@ class ClosedFollowupTests(unittest.TestCase):
             self.assertIn('lane-5983', text)
             self.assertNotIn('lane 5983', text)
             self.assertIn('Recently closed: ' + task, text)
-        self.assertIn('Next action: Not saved yet', core.brief(self.root))
+        self.assertIn('Next action: No next action saved yet', core.brief(self.root))
         self.assertIn('Checkpoint: ', self.hook_brief())
 
     def test_real_content_or_foreign_claim_hides_followup_on_branch_task(self):
