@@ -10,13 +10,16 @@ MAX_OUTPUT = 64 * 1024
 _CHUNK = 8192
 
 
+class CommandNotStarted(Exception):
+    """Popen failed before a child process existed."""
+
+
 def _stream(command):
     """Stream child output up to MAX_OUTPUT, drain the rest, and return its exit code."""
     try:
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     except OSError as exc:
-        print(f'ws check: could not start command: {core.redact(str(exc))}', file=sys.stderr)
-        return 127
+        raise CommandNotStarted(exc) from exc
     output = getattr(sys.stdout, 'buffer', None)
     decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
     total = 0
@@ -69,7 +72,13 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         raise core.WsError('No saved next action; pass `--next "<exact next action>"` before running the check.')
     core.refuse_placeholder_next(core.plain_text(next_action))  # before anything runs
 
-    code = _stream(command)
+    try:
+        code = _stream(command)
+    except CommandNotStarted as exc:
+        detail = core.redact(str(exc.__cause__ or exc))
+        hint = ' Pass the words unquoted after --.' if len(command) == 1 and any(c.isspace() for c in command[0]) else ''
+        print(f'ws check: command did not start: {detail}; nothing ran and nothing was saved.{hint}', file=sys.stderr)
+        return 127
     note_values = dict(notes or {})
     if code:
         detail = core.redact(core.strip_private(shlex.join(command)))[:160]
