@@ -1,1 +1,1 @@
-Changed: the agent instruction block and the handoff skill now say to finish with the final test run once, as `<test> && ws checkpoint --status done` (done only when the test passes), or the checkpoint alone when there is no test, instead of a plain run, a second run through `ws check` and a separate done checkpoint.
+Changed: stop instructions use repeatable tests, avoid rerunning one-shot commands, and mark done only when the task objective is met.
