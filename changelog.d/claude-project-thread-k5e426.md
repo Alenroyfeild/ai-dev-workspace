@@ -1,0 +1,1 @@
+Changed: The contributor agent guide makes subagents optional, reviews the finished diff once, and a test keeps all-caps emphasis words and "double-check" rituals out of shipped skills, rules and packs.
