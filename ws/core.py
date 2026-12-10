@@ -2844,17 +2844,33 @@ def current_task(root):
     return task, others
 
 
+def _branch_here(root):
+    """The configured repo we are in (or the only one), else None."""
+    try:
+        repos = config(root).get('repos', [])
+        top = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, encoding='utf-8', errors='replace', timeout=git_timeout()).stdout.strip()
+        return next((Path(r).resolve() for r in repos if top and Path(r).resolve() == Path(top).resolve()), None) or (Path(repos[0]).resolve() if len(repos) == 1 else None)
+    except (WsError, OSError, ValueError, subprocess.SubprocessError, TypeError): return None
+
+
 def _branch_task_target(root):
     """(repo, branch, task ID) for the repo we are in; None when the repo is unknown, detached or ambiguous."""
     from . import repo as repo_mod
     try:
-        repos = config(root).get('repos', [])
-        top = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, encoding='utf-8', errors='replace', timeout=git_timeout()).stdout.strip()
-        here = next((Path(r).resolve() for r in repos if top and Path(r).resolve() == Path(top).resolve()), None) or (Path(repos[0]).resolve() if len(repos) == 1 else None)
+        here = _branch_here(root)
         name = current_branch(here) if here else ''
         if not name or LINE_BREAK_RE.search(name): return None
         return here, name, repo_mod.branch_task(root, here, name)
     except (WsError, OSError, ValueError, subprocess.SubprocessError, TypeError): return None
+
+
+def _save_outlook(root):
+    """What a save with no task does, for resume and the MCP brief: ('done', reopen text), ('pick', '') when the repo is known but detached or ambiguous, else ('', '')."""
+    target = _branch_task_target(root)
+    if not target: return ('pick', '') if _branch_here(root) else ('', '')
+    _, name, task = target
+    if task_path(root, task).exists() and task_read(root, task, ['Next action'])['meta'].get('status') == 'done': return 'done', _done_branch_task_text(task, name)
+    return '', ''
 
 
 def _done_branch_task_text(task, name):

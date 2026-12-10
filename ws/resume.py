@@ -177,8 +177,12 @@ def build(root, task_id=None, *, notices=None, mcp=False):
         team_warning = 'Unreadable, unsafe or conflicted entries excluded; use ws know list.'
         onboarding = [(prefix + ' ' + _clean(value.replace('ws know list', 'the know_list tool') if mcp and value == team_warning else value, 160)).strip()
                       for prefix, value, _ in knowledge.onboarding_fields(root)[:3]]
-        if core.config(root).get('capture') is False or core._default_branch_open(root):  # a save creates no task here
+        no_create = core.config(root).get('capture') is False or core._default_branch_open(root)  # a save creates no task here
+        outlook, reopen = ('', '') if no_create else core._save_outlook(root)
+        if no_create or outlook == 'pick':
             pick = 'Use find_task, then pass its ID to remember or checkpoint.' if mcp else 'Run ws task list and claim the intended task.'
+        elif outlook == 'done':  # the branch task is done: a save fails until it is reopened
+            pick = re.sub(r'ws checkpoint \S+ --status in_progress --next "<next step>"', lambda m: _mcp_command(m.group(0)), reopen) if mcp else reopen
         else:
             pick = ("Save a decision with remember, or a checkpoint: on a branch, the first save creates or claims this branch's task. To work on another task, use find_task." if mcp
                     else "Save with ws remember or ws checkpoint: on a branch, the first save creates or claims this branch's task; ws task list shows other tasks.")
