@@ -1,4 +1,4 @@
-# test-parallel: serial (wall-clock limits; see bin/test-parallel)
+# test-parallel: serial (wall-clock limits; see scripts/test-parallel)
 """MCP tool arguments come from an assistant that may be steered by hostile text: validate, stay inside the workspace, never crash."""
 import json
 import os

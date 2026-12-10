@@ -49,7 +49,7 @@ See [the 0.2.0 changelog](../CHANGELOG.md#020-2026-11-20) for the full release a
 - [x] **Delete Private Memory**: `ws start --undo --delete-memory` previews and, after confirmation, removes the recorded private workspace; plain undo still keeps memory (see [Repo start](REPO-START.md)).
 - [x] **Next Task Claim** (Experimental): `ws task next` selects and claims the next eligible task atomically, also over MCP.
 - [x] **Plugin listing metadata**: marketplace metadata and logos for the Claude Code, Codex and Cursor plugins and `server.json`.
-- [x] **Release Surface Check**: `bin/release-verify` compares the published release surfaces for one version and reports stale entries.
+- [x] **Release Surface Check**: `scripts/release-verify` compares the published release surfaces for one version and reports stale entries.
 
 ## Next (toward 1.0)
 

@@ -14,7 +14,7 @@ CORE = ('ws --version', 'ws demo', 'ws start --yes', 'ws remember + checkpoint',
 class ReleaseSmokeTests(unittest.TestCase):
     def test_source_mode_reports_every_step_in_json(self):
         with tempfile.TemporaryDirectory() as temp:
-            done = subprocess.run([sys.executable, str(ROOT / 'bin/release-smoke'), '--source', '--json'], cwd=temp,
+            done = subprocess.run([sys.executable, str(ROOT / 'scripts/release-smoke'), '--source', '--json'], cwd=temp,
                                   capture_output=True, text=True, timeout=300)
             result = json.loads(done.stdout)
             steps = {s['name']: s for s in result['steps']}
@@ -33,7 +33,7 @@ class ReleaseSmokeTests(unittest.TestCase):
             self.assertEqual(result['ok'], not any(s['status'] == 'FAIL' for s in result['steps']))
 
     def test_refuses_conflicting_modes_and_leaves_real_home_alone(self):
-        done = subprocess.run([sys.executable, str(ROOT / 'bin/release-smoke'), '--source', '--wheel', 'x.whl'],
+        done = subprocess.run([sys.executable, str(ROOT / 'scripts/release-smoke'), '--source', '--wheel', 'x.whl'],
                               capture_output=True, text=True, timeout=60)
         self.assertEqual(done.returncode, 2)
         self.assertIn('exclusive', done.stderr)

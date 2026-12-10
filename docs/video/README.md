@@ -8,8 +8,8 @@ Before recording, the maintainer supplies an isolated venv with the released ver
 The renderer never installs anything. Use `--ws-python /tmp/video-venv/bin/python`:
 
 ```sh
-python3 bin/make-video --check
-python3 bin/make-video --ws-python /tmp/video-venv/bin/python
+python3 scripts/make-video --check
+python3 scripts/make-video --ws-python /tmp/video-venv/bin/python
 ```
 
 Clips are not rendered yet: the VHS browser failed to start in the sandbox.
@@ -24,6 +24,6 @@ Rules:
 Steps:
 1. Re-render after the release is tagged, so the videos match the published package.
 2. Upload (maintainer), then paste the URLs into a new `videos.json` entry for the version and set `"latest"`.
-3. Run `bin/make-video --links`. It rewrites the `<!-- videos:start -->` blocks in README.md and docs/TUTORIAL.md (a test fails if they drift).
-4. Run `bin/make-video --release-check <version>`. It exits 1 and lists what is missing until the edition, the explainer and the README links are all in place.
+3. Run `scripts/make-video --links`. It rewrites the `<!-- videos:start -->` blocks in README.md and docs/TUTORIAL.md (a test fails if they drift).
+4. Run `scripts/make-video --release-check <version>`. It exits 1 and lists what is missing until the edition, the explainer and the README links are all in place.
 5. Earlier editions stay in `videos.json` and appear under "Earlier editions".

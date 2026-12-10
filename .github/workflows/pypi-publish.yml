@@ -31,7 +31,7 @@ jobs:
           git merge-base --is-ancestor "$commit" origin/main || { echo "Tag commit is not reachable from origin/main"; exit 1; }
           mkdir -p "$RUNNER_TEMP/release-src"
           git archive "$commit" | tar -x -C "$RUNNER_TEMP/release-src"
-          python bin/verify-publish-tag "$RELEASE_TAG" "$RUNNER_TEMP/release-src"
+          python scripts/verify-publish-tag "$RELEASE_TAG" "$RUNNER_TEMP/release-src"
           echo "SOURCE_DATE_EPOCH=$(git show -s --format=%ct "$commit")" >> "$GITHUB_ENV"
       - name: Build from the tag archive
         shell: bash
@@ -40,7 +40,7 @@ jobs:
           python -m pip install 'build==1.2.2.post1' 'setuptools==75.8.2' 'wheel==0.45.1'
           cd "$RUNNER_TEMP/release-src"
           python -m build --no-isolation
-          python "$GITHUB_WORKSPACE/bin/normalize-sdist" dist/*.tar.gz "$SOURCE_DATE_EPOCH"
+          python "$GITHUB_WORKSPACE/scripts/normalize-sdist" dist/*.tar.gz "$SOURCE_DATE_EPOCH"
           sha256sum dist/*
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

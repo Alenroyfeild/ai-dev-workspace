@@ -26,5 +26,5 @@ jobs:
             "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" >> notes.md
       # The maintainer publishes the draft only after verifying the PyPI artifact hashes.
       - name: Prepare draft release idempotently
-        run: bin/publish-release "$GITHUB_REF_NAME" notes.md
+        run: scripts/publish-release "$GITHUB_REF_NAME" notes.md
         env: {GH_TOKEN: "${{ github.token }}"}

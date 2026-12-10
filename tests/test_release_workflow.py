@@ -50,7 +50,7 @@ exit 2
         bash = shutil.which('bash')
         if not bash:
             self.skipTest('bash is required to exercise the release publisher')
-        return subprocess.run([bash, str(ROOT / 'bin' / 'publish-release'), 'v0.1.0-beta.3', str(self.notes)],
+        return subprocess.run([bash, str(ROOT / 'scripts' / 'publish-release'), 'v0.1.0-beta.3', str(self.notes)],
                               env=env, text=True, capture_output=True)
 
     def test_existing_draft_updates_notes_without_publishing(self):
@@ -110,7 +110,7 @@ exit 2
 
     def test_workflow_uses_tested_publisher(self):
         workflow = (ROOT / '.github/workflows/release.yml').read_text()
-        self.assertIn('bin/publish-release "$GITHUB_REF_NAME" notes.md', workflow)
+        self.assertIn('scripts/publish-release "$GITHUB_REF_NAME" notes.md', workflow)
         self.assertIn('### Upgrade', workflow)
 
     def test_new_release_is_draft_and_not_latest(self):

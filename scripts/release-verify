@@ -157,15 +157,15 @@ def verify(version, fetch_json=fetch_json, fetch_text=fetch_text,
         status, output = video_check(version)
         if status:
             detail = ' '.join(output.split())
-            stale.append('Videos: ' + (detail or 'bin/make-video --release-check failed'))
+            stale.append('Videos: ' + (detail or 'scripts/make-video --release-check failed'))
     except Exception as error:
         stale.append('Videos: unable to verify (' + str(error).replace('\n', ' ') + ')')
     return stale, notices
 
 
 def run_video_check(version, fetch_data, fetch_file):
-    """Run bin/make-video's release_check on main's videos.json and linked files."""
-    loader = importlib.machinery.SourceFileLoader('make_video', str(ROOT / 'bin/make-video'))
+    """Run scripts/make-video's release_check on main's videos.json and linked files."""
+    loader = importlib.machinery.SourceFileLoader('make_video', str(ROOT / 'scripts/make-video'))
     spec = importlib.util.spec_from_loader(loader.name, loader)
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)

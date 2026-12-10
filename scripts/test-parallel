@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Run tests/test_*.py in parallel unittest processes (stdlib only); exit nonzero if any shard fails.
 
-Usage: bin/test-parallel [-j N] [-v]. Each module runs in its own process (slowest first), so tests keep
+Usage: scripts/test-parallel [-j N] [-v]. Each module runs in its own process (slowest first), so tests keep
 the process isolation they assume; output of a failing module is printed in full.
 """
 import argparse, os, re, subprocess, sys, time

@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 
-CHECKER = Path(__file__).resolve().parents[1] / 'bin' / 'windows-preflight'
+CHECKER = Path(__file__).resolve().parents[1] / 'scripts' / 'windows-preflight'
 
 
 class WindowsPreflightTests(unittest.TestCase):
