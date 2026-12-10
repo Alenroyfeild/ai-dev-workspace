@@ -501,6 +501,7 @@ def _main(argv=None):
 
     s = sub.add_parser('remember', help='save one decision in the current task for the next session')
     s.add_argument('text', help='the decision, e.g. "use Postgres, not SQLite"'); s.add_argument('--task', metavar='ID', help='task to save into (default: your only claimed task)')
+    s.add_argument('--replaces', metavar='N|TEXT', help='earlier decision this replaces: its number in the brief, or text matching exactly one')
     s.add_argument('--team', action='store_true', help='also preview sharing it with the linked team'); s.add_argument('--yes', action='store_true', help='apply the team preview without asking'); s.add_argument('--author', help='name for the team copy')
     s = sub.add_parser('pr-notes', help="print the task's decisions and checks as a PR-description block")
     s.add_argument('id', nargs='?', help='task (default: your only claimed task or the current branch task)')
@@ -1110,8 +1111,8 @@ def _main(argv=None):
             if warning := checkpoint_warning.done_next_warning(result, a.next): print(warning, file=sys.stderr)
             if result['status'] == 'done' and (hint := native.goal_hint(root, a.id)): print(hint, file=sys.stderr)  # stderr keeps stdout JSON clean
         elif a.cmd == 'remember':
-            result = core.remember(root, a.text, a.task)
-            out(f"Remembered in {result['task']}: {result['remembered']}" if human() else result)
+            result = core.remember(root, a.text, a.task, a.replaces)
+            out(f"Remembered in {result['task']}: {result['remembered']}" + (f" (replaced: {result['replaced']})" if 'replaced' in result else '') if human() else result)
             if not a.task and (note := core.other_task_note(root, result['task'], 'ws remember "<decision>" --task {id}')): print(note, file=sys.stderr)
             if a.team:
                 from . import sharing

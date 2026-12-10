@@ -1802,7 +1802,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
                 # Decisions saved with `ws remember` outlive Handoff rewrites; editing the file is how to drop one.
                 outside = lambda s: re.sub(r'<!-- ws:captured:.*?<!-- /ws:captured -->', '', s, flags=re.S).splitlines()
                 present = {l.strip() for l in outside(body)}
-                kept = [l for l in outside(section(text, name)) if l.startswith('Decision: ') and l.strip() not in present]
+                kept = [l for l in outside(section(text, name)) if l.startswith(('Decision: ', 'Replaced ')) and l.strip() not in present]
                 body = '\n'.join(kept + [body.strip()]) if kept else body
             text = set_section(text, name, plain_text(body, keep_capture=True))
         atomic_write(path, text)
@@ -1855,7 +1855,23 @@ def other_task_note(root, used, command):
     return f"Saved to {used} (this branch's task). You also claimed {other}; to save there: {command.format(id=other)}"
 
 
-def remember(root, text, task_id=None):
+def _replace_decision(head, replaces, decision):
+    """Rewrite the one matched `Decision:` line as a `Replaced` line (readers skip it); returns (head, old text)."""
+    lines = head.split('\n')
+    found = [(i, l.strip()[len('Decision:'):].strip()) for i, l in enumerate(lines) if l.strip().startswith('Decision:')]
+    key = replaces.strip()
+    if key.isdigit(): hits = found[int(key) - 1:int(key)] if int(key) > 0 else []
+    else: hits = [f for f in found if key.lower() in f[1].lower()]
+    if len(hits) != 1:
+        shown = hits if len(hits) > 1 else found
+        listing = ' '.join(f'{found.index(f) + 1}. {f[1]}' for f in shown[:10]) or '(the task has no decisions)'
+        raise WsError(f'--replaces {replaces!r} {"matches several decisions" if hits else "matches no decision"}; nothing saved. Use a number or longer text. Decisions: {listing}')
+    i, old = hits[0]
+    lines[i] = f'Replaced {now()[:10]} by: {decision[:60]} | was: {old}'
+    return '\n'.join(lines), old
+
+
+def remember(root, text, task_id=None, replaces=None):
     """Save one explicit decision in the task's Handoff, where the brief lists decisions (before captured blocks)."""
     if re.search(r'#private\b', text, re.I) or text.lstrip().lower().startswith('/private'):
         raise WsError('Not saved: the text is marked private; remove #private to save it.')
@@ -1881,10 +1897,12 @@ def remember(root, text, task_id=None):
         head, tail = (body, '') if mark < 0 else (body[:mark], body[mark:])
         placeholder = section((KIT / 'template/vault/Templates/Task.md').read_text(encoding='utf-8'), 'Handoff')
         head = '' if head.strip() == placeholder else head.strip()
+        old = None
+        if replaces and replaces.strip(): head, old = _replace_decision(head, replaces, decision)
         text = set_section(original, 'Handoff', '\n'.join(filter(None, (head, f'Decision: {decision}'))) + ('\n\n' + tail if tail else ''))
         atomic_write(path, set_meta(text, {'updated': now()}))
         refresh_native(root, locked=True)
-    return {'task': task_id, 'remembered': decision}
+    return {'task': task_id, 'remembered': decision, **({'replaced': old} if old is not None else {})}
 
 
 PROJECT_URL = 'https://github.com/Alenroyfeild/ai-dev-workspace'
@@ -2946,6 +2964,7 @@ def _brief_once(root, task_id=None, hint=False):
     explicit = _drop_captured(re.sub(native_pattern, '', re.sub(capture_pattern, '', handoff, flags=re.S), flags=re.S)).strip()
     placeholder = section((KIT / 'template/vault/Templates/Task.md').read_text(encoding='utf-8'), 'Handoff')
     explicit = explicit if explicit != placeholder else ''
+    explicit = '\n'.join(l for l in explicit.splitlines() if not l.startswith('Replaced ')).strip()  # superseded decisions stay in the record only
     decisions = [clause for clause in _constraint_clauses(explicit) if _is_decision_clause(clause)]
     constraint_items = []; truncated = False; captured_step = ''; plan_warning = ''; remembered = sum(1 for d in decisions if _is_counted_decision_clause(d)); unverified_count = 0
     if captured:

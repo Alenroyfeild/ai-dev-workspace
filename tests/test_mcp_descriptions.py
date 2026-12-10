@@ -34,7 +34,7 @@ class McpDescriptionTests(Base):
             return value
         schemas = {name: strip(entry[1]) for name, entry in server.TOOLS.items()}
         encoded = json.dumps(schemas, sort_keys=True, separators=(',', ':')).encode()
-        self.assertEqual(hashlib.sha256(encoded).hexdigest(), 'fb1361abf08a9a44048a09058e34ad0c7f782bff13f3661214c28d211e36abf2')
+        self.assertEqual(hashlib.sha256(encoded).hexdigest(), '1106aa45fcac689eec9078e9013e5f233c1210702881ab7e3c1b8658a00e8c9a')
 
     def test_routing_descriptions_state_read_only_and_claim_token_origin(self):
         for name in ('brief', 'nudge', 'find_task', 'read_task', 'search_vault', 'search_lessons', 'search_sessions', 'digest_file'):
@@ -70,7 +70,7 @@ class McpDescriptionTests(Base):
         self.assertIn('claim_next_task', names)
         sizes = {item['name']: len(json.dumps({key: item[key] for key in ('name', 'description', 'inputSchema')},
                                              separators=(',', ':')).encode()) for item in result}
-        self.assertLessEqual(sum(sizes.values()) - sizes['claim_next_task'], 10700)  # Includes descriptions for every parameter.
+        self.assertLessEqual(sum(sizes.values()) - sizes['claim_next_task'], 10800)  # Includes descriptions for every parameter.
         self.assertLessEqual(sizes['claim_next_task'], 270)  # Includes the worker description.
         descriptions = ' '.join(item['description'] for item in result).lower()
         for intent in ('never execute', 'ask before', 'redacted', 'preview-only', 'skip ambiguous'):

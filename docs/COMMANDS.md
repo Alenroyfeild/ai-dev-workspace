@@ -8,7 +8,7 @@ These ten core invocations cover nine command paths in the handoff loop. Flag va
 |---|---|
 | `ws start [--dry-run] [--yes] [--workspace DIR] [--undo] [--delete-memory] [--memory-dir DIR] [--no-import]` | In a code repo, connect it to private memory outside the checkout (default `~/.ai-dev-workspace/<repo-name>`). Previews first; `--yes` applies without prompting. `--undo` removes unchanged repo wiring and keeps your private memory. With `--undo`, `--delete-memory` previews the recorded workspace and task count, then permanently deletes it after confirmation unless another repo is still wired to it. `--memory-dir` and `--no-import` control the memory import (see Import existing memory). |
 | `ws start --undo` | Remove unchanged repo wiring when leaving the handoff workflow; keeps private memory. |
-| `ws remember "<decision>" [--task ID]` | Save one decision (for example `"use Postgres, not SQLite"`) in your claimed task. The next brief lists it first. Secrets and `<private>` text are removed. |
+| `ws remember "<decision>" [--task ID] [--replaces N|text]` | Save one decision (for example `"use Postgres, not SQLite"`) in your claimed task, optionally replacing an earlier one. The next brief lists it first. Secrets and `<private>` text are removed. |
 | `ws checkpoint <ID> --status <s> --next "<exact next step>" [--note "Section=text"]` | Save status and the exact next step. Status: `backlog`, `ready`, `in_progress`, `review`, `blocked`, `done`. `--note` is repeatable; `ws checkpoint --help` lists valid sections. |
 | `ws brief` | Print task memory in under 280 words: decisions, next action, blockers, matching lessons. The session-start hook runs it for you. |
 | `ws task new <ID> "<title>" [--objective T] [--branch B] [--repo R]` | Create a task record. |
@@ -61,13 +61,15 @@ A newly linked teammate's brief includes one recent product, domain and repo kno
 After `ws start` has created and claimed your branch task, save a correction before you close the session:
 
 ```bash
-ws remember "Correction: store totals in integer cents; this replaces the earlier float decision."
+ws remember "store totals in integer cents" --replaces float
 ws brief
 ```
 
-Check that the corrected decision appears in the brief. You can also ask your assistant to save it with the MCP `remember` tool, then confirm with `ws brief`. A correction made only in chat is not a reliable saved record.
+Check that the corrected decision appears in the brief and the old one does not. You can also ask your assistant to save it with the MCP `remember` tool and its `replaces` argument, then confirm with `ws brief`. A correction made only in chat is not a reliable saved record.
 
-- `ws remember` appends and keeps earlier notes. Say which earlier choice the correction replaces, and review the task's Handoff if old notes conflict.
+- `--replaces` takes the number of the earlier decision (1 is the first `Decision:` line in the Handoff, the order the brief lists them) or text that matches exactly one. No match, or several, saves nothing and lists the candidates.
+- The old line stays in the task record as `Replaced <date> by: ... | was: ...` (see `ws task show <ID> --section Handoff`); the brief, checkpoints and recaps no longer treat it as a decision.
+- Without `--replaces`, `ws remember` appends and keeps earlier notes; review the task's Handoff if old notes conflict.
 - The decision survives a checkpoint. Use `/handoff` or `ws checkpoint` to record the next action too.
 - With several claimed tasks, pass `--task <ID>`.
 
