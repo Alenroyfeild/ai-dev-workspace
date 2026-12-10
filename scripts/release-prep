@@ -5,6 +5,7 @@
 Never commits, tags, pushes or publishes. See docs/MAINTAINING.md "Cutting a release".
 """
 import argparse
+import datetime
 import json
 import re
 import subprocess
@@ -19,7 +20,7 @@ except ImportError:  # keep the tool usable on a bare script copy
     def package_version(version):
         return version.replace('-beta.', 'b')
 
-VERSION_RE = re.compile(r'(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?')
+VERSION_RE = re.compile(r'(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-beta\.(0|[1-9]\d*))?')
 FRAGMENT_RE = re.compile(r'(Fixed|Added|Changed): (\S.*)')
 HEADINGS = (('Added', 'New'), ('Changed', 'Improved'), ('Fixed', 'Fixed'))
 # (file, exact old-text template, expected count); {old} is the kit version.
@@ -116,8 +117,16 @@ def prepare_rc(root, version):
     return writes, [path for path, _, _ in items]
 
 
+def valid_date(date):
+    try:
+        datetime.date.fromisoformat(date)
+    except ValueError:
+        return False
+    return True
+
+
 def prepare_date(root, version, date):
-    if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', date):
+    if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', date) or not valid_date(date):
         raise PrepError(f'--date must be YYYY-MM-DD, got {date!r}')
     kit = json.loads(read(root, 'kit.json'))['version']
     if kit != version:

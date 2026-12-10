@@ -114,6 +114,23 @@ class ReleasePrepTests(unittest.TestCase):
             self.assertIn('greater', result.stderr)
         self.assertEqual(tree_hashes(self.root), before)
 
+    def test_refuses_leading_zero_versions_and_writes_nothing(self):
+        before = tree_hashes(self.root)
+        for bad in ('09.9.0', '9.09.0', '9.9.00', '9.9.0-beta.01'):
+            result = self.run_prep(bad)
+            self.assertNotEqual(result.returncode, 0, bad)
+            self.assertIn('release-prep:', result.stderr, bad)
+        self.assertEqual(tree_hashes(self.root), before)
+
+    def test_refuses_impossible_date_and_writes_nothing(self):
+        self.assertEqual(self.run_prep(VERSION).returncode, 0)
+        before = tree_hashes(self.root)
+        for bad in ('2030-99-99', '2030-02-30'):
+            result = self.run_prep(VERSION, '--date', bad)
+            self.assertNotEqual(result.returncode, 0, bad)
+            self.assertIn('--date', result.stderr, bad)
+        self.assertEqual(tree_hashes(self.root), before)
+
     def test_refuses_malformed_fragment_and_writes_nothing(self):
         (self.root / 'changelog.d' / 'zz-bad.md').write_text('Removed: nope\n', encoding='utf-8')
         before = tree_hashes(self.root)
