@@ -1810,10 +1810,21 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
         refresh_native(root, locked=True)
     result = {'task': task_id, 'status': status, 'sha': digest_text(text)}
     if nonce: result['closing_nonce'] = nonce
+    if status == 'done' and (warning := _unmet_criteria_warning(task_id, text)): result['warning'] = warning
     from . import team_auto
     update = team_auto.maybe_pull(root)
     if update is not None: result['team_update'] = update
     return result
+
+
+def _unmet_criteria_warning(task_id, text):
+    """Warning (never a refusal) when a task is saved done while acceptance criteria are unmet."""
+    items = _criteria(text)
+    unmet = [(n, item) for n, (done, item) in enumerate(items, 1) if not done]
+    if not unmet: return ''
+    shown = '; '.join(f'{n}. {item}' for n, item in unmet[:3]) + (f'; and {len(unmet) - 3} more' if len(unmet) > 3 else '')
+    return (f'Done with unmet acceptance criteria ({len(items) - len(unmet)}/{len(items)} met): {shown}. '
+            f'Record them with ws task criteria {task_id} pass|fail N --evidence "<proof>".')
 
 
 NEW_TASK_STEP = '`ws task list` to see task IDs, or `ws task new <id> "<title>"` to create one'
