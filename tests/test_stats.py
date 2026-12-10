@@ -40,10 +40,27 @@ class StatsTests(unittest.TestCase):
         self.assertGreater(row['handoff_words'], 1000)
         joined = '\n'.join(res['warnings'])
         self.assertIn('BIG: Handoff has', joined)
-        self.assertIn('150 checkpoints in one task', joined)
+        self.assertIn('BIG: Large task (150 checkpoints', joined)
+        self.assertEqual(sum('150 checkpoints' in w for w in res['warnings']), 1)  # one line per cause, with the task ID
         self.assertIn("BIG: status is not standard; run `ws task fix-status`", joined)
         self.assertEqual(row['status'], 'non-standard')
         self.assertNotIn(secret_phrase, repr(res))
+
+    def test_unknown_status_points_to_checkpoint_not_fix_status(self):
+        core.task_new(self.root, 'ODD', 'odd')
+        path = core.task_path(self.root, 'ODD')
+        path.write_text(core.set_meta(path.read_text(), {'status': 'pondering'}), encoding='utf-8')
+        joined = '\n'.join(core.stats(self.root)['warnings'])
+        self.assertIn('ODD: status is not standard; set one with `ws checkpoint ODD --status <status> --next', joined)
+        self.assertNotIn('pondering', joined)  # free text from the file is not echoed
+        core.checkpoint(self.root, 'ODD', 'in_progress', 'Pick it up again.')  # the suggested fix clears the warning
+        self.assertNotIn('ODD: status', '\n'.join(core.stats(self.root)['warnings']))
+
+    def test_done_task_with_many_checkpoints_keeps_its_line(self):
+        core.task_new(self.root, 'OLD', 'old')
+        path = core.task_path(self.root, 'OLD')
+        path.write_text(core.set_meta(path.read_text(), {'checkpoint_count': '150', 'status': 'done'}), encoding='utf-8')
+        self.assertIn('OLD: 150 checkpoints in one task', '\n'.join(core.stats(self.root)['warnings']))
 
     def test_odd_checkpoint_counts_and_free_text_status_do_not_crash_or_leak(self):
         for count in ('\u00b2', 'abc', '-3', '1' * 40):

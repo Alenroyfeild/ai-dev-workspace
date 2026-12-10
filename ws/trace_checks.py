@@ -39,6 +39,7 @@ def _read(path):
         flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_BINARY', 0)
         with os.fdopen(os.open(path, flags), 'rb') as stream:
             data = stream.read(LIMIT + 1)
+    except core.WsError: raise  # keep the specific reason (WsError is a ValueError)
     except (OSError, ValueError, TypeError):
         raise core.WsError('The transcript could not be read.') from None
     if len(data) > LIMIT: raise core.WsError('The transcript is over 50 MB.')

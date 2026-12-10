@@ -1,0 +1,1 @@
+Fixed: `ws trace-check` names why it refused a file (a link or folder, or over 50 MB) instead of "could not be read". `ws stats` puts the task ID on the large-task warning, prints one line per task for many checkpoints, and suggests `ws task fix-status` only for spellings it can rename; other statuses get the `ws checkpoint <id> --status` command.
