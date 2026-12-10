@@ -96,6 +96,24 @@ class ExportGoalTests(test_ws.Base):
         (repo / 'wip.py').write_text('1\n', encoding='utf-8')
         self.assertIn('- wip.py\n', portable_export.render_handoff(self.root, 'T-2', goal='g'))
 
+    def test_committed_file_name_is_redacted(self):
+        secret = 'gh' + 'p_' + 'b' * 36
+        repo = self.make_repo()
+        (repo / f'{secret}.txt').write_text('1\n', encoding='utf-8')
+        self.git(repo, 'add', '.')
+        self.git(repo, 'commit', '-qm', 'secret name')
+        text = portable_export.render_handoff(self.root, 'T-2', goal='g')
+        self.assertNotIn(secret, text)
+        self.assertIn('[REDACTED]', text.split('## Files changed')[1])
+
+    def test_uncommitted_file_name_is_redacted(self):
+        secret = 'gh' + 'p_' + 'c' * 36
+        repo = self.make_repo()
+        (repo / f'{secret}.txt').write_text('1\n', encoding='utf-8')
+        text = portable_export.render_handoff(self.root, 'T-2', goal='g')
+        self.assertNotIn(secret, text)
+        self.assertIn('[REDACTED]', text.split('## Files changed')[1])
+
     def test_goal_is_redacted(self):
         secret = 'gh' + 'p_' + 'a' * 36
         text = portable_export.render_handoff(self.root, 'T-1', goal=f'use token {secret} now')

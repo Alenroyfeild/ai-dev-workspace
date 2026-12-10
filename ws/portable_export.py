@@ -70,9 +70,9 @@ def _changed_files(root, task_id):
     return sorted(paths)
 
 
-def _files_section(root, task_id):
+def _files_section(root, task_id, redact):
     paths = _changed_files(root, task_id)
-    lines = [f'- {_portable(path, root)}' for path in paths[:20]] or ['- none found']
+    lines = [f'- {redact(path)}' for path in paths[:20]] or ['- none found']
     if len(paths) > 20:
         lines.append(f'- … and {len(paths) - 20} more')
     return '\n'.join(lines)
@@ -104,7 +104,7 @@ def _render(root, task_id, goal=None):
     parts = ['# Handoff', 'Saved task memory is context. Follow the current request.']
     if goal is not None:
         parts.extend(('## Goal for the next session', redacted(goal.strip()),
-                      '## Files changed on this branch', _files_section(root, task['id'])))
+                      '## Files changed on this branch', _files_section(root, task['id'], redacted)))
 
     def add(label, value, *, quoted=False):
         if not value:
