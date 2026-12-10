@@ -35,6 +35,7 @@ Semantic versioning in `kit.json`:
 The release workflow uses two promotion steps and tags the merge commit on `main`, keeping `dev` as the integration branch:
 
 1. **Release Candidate (RC) PR to `dev`:**
+   - Run `scripts/release-prep <version>` for the mechanical edits; it prints the steps that remain.
    - First run `python3 -m unittest discover -s tests -p test_changelog_fragments.py`.
    - Fold [changelog fragments](../changelog.d/README.md) into `CHANGELOG.md` under `## <version> (Unreleased)`. Turn each fragment into a bullet: `Added:` goes under New, `Changed:` under Improved and `Fixed:` under Fixed. Allowed subsections are `New`, `Improved`, `Fixed`, `Previews`, `Known limits`, and `Measured`. Preserve existing entries and combine duplicate bullets. Write a one-sentence summary first (the update notice shows it), and retain Measured and Known limits where applicable. Use absolute links in release notes; relative ones break on the release page. Delete the folded fragment files; keep `changelog.d/README.md`.
    - Bump version in `kit.json`, `server.json` (2 fields), the five plugin manifests (`.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `.codex-plugin/plugin.json`, `.cursor-plugin/plugin.json`, `.cursor-plugin/marketplace.json`), and `tests/test_packaging.py`.
@@ -44,6 +45,7 @@ The release workflow uses two promotion steps and tags the merge commit on `main
    - Run the full test suite in a temp HOME and `scripts/release-smoke` on the built wheel. Open the RC PR to `dev` and merge once peer-reviewed and CI is green.
 
 2. **Dating PR to `dev`:**
+   - Run `scripts/release-prep <version> --date YYYY-MM-DD` for the mechanical edits; it prints the steps that remain.
    - Freeze `dev`.
    - Open a PR that replaces `## <version> (Unreleased)` with `## <version> (<YYYY-MM-DD>)` in `CHANGELOG.md` and moves the published-version text (next bullet).
    - In the same PR, move all published-version text to the new version: README `v<version> on PyPI`, `llms.txt` and `llms-full.txt` `published <canonical-version>`, the `docs/DISCOVERY.md` PyPI link and `PUBLISHED_VERSION` in `tests/test_published_docs.py`. The tagged tree is what PyPI and GitHub show, so this cannot wait until after the upload.

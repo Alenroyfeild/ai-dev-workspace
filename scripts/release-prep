@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""Mechanical edits for a release: RC mode folds changelog fragments and bumps versions;
+--date mode dates the changelog and moves the published-version text.
+
+Never commits, tags, pushes or publishes. See docs/MAINTAINING.md "Cutting a release".
+"""
+import argparse
+import json
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+try:
+    from ws.packaging import package_version
+except ImportError:  # keep the tool usable on a bare script copy
+    def package_version(version):
+        return version.replace('-beta.', 'b')
+
+VERSION_RE = re.compile(r'(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?')
+FRAGMENT_RE = re.compile(r'(Fixed|Added|Changed): (\S.*)')
+HEADINGS = (('Added', 'New'), ('Changed', 'Improved'), ('Fixed', 'Fixed'))
+# (file, exact old-text template, expected count); {old} is the kit version.
+JSON_FILES = (('kit.json', 1), ('server.json', 2), ('.claude-plugin/plugin.json', 1),
+              ('.claude-plugin/marketplace.json', 1), ('.codex-plugin/plugin.json', 1),
+              ('.cursor-plugin/plugin.json', 1), ('.cursor-plugin/marketplace.json', 1))
+PACKAGING_TEMPLATES = (("packaging.package_version(version), '{v}')", 1), ("'ws {v}'", 1),
+                       ("'Version: {v}\\n'", 2))
+
+
+class PrepError(Exception):
+    pass
+
+
+def version_key(version):
+    match = VERSION_RE.fullmatch(version)
+    if not match:
+        raise PrepError(f'{version!r} is not X.Y.Z or X.Y.Z-beta.N')
+    major, minor, patch, beta = match.groups()
+    return (int(major), int(minor), int(patch), 0 if beta else 1, int(beta or 0))
+
+
+def replace_exact(text, old, new, count, label):
+    found = text.count(old)
+    if found != count:
+        raise PrepError(f'{label}: expected {count} occurrence(s) of {old!r}, found {found}')
+    return text.replace(old, new)
+
+
+def read(root, rel):
+    return (root / rel).read_text(encoding='utf-8')
+
+
+def changelog_heading(changelog, version):
+    match = re.search(rf'(?m)^## {re.escape(version)}(?: \(([^)]*)\))?\s*$', changelog)
+    return match
+
+
+def collect_fragments(root):
+    directory = root / 'changelog.d'
+    items, bad = [], []
+    for path in sorted(directory.glob('*.md')):
+        if path.name == 'README.md':
+            continue
+        try:
+            lines = path.read_text(encoding='utf-8').splitlines()
+        except UnicodeError:
+            bad.append(path.name)
+            continue
+        match = FRAGMENT_RE.fullmatch(lines[0]) if len(lines) == 1 else None
+        if not match:
+            bad.append(path.name)
+        else:
+            items.append((path, match.group(1), match.group(2)))
+    if bad:
+        raise PrepError('malformed changelog fragment(s), nothing written: ' + ', '.join(bad))
+    return items
+
+
+def build_section(version, items):
+    parts = [f'## {version} (Unreleased)', '', '<!-- summary: write 2-3 sentences -->', '']
+    for kind, heading in HEADINGS:
+        bullets = [f'- {text}' for _, k, text in items if k == kind]
+        if bullets:
+            parts += [f'### {heading}', ''] + bullets + ['']
+    return '\n'.join(parts) + '\n'
+
+
+def prepare_rc(root, version):
+    kit = json.loads(read(root, 'kit.json'))['version']
+    changelog = read(root, 'CHANGELOG.md')
+    heading = changelog_heading(changelog, version)
+    if heading and heading.group(1) == 'Unreleased':
+        raise PrepError(f'{version} is already prepared (CHANGELOG has "## {version} (Unreleased)")')
+    if version_key(version) <= version_key(kit):
+        raise PrepError(f'{version} must be greater than the kit.json version {kit}')
+    if heading:
+        raise PrepError(f'CHANGELOG already has a "## {version}" heading')
+    items = collect_fragments(root)
+    if not items:
+        raise PrepError('changelog.d holds no fragments to fold')
+    writes = {}
+    first = re.search(r'(?m)^## ', changelog)
+    if not first:
+        raise PrepError('CHANGELOG.md has no release section to insert above')
+    writes['CHANGELOG.md'] = changelog[:first.start()] + build_section(version, items) + changelog[first.start():]
+    for rel, count in JSON_FILES:
+        writes[rel] = replace_exact(read(root, rel), f'"version": "{kit}"', f'"version": "{version}"', count, rel)
+    old_c, new_c = package_version(kit), package_version(version)
+    text = read(root, 'tests/test_packaging.py')
+    for template, count in PACKAGING_TEMPLATES:
+        text = replace_exact(text, template.format(v=old_c), template.format(v=new_c), count, 'tests/test_packaging.py')
+    writes['tests/test_packaging.py'] = text
+    return writes, [path for path, _, _ in items]
+
+
+def prepare_date(root, version, date):
+    if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', date):
+        raise PrepError(f'--date must be YYYY-MM-DD, got {date!r}')
+    kit = json.loads(read(root, 'kit.json'))['version']
+    if kit != version:
+        raise PrepError(f'kit.json is {kit}, not {version}; run the RC step (no --date) first')
+    changelog = read(root, 'CHANGELOG.md')
+    tests = read(root, 'tests/test_published_docs.py')
+    found = re.search(r"(?m)^PUBLISHED_VERSION = '([^']+)'", tests)
+    if not found:
+        raise PrepError('PUBLISHED_VERSION not found in tests/test_published_docs.py')
+    old = found.group(1)
+    heading = changelog_heading(changelog, version)
+    if old == version and heading and heading.group(1) not in (None, 'Unreleased'):
+        raise PrepError(f'{version} is already prepared (dated {heading.group(1)}, published text moved)')
+    if not heading or heading.group(1) != 'Unreleased':
+        raise PrepError(f'CHANGELOG has no "## {version} (Unreleased)" heading')
+    leftovers = sorted(p.name for p in (root / 'changelog.d').iterdir() if p.name != 'README.md')
+    if leftovers:
+        raise PrepError('changelog.d must hold only README.md; found ' + ', '.join(leftovers))
+    old_c, new_c = package_version(old), package_version(version)
+    writes = {'CHANGELOG.md': changelog.replace(f'## {version} (Unreleased)', f'## {version} ({date})', 1)}
+    writes['README.md'] = replace_exact(read(root, 'README.md'), f'v{old} on PyPI', f'v{version} on PyPI', 1, 'README.md')
+    for name in ('llms.txt', 'llms-full.txt'):
+        text = read(root, name)
+        if f'published {old_c}' not in text:
+            raise PrepError(f'{name}: no "published {old_c}" text to move')
+        writes[name] = text.replace(f'published {old_c}', f'published {new_c}')
+    discovery = replace_exact(read(root, 'docs/DISCOVERY.md'), f'/ai-dev-workspace/{old_c}/',
+                              f'/ai-dev-workspace/{new_c}/', 1, 'docs/DISCOVERY.md')
+    writes['docs/DISCOVERY.md'] = discovery.replace(f'published {old_c} package', f'published {new_c} package')
+    writes['tests/test_published_docs.py'] = replace_exact(
+        tests, f"PUBLISHED_VERSION = '{old}'", f"PUBLISHED_VERSION = '{version}'", 1, 'tests/test_published_docs.py')
+    return writes, []
+
+
+def manual_steps(version):
+    label = version
+    return [
+        'Write the 2-3 sentence summary under the new CHANGELOG heading, combine duplicate bullets and use '
+        'absolute links (tests/test_release_sync.py, tests/test_changelog_fragments.py).',
+        f'Save the record corpus under tests/fixtures/records/v{version}/ per docs/UPGRADE-CHECK.md '
+        '(tests/test_release_sync.py, tests/test_record_corpus.py).',
+        f'Add "## Released in {label}" to README.md, llms.txt and llms-full.txt and name every backticked '
+        '`ws` command from New in README (tests/test_release_sync.py).',
+        'Update docs/ROADMAP.md "Available in the beta" (tests/test_release_sync.py).',
+        f'Set docs/CLIENT-VERIFICATION.md to "## {label} release coverage" (tests/test_release_sync.py).',
+        f'Set the "Preview in" labels in docs/SETUP.md and docs/DISCOVERY.md to {label} '
+        '(tests/test_release_sync.py).',
+        'Video scripts under docs/video/ per the maintainer decision (scripts/make-video --release-check, '
+        'tests/test_make_video.py).',
+        'Run the full suite in a temp HOME and scripts/release-smoke on the built wheel (docs/MAINTAINING.md step 1).',
+    ]
+
+
+def git_dirty(root):
+    try:
+        out = subprocess.run(['git', '-C', str(root), 'status', '--porcelain'], capture_output=True, text=True)
+    except OSError:
+        return False
+    return out.returncode == 0 and bool(out.stdout.strip())
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    parser.add_argument('version', help='release version, X.Y.Z or X.Y.Z-beta.N')
+    parser.add_argument('--date', help='YYYY-MM-DD: dating PR mode')
+    parser.add_argument('--root', type=Path, default=ROOT, help='repo root (default: this script\'s repo)')
+    parser.add_argument('--allow-dirty', action='store_true', help='skip the clean git tree check')
+    args = parser.parse_args(argv)
+    root = args.root.resolve()
+    try:
+        version_key(args.version)
+        if not args.allow_dirty and git_dirty(root):
+            raise PrepError('git tree is dirty; commit or stash first (or pass --allow-dirty)')
+        if args.date:
+            writes, removals = prepare_date(root, args.version, args.date)
+        else:
+            writes, removals = prepare_rc(root, args.version)
+    except (PrepError, OSError, KeyError, ValueError) as error:
+        print(f'release-prep: {error}', file=sys.stderr)
+        return 1
+    for rel, text in writes.items():
+        (root / rel).write_text(text, encoding='utf-8')
+    for path in removals:
+        path.unlink()
+    print('Changed files:')
+    for rel in writes:
+        print(f'  {rel}')
+    for path in removals:
+        print(f'  {path.relative_to(root)} (deleted)')
+    if args.date:
+        print('\nNext: review the diff and open the dating PR (docs/MAINTAINING.md step 2).')
+    else:
+        print('\nManual steps that remain:')
+        for number, step in enumerate(manual_steps(args.version), 1):
+            print(f'  {number}. {step}')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
