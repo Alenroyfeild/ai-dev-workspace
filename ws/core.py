@@ -3820,14 +3820,15 @@ def stats(root):
                'handoff_words': len(handoff.split()), 'captured_blocks': text.count('<!-- ws:captured:')}
         tasks.append(row)
         if status not in STATUSES:  # the value itself is free text from the file, so it is not echoed
-            warnings.append(f"{row['id']}: status is not standard; run `ws task fix-status`")
+            fix = ('run `ws task fix-status`' if STATUS_ALIASES.get(str(status).lower())
+                   else f'set one with `ws checkpoint {row["id"]} --status <status> --next "<next step>"`')
+            warnings.append(f"{row['id']}: status is not standard; {fix}")
         if row['handoff_words'] > 1000:
             warnings.append(f"{row['id']}: Handoff has {row['handoff_words']} words; the brief shows only its newest part (`ws task show {row['id']} --section Handoff` for all)")
-        if row['checkpoints'] > 100:
+        hint = _large_task_message(row['checkpoints'], handoff) if status not in ('done', 'conflicted') else ''
+        if hint: warnings.append(f"{row['id']}: {hint}")
+        elif row['checkpoints'] > 100:
             warnings.append(f"{row['id']}: {row['checkpoints']} checkpoints in one task; consider splitting it by topic")
-        if status not in ('done', 'conflicted'):
-            hint = _large_task_message(row['checkpoints'], handoff)
-            if hint: warnings.append(hint)
     tasks.sort(key=lambda t: -t['bytes'])
     wiring = repo.wiring_status(root)
     warnings += repo.wiring_hints(wiring)

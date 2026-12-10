@@ -104,13 +104,13 @@ class TraceCheckTests(unittest.TestCase):
 
     def test_rejects_links_missing_files_and_unknown_formats(self):
         with self.assertRaises(core.WsError): trace_checks.check_file(self.dir / 'missing.jsonl')
-        with self.assertRaises(core.WsError): trace_checks.check_file(self.dir)
+        with self.assertRaisesRegex(core.WsError, 'regular file, not a link or folder'): trace_checks.check_file(self.dir)
         unknown = self.write([{'hello': 'world'}], name='u.jsonl')
         with self.assertRaises(core.WsError): trace_checks.check_file(unknown)
         if os.name != 'nt':
             real = self.write(claude(('Read', {'file_path': 'a'})), name='real.jsonl')
             (self.dir / 'link.jsonl').symlink_to(real)
-            with self.assertRaises(core.WsError): trace_checks.check_file(self.dir / 'link.jsonl')
+            with self.assertRaisesRegex(core.WsError, 'regular file, not a link or folder'): trace_checks.check_file(self.dir / 'link.jsonl')
 
     def test_cli_exit_codes_and_output(self):
         good = self.write(claude(('Edit', {'file_path': 'a.py'}), ('Bash', {'command': 'ws check -- pytest'})), name='good.jsonl')
