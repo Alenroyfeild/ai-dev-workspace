@@ -11,8 +11,9 @@ def kit_preflight():
               'notes': ['Check only: no installation or Git changes made. Release lookup may refresh its cache.',
                         'Local refs only; no fetch performed. Ahead/behind may be stale.']}
     if core.PACKAGED:
+        upgrade = core.package_upgrade_command()
         report.update(state='package', choices=[
-            'For pipx, run pipx upgrade ai-dev-workspace outside ws.',
+            f'For {upgrade.split()[0]}, run {upgrade} outside ws.',
             'For a pip-managed environment, reinstall from the original install source.'])
         return report
     if not (core.KIT / '.git').exists():

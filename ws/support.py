@@ -419,7 +419,8 @@ def feedback_notice(url, release):
         message = f'Issue #{issue[2]} closed. Release {version} notes mention it ({release["url"]}).'
         if kit_issue and core._vtuple(version) > core._vtuple(core.kit_meta()['version']):
             if core.PACKAGED:
-                message += (' For pipx, run `pipx upgrade ai-dev-workspace`. '
+                upgrade = core.package_upgrade_command()
+                message += (f' For {upgrade.split()[0]}, run `{upgrade}`. '
                             'For a venv, reinstall from the original source with its pip. '
                             'Then use `ws upgrade --yes` to apply workspace updates.')
             else:
