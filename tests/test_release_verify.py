@@ -3,11 +3,11 @@ import importlib.util
 import unittest
 
 ROOT = __import__('pathlib').Path(__file__).resolve().parents[1]
-LOADER = importlib.machinery.SourceFileLoader('release_verify', str(ROOT / 'bin/release-verify'))
+LOADER = importlib.machinery.SourceFileLoader('release_verify', str(ROOT / 'scripts/release-verify'))
 SPEC = importlib.util.spec_from_loader(LOADER.name, LOADER)
 verify_script = importlib.util.module_from_spec(SPEC)
 LOADER.exec_module(verify_script)
-VLOADER = importlib.machinery.SourceFileLoader('make_video', str(ROOT / 'bin/make-video'))
+VLOADER = importlib.machinery.SourceFileLoader('make_video', str(ROOT / 'scripts/make-video'))
 VSPEC = importlib.util.spec_from_loader(VLOADER.name, VLOADER)
 make_video = importlib.util.module_from_spec(VSPEC)
 VLOADER.exec_module(make_video)

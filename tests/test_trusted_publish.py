@@ -14,7 +14,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / '.github/workflows/pypi-publish.yml'
-VERIFY = ROOT / 'bin/verify-publish-tag'
+VERIFY = ROOT / 'scripts/verify-publish-tag'
 
 
 class TrustedPublishWorkflowTests(unittest.TestCase):
@@ -39,15 +39,15 @@ class TrustedPublishWorkflowTests(unittest.TestCase):
         self.assertRegex(text, r'(?m)^\s*(?:name:\s*)?pypi\s*$|^\s*environment:\s*pypi\s*$')
         self.assertRegex(text, r'(?m)^\s*(?:-\s*)?uses:\s*pypa/gh-action-pypi-publish@[0-9a-f]{40}(?:\s|$)')
         self.assertIn('git archive', text)
-        self.assertIn('bin/verify-publish-tag', text)
+        self.assertIn('scripts/verify-publish-tag', text)
         self.assertIn('python -m build --no-isolation', text)
         build = text.split('  build:', 1)[1].split('  publish:', 1)[0]
         publish = text.split('  publish:', 1)[1]
         self.assertIn("if: github.ref == 'refs/heads/main'", build)
         self.assertNotIn('id-token:', build)
         self.assertIn('id-token: write', publish)
-        self.assertLess(build.index('bin/verify-publish-tag'), build.index('python -m build --no-isolation'))
-        self.assertIn('bin/normalize-sdist', build)
+        self.assertLess(build.index('scripts/verify-publish-tag'), build.index('python -m build --no-isolation'))
+        self.assertIn('scripts/normalize-sdist', build)
         for action in re.findall(r'(?m)^\s*(?:-\s*)?uses:\s*([^\s#]+)', text):
             self.assertRegex(action, r'@[0-9a-f]{40}$')
 
@@ -152,7 +152,7 @@ class ReproducibleSdistTests(unittest.TestCase):
                             info = tarfile.TarInfo(name)
                             info.size = len(data); info.mtime = index + 123; info.uid = index + 22
                             tar.addfile(info, io.BytesIO(data))
-                result = subprocess.run([sys.executable, str(ROOT / 'bin/normalize-sdist'), str(archive), '1700000000'],
+                result = subprocess.run([sys.executable, str(ROOT / 'scripts/normalize-sdist'), str(archive), '1700000000'],
                                         text=True, capture_output=True)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 outputs.append(hashlib.sha256(archive.read_bytes()).hexdigest())

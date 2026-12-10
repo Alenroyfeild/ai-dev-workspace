@@ -41,7 +41,7 @@ The release workflow uses two promotion steps and tags the merge commit on `main
    - Save this release's record corpus under `tests/fixtures/records/v<version>/` (see `docs/UPGRADE-CHECK.md`).
    - Add a video script per `### New` feature under `docs/video/`; make README and `llms.txt`/`llms-full.txt` name each new feature (a `## Released in beta.N` section, or `## Released in X.Y.Z` for a final release, and every backticked `ws` command from New in README), enforced by `tests/test_release_sync.py`.
    - Update documentation: add new capabilities to `docs/ROADMAP.md` under "Available in the beta", update `docs/CLIENT-VERIFICATION.md` to `## beta.N release coverage` (`## X.Y.Z release coverage` for a final release), and update preview labels in `docs/SETUP.md` and `docs/DISCOVERY.md` to `Preview in beta.N` (`Preview in X.Y.Z`). For a final version only the last beta's labels (the highest `## X.Y.Z-beta.N` heading in `CHANGELOG.md`) stay valid as the previous release; older or newer beta labels are errors.
-   - Run the full test suite in a temp HOME and `bin/release-smoke` on the built wheel. Open the RC PR to `dev` and merge once peer-reviewed and CI is green.
+   - Run the full test suite in a temp HOME and `scripts/release-smoke` on the built wheel. Open the RC PR to `dev` and merge once peer-reviewed and CI is green.
 
 2. **Dating PR to `dev`:**
    - Freeze `dev`.
@@ -53,7 +53,7 @@ The release workflow uses two promotion steps and tags the merge commit on `main
 3. **`dev` → `main` promotion PR:**
    - Open a PR from `dev` to `main`.
    - The diff against `main` should reflect only the tested release commits.
-   - Run TAG-CHECK verification: confirm byte-equal wheel members against candidate and verify `bin/release-smoke` passes.
+   - Run TAG-CHECK verification: confirm byte-equal wheel members against candidate and verify `scripts/release-smoke` passes.
    - On the exact promotion PR head, run `WS_RELEASE_CHECK=1 python3 -m unittest discover -s tests -p test_release_sync.py`. Require it to pass before the tag, and rerun it if the head changes.
    - Maintainer reviews and merges `dev` → `main`.
 
@@ -64,13 +64,13 @@ The release workflow uses two promotion steps and tags the merge commit on `main
 5. **Automated GitHub Release (with fallback):**
    - `.github/workflows/release.yml` checks that the tag matches `kit.json`, runs the tests, and creates a draft GitHub Release with that CHANGELOG section plus upgrade steps. The draft is not visible to update checks.
    - Within 10 minutes of pushing the tag, `gh run list --workflow release.yml --limit 1` must show a run for the tag; if not, use the fallback. Then `gh release view v<version> --json isDraft` must show `true`.
-   - *Fallback:* If `release.yml` does not start (e.g. GitHub Actions outage), run `bin/publish-release v<version> notes.md` with notes built by `release.yml`'s own awk and printf commands; the script is idempotent with a late workflow run.
+   - *Fallback:* If `release.yml` does not start (e.g. GitHub Actions outage), run `scripts/publish-release v<version> notes.md` with notes built by `release.yml`'s own awk and printf commands; the script is idempotent with a late workflow run.
 
 6. **PyPI publication:**
    - One-time maintainer setup: in PyPI, register a trusted publisher for project `ai-dev-workspace` with owner `Alenroyfeild`, repository `ai-dev-workspace`, workflow filename `pypi-publish.yml`, and environment `pypi`. In the GitHub repository create the `pypi` environment with a required reviewer. Complete both before using the workflow. The workflow must be present on the default branch; a draft PR alone cannot publish.
    - After the maintainer creates the tag in step 4 and approves publication, run `gh workflow run pypi-publish.yml --ref main -f tag=v<version>`. The workflow refuses a tag whose commit is not reachable from `origin/main`, validates the tagged archive's `kit.json` and dated CHANGELOG heading, builds in an unprivileged job, and asks the `pypi` environment reviewer before the OIDC upload job. The workflow takes no upload credential.
    - Download the run's `pypi-dist` artifact, for example `gh run download <run-id> -n pypi-dist -D <dist-dir>`. Compare the sha256 values in the PyPI JSON (`https://pypi.org/pypi/ai-dev-workspace/<canonical-version>/json`) with `shasum -a 256 <dist-dir>/*`. The artifact files are exactly those uploaded by the workflow.
-   - Manual build fallback and independent comparison: on Ubuntu 24.04 with Python 3.12.8, create a clean release venv with `build==1.2.2.post1`, `setuptools==75.8.2`, `wheel==0.45.1` and Twine. Extract `git archive v<version> | tar -x -C <tmp>`, set `SOURCE_DATE_EPOCH` to `git show -s --format=%ct v<version>^{commit}`, run `python -m build --no-isolation` from `<tmp>`, then run `<checkout>/bin/normalize-sdist <tmp>/dist/*.tar.gz "$SOURCE_DATE_EPOCH"` and `twine check <tmp>/dist/*`. The normalization makes the source archive's metadata repeatable; use the same pinned tools and platform for an independent hash comparison. **Emergency-only fallback**, second to the workflow: if OIDC or Actions is unavailable, the maintainer may create a project-scoped token for this upload. Run `env -u TWINE_PASSWORD -u TWINE_NON_INTERACTIVE -u TWINE_REPOSITORY -u TWINE_REPOSITORY_URL PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring twine upload --repository-url https://upload.pypi.org/legacy/ --config-file /dev/null --username __token__ <tmp>/dist/*`. The token must be typed into the terminal at the password prompt, never stored in a file, keyring, environment variable, shell history or workflow. Revoke the project-scoped token immediately after the upload attempt. Compare hashes as above.
+   - Manual build fallback and independent comparison: on Ubuntu 24.04 with Python 3.12.8, create a clean release venv with `build==1.2.2.post1`, `setuptools==75.8.2`, `wheel==0.45.1` and Twine. Extract `git archive v<version> | tar -x -C <tmp>`, set `SOURCE_DATE_EPOCH` to `git show -s --format=%ct v<version>^{commit}`, run `python -m build --no-isolation` from `<tmp>`, then run `<checkout>/scripts/normalize-sdist <tmp>/dist/*.tar.gz "$SOURCE_DATE_EPOCH"` and `twine check <tmp>/dist/*`. The normalization makes the source archive's metadata repeatable; use the same pinned tools and platform for an independent hash comparison. **Emergency-only fallback**, second to the workflow: if OIDC or Actions is unavailable, the maintainer may create a project-scoped token for this upload. Run `env -u TWINE_PASSWORD -u TWINE_NON_INTERACTIVE -u TWINE_REPOSITORY -u TWINE_REPOSITORY_URL PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring twine upload --repository-url https://upload.pypi.org/legacy/ --config-file /dev/null --username __token__ <tmp>/dist/*`. The token must be typed into the terminal at the password prompt, never stored in a file, keyring, environment variable, shell history or workflow. Revoke the project-scoped token immediately after the upload attempt. Compare hashes as above.
    - Only after the PyPI hashes match, the maintainer publishes the GitHub Release: `gh release edit v<version> --draft=false --prerelease=false --latest`. Check `gh release view v<version>` shows Latest, not draft. Update checks can now point to the published version.
 
 7. **MCP registry publication:**
@@ -79,14 +79,14 @@ The release workflow uses two promotion steps and tags the merge commit on `main
    - The namespace is case-sensitive and each version can be published only once; a 400 duplicate-version means it is already published.
 
 8. **Release-surface verification:**
-   - Run `bin/release-verify <canonical-version>` (`0.1.0b7` for a beta, `0.2.0` for a final release) after publication surfaces have been updated. This read-only check compares the latest PyPI release, latest non-draft GitHub Release, latest MCP Registry version, all package/plugin manifests on `main`, and README/LLMS version text on `main`.
+   - Run `scripts/release-verify <canonical-version>` (`0.1.0b7` for a beta, `0.2.0` for a final release) after publication surfaces have been updated. This read-only check compares the latest PyPI release, latest non-draft GitHub Release, latest MCP Registry version, all package/plugin manifests on `main`, and README/LLMS version text on `main`.
    - A stale surface exits nonzero and prints one line naming each mismatch. Plugin `Live-checked on beta.N` (or `X.Y.Z`) labels are informational; do not change them without a live plugin check.
    - The video release check is included. Run this step again after step 9 if videos were not ready yet.
 
 9. **Videos after PyPI:**
    - Owner: maintainer. Complete this post-tag follow-up within 3 days of the tag.
-   - Record and upload a short per `### New` feature (scripts in `docs/video/`, written in the RC PR), add the edition to `docs/video/videos.json`, then run `bin/make-video --links`.
-   - `bin/make-video --release-check <canonical-version>` must exit 0.
+   - Record and upload a short per `### New` feature (scripts in `docs/video/`, written in the RC PR), add the edition to `docs/video/videos.json`, then run `scripts/make-video --links`.
+   - `scripts/make-video --release-check <canonical-version>` must exit 0.
 
 10. **Plugin live check:**
    - Owner: maintainer. Complete this post-tag follow-up within 3 days of the tag.
@@ -94,14 +94,14 @@ The release workflow uses two promotion steps and tags the merge commit on `main
 
 11. **Post-tag docs on `dev` and `main`:**
    - Owner: Claude, within 3 days of the tag. On `dev`: drop pre-release install flags and "beta" wording for a final version, move shipped items under the release heading in `docs/ROADMAP.md`, and make its "Next" list only open work.
-   - Copy those docs to `main` byte for byte (README, `llms.txt`, `llms-full.txt`, ROADMAP, SETUP, TUTORIAL, guides), since PyPI and GitHub visitors read `main`. `bin/release-verify` fails for a final version while `main` still reads as a pre-release.
+   - Copy those docs to `main` byte for byte (README, `llms.txt`, `llms-full.txt`, ROADMAP, SETUP, TUTORIAL, guides), since PyPI and GitHub visitors read `main`. `scripts/release-verify` fails for a final version while `main` still reads as a pre-release.
    - The full pre/release/post list lives in the coordination repo's release checklist; tick every item with evidence.
 
 12. **If PyPI failed or was delayed:** revert the published-version lines moved in step 2 (README, `llms.txt`, `llms-full.txt`, `docs/DISCOVERY.md`, `PUBLISHED_VERSION`) until the upload succeeds.
 
 **Landing:** merge a PR only at 7/7 checks, with `gh pr merge <n> --merge --match-head-commit <reviewed sha>`. Land one PR at a time and wait for each post-merge CI before the next.
 
-Run `bin/release-smoke` (stdlib, offline, throwaway HOME) on the final candidate before merging: it builds the sdist and wheel, installs the wheel in a temp venv and runs version, demo, start, remember, checkpoint, brief, token redaction, doctor, recap, pr-notes, MCP and `ws start --undo` against a toy repo, then checks the artifacts for tests, `.ws` files and stray paths. Exit 0 means every required step passed. Rebuild and repeat if the candidate changes.
+Run `scripts/release-smoke` (stdlib, offline, throwaway HOME) on the final candidate before merging: it builds the sdist and wheel, installs the wheel in a temp venv and runs version, demo, start, remember, checkpoint, brief, token redaction, doctor, recap, pr-notes, MCP and `ws start --undo` against a toy repo, then checks the artifacts for tests, `.ws` files and stray paths. Exit 0 means every required step passed. Rebuild and repeat if the candidate changes.
 `--wheel PATH` tests an existing wheel, `--source` runs `bin/ws` from the checkout without building (fast, used by the tests) and `--json` prints machine-readable results.
 
 ### Files each release touches
@@ -126,7 +126,7 @@ Run `bin/release-smoke` (stdlib, offline, throwaway HOME) on the final candidate
 | `docs/DISCOVERY.md` | Update PyPI link to release version | Dating PR | `tests/test_published_docs.py` |
 | `tests/test_published_docs.py` | Bump `PUBLISHED_VERSION` constant | Dating PR | `tests/test_release_sync.py` (release mode) |
 | `server.json` | Publish to MCP registry (`io.github.Alenroyfeild/ai-dev-workspace`) | After PyPI publish (step 7) | `tests/test_packaging.py` |
-| `docs/video/videos.json` | Add the release edition after recording | After PyPI publish (step 9) | `tests/test_make_video.py`, `bin/make-video --release-check` |
+| `docs/video/videos.json` | Add the release edition after recording | After PyPI publish (step 9) | `tests/test_make_video.py`, `scripts/make-video --release-check` |
 | README, `llms.txt`, `llms-full.txt`, `docs/CLIENT-VERIFICATION.md` | `Live-checked on beta.N (date)` (`X.Y.Z (date)`) labels | After plugin live check (step 10) | none; leave unchanged if not checked |
 
 ## Repository setting

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Release smoke for the release owner: build, install and drive `ws` in a toy repo with a throwaway HOME.
 
-  bin/release-smoke                 build sdist + wheel offline from this checkout, install in a temp venv, run all steps
-  bin/release-smoke --wheel PATH    install a given wheel instead of building
-  bin/release-smoke --source        run bin/ws from the checkout (fast; no build, so the package check is skipped)
+  scripts/release-smoke                 build sdist + wheel offline from this checkout, install in a temp venv, run all steps
+  scripts/release-smoke --wheel PATH    install a given wheel instead of building
+  scripts/release-smoke --source        run bin/ws from the checkout (fast; no build, so the package check is skipped)
   --json                            machine-readable result on stdout
 
 Offline (WS_OFFLINE=1), never touches the real HOME. Exit 0 only if every required step passes.

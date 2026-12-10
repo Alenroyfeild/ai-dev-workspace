@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class VideoTests(unittest.TestCase):
     def setUp(self):
-        loader = importlib.machinery.SourceFileLoader('make_video', str(ROOT / 'bin/make-video'))
+        loader = importlib.machinery.SourceFileLoader('make_video', str(ROOT / 'scripts/make-video'))
         spec = importlib.util.spec_from_loader(loader.name, loader)
         self.video = importlib.util.module_from_spec(spec)
         loader.exec_module(self.video)
@@ -55,7 +55,7 @@ class VideoTests(unittest.TestCase):
         with patch.object(self.video.shutil, 'which', side_effect=AssertionError('tool probe')), \
                 patch.object(self.video, 'render', side_effect=AssertionError('render')):
             self.assertEqual(self.video.main(['--check']), 0)
-        result = subprocess.run([sys.executable, str(ROOT / 'bin/make-video'), '--check'],
+        result = subprocess.run([sys.executable, str(ROOT / 'scripts/make-video'), '--check'],
                                 capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('14 lessons OK', result.stdout)
@@ -165,7 +165,7 @@ class VideoTests(unittest.TestCase):
         data = self.video.load_videos()
         block = self.video.START + '\n' + self.video.links_block(data) + self.video.END
         for name in self.video.LINKED:
-            self.assertIn(block, (ROOT / name).read_text(encoding='utf-8'), name + ': run bin/make-video --links')
+            self.assertIn(block, (ROOT / name).read_text(encoding='utf-8'), name + ': run scripts/make-video --links')
 
     def test_release_check_names_missing_steps(self):
         with tempfile.TemporaryDirectory() as temp:

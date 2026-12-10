@@ -204,7 +204,7 @@ def release_check(data, version, read=None):
     for name in LINKED:
         text = read(name)
         if START + '\n' + block + END not in text:
-            problems.append(f'{name}: video links are stale; run bin/make-video --links')
+            problems.append(f'{name}: video links are stale; run scripts/make-video --links')
     return problems
 
 

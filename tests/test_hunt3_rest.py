@@ -1,4 +1,4 @@
-# test-parallel: serial (wall-clock limits; see bin/test-parallel)
+# test-parallel: serial (wall-clock limits; see scripts/test-parallel)
 """Bug hunt round 3: input-robustness and wording fixes (feedback, Runs lines, Codeburn shapes, deep JSON, sync, recap, --folder, pr-notes)."""
 import contextlib
 import io
