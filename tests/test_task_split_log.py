@@ -171,6 +171,17 @@ class SplitLogTests(unittest.TestCase):
         self.assertIn('[[../Notes/N]]', core.task_log_path(self.root, 'BIG').read_text(encoding='utf-8'))
         self.assertEqual(core.validate(self.root)['errors'], [])
 
+    def test_inline_code_span_line_is_not_a_fence(self):
+        self.assertEqual(core._fence_mask(['```x``` here', '## H', 'a']), [False, False, False])
+        self.assertEqual(core._fence_mask(['```py', '## H', '```', 'b']), [True, True, True, False])
+        text = self.fill()
+        text = text.replace('## Handoff\n', '## Handoff\n```x``` here\n', 1)
+        self.path.write_text(text, encoding='utf-8')
+        core.task_split_log(self.root, 'BIG')
+        record = self.path.read_text(encoding='utf-8')
+        self.assertIn('## Handoff\n```x``` here\nKeep this handoff', record)
+        self.assertNotIn('evidence line 7 ', record); self.assertIn('evidence line 599', record)
+
 
 if __name__ == '__main__':
     unittest.main()

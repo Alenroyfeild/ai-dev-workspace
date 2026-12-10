@@ -1510,7 +1510,7 @@ def _fence_mask(lines):
     for line in lines:
         m = re.match(r'[ \t]*(`{3,}|~{3,})(.*)$', line)
         if fence is None:
-            if m: fence = m.group(1); mask.append(True)
+            if m and not (m.group(1)[0] == '`' and '`' in m.group(2)): fence = m.group(1); mask.append(True)  # a backtick fence's info string has no backtick
             else: mask.append(False)
         else:
             mask.append(True)
