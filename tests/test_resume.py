@@ -168,10 +168,23 @@ class ResumeTests(Base):
         empty = Path(self.tmp.name) / 'empty-workspace'; core.init(empty, 'fixture')
         text = resume.build(empty, notices=[{'message': 'Synthetic notice.'}])
         self.assertIn('No task selected', text)
+        self.assertIn('ws remember or ws checkpoint', text)
+        self.assertNotIn('claim the intended task', text)
+        mcp = resume.build(empty, notices=[], mcp=True)
+        self.assertNotIn('claim_task', mcp)
+        self.assertIn('Save a decision with remember', mcp)
+        self.assertIn('use find_task', mcp)
         self.assertIn('Synthetic notice.', text)
-        self.assertNotIn('ws checkpoint', text)
         with self.assertRaisesRegex(core.WsError, 'No task'):
             resume.build(empty, 'MISSING')
+        from unittest import mock
+        with mock.patch.object(core, '_default_branch_open', return_value=[{'id': 'loose'}]):  # open work on the default branch
+            self.assertIn('Run ws task list and claim the intended task.', resume.build(empty, notices=[]))
+        (empty / 'workspace.json').write_text(json.dumps({**core.config(empty), 'capture': False}), encoding='utf-8')
+        off = resume.build(empty, notices=[]), resume.build(empty, notices=[], mcp=True)
+        self.assertIn('Run ws task list and claim the intended task.', off[0])
+        self.assertIn('Use find_task, then pass its ID to remember or checkpoint.', off[1])
+        self.assertNotIn('first save', ''.join(off))
 
     def test_resume_is_discoverable_in_cli_help(self):
         result = run_ws('--help')
@@ -356,7 +369,8 @@ class ResumeTests(Base):
             product = [line for line in text.splitlines() if not line.startswith(saved)]
             with self.subTest(text=text[:60]):
                 self.assertEqual([line for line in product if re.search(r'\bws [a-z]', line)], [])
-        self.assertIn('use find_task, then claim_task', no_task)
+        self.assertIn('use find_task.', no_task)
+        self.assertNotIn('claim_task', no_task)
         self.assertIn('User standing rules unavailable: config path must be absolute.', no_task)
         self.assertNotIn('use the search_lessons tool', no_task)
         self.assertIn('see the search_lessons tool]', resume.build(self.root, 'T-1', mcp=True))

@@ -1835,7 +1835,7 @@ def _adopt_branch_task(root):
     _, name, guess = target
     existed = task_path(root, guess).exists()
     if existed and task_read(root, guess, ['Next action'])['meta'].get('status') == 'done':
-        raise WsError(f'Task {guess} for branch {name} is done. To reopen it: ws checkpoint {guess} --status in_progress --next "<next step>"; for new work, create a branch.')
+        raise WsError(_done_branch_task_text(guess, name))
     try: task = session_task(root, str(Path.cwd()))
     except WsError: return ''
     if task:
@@ -2857,13 +2857,23 @@ def _branch_task_target(root):
     except (WsError, OSError, ValueError, subprocess.SubprocessError, TypeError): return None
 
 
+def _done_branch_task_text(task, name):
+    return f'Task {task} for branch {name} is done. To reopen it: ws checkpoint {task} --status in_progress --next "<next step>"; for new work, create a branch.'
+
+
 def _branch_hint(root):
-    """How to get this repo's branch task when none is claimed; '' when the repo is unknown or detached."""
+    """What the next save does for this repo's branch task; '' when the repo is unknown or detached."""
     target = _branch_task_target(root)
     if not target: return ''
     here, name, task = target
-    if task_path(root, task).exists(): return f'Branch {name} has task {task}: run ws claim {task}.'
-    return f'Branch {name} has no task yet: run ws task new {shlex.quote(task)} {shlex.quote(name)} --branch {shlex.quote(name)} --repo {shlex.quote(str(here))}, then ws claim {shlex.quote(task)}. Or create a branch with git switch -c my-task and start a new session; the branch becomes the task.'
+    capture = config(root).get('capture') is not False  # capture off: a save never creates or claims the branch task
+    if task_path(root, task).exists():
+        if task_read(root, task, ['Next action'])['meta'].get('status') == 'done': return _done_branch_task_text(task, name)
+        if not capture: return f'Branch {name} has task {task}: run ws claim {task}.'
+        return f'Branch {name} has task {task}: the next ws remember or ws checkpoint claims it, or run ws claim {task}.'
+    if not capture:
+        return f'Branch {name} has no task yet: run ws task new {shlex.quote(task)} {shlex.quote(name)} --branch {shlex.quote(name)} --repo {shlex.quote(str(here))}, then ws claim {shlex.quote(task)}.'
+    return f'Branch {name} has no task yet: the first ws remember or ws checkpoint creates and claims it.'
 
 
 def _brief(root, task_id=None, hint=False):

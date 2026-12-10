@@ -177,8 +177,12 @@ def build(root, task_id=None, *, notices=None, mcp=False):
         team_warning = 'Unreadable, unsafe or conflicted entries excluded; use ws know list.'
         onboarding = [(prefix + ' ' + _clean(value.replace('ws know list', 'the know_list tool') if mcp and value == team_warning else value, 160)).strip()
                       for prefix, value, _ in knowledge.onboarding_fields(root)[:3]]
-        pick = 'use find_task, then claim_task for the intended task' if mcp else 'run ws task list and claim the intended task'
-        output = [SAFETY, f'Task: No task selected. No in-progress task; {pick}.']
+        if core.config(root).get('capture') is False or core._default_branch_open(root):  # a save creates no task here
+            pick = 'Use find_task, then pass its ID to remember or checkpoint.' if mcp else 'Run ws task list and claim the intended task.'
+        else:
+            pick = ("Save a decision with remember, or a checkpoint: on a branch, the first save creates or claims this branch's task. To work on another task, use find_task." if mcp
+                    else "Save with ws remember or ws checkpoint: on a branch, the first save creates or claims this branch's task; ws task list shows other tasks.")
+        output = [SAFETY, f'Task: No task selected. {pick}']
         output += _standing(root, user_only=True, mcp=mcp) + onboarding
         output.append('Notices: ' + _notice_text(notices, mcp) + refresh)
         return '\n'.join(output)
