@@ -49,4 +49,4 @@ If the next action is missing or old, checkpoint again. The brief shows saved st
 - `ws` does not prevent or delay compaction, and it does not see what the summary contains.
 - A brief is context, not an order: the assistant can ignore it.
 - Automatic capture is best-effort and unverified. Use `ws remember` and `ws checkpoint` for anything that matters.
-- Claude Code and Codex hooks are proven in real sessions; other clients are fixture-tested ([Client verification](../CLIENT-VERIFICATION.md)). Benchmark results and their limits are in [Measurements](../MEASUREMENTS.md).
+- Per [Client verification](../CLIENT-VERIFICATION.md): the Claude Code plugin has a live check (beta.7, 2026-11-05: session-start brief, MCP tools, guard after `ws start`); the Claude Code and Codex hook output was checked against each client's documentation only, and the Codex plugin's hook output is not live-tested; Antigravity hooks are fixture-tested. Benchmark results and their limits are in [Measurements](../MEASUREMENTS.md).
