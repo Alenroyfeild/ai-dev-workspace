@@ -2,6 +2,8 @@
 
 **Handoffs you can verify.** When an assistant stops, a configured client can start from a handoff with what was done, what was decided, the evidence you recorded and what not to retry. No background AI; plain Markdown you own.
 
+The next step and the dead ends survive compaction, restarts and a switch to another assistant. Built-in memory keeps notes about you and the project; `ws` keeps the task ([compared with](#compared-with)).
+
 [![PyPI version](https://img.shields.io/pypi/v/ai-dev-workspace)](https://pypi.org/project/ai-dev-workspace/) [![CI](https://github.com/Alenroyfeild/ai-dev-workspace/actions/workflows/test.yml/badge.svg)](https://github.com/Alenroyfeild/ai-dev-workspace/actions) [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 <!-- Demo GIF -->
@@ -41,7 +43,8 @@ Full list: [CLI commands](docs/COMMANDS.md).
 
 ## Results
 
-Benchmark numbers are being re-measured with isolated trials ([bench/README.md](bench/README.md)). Until then the README makes no token or pass-rate claims.
+Resuming from the `ws` handoff passed 30 of 30 isolated paired trials, against 27 of 30 for a plain Markdown handoff, at 1.33x its total tokens (2026-12-09; one synthetic task, one model, one Mac).
+Method, intervals and limits: [measurements](docs/MEASUREMENTS.md#handoff-as-written-vs-plain-markdown-2026-12-09) · [bench/README.md](bench/README.md).
 
 ## Compatibility
 
@@ -118,6 +121,7 @@ Memory storage makes no background model calls. Task memory is plain Markdown yo
 
 ## Compared with
 
+- **Built-in automatic memory (Claude Code auto memory, Codex memories):** Each assistant keeps its own notes about you and the project. `ai-dev-workspace` keeps per-task state that every configured assistant reads at session start: next action, decisions, blockers and `Do not redo:`. Use both; `ws import native` reads existing memory files.
 - **Built-in memory files (CLAUDE.md, AGENTS.md):** Plain instructions per assistant; `ai-dev-workspace` adds cross-assistant handoffs, active task state, and `Do not redo:` constraints.
 - **A plain HANDOFF.md:** Works well for manual notes; `ai-dev-workspace` adds cross-assistant automation, structured brief injection, and staleness warnings.
 - **claude-mem:** Captures tool use through hooks and compresses it with AI into SQLite + vector search ([upstream docs](https://github.com/thedotmack/claude-mem)), providing automatic memory capture without explicit commands; `ai-dev-workspace` keeps explicit Markdown you own, makes no background model calls for memory, and focuses on durable handoffs with next steps and dead ends ([guide](docs/guides/keep-decisions-without-background-ai.md)).

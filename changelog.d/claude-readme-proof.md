@@ -1,0 +1,1 @@
+Changed: README Results states the 2026-12-09 paired measurement (30 of 30 against 27 of 30 for a plain Markdown handoff, at 1.33x its tokens) with its limits, and Compared with covers Claude Code auto memory and Codex memories; a test keeps every README number backed by docs/MEASUREMENTS.md.
