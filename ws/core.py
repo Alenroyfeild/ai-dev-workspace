@@ -1484,7 +1484,9 @@ def task_fix_status(root, apply=False):
             'next': '' if apply or not renames else 'ws task fix-status --yes'}
 
 
-SPLIT_KEEP = ('Objective', 'Acceptance criteria', 'Blockers', 'Next action', 'Handoff', 'Do not redo')
+SPLIT_KEEP = ('Objective', 'Acceptance criteria', 'Blockers', 'Next action', 'Handoff', 'Failures', 'Do not redo')
+SPLIT_TRIM = ('Evidence', 'Checks')  # keep only the newest SPLIT_TRIM_LINES non-empty lines
+SPLIT_TRIM_LINES = 5
 SPLIT_KEEP_NEWEST = 2
 TASK_RECORD_MAX_KB = 20
 _CHECKPOINT_START = re.compile(r'^(?:### +(?:Checkpoint|Captured)\b|<!-- ws:captured:)', re.I)
@@ -1502,16 +1504,30 @@ def task_log_path(root, task_id):
     return inside(vault(root) / 'Tasks' / 'logs' / f'{task_id}.log.md', [root])
 
 
+def _fence_mask(lines):
+    """True for each line inside a ``` or ~~~ fence (fence lines included); an unclosed fence runs to the end."""
+    mask, fence = [], None
+    for line in lines:
+        m = re.match(r'[ \t]*(`{3,}|~{3,})(.*)$', line)
+        if fence is None:
+            if m: fence = m.group(1); mask.append(True)
+            else: mask.append(False)
+        else:
+            mask.append(True)
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not m.group(2).strip(): fence = None
+    return mask
+
+
 def _checkpoint_blocks(lines):
     """(start, end) line ranges of checkpoint entries in a section's lines: `### Checkpoint`/`### Captured` blocks and ws:captured markers."""
-    blocks, i = [], 0
+    blocks, i, fenced = [], 0, _fence_mask(lines)
     while i < len(lines):
-        if not _CHECKPOINT_START.match(lines[i]): i += 1; continue
+        if fenced[i] or not _CHECKPOINT_START.match(lines[i]): i += 1; continue
         j = i + 1
         if lines[i].startswith('<!-- ws:captured:'):
             while j < len(lines) and not lines[j - 1].startswith('<!-- /ws:captured'): j += 1
         else:
-            while j < len(lines) and not re.match(r'^(?:##? |### |<!-- ws:captured:)', lines[j]): j += 1
+            while j < len(lines) and (fenced[j] or not re.match(r'^(?:##? |### |<!-- ws:captured:)', lines[j])): j += 1
         blocks.append((i, j)); i = j
     return blocks
 
@@ -1519,16 +1535,24 @@ def _checkpoint_blocks(lines):
 def _split_plan(text, task_id, link):
     """(new record text, moved text, moved section names). Moved lines are slices of the original, so they stay byte-identical."""
     lines = text.split('\n')
-    heads = [i for i, l in enumerate(lines) if l.startswith('## ')]
+    fenced = _fence_mask(lines)
+    heads = [i for i, l in enumerate(lines) if l.startswith('## ') and not fenced[i]]
     if not heads: return text, '', []
     pre, parts = lines[:heads[0]], [(lines[h][3:].strip(), lines[h:e]) for h, e in zip(heads, heads[1:] + [len(lines)])]
-    stub = f'(moved to {link})'
+    stub = f'(older entries moved to {link})'
     kept, moved, names = [], [], []  # moved: (section position, line offset, lines)
     for pos, (name, body) in enumerate(parts):
         if name in SPLIT_KEEP: kept.append([pos, name, body]); continue
-        if [l for l in body[1:] if l.strip()] == [stub]: kept.append([pos, name, body]); continue  # already moved
+        if name in SPLIT_TRIM:
+            body_fenced = _fence_mask(body)
+            content = [i for i in range(1, len(body)) if body[i].strip() and body[i] != stub]
+            if len(content) <= SPLIT_TRIM_LINES: kept.append([pos, name, body]); continue
+            cut = content[-SPLIT_TRIM_LINES]
+            while cut > 1 and body_fenced[cut] and body_fenced[cut - 1]: cut -= 1  # never cut inside a fence
+            if cut <= 1 or not [l for l in body[1:cut] if l.strip() and l != stub]: kept.append([pos, name, body]); continue
+            moved.append((pos, -1, ['<!-- split-log: from section ' + name + ' -->', body[0]] + [l for l in body[1:cut] if l != stub])); names.append(name)
+            kept.append([pos, name, [body[0], stub] + body[cut:]]); continue
         moved.append((pos, -1, ['<!-- split-log: from section ' + name + ' -->'] + body)); names.append(name)
-        if name in REQUIRED: kept.append([pos, name, [body[0], stub, '']])  # validate still wants the heading
     kept.sort(key=lambda item: item[0])
     found = [(k, a, b) for k, (_, _, body) in enumerate(kept) for a, b in _checkpoint_blocks(body)]
     old = found[:-SPLIT_KEEP_NEWEST]
@@ -3764,7 +3788,8 @@ def validate(root):
             link = target.strip()
             relative = link.startswith(('./', '../'))
             if relative:
-                resolved = (path.parent / link).resolve()
+                base = path.parent.parent if path.parent.name == 'logs' and path.parent.parent.name == 'Tasks' else path.parent  # split-log text stays verbatim
+                resolved = (base / link).resolve()
                 try:
                     key = resolved.relative_to(v.resolve()).as_posix().casefold()
                 except ValueError:  # Relative links may not escape the vault.

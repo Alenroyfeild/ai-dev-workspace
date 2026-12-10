@@ -66,13 +66,16 @@ class SplitLogTests(unittest.TestCase):
             self.assertIn(keep, record)
         for gone in ('### Checkpoint 1', '### Checkpoint 3', 'evidence line 7', 'finding one', 'odd section'):
             self.assertNotIn(gone, record)
+        self.assertNotIn('evidence line 594', record); self.assertIn('evidence line 595', record)
         for name in core.REQUIRED: self.assertIn(f'## {name}', record)  # validate stays green
         self.assertTrue(core.validate(self.root)['valid'])
         self.assertEqual(core.parse_meta(record)['id'], 'BIG')
         log = core.task_log_path(self.root, 'BIG').read_text(encoding='utf-8')
         # moved text is byte-identical, in original order
-        evidence = core.section(original, 'Evidence')
-        self.assertIn(evidence, log)
+        evidence = core.section(original, 'Evidence').split('\n')
+        self.assertIn('\n'.join(evidence[:-5]), log)
+        self.assertEqual(core.section(record, 'Evidence').split('\n')[1:], evidence[-5:])  # newest 5 stay, under the stub
+        self.assertEqual(sum(1 for l in log.split('\n') if l.startswith('evidence line ')), 595)
         self.assertIn('### Checkpoint 1\nbody of checkpoint 1\nmore 1\n', log)
         self.assertLess(log.index('### Checkpoint 1'), log.index('### Checkpoint 3'))
         self.assertLess(log.index('## Evidence'), log.index('## Findings'))
@@ -95,7 +98,7 @@ class SplitLogTests(unittest.TestCase):
         second = log_path.read_text(encoding='utf-8')
         self.assertTrue(second.startswith(first.rstrip('\n')))
         self.assertIn('new finding', second); self.assertIn('### Checkpoint 4', second)
-        self.assertEqual(self.path.read_text(encoding='utf-8').count('Tasks/logs/BIG.log]]'), 1 + 2)  # one link line plus two stubs
+        self.assertEqual(self.path.read_text(encoding='utf-8').count('Tasks/logs/BIG.log]]'), 2)  # link line plus Evidence stub
         self.assertNotIn('Checkpoint 4', self.path.read_text(encoding='utf-8'))
 
     def test_lost_line_guard_refuses_and_writes_nothing(self):
@@ -126,6 +129,47 @@ class SplitLogTests(unittest.TestCase):
         self.path.write_text(core.set_meta(self.path.read_text(encoding='utf-8'), {'claimed_by': 'other', 'claim_token': 't'}), encoding='utf-8')
         with self.assertRaises(core.WsError): core.task_split_log(self.root, 'BIG', worker='me', token='x')
         self.assertFalse(core.task_log_path(self.root, 'BIG').exists())
+
+    def test_evidence_keeps_newest_five_and_resume_shows_them(self):
+        self.fill(filler=400)
+        core.task_split_log(self.root, 'BIG')
+        record = self.path.read_text(encoding='utf-8')
+        kept = [l for l in core.section(record, 'Evidence').split('\n') if l.startswith('evidence line ')]
+        self.assertEqual([l.split()[2] for l in kept], ['395', '396', '397', '398', '399'])
+        log = core.task_log_path(self.root, 'BIG').read_text(encoding='utf-8')
+        self.assertEqual(sum(1 for l in log.split('\n') if l.startswith('evidence line ')), 395)
+
+    def test_short_evidence_and_failures_stay(self):
+        text = core.set_section(self.path.read_text(encoding='utf-8'), 'Evidence', 'a\nb\nc')
+        text = core.set_section(text, 'Failures', 'tried X, failed') + '\n' + 'pad\n' * 10
+        text = core.set_section(text, 'Findings', 'f\n' * 3)
+        self.path.write_text(text, encoding='utf-8')
+        core.task_split_log(self.root, 'BIG')
+        record = self.path.read_text(encoding='utf-8')
+        self.assertIn('a\nb\nc', record); self.assertIn('tried X, failed', record)
+
+    def test_fenced_heading_lines_do_not_split_sections(self):
+        text = self.path.read_text(encoding='utf-8')  # set_section would escape the fenced heading, so edit the file directly
+        text = text.replace('## Objective\n', '## Objective\nGoal\n```\n## inside kept fence\nkept?\n```\nend goal\n', 1)
+        text = text.replace('## Findings\n', '## Findings\nf1\n~~~\n## inside moved fence\nx\n~~~\nf2\n', 1)
+        self.path.write_text(text, encoding='utf-8')
+        core.task_split_log(self.root, 'BIG')
+        record = self.path.read_text(encoding='utf-8')
+        self.assertIn('## Objective\nGoal\n```\n## inside kept fence\nkept?\n```\nend goal\n', record)
+        self.assertEqual(record.count('```'), 2)
+        log = core.task_log_path(self.root, 'BIG').read_text(encoding='utf-8')
+        self.assertIn('f1\n~~~\n## inside moved fence\nx\n~~~\nf2', log)
+        self.assertNotIn('from section inside', log)
+
+    def test_relative_links_in_log_still_validate(self):
+        (self.root / 'vault' / 'Notes').mkdir(exist_ok=True)
+        (self.root / 'vault' / 'Notes' / 'N.md').write_text('note\n', encoding='utf-8')
+        text = core.set_section(self.path.read_text(encoding='utf-8'), 'Findings', 'see [[../Notes/N]]\n' + 'pad line\n' * 3000)
+        self.path.write_text(text, encoding='utf-8')
+        self.assertTrue(core.validate(self.root)['valid'], core.validate(self.root)['errors'])
+        core.task_split_log(self.root, 'BIG')
+        self.assertIn('[[../Notes/N]]', core.task_log_path(self.root, 'BIG').read_text(encoding='utf-8'))
+        self.assertEqual(core.validate(self.root)['errors'], [])
 
 
 if __name__ == '__main__':
