@@ -63,7 +63,7 @@ def _stream(command):
 
 def run(root, task_id, command, next_action=None, expected_sha=None, worker=None, token=None, notes=None):
     """Run the command, then checkpoint its result without guessing a next action."""
-    task_id = core.claimed_task_id(root, task_id, 'pass the ID: `ws check <id> -- <command>`')
+    task_id = core.claimed_task_id(root, task_id, 'pass the ID: `ws check --task <id> -- <command>`')
     snapshot = core.task_read(root, task_id, ['Next action'])
     if snapshot.get('conflicted'):
         raise core.WsError(core.conflict_hint(task_id))

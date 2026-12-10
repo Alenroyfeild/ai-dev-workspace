@@ -34,6 +34,13 @@ class CheckFuseTests(Base):
         self.assertIn('exit code 7', saved['sections']['Failures'])
         self.assertEqual(saved['sections']['Next action'], 'Run the focused check.')
 
+    def test_no_claim_hint_names_the_task_flag(self):
+        core.release(self.root, 'T-1', None, None)
+        result = run_ws('--workspace-root', self.root, 'check', '--next', 'n', '--', sys.executable, '-c', 'pass')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('`ws check --task <id> -- <command>`', result.stderr)  # ws check takes no positional ID
+        self.assertNotIn('`ws check <id>', result.stderr)
+
     def test_no_command_behaves_like_plain_checkpoint(self):
         result = run_ws('--workspace-root', self.root, 'check', '--task', 'T-1', '--status', 'done')
         self.assertEqual(result.returncode, 0, result.stderr)
