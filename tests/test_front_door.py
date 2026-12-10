@@ -30,11 +30,18 @@ class FrontDoorTests(unittest.TestCase):
         self.assertIn('[Team use](TEAM.md)', advanced)
         self.assertIn('[Team workspace setup](TEAM-WORKSPACE.md)', advanced)
 
-    def test_results_make_no_numeric_claims_and_link_to_benchmark(self):
+    def test_results_claims_are_backed_by_measurements(self):
+        # Every number in README Results must appear in docs/MEASUREMENTS.md, with limits stated.
         text = (ROOT / 'README.md').read_text(encoding='utf-8')
         results = text.split('## Results', 1)[1].split('\n## ', 1)[0]
+        measurements = (ROOT / 'docs/MEASUREMENTS.md').read_text(encoding='utf-8')
         self.assertLessEqual(len(results.strip().splitlines()), 2)
         self.assertIn('bench/README.md', results)
+        self.assertIn('docs/MEASUREMENTS.md#', results)
+        self.assertIn('one synthetic task', results)
         self.assertNotIn('|', results)
         self.assertIsNone(re.search(r'\d,\d{3}', results))
         self.assertIsNone(re.search(r'\d+/\d+', text))
+        for number in re.findall(r'\d{4}-\d{2}-\d{2}|\d+(?:\.\d+)?x?', results):
+            with self.subTest(number=number):
+                self.assertIn(number, measurements)

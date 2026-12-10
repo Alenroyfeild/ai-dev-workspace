@@ -1,5 +1,19 @@
 # Measurements
 
+## Handoff as written vs plain Markdown (2026-12-09)
+
+`python3 -m bench.rollout_run --paired-only` ([method](../bench/README.md#isolated-paired-handoff-comparison)), dev `79d67d64` for both the runner and the candidate kit, Codex `gpt-6-luna`/high, seed 20270301, 30 complete paired seeds, arm order rotated by seed.
+
+| Arm | Passed | Total tokens |
+|---|---|---|
+| `verbatim`: the `ws` handoff, injected by its hooks | 30 of 30 | 8,335,160 |
+| `markdown`: a plain Markdown handoff file | 27 of 30 | 6,251,301 |
+
+- Pass difference +0.10 (95% CI 0.00 to 0.23). The three Markdown failures wrote the lane without its prefix (`wrong_output`).
+- Token ratio `verbatim`/`markdown` 1.33x (95% CI 1.24 to 1.43), under the 1.5 gate. Handoff truncation 0 of 30; contamination 0. The cohort certifies bar line 1, scope "as written".
+- Network drops forced three `--resume` rounds; each reran only transport failures.
+- Limits: one synthetic rollout task, one model and effort, one Mac. It says nothing about other clients or real repositories, and `ws` used a third more tokens than the plain file here.
+
 ## Claude and cross-assistant runs (2026-10-09)
 
 `bench/run.py`, decisions scenario, Claude Code 2.1.278 `sonnet` for session 1, n=5 completions per arm, six hidden checks.
