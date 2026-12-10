@@ -1,0 +1,187 @@
+import json
+import sys
+import tempfile
+import unittest
+from collections import Counter
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+from ws import core
+from testutil import isolate_home, rmtree_owned
+
+
+class SplitLogTests(unittest.TestCase):
+    """Task records over a size budget warn in validate; split-log moves old material to Tasks/logs/<ID>.log.md."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.addCleanup(rmtree_owned, self.tmp.name, self.tmp.name)
+        isolate_home(self, self.tmp.name)
+        self.root = Path(self.tmp.name) / 'workspace'
+        core.init(self.root, 'fixture')
+        core.task_new(self.root, 'BIG', 'Big task')
+        self.path = core.task_path(self.root, 'BIG')
+
+    def fill(self, checkpoints=5, filler=600):
+        text = self.path.read_text(encoding='utf-8')
+        text = core.set_section(text, 'Objective', 'Keep this objective')
+        text = core.set_section(text, 'Handoff', 'Keep this handoff')
+        text = core.set_section(text, 'Evidence', '\n'.join(f'evidence line {i} ' + 'x' * 40 for i in range(filler)))
+        text = core.set_section(text, 'Findings', 'finding one\nfinding two')
+        text = text.rstrip('\n') + '\n\n## Scratch notes\nodd section\n'
+        extra = ''.join(f'\n### Checkpoint {n}\nbody of checkpoint {n}\nmore {n}\n' for n in range(1, checkpoints + 1))
+        text = text.replace('## Handoff\nKeep this handoff\n', '## Handoff\nKeep this handoff\n' + extra, 1)
+        self.path.write_text(text, encoding='utf-8')
+        return text
+
+    def warnings(self):
+        return [w for w in core.validate(self.root)['warnings'] if 'budget' in w]
+
+    def test_over_budget_warns_and_under_does_not(self):
+        self.assertEqual(self.warnings(), [])
+        self.fill()
+        found = self.warnings()
+        self.assertEqual(len(found), 1)
+        self.assertIn('BIG.md', found[0]); self.assertIn('20 KB budget', found[0]); self.assertIn('ws task split-log BIG', found[0])
+        self.assertTrue(core.validate(self.root)['valid'])  # a warning, not an error
+
+    def test_budget_is_configurable(self):
+        self.fill(filler=30)  # about 2 KB
+        self.assertEqual(self.warnings(), [])
+        cfg = self.root / 'workspace.json'
+        data = json.loads(cfg.read_text()); data['task_record_max_kb'] = 1; cfg.write_text(json.dumps(data))
+        self.assertIn('1 KB budget', self.warnings()[0])
+        data['task_record_max_kb'] = 'junk'; cfg.write_text(json.dumps(data))
+        self.assertEqual(self.warnings(), [])  # unreadable value falls back to 20
+
+    def test_split_keeps_required_parts_and_two_newest_checkpoints(self):
+        original = self.fill()
+        result = core.task_split_log(self.root, 'BIG')
+        self.assertTrue(result['written']); self.assertLess(result['record_bytes_after'], result['record_bytes_before'])
+        record = self.path.read_text(encoding='utf-8')
+        for keep in ('Keep this objective', 'Keep this handoff', '### Checkpoint 4', '### Checkpoint 5', 'Tasks/logs/BIG.log'):
+            self.assertIn(keep, record)
+        for gone in ('### Checkpoint 1', '### Checkpoint 3', 'evidence line 7', 'finding one', 'odd section'):
+            self.assertNotIn(gone, record)
+        self.assertNotIn('evidence line 594', record); self.assertIn('evidence line 595', record)
+        for name in core.REQUIRED: self.assertIn(f'## {name}', record)  # validate stays green
+        self.assertTrue(core.validate(self.root)['valid'])
+        self.assertEqual(core.parse_meta(record)['id'], 'BIG')
+        log = core.task_log_path(self.root, 'BIG').read_text(encoding='utf-8')
+        # moved text is byte-identical, in original order
+        evidence = core.section(original, 'Evidence').split('\n')
+        self.assertIn('\n'.join(evidence[:-5]), log)
+        self.assertEqual(core.section(record, 'Evidence').split('\n')[1:], evidence[-5:])  # newest 5 stay, under the stub
+        self.assertEqual(sum(1 for l in log.split('\n') if l.startswith('evidence line ')), 595)
+        self.assertIn('### Checkpoint 1\nbody of checkpoint 1\nmore 1\n', log)
+        self.assertLess(log.index('### Checkpoint 1'), log.index('### Checkpoint 3'))
+        self.assertLess(log.index('## Evidence'), log.index('## Findings'))
+        self.assertLess(log.index('## Findings'), log.index('### Checkpoint 1'))
+        self.assertLess(log.index('### Checkpoint 3'), log.index('## Scratch notes'))
+        lost = Counter(original.split('\n')) - Counter(record.split('\n')) - Counter(log.split('\n'))
+        self.assertEqual([l for l in lost if not l.startswith('updated:')], [])  # only the bumped timestamp differs
+
+    def test_second_split_appends_and_is_stable(self):
+        self.fill()
+        core.task_split_log(self.root, 'BIG')
+        log_path = core.task_log_path(self.root, 'BIG')
+        first = log_path.read_text(encoding='utf-8')
+        again = core.task_split_log(self.root, 'BIG')
+        self.assertFalse(again['written']); self.assertEqual(log_path.read_text(encoding='utf-8'), first)
+        text = self.path.read_text(encoding='utf-8').replace('## Do not redo', '### Checkpoint 6\nsix\n\n### Checkpoint 7\nseven\n\n## Do not redo', 1)
+        text = core.set_section(text, 'Findings', 'new finding')
+        self.path.write_text(text, encoding='utf-8')
+        core.task_split_log(self.root, 'BIG')
+        second = log_path.read_text(encoding='utf-8')
+        self.assertTrue(second.startswith(first.rstrip('\n')))
+        self.assertIn('new finding', second); self.assertIn('### Checkpoint 4', second)
+        self.assertEqual(self.path.read_text(encoding='utf-8').count('Tasks/logs/BIG.log]]'), 2)  # link line plus Evidence stub
+        self.assertNotIn('Checkpoint 4', self.path.read_text(encoding='utf-8'))
+
+    def test_lost_line_guard_refuses_and_writes_nothing(self):
+        self.fill()
+        before = self.path.read_text(encoding='utf-8')
+        real = core._split_plan
+        def lossy(text, task_id, link):
+            record, chunk, names = real(text, task_id, link)
+            return record, chunk.replace('evidence line 3 ', 'changed '), names
+        with mock.patch.object(core, '_split_plan', lossy):
+            with self.assertRaisesRegex(core.WsError, 'would be lost'):
+                core.task_split_log(self.root, 'BIG')
+        self.assertEqual(self.path.read_text(encoding='utf-8'), before)
+        self.assertFalse(core.task_log_path(self.root, 'BIG').exists())
+
+    def test_dry_run_writes_nothing(self):
+        self.fill()
+        before = self.path.read_text(encoding='utf-8')
+        result = core.task_split_log(self.root, 'BIG', dry_run=True)
+        self.assertFalse(result['written']); self.assertTrue(result['dry_run'])
+        self.assertIn('Evidence', result['moved_sections']); self.assertGreater(result['bytes_moved'], 0)
+        self.assertLess(result['record_bytes_after'], result['record_bytes_before'])
+        self.assertEqual(self.path.read_text(encoding='utf-8'), before)
+        self.assertFalse(core.task_log_path(self.root, 'BIG').exists())
+
+    def test_claimed_by_someone_else_refuses(self):
+        self.fill()
+        self.path.write_text(core.set_meta(self.path.read_text(encoding='utf-8'), {'claimed_by': 'other', 'claim_token': 't'}), encoding='utf-8')
+        with self.assertRaises(core.WsError): core.task_split_log(self.root, 'BIG', worker='me', token='x')
+        self.assertFalse(core.task_log_path(self.root, 'BIG').exists())
+
+    def test_evidence_keeps_newest_five_and_resume_shows_them(self):
+        self.fill(filler=400)
+        core.task_split_log(self.root, 'BIG')
+        record = self.path.read_text(encoding='utf-8')
+        kept = [l for l in core.section(record, 'Evidence').split('\n') if l.startswith('evidence line ')]
+        self.assertEqual([l.split()[2] for l in kept], ['395', '396', '397', '398', '399'])
+        log = core.task_log_path(self.root, 'BIG').read_text(encoding='utf-8')
+        self.assertEqual(sum(1 for l in log.split('\n') if l.startswith('evidence line ')), 395)
+
+    def test_short_evidence_and_failures_stay(self):
+        text = core.set_section(self.path.read_text(encoding='utf-8'), 'Evidence', 'a\nb\nc')
+        text = core.set_section(text, 'Failures', 'tried X, failed') + '\n' + 'pad\n' * 10
+        text = core.set_section(text, 'Findings', 'f\n' * 3)
+        self.path.write_text(text, encoding='utf-8')
+        core.task_split_log(self.root, 'BIG')
+        record = self.path.read_text(encoding='utf-8')
+        self.assertIn('a\nb\nc', record); self.assertIn('tried X, failed', record)
+
+    def test_fenced_heading_lines_do_not_split_sections(self):
+        text = self.path.read_text(encoding='utf-8')  # set_section would escape the fenced heading, so edit the file directly
+        text = text.replace('## Objective\n', '## Objective\nGoal\n```\n## inside kept fence\nkept?\n```\nend goal\n', 1)
+        text = text.replace('## Findings\n', '## Findings\nf1\n~~~\n## inside moved fence\nx\n~~~\nf2\n', 1)
+        self.path.write_text(text, encoding='utf-8')
+        core.task_split_log(self.root, 'BIG')
+        record = self.path.read_text(encoding='utf-8')
+        self.assertIn('## Objective\nGoal\n```\n## inside kept fence\nkept?\n```\nend goal\n', record)
+        self.assertEqual(record.count('```'), 2)
+        log = core.task_log_path(self.root, 'BIG').read_text(encoding='utf-8')
+        self.assertIn('f1\n~~~\n## inside moved fence\nx\n~~~\nf2', log)
+        self.assertNotIn('from section inside', log)
+
+    def test_relative_links_in_log_still_validate(self):
+        (self.root / 'vault' / 'Notes').mkdir(exist_ok=True)
+        (self.root / 'vault' / 'Notes' / 'N.md').write_text('note\n', encoding='utf-8')
+        text = core.set_section(self.path.read_text(encoding='utf-8'), 'Findings', 'see [[../Notes/N]]\n' + 'pad line\n' * 3000)
+        self.path.write_text(text, encoding='utf-8')
+        self.assertTrue(core.validate(self.root)['valid'], core.validate(self.root)['errors'])
+        core.task_split_log(self.root, 'BIG')
+        self.assertIn('[[../Notes/N]]', core.task_log_path(self.root, 'BIG').read_text(encoding='utf-8'))
+        self.assertEqual(core.validate(self.root)['errors'], [])
+
+    def test_inline_code_span_line_is_not_a_fence(self):
+        self.assertEqual(core._fence_mask(['```x``` here', '## H', 'a']), [False, False, False])
+        self.assertEqual(core._fence_mask(['```py', '## H', '```', 'b']), [True, True, True, False])
+        text = self.fill()
+        text = text.replace('## Handoff\n', '## Handoff\n```x``` here\n', 1)
+        self.path.write_text(text, encoding='utf-8')
+        core.task_split_log(self.root, 'BIG')
+        record = self.path.read_text(encoding='utf-8')
+        self.assertIn('## Handoff\n```x``` here\nKeep this handoff', record)
+        self.assertNotIn('evidence line 7 ', record); self.assertIn('evidence line 599', record)
+
+
+if __name__ == '__main__':
+    unittest.main()
