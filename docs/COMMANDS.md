@@ -17,7 +17,7 @@ These ten core invocations cover nine command paths in the handoff loop. Flag va
 | `ws claim <ID> [--worker W]` | Take a task as `$USER`, or as `--worker`. |
 | `ws release <ID>` | Give the task back. |
 
-The README keeps five common invocations in its quick reference. Use `ws task list` to locate work, `ws claim <ID>` to resume it, and `ws task show <ID>` to read the complete record when the brief points to truncated context.
+The README keeps five common invocations in its quick reference. Use `ws task list` to locate work, `ws claim <ID>` to resume it, and `ws task show <ID>` to read the complete record when the brief points to truncated context. On a new branch with no task, the first `ws remember` or `ws checkpoint` creates and claims the branch task, the same one the session-start hook would create; a done branch task is not reopened by a save.
 
 ### Core MCP tools
 

@@ -1760,6 +1760,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
     refuse_placeholder_next(next_action)
     if status != 'done' and not next_action.strip():
         raise WsError('Next action is required: pass --next with exactly what the next person or AI should do (optional for done).')
+    if not task_id and not sole_local_claim(root): _adopt_branch_task(root)  # before the lock: it takes the lock itself
     with lock(root):
         if not task_id:
             open_tasks = _default_branch_open(root)
@@ -1827,6 +1828,21 @@ def claimed_task_id(root, task_id=None, how='pass --task <id>'):
     return task_id
 
 
+def _adopt_branch_task(root):
+    """The branch task made and claimed by session_task; '' when there is none (the caller then reports the usual error)."""
+    target = _branch_task_target(root)
+    if not target: return ''  # unknown repo, detached HEAD, or several tasks on this branch
+    _, name, guess = target
+    existed = task_path(root, guess).exists()
+    if existed and task_read(root, guess, ['Next action'])['meta'].get('status') == 'done':
+        raise WsError(f'Task {guess} for branch {name} is done. To reopen it: ws checkpoint {guess} --status in_progress --next "<next step>"; for new work, create a branch.')
+    try: task = session_task(root, str(Path.cwd()))
+    except WsError: return ''
+    if task:
+        print(f'{"Claimed" if existed else "Created and claimed"} task {task} for branch {name}.', file=sys.stderr)
+    return task or ''
+
+
 def other_task_note(root, used, command):
     """One line for a no-ID save when this checkout also holds a local claim on a different unfinished task ('' otherwise)."""
     claimed = []
@@ -1848,6 +1864,7 @@ def remember(root, text, task_id=None):
     decision = re.sub(r'^decision:\s*', '', decision, flags=re.I)  # the Handoff line adds the prefix itself
     if not decision:
         raise WsError('Nothing to save: say the decision, e.g. ws remember "use Postgres, not SQLite".')
+    if not task_id and not sole_local_claim(root): _adopt_branch_task(root)  # before the lock: it takes the lock itself
     with lock(root):
         task_id = claimed_task_id(root, task_id)
         path = task_path(root, task_id)
@@ -2827,17 +2844,24 @@ def current_task(root):
     return task, others
 
 
-def _branch_hint(root):
-    """How to get this repo's branch task when none is claimed; '' when the repo is unknown or detached."""
+def _branch_task_target(root):
+    """(repo, branch, task ID) for the repo we are in; None when the repo is unknown, detached or ambiguous."""
     from . import repo as repo_mod
     try:
         repos = config(root).get('repos', [])
         top = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, encoding='utf-8', errors='replace', timeout=git_timeout()).stdout.strip()
         here = next((Path(r).resolve() for r in repos if top and Path(r).resolve() == Path(top).resolve()), None) or (Path(repos[0]).resolve() if len(repos) == 1 else None)
         name = current_branch(here) if here else ''
-        if not name or LINE_BREAK_RE.search(name): return ''
-        task = repo_mod.branch_task(root, here, name)
-    except (WsError, OSError, ValueError, subprocess.SubprocessError, TypeError): return ''
+        if not name or LINE_BREAK_RE.search(name): return None
+        return here, name, repo_mod.branch_task(root, here, name)
+    except (WsError, OSError, ValueError, subprocess.SubprocessError, TypeError): return None
+
+
+def _branch_hint(root):
+    """How to get this repo's branch task when none is claimed; '' when the repo is unknown or detached."""
+    target = _branch_task_target(root)
+    if not target: return ''
+    here, name, task = target
     if task_path(root, task).exists(): return f'Branch {name} has task {task}: run ws claim {task}.'
     return f'Branch {name} has no task yet: run ws task new {shlex.quote(task)} {shlex.quote(name)} --branch {shlex.quote(name)} --repo {shlex.quote(str(here))}, then ws claim {shlex.quote(task)}. Or create a branch with git switch -c my-task and start a new session; the branch becomes the task.'
 
