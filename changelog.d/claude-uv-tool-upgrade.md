@@ -1,0 +1,1 @@
+Fixed: a `uv tool install` of ws now gets `uv tool upgrade ai-dev-workspace` from `ws update`, `ws update --check` and release notices instead of the pipx command; the README names `uv tool install` and why `uvx` does not fit.

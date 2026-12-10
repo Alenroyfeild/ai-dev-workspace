@@ -4290,11 +4290,18 @@ def check_update(force=False):
     return result
 
 
+def package_upgrade_command(prefix=None):
+    """`uv tool install` leaves uv-receipt.toml in the tool environment; other package installs get pipx."""
+    if (Path(prefix or sys.prefix) / 'uv-receipt.toml').is_file():
+        return 'uv tool upgrade ai-dev-workspace'
+    return 'pipx upgrade ai-dev-workspace'
+
+
 def update_kit():
     """Fast-forward the kit's own git checkout; refuses if the user has local changes."""
     if PACKAGED:
-        return {'installation': 'package', 'command': 'pipx upgrade ai-dev-workspace',
-                'note': 'Run this outside ws to update the pipx environment from its original install source. '
+        return {'installation': 'package', 'command': package_upgrade_command(),
+                'note': 'Run this outside ws to update the tool environment from its original install source. '
                         'For a pip-managed venv, use its pip to reinstall from the original source.'}
     if os.environ.get('WS_OFFLINE') == '1':
         return _offline('kit updates')
