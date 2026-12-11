@@ -590,6 +590,16 @@ class StartTests(unittest.TestCase):
         self.assertLessEqual(len(repo.branch_task(root, self.repo.resolve(), 'feature/' + 'a' * 100)), 80)
         self.assertFalse(repo.branch_task(root, self.repo.resolve(), 'a' * 79 + '.tail').endswith('.'))
 
+    def test_start_ends_with_a_recovery_line_naming_the_task(self):
+        first = self.start('--yes')[1]; again = self.start('--yes')[1]
+        task = core.task_list(core.find_root())[0]['id']
+        line = f'trust local hooks/MCP when asked; if a new session does not mention task {task}, run ws brief here and paste its output.'
+        self.assertEqual(task, 'feature-synthetic')
+        for output in (first, again):
+            self.assertIn(line, output.splitlines()[-2])
+            self.assertTrue(output.splitlines()[-1].startswith(f'Next: task {task} '))
+        self.assertIn('Already set up', again)
+
     def test_concurrent_checkpoint_is_not_cleared_during_setup(self):
         original = core.claim
         template = core.section((core.KIT / 'template/vault/Templates/Task.md').read_text(), 'Next action')

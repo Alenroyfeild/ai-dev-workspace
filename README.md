@@ -23,7 +23,7 @@ ws checkpoint --status in_progress --next "Add the retry test in tests/test_api.
 ws brief                                   # prints the decision and the exact next step
 ```
 
-The branch is the task: create a branch first. On `main` or any branch without a task, `ws brief` says "No in-progress task". `ws start` without `--yes` previews every file and writes nothing until you confirm; run `ws start --dry-run` to look first. Debian/Ubuntu: `sudo apt install python3-venv` first. Prefer pipx? `pipx install ai-dev-workspace` works too (`brew install pipx` if you lack it). With uv: `uv tool install ai-dev-workspace` (upgrade with `uv tool upgrade ai-dev-workspace`); not `uvx`, because the hooks need an installed `ws` that stays put.
+The branch is the task: create a branch first. Saves go to the branch you are on. On `main`, `ws start` creates and claims a task named `main`; on a branch with no task yet, `ws brief` says "No in-progress task". No repo to try it on? [The tutorial](docs/TUTORIAL.md) uses a throwaway one. `ws start` without `--yes` previews every file and writes nothing until you confirm; run `ws start --dry-run` to look first. Debian/Ubuntu: `sudo apt install python3-venv` first. Prefer pipx? `pipx install ai-dev-workspace` works too (`brew install pipx` if you lack it). With uv: `uv tool install ai-dev-workspace` (upgrade with `uv tool upgrade ai-dev-workspace`); not `uvx`, because the hooks need an installed `ws` that stays put.
 
 More: [5-minute tutorial](docs/TUTORIAL.md) · [CLI commands](docs/COMMANDS.md) · [Advanced usage](docs/ADVANCED.md).
 

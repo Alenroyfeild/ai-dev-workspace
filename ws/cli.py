@@ -629,7 +629,8 @@ def _main(argv=None):
                 out(('Partial setup: ' if result.get('partial') else 'Already set up: ' if result['already'] else 'Set up: ') + result['root'] + '; assistants: ' + (', '.join(result['assistants']) or 'none detected') + ('; Codex: ' + result.get('codex_status', 'connected')))
                 if result['already'] and a.assistants is None and not {'claude', 'codex'}.issubset(result['assistants']):
                     out('To add assistants, run ws start --assistants claude,codex (include the assistants you want).')
-                out('Open this repo in Claude or Codex as usual; trust local hooks/MCP when asked.')
+                recover = f"; if a new session does not mention task {result['task']}, run ws brief here and paste its output" if result['task'] else ''
+                out('Open this repo in Claude or Codex as usual and trust local hooks/MCP when asked' + recover + '.')
                 out('Next: ' + ('task ' + result['task'] if result['task'] else 'no saved task') + ' (' + result['branch'] + '); work normally and save a checkpoint before stopping.')
                 if result.get('starter'): out(f"Looks like {repo.STARTERS[result['starter']]}: ws pack add {result['starter']} adds a few starter rules (optional).")
                 if repo.plugin_duplicates(Path(result['root']), only=result.get('repo')):
