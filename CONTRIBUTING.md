@@ -1,5 +1,17 @@
 # Contributing
 
+## Your first pull request
+
+Issues labelled `good first issue` are sized for a first pull request: one file and a test.
+
+1. Fork the repository, clone your fork, and branch from `dev`: `git switch dev && git switch -c fix-map-message`. Pull requests go to `dev`; `main` only receives release merges.
+2. You need Python 3.9 or newer and git, nothing else: `ws/` and `mcp/` use only the standard library. Try your change from the checkout with `python3 bin/ws --help`.
+3. While you work, run one test module: `python3 -m unittest discover -s tests -p test_error_hints.py`. Before you push, run the whole suite: `python3 -m unittest discover -s tests`, or `scripts/test-parallel -j 4` for a faster run.
+4. Add one changelog fragment, as [changelog.d/README.md](changelog.d/README.md) describes.
+5. Open the pull request against `dev`, fill in the template, and name the test command you ran.
+
+## What goes where
+
 - **Feedback and bugs** – `ws feedback add "..." --kind idea|bug|friction|praise` records the text and kind locally. `ws feedback submit <n>` previews a GitHub issue with the text, kind, recorded date, kit version and enabled packs; check it for private details before `--yes`. The bug, feedback and pack-request issue forms use these same fields. See [docs/MAINTAINING.md](docs/MAINTAINING.md).
 - **Public packs** – see [docs/PACKS.md](docs/PACKS.md). Keep them generic: no company or customer details. Worker packs need a self-test.
 - **Private packs** – use `ws pack add --from <dir>`; the source stays local and is not copied into the public kit. Read [docs/PRIVATE-PACKS.md](docs/PRIVATE-PACKS.md), and never commit private pack content or workspace paths.
