@@ -2,7 +2,7 @@
 import json
 from pathlib import Path
 
-from . import core
+from . import core, workers
 
 LIMIT = 200  # characters of saved text per item, so the list stays short
 
@@ -30,6 +30,14 @@ def _worker_runs(root):
     return runs
 
 
+def _worker_verb(run):
+    """Blocked runs can only be discarded; a run whose review matches its snapshot can be accepted (accept re-checks the reviewer)."""
+    if run.get('blocked'): return 'discard'
+    try: approved = isinstance(run.get('review'), dict) and run['review'].get('snapshot') == workers._snapshot(run)
+    except core.WsError: approved = False
+    return 'accept' if approved else 'review'
+
+
 def items(root):
     """Everything waiting on a person, oldest kind of wait first. Reads only; never changes task memory."""
     found = []
@@ -50,18 +58,20 @@ def items(root):
                                   command=f'ws task show {task_id} --section Blockers'))
     for run in _worker_runs(root):
         reason = run.get('reason') or ''
+        verb = _worker_verb(run)
         found.append(dict(kind='worker', id=run['id'], title=f"Worker run for {run.get('task', '?')}",
                           detail=_clip(reason or f"{len(run.get('changed') or [])} changed files"),
-                          command=f"ws worker review {run['id']}"))
+                          command=f"ws worker {verb} {run['id']}", action=verb))
     return {'count': len(found), 'items': found}
 
 
 def text(report):
     if not report['items']: return 'Nothing needs you.'
     labels = {'conflict': 'Conflict', 'review': 'Review', 'blocked': 'Blocked', 'worker': 'Worker review'}
+    worker_labels = {'discard': 'Worker blocked', 'accept': 'Worker approved'}
     lines = [f"Needs you: {report['count']}"]
     for item in report['items']:
-        lines.append(f"- {labels[item['kind']]}: {item['id']} {item['title']}")
+        lines.append(f"- {worker_labels.get(item.get('action')) or labels[item['kind']]}: {item['id']} {item['title']}")
         if item['detail']: lines.append(f"  {item['detail']}")
         lines.append(f"  Next: {item['command']}")
     return '\n'.join(lines)
