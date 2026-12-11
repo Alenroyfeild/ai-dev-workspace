@@ -1,5 +1,7 @@
 # Private memory from your repo
 
+Not ready to wire a repo? `ws demo` shows the save-and-resume loop offline in a sandbox it removes afterwards, and `ws start --dry-run` lists what setup would write without writing it.
+
 Run `ws start` inside the Git checkout. It previews every repo/private-workspace
 file, asks once, and stores memory in ~/.ai-dev-workspace/<repo-name>. Use
 `--workspace <dir>` to choose another external folder, or `--yes` for scripts.

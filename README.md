@@ -20,7 +20,10 @@ ws start --yes                             # approve and wire this repo
 ws remember "Use the retry wrapper, not raw requests"
 ws checkpoint --status in_progress --next "Add the retry test in tests/test_api.py"
 # new terminal or new AI session:
-ws brief                                   # prints the decision and the exact next step
+ws brief                                   # excerpt of what it prints:
+# Task my-first-task: my-first-task
+# Decision: Use the retry wrapper, not raw requests
+# Next action: Add the retry test in tests/test_api.py
 ```
 
 The branch is the task: create a branch first. Saves go to the branch you are on. On `main`, `ws start` creates and claims a task named `main`; on a branch with no task yet, `ws brief` says "No in-progress task". No repo to try it on? [The tutorial](docs/TUTORIAL.md) uses a throwaway one. `ws start` without `--yes` previews every file and writes nothing until you confirm; run `ws start --dry-run` to look first. Debian/Ubuntu: `sudo apt install python3-venv` first. Prefer pipx? `pipx install ai-dev-workspace` works too (`brew install pipx` if you lack it). With uv: `uv tool install ai-dev-workspace` (upgrade with `uv tool upgrade ai-dev-workspace`); not `uvx`, because the hooks need an installed `ws` that stays put.
@@ -36,8 +39,6 @@ More: [5-minute tutorial](docs/TUTORIAL.md) · [CLI commands](docs/COMMANDS.md) 
 | `ws checkpoint --status in_progress --next "<exact next step>"` | Save status and the exact next step |
 | `ws brief` | Print the task memory: decisions, next action, blockers, `Do not redo:`; the session-start hook runs it for you |
 | `ws start --undo` | Remove the repo wiring again; private memory is kept |
-
-Full list: [CLI commands](docs/COMMANDS.md).
 
 - **Switch Claude Code ↔ Codex mid-task:** save a checkpoint, then continue with a bounded brief from the saved task memory; client context can differ ([guide](docs/guides/share-memory-claude-code-codex.md)).
 
@@ -70,7 +71,7 @@ Live-checked on beta.7 (2026-11-05). See the [plugin preview](docs/ADVANCED.md#c
 - [Watch the 2-minute explainer](https://youtu.be/sfcBNSELq-8)
 - [Under the hood: real commands, real output](https://youtu.be/ZmwwgYzZUJY)
 - Feature shorts: [Switch assistants](https://youtu.be/GAX8Jbl4KqY) · [Resume the next step](https://youtu.be/d4iicMtNq0o) · [Dead ends](https://youtu.be/Pf5JuXsKz98) · [Skills](https://youtu.be/NI69JfxGR_s) · [Team workspace (Preview)](https://youtu.be/-BlKcnaS6yM) · [Guards](https://youtu.be/_jmPEb2wSj4) · [Assistants](https://youtu.be/R6-hfqvz1YA) · [Install as a plugin (Preview)](https://youtu.be/BnbVLSl1vVs) · [Review old lessons](https://youtu.be/mcec1EtTi0A) · [Guards read git's grammar](https://youtu.be/GSZikn9b9qE) · [Check before updating](https://youtu.be/VbDFCLC5qPY) · [Read the upgrade result](https://youtu.be/m7JLC4pFLmg) · [Delete private memory](https://youtu.be/vacxo_HHfpc) · [Claim the next task](https://youtu.be/2O4C0JhMaxw)
-- Earlier editions: [0.1.0b5](https://youtu.be/w5EwQNO8Lz0) · [0.1.0b6](https://youtu.be/sfcBNSELq-8) · [0.1.0b7](https://youtu.be/sfcBNSELq-8)
+- Earlier editions: [0.1.0b5](https://youtu.be/w5EwQNO8Lz0)
 <!-- videos:end -->
 
 ## Example

@@ -156,7 +156,8 @@ def links_block(data):
     shorts = [f'[{name}]({url})' for name, url in (latest.get('shorts') or {}).items() if url]
     if shorts:
         items.append('- Feature shorts: ' + ' · '.join(shorts))
-    older = [f'[{v}]({e["explainer"]})' for v, e in data['releases'].items() if v != data['latest'] and e.get('explainer')]
+    older = [f'[{v}]({e["explainer"]})' for v, e in data['releases'].items() if v != data['latest'] and e.get('explainer')
+             and e['explainer'] != latest.get('explainer')]  # editions sharing the latest video add nothing
     if older:
         items.append('- Earlier editions: ' + ' · '.join(older))
     return f'### Watch (videos for {data["latest"]})\n\n' + '\n'.join(items) + '\n' if items else ''
