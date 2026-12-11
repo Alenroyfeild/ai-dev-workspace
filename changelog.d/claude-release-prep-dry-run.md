@@ -1,0 +1,1 @@
+Added: Maintainer tooling: `scripts/release-prep --dry-run` runs every check, lists the files and version changes it would make and writes nothing; its tests now run on a small fixed fixture tree instead of the live repository.
