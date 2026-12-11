@@ -6,7 +6,7 @@
 
 Nine core CLI paths (ten invocations with cleanup): `ws start`, `ws remember`, `ws checkpoint`, `ws brief`, `ws task new`, `ws task list`, `ws task show`, `ws claim`, `ws release`. Flag variations, including `ws start --undo`, use the same path. The default MCP profile lists seven tools: `brief`, `find_task`, `read_task`, `checkpoint`, `remember`, `search_vault`, `add_lesson`. [Core reference](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/COMMANDS.md#core).
 
-## Stable — published 0.2.0
+## Stable — published 0.2.1
 
 - Local Markdown task records, explicit `ws remember`, `ws checkpoint` and `ws brief`.
 - Seven core MCP tools by default; other tools remain callable by name.
@@ -16,7 +16,7 @@ Nine core CLI paths (ten invocations with cleanup): `ws start`, `ws remember`, `
 - Only saved information is remembered; automatic transcript capture is best-effort.
 - The optional guards pack is a safety net, not a security boundary.
 
-## Stable workflow — published 0.2.0
+## Stable workflow — published 0.2.1
 
 ```sh
 pipx install ai-dev-workspace
@@ -60,6 +60,10 @@ Commands beyond the core list are Experimental and may change or be removed. Exp
 - Private team sharing (Preview): no hosted team check yet.
 - Codex plugin and Cursor plugin (Preview), MCP plugin roots discovery (Preview), Codex SessionStart catch-up (Preview).
 - Cursor, Copilot (VS Code), Gemini CLI and Antigravity: fixture-tested (CI); [live reports welcome](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=bug.yml).
+
+## Released in 0.2.1
+
+- Fixed: `ws` starts on Python 3.15 (it imported the removed `sre_parse` module), and a mistyped command keeps its short "did you mean" hint under Python 3.15's new argparse wording. No new commands.
 
 ## Released in 0.2.0
 

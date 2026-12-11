@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.1 (2026-12-11)
+
+0.2.1 fixes `ws` failing to start on Python 3.15; there are no new commands or behaviour changes on other Python versions.
+
+### Fixed
+
+- `ws` starts on Python 3.15 (it imported the removed `sre_parse` module), and a mistyped command keeps its short "did you mean" hint under Python 3.15's new argparse wording. CI now also tests Python 3.15.
+
 ## 0.2.0 (2026-11-20)
 
 0.2.0 adds a guided update and upgrade route, lets you remove a repo's private workspace on request, hardens guards and redaction, and states plainly that automatic capture is not yet a reliable handoff, so save one with `ws checkpoint` and `ws remember`.
