@@ -2945,11 +2945,14 @@ def current_task(root):
 
 
 def _branch_here(root):
-    """The configured repo we are in (or the only one), else None."""
+    """The configured repo we are in (or the only one), else None; a worktree of a configured repo counts as itself."""
     try:
         repos = config(root).get('repos', [])
         top = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, encoding='utf-8', errors='replace', timeout=git_timeout()).stdout.strip()
-        return next((Path(r).resolve() for r in repos if top and Path(r).resolve() == Path(top).resolve()), None) or (Path(repos[0]).resolve() if len(repos) == 1 else None)
+        here = next((Path(r).resolve() for r in repos if top and Path(r).resolve() == Path(top).resolve()), None)
+        if not here and top and any(_common_dir(Path(top)) == _common_dir(Path(r)) for r in repos):
+            here = Path(top).resolve()  # a worktree of a started repo: its own branch counts
+        return here or (Path(repos[0]).resolve() if len(repos) == 1 else None)
     except (WsError, OSError, ValueError, subprocess.SubprocessError, TypeError): return None
 
 
