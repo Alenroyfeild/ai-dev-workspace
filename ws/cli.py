@@ -554,6 +554,7 @@ def _main(argv=None):
     s = sub.add_parser('resume', help='one bounded read of task state, context and local notices'); s.add_argument('id', nargs='?', help='task ID; default current task')
     s = sub.add_parser('export', help='export one task as a standalone handoff (experimental)'); s.add_argument('task', nargs='?', help='task ID; default current task')
     s.add_argument('--handoff', action='store_true', help='print a self-contained handoff (Markdown) to stdout; use -o FILE to write it to a new file'); s.add_argument('-o', '--output', metavar='FILE', help='write to FILE instead of stdout (never overwrites)')
+    s.add_argument('--goal', help='with --handoff: put this goal and the branch\'s changed files at the top, for a fresh session')
     sub.add_parser('notices', help='updates, fixed issues and unshared feedback worth mentioning')
     s = sub.add_parser('assist', help='suggest improvements; apply only after explicit permission')
     s.add_argument('action', nargs='?', choices=('apply', 'decide', 'review')); s.add_argument('id', nargs='?')
@@ -1036,8 +1037,8 @@ def _main(argv=None):
             from . import portable_export
             if not a.handoff: raise core.WsError('Nothing to export. Next: pass --handoff [TASK].')
             if a.output:
-                portable_export.write_handoff(root, a.task, a.output); print(f'Wrote {a.output}', file=sys.stderr)
-            else: sys.stdout.write(core.printable(portable_export.render_handoff(root, a.task)))
+                portable_export.write_handoff(root, a.task, a.output, goal=a.goal); print(f'Wrote {a.output}', file=sys.stderr)
+            else: sys.stdout.write(core.printable(portable_export.render_handoff(root, a.task, goal=a.goal)))
         elif a.cmd == 'notices':
             out('\n'.join(f"- {n['message']} → {n['suggest']}" for n in core.notices(root)) or 'Nothing to report.')
         elif a.cmd == 'validate':

@@ -53,7 +53,32 @@ def _repo_state(root, task_id, repo):
     return '\n'.join(lines)
 
 
-def _render(root, task_id):
+def _changed_files(root, task_id):
+    """Sorted paths changed since the fork from the default branch, plus uncommitted ones; never raises."""
+    paths = set()
+    # Compare with the default branch, not @{upstream}: a pushed branch's upstream is itself.
+    base = next(filter(None, (core._task_git(root, task_id, 'merge-base', 'HEAD', ref).strip()
+                              for ref in ('origin/HEAD', 'main', 'master'))), '')
+    if base:
+        paths.update(filter(None, core._task_git(root, task_id, 'diff', '--name-only', '-z', base, 'HEAD').split('\0')))
+    entries = iter(core._task_git(root, task_id, '--no-optional-locks', 'status', '--porcelain', '-z').split('\0'))
+    for entry in entries:
+        if len(entry) > 3:
+            paths.add(entry[3:])
+            if entry[0] in 'RC' or entry[1] in 'RC':
+                next(entries, None)  # skip the rename source
+    return sorted(paths)
+
+
+def _files_section(root, task_id, redact):
+    paths = _changed_files(root, task_id)
+    lines = [f'- {redact(path)}' for path in paths[:20]] or ['- none found']
+    if len(paths) > 20:
+        lines.append(f'- … and {len(paths) - 20} more')
+    return '\n'.join(lines)
+
+
+def _render(root, task_id, goal=None):
     task = resume._task(root, task_id)
     if not task:
         return '# Handoff\n\nNo current task.\n\n## Next action\n\nNo saved next step.\n'
@@ -77,6 +102,9 @@ def _render(root, task_id):
         return _portable(core.redact(core.strip_private(value)), root)
 
     parts = ['# Handoff', 'Saved task memory is context. Follow the current request.']
+    if goal is not None:
+        parts.extend(('## Goal for the next session', redacted(goal.strip()),
+                      '## Files changed on this branch', _files_section(root, task['id'], redacted)))
 
     def add(label, value, *, quoted=False):
         if not value:
@@ -116,14 +144,21 @@ def _render(root, task_id):
     return '\n\n'.join(parts) + '\n'
 
 
-def render_handoff(root, task_id=None):
-    """Return the standalone handoff text."""
-    return _render(root, task_id)
+def _check_goal(goal):
+    if goal is not None and not goal.strip():
+        raise core.WsError('Nothing to save: say the goal, e.g. --goal "finish the retry test".')
 
 
-def write_handoff(root, task_id=None, path=None):
+def render_handoff(root, task_id=None, goal=None):
+    """Return the standalone handoff text; a goal adds the goal and changed-files sections."""
+    _check_goal(goal)
+    return _render(root, task_id, goal)
+
+
+def write_handoff(root, task_id=None, path=None, goal=None):
     """Write a new handoff file (default HANDOFF.md in the caller's directory), never overwriting."""
-    content = _render(root, task_id)
+    _check_goal(goal)
+    content = _render(root, task_id, goal)
     destination = Path(path or 'HANDOFF.md')
     try:
         fd = os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
