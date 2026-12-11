@@ -1,0 +1,1 @@
+Fixed: After installing the same version from another place (for example pipx, then `uv tool`), `ws start` now moves the repo's hooks to the copy you are running. Before, it said "Already set up" and `ws doctor` kept reporting no assistant connected.
