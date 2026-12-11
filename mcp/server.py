@@ -32,7 +32,7 @@ def resources(root):
     result = [{'uri': 'workspace://brief', 'name': 'brief', 'mimeType': 'text/plain'}]
     result += [{'uri': 'workspace://tasks/' + task['id'], 'name': task['id'], 'mimeType': 'text/markdown'}
                for task in core.task_list(root) if task['claimed_by']
-               and task['claim'].startswith('claimed in this workspace:')]
+               and task['claim'] == 'yours (this workspace)']
     return result
 
 

@@ -631,14 +631,14 @@ class ClosedFollowupTests(unittest.TestCase):
         self.assertIn('Recently closed: '+task,brief)
         self.assertIn(selected,brief)
         lines=brief.splitlines()
-        self.assertEqual(lines[lines.index('Status: in_progress')+1], 'Claim: claimed in this workspace: continue')
+        self.assertEqual(lines[lines.index('Status: in_progress')+1], 'Claim: yours (this workspace)')
         self.assertIn('violet',brief)
         self.assertEqual(core.task_path(self.root,task).read_bytes(),before)
         # Existing repeat-attempt warnings must not be hidden by the fallback.
         core.run_log(self.root,selected,'first','codex',result='failed')
         core.run_log(self.root,selected,'second','codex',result='failed')
         guarded=core.brief(self.root,selected)
-        self.assertIn('stop: two failed attempts',guarded)
+        self.assertIn('last two delegated runs failed',guarded)
         self.assertNotIn('Recently closed:',guarded)
         core.run_log(self.root,selected,'diagnosed','codex',verdict='accepted')
         self.assertIn('Recently closed:',core.brief(self.root,selected))
@@ -669,7 +669,7 @@ class ClosedFollowupTests(unittest.TestCase):
             self.assertIn('lane-5983', text)
             self.assertNotIn('lane 5983', text)
             self.assertIn('Recently closed: ' + task, text)
-        self.assertIn('Next action: Not saved yet', core.brief(self.root))
+        self.assertIn('Next action: No next action saved yet', core.brief(self.root))
         self.assertIn('Checkpoint: ', self.hook_brief())
 
     def test_real_content_or_foreign_claim_hides_followup_on_branch_task(self):

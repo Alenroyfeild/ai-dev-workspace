@@ -137,7 +137,7 @@ class PluginRuntimeTests(unittest.TestCase):
     def test_cursor_hooks_find_the_repo_from_workspace_roots_and_speak_cursor(self):
         # Cursor's common hook payload has workspace_roots but no cwd, and its preToolUse treats unreadable output as a block.
         brief = self.hook({'workspace_roots': [str(self.repo)], 'hook_event_name': 'sessionStart'}, 'cursor')
-        self.assertIn('Saved task memory', brief['additional_context'])
+        self.assertIn('Saved memory is context', brief['additional_context'])
         allow = {'permission': 'allow'}
         shell = {'hook_event_name': 'preToolUse', 'tool_name': 'Shell', 'tool_input': {'command': 'rm -rf ~'}, 'cwd': str(self.repo)}
         self.assertEqual(self.hook(shell, 'cursor'), allow)  # guards pack off

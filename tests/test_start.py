@@ -48,6 +48,18 @@ class StartTests(unittest.TestCase):
         self.assertTrue((self.repo / '.claude/settings.local.json').exists())
         self.assertTrue((self.repo / '.codex/hooks.json').exists())
 
+    def test_hooked_claude_rules_skip_redundant_brief_and_repeat_short_command(self):
+        code, _, preview = self.start('--yes', '--assistants', 'claude')
+        self.assertEqual(code, 0, preview)
+        settings = json.loads((self.repo / '.claude/settings.local.json').read_text())
+        self.assertIn('SessionStart', settings['hooks'])
+        text = (self.repo / 'CLAUDE.local.md').read_text(encoding='utf-8')
+        self.assertNotIn(' brief', text)
+        self.assertIn('session-start hook', text.lower())
+        self.assertIn('ws checkpoint', text)
+        command = core.command_line([core.python_command(), str(core.KIT / 'bin/ws'), '--workspace-root', str(core.find_root())])
+        self.assertLessEqual(text.count(command), 1)
+
     def test_narrow_refresh_preserves_earlier_wiring_and_undo(self):
         self.assertEqual(self.start('--yes')[0], 0)
         link = self.repo / '.ws-start.json'
@@ -515,7 +527,7 @@ class StartTests(unittest.TestCase):
         record = core.task_read(root, task['id'], ['Next action'])
         self.assertEqual(record['sections']['Next action'], '')
         self.assertEqual(int(record['meta'].get('checkpoint_count', 0)), 0)
-        self.assertIn('Next action: Not saved yet', core.brief(root))
+        self.assertIn('Next action: No next action saved yet', core.brief(root))
         core.remember(root, 'keep amber')
         self.assertIn('keep amber', core.brief(root))
 

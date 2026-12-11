@@ -1,0 +1,1 @@
+Changed: The brief and generated setup text are plainer. One wording covers "no next action saved". A local claim reads "yours (this workspace)". Hook installs no longer add a start-up `ws brief` line. The workspace rules template is unchanged.
