@@ -233,7 +233,7 @@ def migration_result(root, result):
     cli_v = core.kit_meta()['version']
     try:
         cfg = core.config(root)
-        if not isinstance(cfg, dict): raise ValueError('workspace.json is not a JSON object')
+        if not isinstance(cfg, dict): raise ValueError('workspace.json is not a JSON object')  # noqa: TRY004 - caught below as an unreadable config
         tmpl_v = cfg.get('kit_version') or 'none'
     except (OSError, ValueError) as error: tmpl_v = f'unreadable ({_reason(error)})'
     from . import repo
