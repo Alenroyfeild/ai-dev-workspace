@@ -7,6 +7,8 @@ import unittest
 from test_ws import Base
 from ws import cli, core, needs_you
 
+SNAP = dict(tree='t', diff_sha='d', checks=['c'], base='b', source='s', scope=['x'], task_sha='k')  # every field _snapshot needs
+
 
 class NeedsYouTests(Base):
     def run_record(self, run_id, state, **extra):
@@ -59,6 +61,27 @@ class NeedsYouTests(Base):
         self.assertEqual([(i['kind'], i['id']) for i in report['items']], [('worker', 'a' * 16)])
         self.assertEqual(report['items'][0]['command'], 'ws worker review ' + 'a' * 16)
         self.assertEqual(report['items'][0]['detail'], '1 changed files')
+
+    def test_blocked_worker_run_suggests_discard_with_its_reason(self):
+        self.run_record('a' * 16, 'needs-review', blocked=True, reason='Touched a file outside scope')
+        item = needs_you.items(self.root)['items'][0]
+        self.assertEqual((item['kind'], item['command'], item['detail']), ('worker', 'ws worker discard ' + 'a' * 16, 'Touched a file outside scope'))
+
+    def test_approved_worker_run_suggests_accept(self):
+        from ws import workers
+        state = dict(SNAP)
+        self.run_record('a' * 16, 'needs-review', review=dict(snapshot=workers._snapshot(state)), **state)
+        self.assertEqual(needs_you.items(self.root)['items'][0]['command'], 'ws worker accept ' + 'a' * 16)
+
+    def test_unapproved_worker_run_still_suggests_review(self):
+        self.run_record('a' * 16, 'needs-review', **SNAP)
+        self.assertEqual(needs_you.items(self.root)['items'][0]['command'], 'ws worker review ' + 'a' * 16)
+
+    def test_stale_or_incomplete_approval_falls_back_to_review(self):
+        self.run_record('a' * 16, 'needs-review', review=dict(snapshot='old'), **SNAP)
+        self.run_record('b' * 16, 'needs-review', review=dict(snapshot='old'), tree='t')
+        self.assertEqual([i['command'] for i in needs_you.items(self.root)['items']],
+                         ['ws worker review ' + 'a' * 16, 'ws worker review ' + 'b' * 16])
 
     def test_unreadable_or_mismatched_worker_records_are_skipped(self):
         broken = self.root / '.ws' / 'workers' / ('d' * 16); broken.mkdir(parents=True)
