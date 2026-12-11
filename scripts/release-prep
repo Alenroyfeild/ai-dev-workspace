@@ -114,7 +114,9 @@ def prepare_rc(root, version):
     for template, count in PACKAGING_TEMPLATES:
         text = replace_exact(text, template.format(v=old_c), template.format(v=new_c), count, 'tests/test_packaging.py')
     writes['tests/test_packaging.py'] = text
-    return writes, [path for path, _, _ in items]
+    notes = {rel: f'version {kit} -> {version}' for rel in writes}
+    notes['CHANGELOG.md'] = f'{len(items)} fragments folded into ## {version} (Unreleased)'
+    return writes, [path for path, _, _ in items], notes
 
 
 def valid_date(date):
@@ -158,7 +160,9 @@ def prepare_date(root, version, date):
     writes['docs/DISCOVERY.md'] = discovery.replace(f'published {old_c} package', f'published {new_c} package')
     writes['tests/test_published_docs.py'] = replace_exact(
         tests, f"PUBLISHED_VERSION = '{old}'", f"PUBLISHED_VERSION = '{version}'", 1, 'tests/test_published_docs.py')
-    return writes, []
+    notes = {rel: f'published text {old_c} -> {new_c}' for rel in writes}
+    notes['CHANGELOG.md'] = f'## {version} (Unreleased) -> ## {version} ({date})'
+    return writes, [], notes
 
 
 def manual_steps(version):
@@ -188,11 +192,22 @@ def git_dirty(root):
     return out.returncode == 0 and bool(out.stdout.strip())
 
 
+def apply_changes(root, writes, removals, dry_run):
+    """The only place release-prep touches the tree; a dry run returns before any write."""
+    if dry_run:
+        return
+    for rel, text in writes.items():
+        (root / rel).write_text(text, encoding='utf-8')
+    for path in removals:
+        path.unlink()
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     parser.add_argument('version', help='release version, X.Y.Z or X.Y.Z-beta.N')
     parser.add_argument('--date', help='YYYY-MM-DD: dating PR mode')
     parser.add_argument('--root', type=Path, default=ROOT, help='repo root (default: this script\'s repo)')
+    parser.add_argument('--dry-run', action='store_true', help='validate and list the changes, write nothing')
     parser.add_argument('--allow-dirty', action='store_true', help='skip the clean git tree check')
     args = parser.parse_args(argv)
     root = args.root.resolve()
@@ -201,19 +216,16 @@ def main(argv=None):
         if not args.allow_dirty and git_dirty(root):
             raise PrepError('git tree is dirty; commit or stash first (or pass --allow-dirty)')
         if args.date:
-            writes, removals = prepare_date(root, args.version, args.date)
+            writes, removals, notes = prepare_date(root, args.version, args.date)
         else:
-            writes, removals = prepare_rc(root, args.version)
+            writes, removals, notes = prepare_rc(root, args.version)
     except (PrepError, OSError, KeyError, ValueError) as error:
         print(f'release-prep: {error}', file=sys.stderr)
         return 1
-    for rel, text in writes.items():
-        (root / rel).write_text(text, encoding='utf-8')
-    for path in removals:
-        path.unlink()
-    print('Changed files:')
+    apply_changes(root, writes, removals, args.dry_run)
+    print('Dry run, nothing written. Would change:' if args.dry_run else 'Changed files:')
     for rel in writes:
-        print(f'  {rel}')
+        print(f'  {rel}  ({notes[rel]})' if args.dry_run else f'  {rel}')
     for path in removals:
         print(f'  {path.relative_to(root)} (deleted)')
     if args.date:
