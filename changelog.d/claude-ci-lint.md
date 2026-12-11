@@ -1,0 +1,1 @@
+Added: CI now runs `compileall` on Python 3.9 and ruff 0.17.7 (default rules for Python 3.9, minus seven style rules the code follows on purpose) in a `lint` job; `scripts/lint` fails only on findings above `scripts/ruff-baseline.json`, and `scripts/lint --update` refreshes that baseline.
