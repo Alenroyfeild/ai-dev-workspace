@@ -104,3 +104,22 @@ class StrangerScoreTests(unittest.TestCase):
                 self.assertEqual(result.returncode, code, result.stdout + result.stderr)
                 self.assertIn(text, result.stdout)
         self.assertEqual(self.score('automatic', elapsed='7 minutes').returncode, 1)
+
+    def test_elapsed_formats_and_strict_answers(self):
+        cases = [
+            (dict(elapsed='0:04:59'), 0), (dict(elapsed='0:05:00'), 0), (dict(elapsed='0:05:01'), 1),
+            (dict(elapsed='0:12:00'), 1), (dict(elapsed='00:30:00'), 1),
+            (dict(elapsed='4:30'), 0), (dict(elapsed='6:00'), 1),
+            (dict(elapsed='1 hour 2 min'), 1), (dict(elapsed='2 hours'), 1),
+            (dict(elapsed='about four'), 2), (dict(elapsed='1:2'), 2),
+            (dict(recovered='Yes/No'), 2), (dict(recovered='yes, mostly'), 2),
+            (dict(recovered=' YES '), 0), (dict(recovered='No'), 1),
+            (dict(excerpt=''), 2),
+        ]
+        for fields, code in cases:
+            with self.subTest(**fields):
+                result = self.score('automatic', **fields)
+                self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                if code == 2:
+                    self.assertIn('Incomplete worksheet', result.stdout)
+                    self.assertNotIn('activation: pass', result.stdout)

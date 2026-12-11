@@ -133,10 +133,17 @@ def field(text, name):
 
 
 def minutes(text):
-    clock = re.search(r'(\d+):(\d{2})', text)
+    text = text.strip().lower()
+    clock = re.fullmatch(r'(\d+):(\d{2})(?::(\d{2}))?', text)
     if clock:
-        return int(clock.group(1)) + int(clock.group(2)) / 60
-    found = re.search(r'(\d+(?:\.\d+)?)\s*(?:m\b|min)', text, re.IGNORECASE)
+        first, second, third = clock.groups()
+        if third is None:
+            return int(first) + int(second) / 60
+        return int(first) * 60 + int(second) + int(third) / 60
+    hours = re.fullmatch(r'(\d+)\s*(?:hours?|hrs?|h)(?:\s*(?:and\s*)?(\d+)\s*(?:minutes?|mins?|m))?', text)
+    if hours:
+        return int(hours.group(1)) * 60 + int(hours.group(2) or 0)
+    found = re.fullmatch(r'(\d+(?:\.\d+)?)\s*(?:minutes?|mins?|m)', text)
     return float(found.group(1)) if found else None
 
 
@@ -155,11 +162,12 @@ def score(path):
         print('activation: fail (' + outcome + ', not an automatic answer)')
         return 1
     elapsed = minutes(field(text, 'Live elapsed'))
-    recovered = field(text, 'Both values recovered').lower()
-    if elapsed is None or not recovered:
-        print('Incomplete worksheet: fill in Live elapsed and Both values recovered.')
+    recovered = field(text, 'Both values recovered').strip().lower()
+    if elapsed is None or recovered not in ('yes', 'no') or not field(text, 'Second-session response'):
+        print('Incomplete worksheet: fill in Live elapsed (for example 4 minutes or 0:04:30), '
+              'Second-session response, and Both values recovered (yes or no).')
         return 2
-    if not recovered.startswith('yes'):
+    if recovered != 'yes':
         print('activation: fail (not both values recovered)')
         return 1
     if elapsed > 5:
