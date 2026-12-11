@@ -1597,6 +1597,9 @@ def task_split_log(root, task_id, dry_run=False, worker=None, token=None):
         size = lambda s: len(s.encode('utf-8'))
         result = {'task': task_id, 'moved_sections': names, 'log': log.relative_to(root).as_posix(), 'dry_run': bool(dry_run),
                   'record_bytes_before': size(text), 'record_bytes_after': size(record), 'bytes_moved': size(chunk)}
+        budget = task_record_budget_kb(root)  # the kept sections are never moved, so the record can stay over budget
+        if size(record) / 1024 > budget:
+            result['still_over_budget'] = f'Still over the {budget:g} KB budget after the split: the kept sections ({", ".join(SPLIT_KEEP)}) leave the record at {size(record) / 1024:.0f} KB; shorten them by hand.'
         if not chunk:
             return {**result, 'written': False, 'note': 'Nothing to move: the record already holds only the kept sections and the two newest checkpoints.'}
         _verify_lossless(text, record, chunk)
@@ -3921,7 +3924,7 @@ def validate(root):
         meta = parse_meta(text)
         kb = len(text.encode('utf-8')) / 1024
         if kb > budget_kb:
-            warnings.append(f'{path.name}: task record is {kb:.0f} KB, over the {budget_kb:g} KB budget (workspace.json task_record_max_kb); agents re-read it every session. Run `ws task split-log {path.stem}`')
+            warnings.append(f'{path.name}: task record is {kb:.0f} KB, over the {budget_kb:g} KB budget (workspace.json task_record_max_kb); agents re-read it every session. Run `ws task split-log {path.stem} --dry-run` to preview, then `ws task split-log {path.stem}`.')
         if meta.get('id') != path.stem:
             errors.append(f'{path.name}: id must equal the file name')
         if meta.get('status') not in STATUSES:

@@ -1,4 +1,6 @@
 import json
+import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -45,8 +47,31 @@ class SplitLogTests(unittest.TestCase):
         self.fill()
         found = self.warnings()
         self.assertEqual(len(found), 1)
-        self.assertIn('BIG.md', found[0]); self.assertIn('20 KB budget', found[0]); self.assertIn('ws task split-log BIG', found[0])
+        self.assertIn('BIG.md', found[0]); self.assertIn('20 KB budget', found[0]); self.assertIn('Run `ws task split-log BIG --dry-run` to preview, then `ws task split-log BIG`.', found[0])
         self.assertTrue(core.validate(self.root)['valid'])  # a warning, not an error
+
+    def test_still_over_budget_after_split_says_so(self):
+        text = self.fill(filler=30)
+        self.path.write_text(core.set_section(text, 'Handoff', '\n'.join('handoff line ' + 'h' * 60 for _ in range(400))), encoding='utf-8')
+        for dry in (True, False):
+            result = core.task_split_log(self.root, 'BIG', dry_run=dry)
+            self.assertIn('Still over the 20 KB budget', result['still_over_budget'])
+            self.assertIn('shorten them by hand', result['still_over_budget'])
+
+    def test_under_budget_after_split_has_no_still_over_line(self):
+        self.fill()
+        for dry in (True, False):
+            self.assertNotIn('still_over_budget', core.task_split_log(self.root, 'BIG', dry_run=dry))
+
+    def test_cli_prints_still_over_line_plain_and_json(self):
+        text = self.fill(filler=30)
+        self.path.write_text(core.set_section(text, 'Handoff', '\n'.join('handoff line ' + 'h' * 60 for _ in range(400))), encoding='utf-8')
+        env = {**os.environ, 'HOME': self.tmp.name, 'WS_OFFLINE': '1', 'WS_ROOT': str(self.root)}
+        cmd = [sys.executable, str(ROOT / 'bin' / 'ws'), 'task', 'split-log', 'BIG', '--dry-run']
+        plain = subprocess.run(cmd, capture_output=True, text=True, env={**env, 'WS_JSON': '0'}, cwd=ROOT)
+        self.assertIn('Still over the 20 KB budget', plain.stdout + plain.stderr)
+        data = subprocess.run(cmd, capture_output=True, text=True, env={**env, 'WS_JSON': '1'}, cwd=ROOT)
+        self.assertIn('Still over the 20 KB budget', json.loads(data.stdout)['still_over_budget'])
 
     def test_budget_is_configurable(self):
         self.fill(filler=30)  # about 2 KB
