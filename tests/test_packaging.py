@@ -1,4 +1,5 @@
 import json
+import importlib.machinery
 import importlib.util
 import subprocess
 import sys
@@ -98,6 +99,27 @@ class PackagingTests(unittest.TestCase):
                                     '-w', temp], cwd=temp, capture_output=True, text=True)
             self.assertEqual(built.returncode, 0, built.stdout[-2000:] + built.stderr[-2000:])
             self.assertTrue(list(Path(temp).glob('*.whl')))
+
+    @unittest.skipUnless(HAS_BUILD_TOOLS, 'setuptools and wheel are needed for artifact builds')
+    def test_shipped_files_pass_the_release_smoke_banned_text_check(self):
+        # Same strings as scripts/release-smoke's package step, so a PR fails here instead of at release time.
+        loader = importlib.machinery.SourceFileLoader('release_smoke', str(ROOT / 'scripts/release-smoke'))
+        smoke = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(smoke)
+        banned = [text.lower() for text in smoke.BANNED_TEXT]
+        def hits(name, data):
+            text = '' if b'\0' in data else data.decode('utf-8', 'replace').lower()
+            return [(name, word) for word in banned if word in text]
+        with tempfile.TemporaryDirectory() as temp:
+            subprocess.run([sys.executable, 'setup.py', 'sdist', '--dist-dir', temp, 'bdist_wheel', '--dist-dir', temp],
+                           cwd=ROOT, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            found = []
+            with ZipFile(next(Path(temp).glob('*.whl'))) as archive:
+                for name in archive.namelist(): found += hits(name, archive.read(name))
+            with tarfile.open(next(Path(temp).glob('*.tar.gz')), 'r:gz') as archive:
+                for member in archive.getmembers():
+                    if member.isfile(): found += hits(member.name, archive.extractfile(member).read())
+        self.assertEqual(found, [])
 
     @unittest.skipUnless(HAS_BUILD_TOOLS, 'setuptools and wheel are needed for artifact builds')
     def test_sdist_and_wheel_include_pep440_metadata_and_runtime_files(self):

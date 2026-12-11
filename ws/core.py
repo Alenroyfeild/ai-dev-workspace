@@ -144,7 +144,7 @@ PRIVATE_KEY_BEGIN_RE = re.compile(r'-----BEGIN ([^-]*PRIVATE KEY(?: BLOCK)?)----
 URL_CREDENTIALS_RE = re.compile(r'(?<=[A-Za-z0-9+.-])(://)[^\s/@:]+:[^\s/@]+@')  # anchored on `://`: no rescan of a long scheme-like run
 PRIVATE_TAG_RE = re.compile(r'<\s{0,64}(?:(/)\s{0,64}private\b[^>]{0,256}>|private\b)', re.I)  # opener prefix fails closed for long attributes; group 1 = complete closer
 PRIVATE_RE = re.compile(r'<private>.*?(?:</private>|\Z)', re.I | re.S)  # Deprecated: .sub() misses nested spans; use strip_private() (kept so older branches still import)
-# Drive form first: at the C of C:/Users/x the whole Windows path matches before /Users can.
+# Drive form first: a Windows home path (C:\Users\x, either slash) matches whole before the Unix form can.
 HOME_PATH_RE = re.compile(r'(?<![\w.~-])[A-Za-z]:[\\/]Users[\\/][^\\/\s]+|(?<![\w.~-])(?:/Users|/home)/[^/\s]+')
 
 
