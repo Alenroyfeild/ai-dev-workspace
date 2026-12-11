@@ -107,6 +107,8 @@ The generated `routing.json` records `preset`, `assistants` and `delegation_mode
 
 Existing ADK or LangGraph users can opt into the [stub-model-tested MCP examples](examples/frameworks/README.md). They use four native-adapter tools and disposable memory, add no core dependencies, and distinguish saved task memory from framework execution state. Hosted models are untested.
 
+Using Spec Kit, OpenSpec or beads? [Use their ids as task ids](guides/use-spec-tool-ids.md); `ws` only reuses the string and syncs nothing.
+
 Internal Codex launch and collection exist only for the isolation probe. Public `workers.launch` and `ws worker launch <run-id>`
 refuse to run and say why; no live client has passed the isolation check yet.
 The run owns `worker.config.toml` and scratch, selects `worker-private` via CLI
