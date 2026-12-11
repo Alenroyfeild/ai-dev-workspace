@@ -14,6 +14,14 @@ class UpgradeReportErrorTests(Base):
         self.assertNotIn('Template version: none', text)
         self.assertNotIn('SECRET-TOKEN', text)
 
+    def test_non_object_workspace_json_is_named_not_a_traceback(self):
+        for body in ('[]', 'null', '"x"'):
+            with self.subTest(body=body):
+                (self.root / 'workspace.json').write_text(body)
+                text = upgrade.migration_result(self.root, {})
+                self.assertIn('Template version: unreadable (', text)
+                self.assertNotIn('Template version: none', text)
+
     def test_repo_list_that_cannot_be_read_is_reported(self):
         cfg = core.config(self.root)
         cfg['repos'] = 'not-a-list'

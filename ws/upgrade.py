@@ -231,7 +231,10 @@ def _reason(error):
 def migration_result(root, result):
     root = Path(root).resolve()
     cli_v = core.kit_meta()['version']
-    try: tmpl_v = core.config(root).get('kit_version') or 'none'
+    try:
+        cfg = core.config(root)
+        if not isinstance(cfg, dict): raise ValueError('workspace.json is not a JSON object')
+        tmpl_v = cfg.get('kit_version') or 'none'
     except (OSError, ValueError) as error: tmpl_v = f'unreadable ({_reason(error)})'
     from . import repo
     repo_problem = None
