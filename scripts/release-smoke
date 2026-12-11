@@ -223,6 +223,32 @@ class Smoke:
         git = lambda *a: self.run(['git', '-C', base] + list(a)).stdout
         return git('ls-files', '-s'), git('diff', '--cached'), git('diff')
 
+    def s_worktrees(self):
+        # Under .claude/worktrees like Claude Code makes them (ws reads only inside the repo); removed afterwards so --undo still compares clean.
+        git = ['git', '-c', 'user.name=Smoke', '-c', 'user.email=smoke@example.invalid']
+        root = next((self.home / '.ai-dev-workspace').glob('*/workspace.json')).parent
+        base, notes, paths = self.repo / '.claude' / 'worktrees', {}, {}
+        try:
+            for tag in ('a', 'b'):
+                paths[tag] = base / tag
+                self.run(git + ['worktree', 'add', '-q', paths[tag], '-b', 'smoke-' + tag])
+                notes[tag] = ('Decision: worktree %s keeps its own plan' % tag, 'Ship the %s-side change' % tag)
+                saved = self.ws('--workspace-root', root, 'remember', notes[tag][0], cwd=paths[tag]).stderr
+                if 'for branch smoke-%s.' % tag not in saved:
+                    raise Fail('first save in worktree %s did not create its branch task: %s' % (tag, (saved.strip().splitlines() or ['no message'])[0][:120]))
+                self.ws('--workspace-root', root, 'checkpoint', '--status', 'in_progress', '--next', notes[tag][1], cwd=paths[tag])
+            for tag, other in (('a', 'b'), ('b', 'a')):
+                out = self.ws('--workspace-root', root, 'brief', cwd=paths[tag]).stdout
+                missing = [w for w, text in (('decision', notes[tag][0]), ('next step', notes[tag][1])) if text not in out]
+                if missing: raise Fail('worktree %s brief is missing its own %s' % (tag, ' and '.join(missing)))
+                if any(text in out for text in notes[other]): raise Fail('worktree %s brief shows worktree %s work' % (tag, other))
+        finally:
+            for path in paths.values(): self.run(['git', 'worktree', 'remove', '--force', path], ok=(0, 128))
+            for folder in (base, base.parent):
+                try: folder.rmdir()
+                except OSError: pass
+        return 'each worktree brief shows only its own task'
+
     def s_undo(self):
         self.ws('start', '--undo')
         for label, now, before in zip(('index entries', 'staged content', 'unstaged content'),
@@ -298,6 +324,7 @@ def run_steps(smoke, mode):
         smoke.step('ws recap', lambda: smoke.s_text('recap'))
         smoke.step('ws pr-notes', lambda: smoke.s_text('pr-notes'))
         smoke.step('MCP initialize + tools/list', smoke.s_mcp)
+        smoke.step('two worktrees (save lands on its own task)', smoke.s_worktrees)
         smoke.step('ws start --undo restores repo', smoke.s_undo)
     if mode == 'source': smoke.skip('package contents', 'no build in --source mode')
     else: smoke.step('package contents', smoke.s_package)

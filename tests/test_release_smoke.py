@@ -8,7 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = ('ws --version', 'ws demo', 'ws start --yes', 'ws remember + checkpoint', 'ws doctor --text', 'ws recap', 'ws pr-notes',
-        'MCP initialize + tools/list', 'ws start --undo restores repo')
+        'MCP initialize + tools/list', 'two worktrees (save lands on its own task)', 'ws start --undo restores repo')
 
 
 class ReleaseSmokeTests(unittest.TestCase):
