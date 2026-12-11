@@ -430,6 +430,14 @@ class StartTests(unittest.TestCase):
         self.assertFalse((self.repo / '.codex/config.toml').exists())
         self.assertEqual(link.read_bytes(), before)
 
+    def test_claude_linked_worktrees_stay_out_of_git_status_and_undo_restores_exclude(self):
+        before = (self.repo / '.git/info/exclude').read_bytes()
+        self.assertEqual(self.start('--yes')[0], 0)
+        subprocess.run(['git', '-C', str(self.repo), 'worktree', 'add', '-q', str(self.repo / '.claude/worktrees/x'), '-b', 'x'], check=True)
+        self.assertEqual(subprocess.check_output(['git', 'status', '--porcelain'], cwd=self.repo), b'')
+        self.assertEqual(self.start('--undo')[0], 0)
+        self.assertEqual((self.repo / '.git/info/exclude').read_bytes(), before)
+
     def test_preview_confirmation_external_memory_repeat_and_undo(self):
         before = (self.repo / '.git/info/exclude').read_bytes()
         code, _, preview = self.start('--dry-run')
