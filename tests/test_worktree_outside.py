@@ -1,3 +1,4 @@
+import os
 import subprocess
 import unittest
 from pathlib import Path
@@ -65,6 +66,7 @@ class WorktreeOutsideTests(unittest.TestCase):
         with self.assertRaises(core.WsError):
             core.inside(wt, core.read_roots(self.root))
 
+    @unittest.skipIf(os.name == 'nt', 'Windows file names cannot contain newlines, so the forged listing cannot be created')
     def test_newline_in_a_worktree_name_cannot_forge_a_listing(self):
         # Plain --porcelain does not quote newlines: this name would add a fake "worktree /" entry.
         self.started()
