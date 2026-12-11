@@ -29,16 +29,22 @@ class StartTests(unittest.TestCase):
         with contextlib.redirect_stdout(output), contextlib.redirect_stderr(preview): result = cli.main(['start', *args])
         return result, output.getvalue(), preview.getvalue().replace(os.sep, '/')
 
+    def start_ok(self, *args):
+        """Run ws start and fail with its stdout and stderr, so a flaky exit code names its cause in CI."""
+        code, out, err = self.start(*args)
+        self.assertEqual(code, 0, f'ws start {" ".join(args)} exited {code}\nstdout: {out}\nstderr: {err}')
+        return code, out, err
+
     def test_start_selects_assistants_and_undo_after_narrower_run(self):
         code, _, preview = self.start('--yes', '--assistants', 'claude')
         self.assertEqual(code, 0, preview)
         self.assertTrue((self.repo / '.claude/settings.local.json').exists())
         self.assertFalse((self.repo / '.codex/hooks.json').exists())
         self.assertNotIn('.codex/hooks.json', preview)
-        self.assertEqual(self.start('--undo', '--yes')[0], 0)
-        self.assertEqual(self.start('--yes', '--assistants', 'claude,codex')[0], 0)
-        self.assertEqual(self.start('--yes', '--assistants', 'claude')[0], 0)
-        self.assertEqual(self.start('--undo', '--yes')[0], 0)
+        self.start_ok('--undo', '--yes')
+        self.start_ok('--yes', '--assistants', 'claude,codex')
+        self.start_ok('--yes', '--assistants', 'claude')
+        self.start_ok('--undo', '--yes')
         self.assertFalse((self.repo / '.codex/hooks.json').exists())
         self.assertFalse((self.repo / '.claude/settings.local.json').exists())
 
@@ -49,7 +55,7 @@ class StartTests(unittest.TestCase):
         self.assertTrue((self.repo / '.codex/hooks.json').exists())
 
     def test_narrow_refresh_preserves_earlier_wiring_and_undo(self):
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         link = self.repo / '.ws-start.json'
         state = json.loads(link.read_text())
         before = {name: (self.repo / name).read_bytes() for name in state['files']}
@@ -63,7 +69,7 @@ class StartTests(unittest.TestCase):
             if name.startswith('.codex/') or name == 'AGENTS.override.md':
                 self.assertEqual((self.repo / name).read_bytes(), before[name])
                 self.assertNotIn(str(self.repo / name), preview)
-        self.assertEqual(self.start('--undo', '--yes')[0], 0)
+        self.start_ok('--undo', '--yes')
         for name in before:
             self.assertFalse((self.repo / name).exists(), name)
 
@@ -71,11 +77,11 @@ class StartTests(unittest.TestCase):
         default = self.start('--dry-run')
         explicit = self.start('--dry-run', '--assistants', 'claude,codex')
         self.assertEqual(default, explicit)
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         state = json.loads((self.repo / '.ws-start.json').read_text())
         files = {name: (self.repo / name).read_bytes() for name in state['files']}
-        self.assertEqual(self.start('--undo', '--yes')[0], 0)
-        self.assertEqual(self.start('--yes', '--assistants', 'claude,codex')[0], 0)
+        self.start_ok('--undo', '--yes')
+        self.start_ok('--yes', '--assistants', 'claude,codex')
         self.assertEqual({name: (self.repo / name).read_bytes() for name in files}, files)
 
     def test_unknown_start_assistant_has_valid_names(self):
@@ -87,7 +93,7 @@ class StartTests(unittest.TestCase):
         self.assertEqual(len(err.strip().splitlines()), 1)
 
     def test_widen_explicitly_after_narrow_start_and_undo(self):
-        self.assertEqual(self.start('--yes', '--assistants', 'claude')[0], 0)
+        self.start_ok('--yes', '--assistants', 'claude')
         code, output, _ = self.start('--yes')
         self.assertEqual(code, 0)
         self.assertIn('ws start --assistants claude,codex', output)
@@ -100,12 +106,12 @@ class StartTests(unittest.TestCase):
         self.assertIn('codex', state['assistants'])
         self.assertIn('.codex/hooks.json', state['files'])
         self.assertIn('.codex/config.toml', state['files'])
-        self.assertEqual(self.start('--undo', '--yes')[0], 0)
+        self.start_ok('--undo', '--yes')
         for name in state['files']:
             self.assertFalse((self.repo / name).exists(), name)
 
     def test_widen_preview_and_decline_do_not_change_existing_wiring(self):
-        self.assertEqual(self.start('--yes', '--assistants', 'claude')[0], 0)
+        self.start_ok('--yes', '--assistants', 'claude')
         link = self.repo / '.ws-start.json'
         before = link.read_bytes()
         code, _, preview = self.start('--dry-run', '--assistants', 'claude,codex')
@@ -118,7 +124,7 @@ class StartTests(unittest.TestCase):
             self.start('--assistants', 'claude,codex')
         self.assertEqual(link.read_bytes(), before)
         self.assertFalse((self.repo / '.codex/hooks.json').exists())
-        self.assertEqual(self.start('--undo', '--yes')[0], 0)
+        self.start_ok('--undo', '--yes')
 
     def test_empty_assistants_explains_valid_names(self):
         code, _, err = self.start('--yes', '--assistants', '')
@@ -144,11 +150,11 @@ class StartTests(unittest.TestCase):
         command = 'echo /synthetic/bin/ws --workspace-root /synthetic brief'
         target.write_text(json.dumps({'hooks': {'SessionStart': [{'hooks': [
             {'type': 'command', 'command': command}]}]}}))
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         self.assertIn(command, target.read_text())
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         self.assertIn(command, target.read_text())
-        self.assertEqual(self.start('--undo', '--yes')[0], 0)
+        self.start_ok('--undo', '--yes')
         self.assertIn(command, target.read_text())
 
     def test_jsonc_settings_error_names_the_file(self):
@@ -187,35 +193,35 @@ class StartTests(unittest.TestCase):
 
     def test_rerun_on_newer_kit_refreshes_unchanged_wiring_and_undo_still_restores(self):
         (self.repo / 'CLAUDE.local.md').write_bytes(b'Private Claude notes.\n')
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         fresh = (self.repo / 'CLAUDE.local.md').read_bytes()
         self.age_setup('CLAUDE.local.md', b'Private Claude notes.\n\nold instruction\n')
         code, _, err = self.start('--dry-run')
         self.assertEqual(code, 0); self.assertIn('Refresh repo setup', err)
         self.assertIn(b'old instruction', (self.repo / 'CLAUDE.local.md').read_bytes())  # dry run writes nothing
         self.assertEqual(json.loads((self.repo / '.ws-start.json').read_text())['kit_version'], '0.0.1')
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         self.assertEqual((self.repo / 'CLAUDE.local.md').read_bytes(), fresh)
         self.assertNotEqual(json.loads((self.repo / '.ws-start.json').read_text())['kit_version'], '0.0.1')
-        self.assertEqual(self.start('--undo')[0], 0)
+        self.start_ok('--undo')
         self.assertEqual((self.repo / 'CLAUDE.local.md').read_bytes(), b'Private Claude notes.\n')
 
     def test_guards_pack_on_and_off_refreshes_the_pre_tool_use_hook(self):
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         root = core.find_root(self.repo)
         hooks = lambda name: json.loads((self.repo / name).read_text())['hooks']
         self.assertNotIn('PreToolUse', hooks('.claude/settings.local.json'))
         core.pack_add(root, 'guards')
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         commands = lambda name: [h['command'] for entry in hooks(name)['PreToolUse'] for h in entry['hooks']]
         for name, client in (('.claude/settings.local.json', 'claude'), ('.codex/hooks.json', 'codex')):  # Windows quotes args
             self.assertTrue(any(c.endswith(core.command_line(['guard', '--hook', '--client', client])) for c in commands(name)), commands(name))
         self.assertEqual(json.loads((self.repo / '.ws-start.json').read_text())['hook_packs'], ['guards'])
         from ws import packs
         packs.remove(root, 'guards')
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         self.assertNotIn('PreToolUse', hooks('.claude/settings.local.json'))
-        self.assertEqual(self.start('--undo')[0], 0)
+        self.start_ok('--undo')
 
     def test_first_start_suggests_a_starter_pack_for_the_repo_type(self):
         (self.repo / 'package.json').write_text('{}\n')
@@ -225,7 +231,7 @@ class StartTests(unittest.TestCase):
         self.assertNotIn('Looks like', self.start('--yes')[1])  # rerun: no repeat
 
     def test_refresh_refuses_a_setup_file_committed_to_git(self):
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         self.age_setup('CLAUDE.local.md', b'old instruction\n')
         subprocess.run(['git', '-C', str(self.repo), 'add', '-f', 'CLAUDE.local.md'], check=True)
         code, _, err = self.start('--yes')
@@ -233,7 +239,7 @@ class StartTests(unittest.TestCase):
         self.assertEqual((self.repo / 'CLAUDE.local.md').read_bytes(), b'old instruction\n')
 
     def test_user_edited_wiring_is_kept_and_the_rest_still_refreshes(self):
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         fresh = (self.repo / 'CLAUDE.local.md').read_bytes()
         self.age_setup('CLAUDE.local.md', b'old claude instruction\n')
         self.age_setup('AGENTS.override.md', b'old instruction\n')
@@ -245,12 +251,12 @@ class StartTests(unittest.TestCase):
         self.assertEqual((self.repo / 'CLAUDE.local.md').read_bytes(), fresh)
         # Sol-1's reproduction: once the user restores the skipped file, a rerun refreshes it too.
         (self.repo / 'AGENTS.override.md').write_bytes(b'old instruction\n')
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         self.assertIn(b'remember', (self.repo / 'AGENTS.override.md').read_bytes())
 
     def test_claude_permissions_edit_does_not_freeze_hooks_and_undo_start_rewires(self):
         """Audit blocker: Claude Code writes `permissions` into settings.local.json; ws must merge, not give up."""
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         settings = self.repo / '.claude/settings.local.json'
         data = json.loads(settings.read_text()); data['permissions'] = {'allow': ['Bash(ls)']}
         data['hooks'].setdefault('SessionStart', []).append({'hooks': [{'type': 'command', 'command': 'echo mine'}]})
@@ -265,7 +271,7 @@ class StartTests(unittest.TestCase):
         state = json.loads((self.repo / '.ws-start.json').read_text())
         self.assertEqual(state['files']['.claude/settings.local.json']['sha'], hashlib.sha256(settings.read_bytes()).hexdigest())
         self.assertEqual(self.start('--yes')[1].count('Already'), 1)  # settled: nothing left pending
-        self.assertEqual(self.start('--undo')[0], 0)
+        self.start_ok('--undo')
         data = json.loads(settings.read_text())
         self.assertEqual(data, {'permissions': {'allow': ['Bash(ls)']}, 'hooks': {'SessionStart': [{'hooks': [{'type': 'command', 'command': 'echo mine'}]}]}})
         for name in ('CLAUDE.local.md', 'AGENTS.override.md', '.codex/hooks.json', '.mcp.json', '.codex/config.toml', '.ws-start.json'):
@@ -281,7 +287,7 @@ class StartTests(unittest.TestCase):
 
     def test_json_edit_during_refresh_confirmation_is_kept(self):
         """Reviewer repro: a permission added while the preview is open must survive the approved write."""
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         settings = self.repo / '.claude/settings.local.json'
         core.pack_add(core.find_root(self.repo), 'guards')
         def edit_then_yes():
@@ -298,7 +304,7 @@ class StartTests(unittest.TestCase):
         """Plugin mode wires no settings file; a pack makes ws add hooks to the user's existing one, edited meanwhile."""
         settings = self.repo / '.claude/settings.local.json'
         settings.parent.mkdir(); settings.write_text(json.dumps({'enabledPlugins': {repo_module.PLUGIN: True}}))
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         self.assertNotIn('hooks', json.loads(settings.read_text()))
         core.pack_add(core.find_root(self.repo), 'guards')
         def edit_then_yes():
@@ -310,7 +316,7 @@ class StartTests(unittest.TestCase):
         self.assertEqual(data['permissions'], {'allow': ['Bash(ls)']}); self.assertIn('PreToolUse', data['hooks']); self.assertIn('enabledPlugins', data)
 
     def test_json_replaced_by_invalid_json_during_refresh_confirmation_is_refused(self):
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         settings = self.repo / '.claude/settings.local.json'
         core.pack_add(core.find_root(self.repo), 'guards')
         def break_then_yes(): settings.write_text('{not json'); return 'y'
@@ -320,7 +326,7 @@ class StartTests(unittest.TestCase):
         self.assertEqual(settings.read_text(), '{not json')
 
     def test_json_edit_landing_just_before_undo_write_is_kept(self):
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         settings = self.repo / '.claude/settings.local.json'
         real, edited = repo_module.stripped, []
         def stripped_after_edit(name, raw, *rest):
@@ -329,61 +335,61 @@ class StartTests(unittest.TestCase):
                 edited.append(1); data = json.loads(raw); data['permissions'] = {'allow': ['Bash(ls)']}; settings.write_text(json.dumps(data))
             return result
         with mock.patch.object(repo_module, 'stripped', stripped_after_edit):
-            self.assertEqual(self.start('--undo')[0], 0)
+            self.start_ok('--undo')
         self.assertEqual(json.loads(settings.read_text()), {'permissions': {'allow': ['Bash(ls)']}})
 
     def test_users_empty_hook_event_and_version_key_survive_refresh_and_undo(self):
         """Reviewer finding: only what ws's removal emptied may be deleted, and `version` is the user's unless ws added it."""
         settings = self.repo / '.claude/settings.local.json'
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         data = json.loads(settings.read_text()); data['version'] = 77; data['hooks']['UserReserved'] = []; settings.write_text(json.dumps(data))
         self.assertIn('UserReserved', repo_module.stripped('.claude/settings.local.json', settings.read_bytes())['hooks'])
         core.pack_add(core.find_root(self.repo), 'guards')
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         data = json.loads(settings.read_text())
         self.assertEqual((data['version'], data['hooks']['UserReserved']), (77, [])); self.assertIn('PreToolUse', data['hooks'])
-        self.assertEqual(self.start('--undo')[0], 0)
+        self.start_ok('--undo')
         self.assertEqual(json.loads(settings.read_text()), {'version': 77, 'hooks': {'UserReserved': []}})
 
     def test_undo_restores_a_users_json_file_with_empty_events_and_version_byte_for_byte(self):
         settings = self.repo / '.claude/settings.local.json'
         settings.parent.mkdir(); original = b'{"version": 3, "hooks": {"Stop": []}, "permissions": {"allow": []}}\n'; settings.write_bytes(original)
-        self.assertEqual(self.start('--yes')[0], 0)
-        self.assertEqual(self.start('--undo')[0], 0)
+        self.start_ok('--yes')
+        self.start_ok('--undo')
         self.assertEqual(settings.read_bytes(), original)
 
     def test_undo_removes_the_version_key_cursor_hooks_got_from_ws_but_not_a_users(self):
         detect = [{'assistant': 'cursor', 'cli_available': True, 'apps': []}]
         hooks = self.repo / '.cursor/hooks.json'
         with mock.patch('ws.setup.detect', return_value=detect):
-            self.assertEqual(self.start('--yes')[0], 0)
+            self.start_ok('--yes')
             self.assertEqual(json.loads(hooks.read_text())['version'], 1)
-            self.assertEqual(self.start('--undo')[0], 0)
+            self.start_ok('--undo')
             self.assertFalse(hooks.exists())
-            self.assertEqual(self.start('--yes')[0], 0)
+            self.start_ok('--yes')
             data = json.loads(hooks.read_text()); data['version'] = 77; hooks.write_text(json.dumps(data))
-            self.assertEqual(self.start('--undo')[0], 0)
+            self.start_ok('--undo')
         self.assertEqual(json.loads(hooks.read_text()), {'version': 77})
 
     def test_undo_keeps_cursor_hooks_version_when_the_user_added_their_own_hook(self):
         detect = [{'assistant': 'cursor', 'cli_available': True, 'apps': []}]
         hooks = self.repo / '.cursor/hooks.json'
         with mock.patch('ws.setup.detect', return_value=detect):
-            self.assertEqual(self.start('--yes')[0], 0)
+            self.start_ok('--yes')
             data = json.loads(hooks.read_text()); data['hooks']['afterFileEdit'] = [{'command': 'echo mine'}]; hooks.write_text(json.dumps(data))
-            self.assertEqual(self.start('--undo')[0], 0)
+            self.start_ok('--undo')
         self.assertEqual(json.loads(hooks.read_text()), {'version': 1, 'hooks': {'afterFileEdit': [{'command': 'echo mine'}]}})  # Cursor needs the version
 
     def test_undo_restores_a_zero_byte_json_file_as_zero_bytes(self):
         for name in ('.claude/settings.local.json', '.mcp.json'):
             (self.repo / name).parent.mkdir(exist_ok=True); (self.repo / name).write_bytes(b'')
-        self.assertEqual(self.start('--yes')[0], 0)
-        self.assertEqual(self.start('--undo')[0], 0)
+        self.start_ok('--yes')
+        self.start_ok('--undo')
         for name in ('.claude/settings.local.json', '.mcp.json'): self.assertEqual((self.repo / name).read_bytes(), b'', name)
 
     def test_undo_continues_after_the_user_deleted_a_json_file_ws_merged_into(self):
         mine = self.repo / '.mcp.json'; mine.write_text('{"mcpServers": {"other": {"command": "x"}}}')
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         mine.unlink(); (self.repo / '.claude/settings.local.json').unlink()
         code, _, err = self.start('--undo')
         self.assertEqual(code, 0, err); self.assertNotIn('Kept edited', err)
@@ -392,26 +398,26 @@ class StartTests(unittest.TestCase):
         self.assertNotIn('ws:start', (self.repo / '.git/info/exclude').read_text())
 
     def test_refresh_and_undo_keep_other_mcp_servers_and_delete_ws_only_files(self):
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         mcp = self.repo / '.mcp.json'
         data = json.loads(mcp.read_text()); data['mcpServers']['other'] = {'command': 'x'}; mcp.write_text(json.dumps(data))
         self.age_setup('CLAUDE.local.md', b'old instruction\n')
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         servers = json.loads(mcp.read_text())['mcpServers']
         self.assertEqual(sorted(servers), ['ai-dev-workspace', 'other'])
-        self.assertEqual(self.start('--undo')[0], 0)
+        self.start_ok('--undo')
         self.assertEqual(json.loads(mcp.read_text()), {'mcpServers': {'other': {'command': 'x'}}})
 
     def test_undo_deletes_edited_ws_created_json_when_only_ws_entries_remain(self):
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         hooks = self.repo / '.codex/hooks.json'
         data = json.loads(hooks.read_text()); data['note'] = 'x'; hooks.write_text(json.dumps(data))
         data.pop('note'); hooks.write_text(json.dumps(data, indent=4))  # reformatted, same content: sha differs
-        self.assertEqual(self.start('--undo')[0], 0)
+        self.start_ok('--undo')
         self.assertFalse(hooks.exists())
 
     def test_rerun_with_an_older_kit_never_downgrades_newer_setup(self):
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         self.age_setup('CLAUDE.local.md', b'newer instruction\n')
         link = self.repo / '.ws-start.json'; state = json.loads(link.read_text())
         state['kit_version'] = '99.0.0'; link.write_text(json.dumps(state))
@@ -421,7 +427,7 @@ class StartTests(unittest.TestCase):
 
     def test_newer_setup_without_codex_config_is_left_unchanged(self):
         # Luna's reproduction: a newer record missing the Codex config must not get one created by an older kit.
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         link = self.repo / '.ws-start.json'; state = json.loads(link.read_text())
         state['files'].pop('.codex/config.toml', None); (self.repo / '.codex/config.toml').unlink()
         state['kit_version'] = '99.0.0'; link.write_text(json.dumps(state)); before = link.read_bytes()
@@ -443,7 +449,7 @@ class StartTests(unittest.TestCase):
         code, _, preview = self.start('--dry-run')
         self.assertEqual(code, 0); self.assertIn('CLAUDE.local.md', preview); self.assertIn('.claude/settings.local.json', preview)
         self.assertIn((self.home / '.ai-dev-workspace/repo').resolve().as_posix(), preview)
-        with mock.patch('builtins.input', return_value='n') as ask: self.assertEqual(self.start()[0], 0)
+        with mock.patch('builtins.input', return_value='n') as ask: self.start_ok()
         ask.assert_called_once(); self.assertFalse((self.home / '.ai-dev-workspace').exists())
         with mock.patch('builtins.input', return_value='y') as ask: code, output, preview = self.start()
         ask.assert_called_once(); self.assertEqual(code, 0); self.assertEqual(len(output.splitlines()), 3)
@@ -456,7 +462,7 @@ class StartTests(unittest.TestCase):
         self.assertFalse((self.home / '.claude').exists()); self.assertFalse((self.home / '.codex').exists())
         self.assertEqual(subprocess.check_output(['git', 'status', '--porcelain'], cwd=self.repo), b'')
         snapshot = {p: p.read_bytes() for p in self.repo.rglob('*') if p.is_file()}
-        self.assertEqual(self.start('--yes')[0], 0); self.assertEqual(snapshot, {p:p.read_bytes() for p in self.repo.rglob('*') if p.is_file()})
+        self.start_ok('--yes'); self.assertEqual(snapshot, {p:p.read_bytes() for p in self.repo.rglob('*') if p.is_file()})
         core.checkpoint(workspace, task['id'], 'in_progress', 'Continue the saved next action')
         subprocess.run(['git', 'checkout', '-q', '--detach'], check=True)
         code, output, _ = self.start('--undo')
@@ -465,7 +471,7 @@ class StartTests(unittest.TestCase):
         self.assertEqual(subprocess.check_output(['git', 'status', '--porcelain'], cwd=self.repo), b'')
         self.assertTrue((workspace / 'workspace.json').exists())
         subprocess.run(['git', 'checkout', '-q', 'feature/synthetic'], check=True)
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         self.assertIn('Continue the saved next action', core.task_read(workspace, task['id'])['text'])
 
     def test_prompt_mentions_memory_imports_only_when_previewed(self):
@@ -489,18 +495,18 @@ class StartTests(unittest.TestCase):
                      'AGENTS.override.md': b'Private Codex notes.\n'}
         for name, content in originals.items():
             (self.repo / name).write_bytes(content)
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         for name, content in originals.items():
             self.assertTrue((self.repo / name).read_bytes().startswith(content))
             self.assertIn(instruction, (self.repo / name).read_text())
-        self.assertEqual(self.start('--undo')[0], 0)
+        self.start_ok('--undo')
         for name, content in originals.items():
             self.assertEqual((self.repo / name).read_bytes(), content)
 
     def test_existing_local_settings_restored_and_user_edits_kept(self):
         local = self.repo / '.claude/settings.local.json'; local.parent.mkdir()
         local.write_text('{"permissions":{"allow":["Read"]},"hooks":{}}')
-        before = local.read_bytes(); self.assertEqual(self.start('--yes')[0], 0)
+        before = local.read_bytes(); self.start_ok('--yes')
         link = self.repo / '.ws-start.json'; state = json.loads(link.read_text())
         saved = local.read_bytes(); exclude = state['exclude']; state['exclude'] = str(self.home / 'elsewhere')
         link.write_text(json.dumps(state)); self.assertEqual(self.start('--undo')[0], 2); self.assertEqual(local.read_bytes(), saved)
@@ -511,13 +517,13 @@ class StartTests(unittest.TestCase):
         self.assertEqual(self.start('--undo')[0], 2); self.assertEqual(local.read_bytes(), saved); self.assertTrue(link.exists())
         git_exclude.write_bytes(original)
         (self.repo / '.git/info/exclude').write_bytes((self.repo / '.git/info/exclude').read_bytes() + b'\nuser-pattern\n')
-        self.assertEqual(self.start('--undo')[0], 0); self.assertEqual(local.read_bytes(), before)
+        self.start_ok('--undo'); self.assertEqual(local.read_bytes(), before)
         self.assertIn(b'user-pattern', (self.repo / '.git/info/exclude').read_bytes())
-        self.assertEqual(self.start('--yes')[0], 0); local.unlink()
-        self.assertEqual(self.start('--undo')[0], 0); self.assertFalse(local.exists())  # deleted by the user: nothing of ws's is left to take out
+        self.start_ok('--yes'); local.unlink()
+        self.start_ok('--undo'); self.assertFalse(local.exists())  # deleted by the user: nothing of ws's is left to take out
 
     def test_readable_branch_id_has_no_saved_placeholder_next(self):
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         root = core.find_root(); task = core.task_list(root)[0]
         self.assertEqual(task['id'], 'feature-synthetic')
         record = core.task_read(root, task['id'], ['Next action'])
@@ -532,14 +538,14 @@ class StartTests(unittest.TestCase):
         core.init(root, 'synthetic', repos=[str(self.repo.resolve())], clients=[])
         core.task_new(root, 'feature-synthetic', 'User record', branch='feature/other', repo=str(self.repo.resolve()))
         before = core.task_path(root, 'feature-synthetic').read_bytes()
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         tasks = core.task_list(root); self.assertEqual(len(tasks), 2)
         current = next(t for t in tasks if t['branch'] == 'feature/synthetic')
         self.assertRegex(current['id'], r'^feature-synthetic-[0-9a-f]{8}$')
         self.assertEqual(before, core.task_path(root, 'feature-synthetic').read_bytes())
 
     def test_brief_without_branch_task_teaches_branch_or_explicit_task(self):
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         root = core.find_root()
         subprocess.run(['git', '-C', str(self.repo), 'switch', '-q', '-c', 'unstarted'], check=True)
         # git_timeout() is 2 s for hook-path probes; a loaded CI runner's cold /usr/bin/git can exceed it, and the hint
@@ -554,7 +560,7 @@ class StartTests(unittest.TestCase):
         from ws import repo as repo_mod
         git = lambda repo, *a: subprocess.run(['git', '-C', str(repo), *a], check=True, capture_output=True)
         git(self.repo, 'switch', '-q', '-C', 'main')
-        self.assertEqual(self.start('--yes')[0], 0); root = core.find_root(); repo = self.repo.resolve()
+        self.start_ok('--yes'); root = core.find_root(); repo = self.repo.resolve()
         self.assertEqual(core.task_list(root)[0]['id'], 'main')
         self.assertEqual(core.session_task(root, str(repo)), 'main')  # hook reuses the task start made
         self.assertEqual(len(core.task_list(root)), 1)
@@ -563,7 +569,7 @@ class StartTests(unittest.TestCase):
         self.assertIn('Branch feature/login has no task yet: the first ws remember or ws checkpoint creates and claims it.', core.brief(root))
         hooked = core.session_task(root, str(repo))
         self.assertEqual(repo_mod.branch_task(root, repo, 'feature/login'), hooked)
-        self.assertEqual(self.start('--yes')[0], 0); self.assertEqual(len(core.task_list(root)), 2)
+        self.start_ok('--yes'); self.assertEqual(len(core.task_list(root)), 2)
         git(self.repo, 'switch', '-q', '-c', 'other'); core.task_new(root, 'T-9', 'Other', branch='other', repo=str(repo))
         self.assertIn('Branch other has task T-9: the next ws remember or ws checkpoint claims it, or run ws claim T-9.', core.brief(root))
         # Reverse order in a fresh workspace: hook first, then start's resolver.
@@ -583,13 +589,13 @@ class StartTests(unittest.TestCase):
         core.task_new(root, 'BR-legacy', 'Legacy branch', branch='feature/synthetic', repo=str(self.repo.resolve()))
         core.claim(root, 'BR-legacy', 'local')
         core.checkpoint(root, 'BR-legacy', 'in_progress', 'Preserve this saved step')
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         self.assertEqual([t['id'] for t in core.task_list(root)], ['BR-legacy'])
         self.assertIn('Preserve this saved step', core.brief(root))
 
     def test_repeat_status_uses_this_repo_and_portable_names_are_bounded(self):
         from ws import repo
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         root = core.find_root(); task = core.task_list(root)[0]['id']
         core.task_new(root, 'AAA', 'Other repo task', branch='feature/synthetic', repo=str(self.home / 'other-repo'))
         self.assertIn('Next: task ' + task, self.start('--yes')[1])
@@ -616,7 +622,7 @@ class StartTests(unittest.TestCase):
             core.checkpoint(root, task, 'ready', template)
             return result
         with mock.patch.object(core, 'claim', side_effect=claim_then_checkpoint):
-            self.assertEqual(self.start('--yes')[0], 0)
+            self.start_ok('--yes')
         record = core.task_read(core.find_root(), 'feature-synthetic', ['Next action'])
         self.assertEqual(record['sections']['Next action'], template)
         self.assertEqual(record['meta']['checkpoint_count'], '1')
@@ -643,14 +649,14 @@ class StartTests(unittest.TestCase):
         self.assertEqual(subprocess.check_output(['git', 'status', '--porcelain']), b'')
 
     def test_start_after_undo_that_kept_a_file_never_reports_already_set_up(self):
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         (self.repo / 'CLAUDE.local.md').write_text('User changed this file\n')
         self.assertEqual(self.start('--undo')[0], 2)
         code, out, err = self.start('--yes')
         self.assertNotEqual(code, 0); self.assertIn('incomplete', err)
         (self.repo / 'CLAUDE.local.md').unlink()
-        self.assertEqual(self.start('--undo')[0], 0)
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--undo')
+        self.start_ok('--yes')
         self.assertEqual((self.repo / '.git/info/exclude').read_text().count('# ws:start:'), 1)
 
     def test_interrupted_setup_reports_partial_and_can_be_undone(self):
@@ -658,9 +664,9 @@ class StartTests(unittest.TestCase):
             self.assertEqual(self.start('--yes')[0], 2)
         code, output, _ = self.start('--yes')
         self.assertEqual(code, 2); self.assertIn('Partial setup', output)
-        self.assertEqual(self.start('--undo')[0], 0)
+        self.start_ok('--undo')
         self.assertEqual(subprocess.check_output(['git', 'status', '--porcelain']), b'')
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
 
     def test_existing_codex_config_is_manual_and_never_read_or_written(self):
         config = self.repo / '.codex/config.toml'; config.parent.mkdir()
@@ -674,7 +680,7 @@ class StartTests(unittest.TestCase):
         self.assertNotIn('.codex/config.toml', state['files'])
         self.assertIn('manual step pending', cli.text_doctor(core.doctor(core.find_root())))
         self.assertIn('manual step pending', self.start('--yes')[1])
-        self.assertEqual(self.start('--undo')[0], 0); self.assertEqual(config.read_bytes(), original)
+        self.start_ok('--undo'); self.assertEqual(config.read_bytes(), original)
 
     def test_old_setup_manual_status_requires_confirmation(self):
         config, _ = self.old_start(); config.write_bytes(b'not TOML')
@@ -690,17 +696,17 @@ class StartTests(unittest.TestCase):
         self.assertFalse((self.repo / '.ws-start.json').exists())
 
     def test_new_codex_config_is_owned_and_undo_removes_it(self):
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         config = self.repo / '.codex/config.toml'; workspace = core.find_root()
         self.assertEqual(config.read_text(), core.codex_mcp_config(workspace))
         self.assertTrue(core.client_connected(workspace, 'codex'))
         self.assertFalse(config.with_name('config.toml.ws-backup').exists())
-        self.assertEqual(self.start('--undo')[0], 0); self.assertFalse(config.exists())
+        self.start_ok('--undo'); self.assertFalse(config.exists())
         self.assertEqual(subprocess.check_output(['git', 'status', '--porcelain']), b'')
 
     def custom_codex(self, edit=lambda block: block, eol='\n'):
         """beta.6-style setup whose .codex/config.toml the user extended; `edit` may damage the ws block."""
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         config = self.repo / '.codex/config.toml'; block = core.codex_mcp_config(core.find_root())
         text = '# mine\n[mcp_servers.other]\ncommand = "other"\n\n' + edit(block) + '\n[profiles.fast]\nmodel = "x"\n'
         config.write_bytes(text.replace('\n', eol).encode('utf-8'))  # explicit bytes: same on every OS
@@ -715,7 +721,7 @@ class StartTests(unittest.TestCase):
         self.assertNotIn('Setup is incomplete', err)
         self.assertEqual(config.read_bytes(), before)
         self.assertEqual(json.loads(link.read_text())['kit_version'], core.kit_meta()['version'])
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
 
     def assert_codex_pending(self, edit, eol='\n'):
         config, link, before = self.custom_codex(edit, eol)
@@ -751,13 +757,13 @@ class StartTests(unittest.TestCase):
         self.assert_codex_pending(lambda b: b + '\n' + b)
 
     def test_missing_recorded_file_still_reports_incomplete_setup(self):
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         (self.repo / 'CLAUDE.local.md').unlink()
         code, _, err = self.start('--yes')
         self.assertEqual(code, 2); self.assertIn('Setup is incomplete or local files changed; review them, then ws start --undo before retrying.', err)
 
     def test_codex_write_installs_global_config_even_when_project_is_connected(self):
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         project = self.repo / '.codex/config.toml'
         self.assertTrue(project.is_file())
         with mock.patch.object(Path, 'home', return_value=self.home):
@@ -766,7 +772,7 @@ class StartTests(unittest.TestCase):
             self.assertTrue((self.home / '.codex/config.toml').is_file())
 
     def test_codex_connection_parses_bracket_in_quoted_args(self):
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         workspace = core.find_root()
         server = dict(command='python3', args=['/tmp/a]b/server.py'])
         with mock.patch('ws.core.mcp_command', return_value=server):
@@ -777,7 +783,7 @@ class StartTests(unittest.TestCase):
                 self.assertTrue(core.client_connected(workspace, 'codex'))
 
     def test_codex_connection_accepts_indented_values_and_honors_indented_disable(self):
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         workspace = core.find_root(); config = self.repo / '.codex/config.toml'
         block = core.codex_mcp_config(workspace).replace('\nenabled', '\n  enabled').replace('\ncommand', '\n  command').replace('\nargs', '\n  args')
         config.write_text(block)
@@ -787,7 +793,7 @@ class StartTests(unittest.TestCase):
             self.assertFalse(core.client_connected(workspace, 'codex'))
 
     def test_codex_connection_reads_quoted_field_names(self):
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         workspace = core.find_root(); config = self.repo / '.codex/config.toml'
         block = core.codex_mcp_config(workspace).replace('enabled = true', '"enabled" = true').replace('command =', '"command" =').replace('args =', '"args" =')
         config.write_text(block)
@@ -797,14 +803,14 @@ class StartTests(unittest.TestCase):
             self.assertFalse(core.client_connected(workspace, 'codex'))
 
     def test_codex_connection_accepts_trailing_table_comment(self):
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         workspace = core.find_root(); config = self.repo / '.codex/config.toml'
         config.write_text(core.codex_mcp_config(workspace).replace(']\nenabled', '] # server table\nenabled'))
         with mock.patch.object(Path, 'cwd', return_value=self.repo):
             self.assertTrue(core.client_connected(workspace, 'codex'))
 
     def test_codex_connection_handles_indented_table_and_bounds_its_section(self):
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         workspace = core.find_root(); config = self.repo / '.codex/config.toml'
         block = core.codex_mcp_config(workspace).replace('[mcp_servers', '  [mcp_servers').replace('\nenabled', '\n  enabled').replace('\ncommand', '\n  command').replace('\nargs', '\n  args')
         config.write_text(block)
@@ -815,7 +821,7 @@ class StartTests(unittest.TestCase):
             self.assertFalse(core.client_connected(workspace, 'codex'))
 
     def test_codex_config_keeps_non_bmp_path_as_valid_unicode(self):
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         workspace = core.find_root()
         server = dict(command='/tmp/🦄/python', args=['/tmp/🦄/server.py'])
         with mock.patch('ws.core.mcp_command', return_value=server):
@@ -826,7 +832,7 @@ class StartTests(unittest.TestCase):
                 self.assertTrue(core.client_connected(workspace, 'codex'))
 
     def test_global_codex_write_refuses_disabled_quoted_workspace_table(self):
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         config = self.home / '.codex/config.toml'; config.parent.mkdir()
         config.write_text('["mcp_servers" . "ai-dev-workspace"]\nenabled = false\ncommand = "old"\nargs = []\n')
         before = config.read_bytes()
@@ -836,7 +842,7 @@ class StartTests(unittest.TestCase):
         self.assertEqual(config.read_bytes(), before)
 
     def test_global_codex_write_refuses_workspace_entry_in_parent_table(self):
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         config = self.home / '.codex/config.toml'; config.parent.mkdir()
         config.write_text('[mcp_servers]\nai-dev-workspace = { enabled = false, command = "old", args = [] }\n')
         before = config.read_bytes()
@@ -846,7 +852,7 @@ class StartTests(unittest.TestCase):
         self.assertEqual(config.read_bytes(), before)
 
     def test_project_codex_parent_entry_blocks_global_connected_fallback(self):
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         workspace = core.find_root(); project = self.repo / '.codex/config.toml'; project.parent.mkdir(exist_ok=True)
         project.write_text('[mcp_servers]\nai-dev-workspace = { enabled = false, command = "other", args = [] }\n')
         global_config = self.home / '.codex/config.toml'; global_config.parent.mkdir()
@@ -855,7 +861,7 @@ class StartTests(unittest.TestCase):
             self.assertFalse(core.client_connected(workspace, 'codex'))
 
     def test_global_codex_write_refuses_quoted_root_server_table(self):
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         config = self.home / '.codex/config.toml'; config.parent.mkdir()
         config.write_text('"mcp_servers" = { "ai-dev-workspace" = { enabled = false } }\n')
         before = config.read_bytes()
@@ -865,7 +871,7 @@ class StartTests(unittest.TestCase):
         self.assertEqual(config.read_bytes(), before)
 
     def test_global_codex_write_refuses_unicode_escaped_workspace_key(self):
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         config = self.home / '.codex/config.toml'; config.parent.mkdir()
         config.write_text('[mcp_servers."ai-dev-\\u0077orkspace"]\nenabled = false\ncommand = "old"\nargs = []\n')
         before = config.read_bytes()
@@ -875,7 +881,7 @@ class StartTests(unittest.TestCase):
         self.assertEqual(config.read_bytes(), before)
 
     def test_global_codex_write_finds_workspace_key_after_nested_array_value(self):
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         workspace = core.find_root(); config = self.home / '.codex/config.toml'; config.parent.mkdir()
         original = 'values = [\n  [1, 2],\n]\nmcp_servers.ai-dev-workspace.command = "other"\n'; config.write_text(original)
         with mock.patch.object(Path, 'cwd', return_value=self.repo):
@@ -916,21 +922,21 @@ class StartTests(unittest.TestCase):
             self.assertTrue(core.client_connected(workspace, 'codex'))
 
     def test_codex_client_connected_rejects_invalid_enabled_value(self):
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         workspace = core.find_root(); server = core.mcp_command(workspace)
         config = self.repo / '.codex/config.toml'
         config.write_text(core.codex_mcp_config(workspace).replace('enabled = true', 'enabled = "false"'))
         with mock.patch.object(Path, 'cwd', return_value=self.repo): self.assertFalse(core.client_connected(workspace, 'codex'))
 
     def test_codex_client_connected_parses_final_enabled_scalar_without_newline(self):
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         workspace = core.find_root(); server = core.mcp_command(workspace)
         config = self.repo / '.codex/config.toml'
         config.write_text('[mcp_servers.ai-dev-workspace]\ncommand = ' + json.dumps(server['command']) + '\nargs = ' + json.dumps(server['args']) + '\nenabled = true')
         with mock.patch.object(Path, 'cwd', return_value=self.repo): self.assertTrue(core.client_connected(workspace, 'codex'))
 
     def test_global_codex_write_allows_server_key_inside_other_table(self):
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         workspace = core.find_root(); config = self.home / '.codex/config.toml'; config.parent.mkdir()
         original = '[other]\nmcp_servers = {}\n'; config.write_text(original)
         with mock.patch.object(Path, 'cwd', return_value=self.repo):
@@ -955,7 +961,7 @@ class StartTests(unittest.TestCase):
         self.assertEqual(record.read_text(), '{"user": "keep"}\n')
 
     def old_start(self):
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         config = self.repo / '.codex/config.toml'; config.unlink(missing_ok=True)
         link = self.repo / '.ws-start.json'; state = json.loads(link.read_text()); state['files'].pop('.codex/config.toml', None)
         old = base64.b64decode(state['exclude_block']); block = old.replace(b'/.codex/config.toml\n', b'')
@@ -996,12 +1002,12 @@ class StartTests(unittest.TestCase):
     def test_existing_start_gets_codex_connection_after_one_confirm(self):
         config, _ = self.old_start()
         hooks = (self.repo / '.codex/hooks.json').read_bytes()
-        with mock.patch('builtins.input', return_value='n') as ask: self.assertEqual(self.start()[0], 0)
+        with mock.patch('builtins.input', return_value='n') as ask: self.start_ok()
         ask.assert_called_once(); self.assertFalse(config.exists())
-        with mock.patch('builtins.input', return_value='y') as ask: self.assertEqual(self.start()[0], 0)
+        with mock.patch('builtins.input', return_value='y') as ask: self.start_ok()
         ask.assert_called_once(); self.assertTrue(core.client_connected(core.find_root(), 'codex'))
         self.assertEqual((self.repo / '.codex/hooks.json').read_bytes(), hooks)
-        self.assertEqual(self.start('--undo')[0], 0); self.assertEqual(subprocess.check_output(['git', 'status', '--porcelain']), b'')
+        self.start_ok('--undo'); self.assertEqual(subprocess.check_output(['git', 'status', '--porcelain']), b'')
 
     def test_codex_migration_undo_recovers_interrupted_exclusion_write(self):
         _, exclude = self.old_start(); write = core.atomic_write
@@ -1009,7 +1015,7 @@ class StartTests(unittest.TestCase):
             if Path(target).resolve() == exclude.resolve(): raise OSError('fixture interrupted exclude write')
             return write(target, data)
         with mock.patch('ws.repo.core.atomic_write', side_effect=interrupted): self.assertEqual(self.start('--yes')[0], 2)
-        self.assertEqual(self.start('--undo')[0], 0)
+        self.start_ok('--undo')
         self.assertEqual(subprocess.check_output(['git', 'status', '--porcelain']), b'')
 
     def test_new_start_undo_recovers_interrupted_exclusion_write(self):
@@ -1018,7 +1024,7 @@ class StartTests(unittest.TestCase):
             if Path(target).resolve() == exclude.resolve(): raise OSError('fixture interrupted first exclude write')
             return write(target, data)
         with mock.patch('ws.repo.core.atomic_write', side_effect=interrupted): self.assertEqual(self.start('--yes')[0], 2)
-        self.assertEqual(self.start('--undo')[0], 0); self.assertEqual(exclude.read_bytes(), before)
+        self.start_ok('--undo'); self.assertEqual(exclude.read_bytes(), before)
         self.assertEqual(subprocess.check_output(['git', 'status', '--porcelain']), b'')
 
     def test_new_start_undo_recovers_when_partial_exclude_line_preexisted(self):
@@ -1030,7 +1036,7 @@ class StartTests(unittest.TestCase):
                 raise OSError('fixture interrupted first exclude write')
             return write(target, data)
         with mock.patch('ws.repo.core.atomic_write', side_effect=interrupted): self.assertEqual(self.start('--yes')[0], 2)
-        self.assertEqual(self.start('--undo')[0], 0)
+        self.start_ok('--undo')
         self.assertEqual(exclude.read_bytes(), before)
         self.assertEqual(subprocess.check_output(['git', 'status', '--porcelain']), b'')
 
@@ -1038,9 +1044,9 @@ class StartTests(unittest.TestCase):
         config = self.repo / '.codex/config.toml'; config.parent.mkdir(); config.write_text('model="fixture"\n')
         backup = config.with_name('config.toml.ws-backup'); backup.write_text('Earlier backup\n')
         subprocess.run(['git', 'add', '.codex/config.toml'], check=True)
-        self.assertEqual(self.start('--yes')[0], 0)
+        self.start_ok('--yes')
         self.assertEqual(config.read_text(), 'model="fixture"\n'); self.assertEqual(backup.read_text(), 'Earlier backup\n')
-        self.assertEqual(self.start('--undo')[0], 0)
+        self.start_ok('--undo')
         self.assertEqual(config.read_text(), 'model="fixture"\n'); self.assertEqual(backup.read_text(), 'Earlier backup\n')
 
     def test_codex_start_refuses_project_config_symlink(self):
@@ -1078,12 +1084,12 @@ class StartTests(unittest.TestCase):
             self.assertTrue((self.repo / name).exists()); self.assertIn(name, preview)
         self.assertTrue((self.repo / '.cursor/rules/ws-current-task.mdc').read_text().startswith('---\n'))
         self.assertEqual(subprocess.check_output(['git', 'status', '--porcelain']), b'')
-        self.assertEqual(self.start('--undo')[0], 0)
+        self.start_ok('--undo')
         self.assertEqual(subprocess.check_output(['git', 'status', '--porcelain']), b'')
         with mock.patch('ws.setup.detect', return_value=detected): self.assertEqual(self.start('--yes', '--undo', '--dry-run')[0], 2)
 
     def test_doctor_sees_claude_connected_in_a_started_repo(self):
-        self.assertEqual(self.start('--yes')[0], 0); root = core.find_root()
+        self.start_ok('--yes'); root = core.find_root()
         self.assertTrue(core.client_connected(root, 'claude'))
         self.assertTrue(core.doctor(root)['configured_clients']['claude'])
         self.assertFalse(core.client_connected(root, 'claude', global_only=True))  # ws connect still writes the workspace file
@@ -1095,7 +1101,7 @@ class StartTests(unittest.TestCase):
 
     def test_global_codex_connection_skips_manual_paste_and_project_creation(self):
         config = self.repo / '.codex/config.toml'; config.parent.mkdir(); original = b'not TOML: \xff'; config.write_bytes(original)
-        self.assertEqual(self.start('--yes')[0], 0); root = core.find_root()
+        self.start_ok('--yes'); root = core.find_root()
         global_config = self.home / '.codex/config.toml'; global_config.parent.mkdir()
         global_config.write_text(core.codex_mcp_config(root)); global_before = global_config.read_bytes()
         code, output, preview = self.start('--yes')
@@ -1103,10 +1109,10 @@ class StartTests(unittest.TestCase):
         self.assertNotIn('manual step pending', output + preview); self.assertNotIn('[mcp_servers', preview)
         report = core.doctor(root); self.assertTrue(report['configured_clients']['codex'])
         self.assertEqual(report['codex_manual_pending'], []); self.assertNotIn('manual step pending', cli.text_doctor(report))
-        self.assertEqual(config.read_bytes(), original); self.assertEqual(self.start('--undo')[0], 0)
+        self.assertEqual(config.read_bytes(), original); self.start_ok('--undo')
         config.unlink(); code, output, preview = self.start('--yes')
         self.assertEqual(code, 0); self.assertIn('connected via global config', output); self.assertFalse(config.exists())
         self.assertEqual(global_config.read_bytes(), global_before)
         global_config.unlink(); config.write_text(core.codex_mcp_config(root))
         self.assertTrue(core.client_connected(root, 'codex'))
-        config.unlink(); self.assertEqual(self.start('--undo')[0], 0)
+        config.unlink(); self.start_ok('--undo')
