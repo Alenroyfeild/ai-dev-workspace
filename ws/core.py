@@ -2291,8 +2291,26 @@ def _task_git(root, task_id, *args):
         return ''
 
 
+_COMMON_DIRS = {}
+
+
+def _common_dir(path):
+    """Absolute Git common dir of the checkout at path ('' outside Git); all worktrees of one repo share it."""
+    key = str(path)
+    if key not in _COMMON_DIRS:  # fixed for a path, so read it once per process
+        out = git_read(path, 'rev-parse', '--git-common-dir').strip()
+        _COMMON_DIRS[key] = str((Path(path) / out).resolve()) if out else ''
+    return _COMMON_DIRS[key]
+
+
 def _on_current_branch(root, task):
     if not task['branch']: return True
+    try:  # cwd in another worktree of the task's repo: that checkout's branch is the one that counts
+        repo = task_read(root, task['id'], ['Objective'])['meta'].get('repo')
+        theirs = _common_dir(inside(repo_path(root, repo), read_roots(root))) if repo else ''
+        if theirs and theirs == _common_dir(Path.cwd()):
+            return current_branch(Path.cwd()) == task['branch']
+    except (WsError, OSError, ValueError, subprocess.SubprocessError): pass
     current = _task_git(root, task['id'], 'symbolic-ref', '--quiet', '--short', 'HEAD').strip()
     return current == task['branch'] if current else not _task_git(root, task['id'], 'rev-parse', '--is-inside-work-tree').strip()
 
