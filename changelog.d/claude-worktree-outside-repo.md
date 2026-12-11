@@ -1,0 +1,1 @@
+Fixed: A worktree made outside the repo (`git worktree add ../app-fix fix`) now saves to its own branch task, because the declared repo's `git worktree list` vouches for it; unlisted directories are still refused.

@@ -38,6 +38,10 @@ without catching up. Unchanged transcripts add no duplicate block. Private
 markers and secrets still pass through the existing capture filters. Tests use
 synthetic transcripts; they do not establish live hook delivery or capture rates.
 
+## Git worktrees
+
+A linked worktree of a declared repo, inside it or outside (`git worktree add ../app-fix fix`), uses its own branch as the task target; `ws` accepts a path outside the declared roots only when that repo's own `git worktree list` names it, so a hand-made `.git` file elsewhere is still refused.
+
 ## Routing
 
 `ws route [role]` resolves a binding from `routing.json` (default role: lead). Availability means the CLI is on `PATH` and a model is configured; it does not verify login or account access. Ordered preferences choose an available provider and report every skipped provider; an explicit provider override pins one provider and stops if it is unavailable. There is no silent fallback. Root `role_overrides` can set provider/preference, tier, family, model or effort. Managed defaults may change on upgrade; root overrides are preserved. Claude family aliases and explicit Codex model IDs are supported. Ollama requires an already-installed local model; the kit never pulls models.
