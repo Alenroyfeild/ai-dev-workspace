@@ -18,7 +18,7 @@ The [pilot script](../scripts/stranger-check.sh) needs Python 3.9+ with venv, Gi
 and access to PyPI and GitHub. It checks the README handoff in a disposable home
 and public sample repo without an API key. It prints the report folder and the
 steps for recording two real assistant sessions. Fill in `manual-sessions.md`
-using your signed-in assistant, then review the folder before sharing it.
+using your signed-in assistant, then score it with `sh scripts/stranger-check.sh --score manual-sessions.md` (only an `automatic` second answer within 5 minutes counts as activation). Review the folder before sharing it.
 
 ## 1. Install and make a demo repo
 

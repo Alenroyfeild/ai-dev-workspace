@@ -3,6 +3,7 @@
 exec python3 -I - "$@" <<'PY'
 import argparse
 import os
+import re
 from pathlib import Path
 import shlex
 import subprocess
@@ -30,13 +31,22 @@ Use your normal signed-in Claude Code or Codex client for both sessions.
    editing." Stop the timer when it answers. Check that it reports both values
    without your repeating them in session 2. Record any recovery steps.
 
+- Outcome (write exactly one of the four words below):
+  - `automatic`: the second session reported the saved decision and next action
+    without you repeating them or running anything.
+  - `manual recovery`: the values came back only after you ran `ws brief`, pasted
+    it, or re-asked.
+  - `wrong task`: the second session reported another task's values.
+  - `abandoned`: you stopped before a second answer.
 - Client and version:
 - Live elapsed (README to second answer):
 - Second-session response (reviewed excerpt):
 - Both values recovered, and within 5 minutes:
 - Errors or extra steps:
 
-The automated timing only covers the CLI. Review these files and remove any
+The automated timing only covers the CLI, and a CLI PASS is not activation. Only
+`automatic` with both values inside 5 minutes passes: run
+`sh scripts/stranger-check.sh --score manual-sessions.md`. Review these files and remove any
 private details before attaching them to an issue.
 """
 
@@ -114,10 +124,66 @@ def walkthrough(sandbox, transcript, rows):
     )
 
 
+OUTCOMES = ('automatic', 'manual recovery', 'wrong task', 'abandoned')
+
+
+def field(text, name):
+    found = re.search(r'^- ' + name + r'[^:\n]*:[ \t]*(.*)$', text, re.MULTILINE)
+    return found.group(1).strip() if found else ''
+
+
+def minutes(text):
+    text = text.strip().lower()
+    clock = re.fullmatch(r'(\d+):(\d{2})(?::(\d{2}))?', text)
+    if clock:
+        first, second, third = clock.groups()
+        if third is None:
+            return int(first) + int(second) / 60
+        return int(first) * 60 + int(second) + int(third) / 60
+    hours = re.fullmatch(r'(\d+)\s*(?:hours?|hrs?|h)(?:\s*(?:and\s*)?(\d+)\s*(?:minutes?|mins?|m))?', text)
+    if hours:
+        return int(hours.group(1)) * 60 + int(hours.group(2) or 0)
+    found = re.fullmatch(r'(\d+(?:\.\d+)?)\s*(?:minutes?|mins?|m)', text)
+    return float(found.group(1)) if found else None
+
+
+def score(path):
+    try:
+        text = Path(path).read_text(encoding='utf-8')
+    except (OSError, UnicodeDecodeError) as exc:
+        print(f'Cannot read worksheet: {exc}')
+        return 2
+    outcome = field(text, 'Outcome').strip('` .').lower()
+    if outcome not in OUTCOMES:
+        print('Incomplete worksheet: Outcome must be one of ' + ', '.join(OUTCOMES) + '.')
+        return 2
+    print('outcome: ' + outcome)
+    if outcome != 'automatic':
+        print('activation: fail (' + outcome + ', not an automatic answer)')
+        return 1
+    elapsed = minutes(field(text, 'Live elapsed'))
+    recovered = field(text, 'Both values recovered').strip().lower()
+    if elapsed is None or recovered not in ('yes', 'no') or not field(text, 'Second-session response'):
+        print('Incomplete worksheet: fill in Live elapsed (for example 4 minutes or 0:04:30), '
+              'Second-session response, and Both values recovered (yes or no).')
+        return 2
+    if recovered != 'yes':
+        print('activation: fail (not both values recovered)')
+        return 1
+    if elapsed > 5:
+        print(f'activation: fail (took {elapsed:g} minutes, limit 5)')
+        return 1
+    print('activation: pass')
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description='Time the README handoff without launching an assistant.')
     parser.add_argument('report_parent', nargs='?', help='existing folder in which to keep the report (default: system temp)')
+    parser.add_argument('--score', metavar='WORKSHEET', help='score a filled manual-sessions.md; no network')
     args = parser.parse_args()
+    if args.score:
+        return score(args.score)
     report = Path(tempfile.mkdtemp(prefix='stranger-report-', dir=args.report_parent)).resolve()
     (report / 'manual-sessions.md').write_text(MANUAL, encoding='utf-8')
     print(f'Report folder: {report}', flush=True)
