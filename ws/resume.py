@@ -204,7 +204,7 @@ def build(root, task_id=None, *, notices=None, mcp=False):
     saved_action = _saved_action(action, meta)
     checkpoint = _clean(meta.get('checkpoint_at', ''), 70) or 'Not recorded'
     count = _clean(meta.get('checkpoint_count', '0'), 12)
-    handoff = core.section(safe, 'Handoff')
+    handoff = core.drop_replaced(core.section(safe, 'Handoff'))
     evidence = core.section(safe, 'Evidence')
     lessons = _visible_lessons(root, safe_task)
     notice_text = _notice_text(notices, mcp)
