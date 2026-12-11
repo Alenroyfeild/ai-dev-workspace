@@ -81,3 +81,16 @@ class RememberTests(Base):
         text = self.handoff()
         self.assertLess(text.index('Decision: use Postgres'), text.index('ws:captured'))
         self.assertIn('Explicit Handoff (saved task record): Decision: use Postgres', core.brief(self.root))
+
+    def test_split_handoff_helper(self):
+        # Shared by remember and the branch-rename follow-up: text before the captured blocks, and the blocks.
+        self.claim()
+        block = '<!-- ws:captured:abc -->\n### Captured 2026-01-01 (unverified transcript)\n- x\n<!-- /ws:captured -->'
+        path = core.task_path(self.root, 'T-1')
+        split = lambda handoff: core._split_handoff(core.set_section(path.read_text(encoding='utf-8'), 'Handoff', handoff))
+        placeholder = core.section((core.KIT / 'template/vault/Templates/Task.md').read_text(encoding='utf-8'), 'Handoff')
+        self.assertEqual(split(placeholder), ('', ''))
+        self.assertEqual(split('  plain text \n'), ('plain text', ''))
+        self.assertEqual(split(f'Decision: a\n\n{block}'), ('Decision: a', block))
+        self.assertEqual(split(block), ('', block))
+        self.assertEqual(split(''), ('', ''))
