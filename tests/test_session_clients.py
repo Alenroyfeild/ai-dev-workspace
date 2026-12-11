@@ -3,7 +3,6 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from unittest import mock
 from test_ws import Base, KIT
 from ws import core
 

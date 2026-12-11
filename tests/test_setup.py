@@ -3,7 +3,6 @@ import io
 import json
 import os
 import tempfile
-import unittest
 from testutil import needs_symlinks
 from pathlib import Path
 from unittest import mock

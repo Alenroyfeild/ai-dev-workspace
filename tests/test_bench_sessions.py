@@ -406,7 +406,6 @@ class LaunchParityTests(unittest.TestCase):
         import stat
         import subprocess
         from bench import rollout_transport
-        from ws import core
 
         with tempfile.TemporaryDirectory() as d:
             base = Path(d).resolve(); trial_root = base / 'trial'; stable_home = trial_root / 'fixed-home'
@@ -475,7 +474,6 @@ class LaunchParityTests(unittest.TestCase):
                 self.assertEqual(plain['fds'], retained['fds'], 'retention must not hold extra descriptors at launch')
 
     def test_snapshot_rejects_replaced_parent_using_prelaunch_identity(self):
-        import os
         with tempfile.TemporaryDirectory() as d:
             base = Path(d); trial_root = base / 'trial-home'; home = trial_root / 'investigate'
             (home / '.codex/sessions').mkdir(parents=True)
@@ -488,7 +486,6 @@ class LaunchParityTests(unittest.TestCase):
             self.assertFalse((base / 'kept/sessions/rollout.jsonl').exists())
 
     def test_snapshot_rejects_symlinked_parent_after_call(self):
-        import os
         with tempfile.TemporaryDirectory() as d:
             base = Path(d); trial_root = base / 'trial-home'; home = trial_root / 'investigate'
             (home / '.codex/sessions').mkdir(parents=True)

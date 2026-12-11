@@ -1,5 +1,4 @@
 import json
-from pathlib import Path
 import unittest
 import test_start
 from ws import core

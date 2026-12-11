@@ -32,7 +32,6 @@ class TeamAutoTests(unittest.TestCase):
         self.assertEqual((self.clone/'private-note.md').read_text(),'Unapproved local note.')
 
     def test_checkpoint_and_share_attempt_only_consented_pull_after_lock(self):
-        from ws import team_auto
         self.consent()
         with mock.patch('ws.team_auto.pull',return_value={'updated':False,'pushed':False}) as pull:
             core.checkpoint(self.root,'T1','in_progress','Inspect receipts.')
@@ -75,7 +74,6 @@ class TeamAutoTests(unittest.TestCase):
             with self.assertRaises(core.WsError):team_auto.schedule(self.root,value)
 
     def test_session_start_hook_pulls_but_plain_brief_does_not(self):
-        from ws import team_auto
         self.consent()
         with mock.patch('ws.team_auto.pull',return_value={'updated':False,'pushed':False}) as pull:
             core.brief(self.root);self.assertFalse(pull.called)

@@ -1,5 +1,4 @@
 """User standing rules follow the user, not a workspace."""
-import json
 import os
 from pathlib import Path
 from unittest import mock

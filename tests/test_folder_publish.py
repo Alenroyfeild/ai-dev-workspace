@@ -3,7 +3,7 @@ import os
 import unittest
 from unittest import mock
 import test_team_folder
-from ws import cards,core,knowledge,sharing,team_auto,team_folder
+from ws import cards,core,knowledge,sharing,team_auto
 
 
 class FolderPublishTests(unittest.TestCase):

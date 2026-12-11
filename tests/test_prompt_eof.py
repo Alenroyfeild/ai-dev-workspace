@@ -4,7 +4,7 @@ import sys
 import unittest
 from pathlib import Path
 import test_sharing
-from ws import core, knowledge, sharing, team
+from ws import knowledge, sharing, team
 
 CLI = Path(__file__).resolve().parents[1] / 'bin/ws'
 

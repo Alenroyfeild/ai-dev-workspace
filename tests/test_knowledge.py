@@ -1,12 +1,10 @@
 import contextlib
 import io
 import json
-import os
 import subprocess
 import sys
 import unittest
 from testutil import needs_symlinks
-from unittest import mock
 import test_sharing
 from ws import cli, core, sharing
 
@@ -41,7 +39,6 @@ class KnowledgeTests(unittest.TestCase):
         with self.assertRaises(core.WsError): knowledge.show(self.root, 'private:'+item.split(':')[1])
 
     def test_cli_and_mcp_category_calls_never_publish(self):
-        from ws import knowledge
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(cli.main(['--workspace-root',str(self.root),'know','add','Bounded queue contract.','--category','product']),0)
         item = json.loads(out.getvalue())['saved']; key='private:'+item.split(':')[1]

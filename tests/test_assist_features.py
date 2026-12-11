@@ -5,7 +5,7 @@ from io import StringIO
 from pathlib import Path
 from unittest import mock
 from test_ws import Base
-from ws import assist, cli, core, orchestration, upgrade
+from ws import assist, cli, core, orchestration
 
 
 class FeatureTests(Base):

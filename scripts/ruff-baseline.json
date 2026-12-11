@@ -18,7 +18,6 @@
    "SIM102": 1
   },
   "bench/rollout_transport.py": {
-   "F401": 1,
    "SIM102": 2,
    "SIM114": 1
   },
@@ -38,20 +37,10 @@
    "SIM102": 1
   },
   "tests/test_assist_features.py": {
-   "F401": 1,
    "F841": 3
-  },
-  "tests/test_behavior_pack.py": {
-   "F401": 1
   },
   "tests/test_bench_home.py": {
    "B023": 14
-  },
-  "tests/test_bench_sessions.py": {
-   "F401": 3
-  },
-  "tests/test_branch_task_on_save.py": {
-   "F401": 1
   },
   "tests/test_brief_sentences.py": {
    "PIE810": 1
@@ -61,7 +50,6 @@
   },
   "tests/test_cards.py": {
    "B023": 1,
-   "F401": 1,
    "F841": 2
   },
   "tests/test_closed_followup.py": {
@@ -70,48 +58,20 @@
   "tests/test_crlf.py": {
    "RUF100": 1
   },
-  "tests/test_cursor_plugin.py": {
-   "F401": 1
-  },
   "tests/test_digest_hint.py": {
    "F402": 1
-  },
-  "tests/test_folder_publish.py": {
-   "F401": 1
   },
   "tests/test_folder_write.py": {
    "B023": 6
   },
-  "tests/test_framework_examples.py": {
-   "F401": 2
-  },
   "tests/test_hook_robustness.py": {
    "BLE001": 1
-  },
-  "tests/test_hunt2_guards.py": {
-   "F401": 1
-  },
-  "tests/test_hunt3_rest.py": {
-   "F401": 2
-  },
-  "tests/test_knowledge.py": {
-   "F401": 3
-  },
-  "tests/test_lesson_review.py": {
-   "F401": 1
   },
   "tests/test_mcp_inputs.py": {
    "RUF100": 3
   },
-  "tests/test_mcp_roots.py": {
-   "F401": 2
-  },
   "tests/test_memory_import.py": {
-   "F401": 1,
    "UP034": 1
-  },
-  "tests/test_message_polish.py": {
-   "F401": 1
   },
   "tests/test_paste_guard.py": {
    "RUF015": 1,
@@ -119,12 +79,6 @@
   },
   "tests/test_plugin_inactive_message.py": {
    "RUF012": 1
-  },
-  "tests/test_portability.py": {
-   "F401": 1
-  },
-  "tests/test_prompt_eof.py": {
-   "F401": 1
   },
   "tests/test_ready_work.py": {
    "RUF100": 2
@@ -143,30 +97,14 @@
    "RUF015": 1
   },
   "tests/test_runbook.py": {
-   "F401": 1,
    "F841": 1
   },
   "tests/test_safety_guards.py": {
    "RUF100": 2
   },
-  "tests/test_security_surfaces.py": {
-   "F401": 1
-  },
-  "tests/test_session_clients.py": {
-   "F401": 1
-  },
-  "tests/test_setup.py": {
-   "F401": 1
-  },
-  "tests/test_sharing.py": {
-   "F401": 1
-  },
   "tests/test_start.py": {
    "F841": 1,
    "PLC0206": 1
-  },
-  "tests/test_start_refresh.py": {
-   "F401": 1
   },
   "tests/test_stranger_check.py": {
    "B023": 1
@@ -174,35 +112,11 @@
   "tests/test_surface_freeze.py": {
    "SIM905": 1
   },
-  "tests/test_task_sha.py": {
-   "F401": 1
-  },
-  "tests/test_team_auto.py": {
-   "F401": 2
-  },
-  "tests/test_team_context.py": {
-   "F401": 1
-  },
-  "tests/test_team_status.py": {
-   "F401": 1
-  },
   "tests/test_team_sync_robust.py": {
    "F841": 1
   },
-  "tests/test_team_ux.py": {
-   "F401": 1
-  },
   "tests/test_term_escapes.py": {
    "PLE2502": 1
-  },
-  "tests/test_user_standing_rules.py": {
-   "F401": 1
-  },
-  "tests/test_vault_reads.py": {
-   "F401": 1
-  },
-  "tests/test_windows_audit.py": {
-   "F401": 1
   },
   "tests/test_windows_hardening.py": {
    "B023": 1
@@ -214,7 +128,6 @@
    "B023": 13
   },
   "tests/test_ws.py": {
-   "F401": 1,
    "F841": 1,
    "RUF100": 3
   },
@@ -242,7 +155,6 @@
    "RUF100": 1
   },
   "ws/guards.py": {
-   "F401": 1,
    "F841": 1,
    "FURB188": 1,
    "PIE810": 2,
@@ -266,15 +178,14 @@
    "TRY004": 1
   },
   "ws/setup.py": {
-   "F401": 3,
+   "F401": 1,
    "SIM102": 1
   },
   "ws/sharing.py": {
    "F841": 1
   },
   "ws/team_auto.py": {
-   "BLE001": 1,
-   "F401": 1
+   "BLE001": 1
   },
   "ws/transcripts.py": {
    "B020": 1

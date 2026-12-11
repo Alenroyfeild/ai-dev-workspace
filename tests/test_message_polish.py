@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 from test_ws import Base
-from ws import cli, core
+from ws import cli
 
 CLI = Path(__file__).resolve().parents[1] / 'bin/ws'
 

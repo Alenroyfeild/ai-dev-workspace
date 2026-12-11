@@ -9,7 +9,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from . import core, knowledge, sharing, team_sync
+from . import core, knowledge, team_sync
 
 
 def pull(root, automatic=False):
