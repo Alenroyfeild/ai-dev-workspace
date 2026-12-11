@@ -1885,6 +1885,15 @@ def _replace_decision(head, replaces, decision):
     return '\n'.join(lines), old
 
 
+def _split_handoff(original):
+    """Split a record's Handoff into (stripped text before the captured blocks, the blocks); the template placeholder counts as empty."""
+    body = section(original, 'Handoff')
+    mark = body.find('<!-- ws:captured:')
+    head, tail = (body, '') if mark < 0 else (body[:mark], body[mark:])
+    placeholder = section((KIT / 'template/vault/Templates/Task.md').read_text(encoding='utf-8'), 'Handoff')
+    return ('' if head.strip() == placeholder else head.strip()), tail
+
+
 def remember(root, text, task_id=None, replaces=None):
     """Save one explicit decision in the task's Handoff, where the brief lists decisions (before captured blocks)."""
     if re.search(r'#private\b', text, re.I) or text.lstrip().lower().startswith('/private'):
@@ -1906,11 +1915,7 @@ def remember(root, text, task_id=None, replaces=None):
         worker, token = _claim_defaults(root, task_id, None, None)
         if meta.get('claimed_by') and (worker != meta['claimed_by'] or token != meta.get('claim_token')):
             raise WsError(f'{task_id} is claimed by {meta["claimed_by"]}; claim it or ask them.')
-        body = section(original, 'Handoff')
-        mark = body.find('<!-- ws:captured:')
-        head, tail = (body, '') if mark < 0 else (body[:mark], body[mark:])
-        placeholder = section((KIT / 'template/vault/Templates/Task.md').read_text(encoding='utf-8'), 'Handoff')
-        head = '' if head.strip() == placeholder else head.strip()
+        head, tail = _split_handoff(original)
         old = None
         if replaces and replaces.strip(): head, old = _replace_decision(head, replaces, decision)
         text = set_section(original, 'Handoff', '\n'.join(filter(None, (head, f'Decision: {decision}'))) + ('\n\n' + tail if tail else ''))
@@ -2381,11 +2386,7 @@ def _follow_rename(root, task, old, current):
         path = task_path(root, task)
         original = read_exact(path)
         if conflicted(original): raise WsError(conflict_hint(task))
-        body = section(original, 'Handoff')
-        mark = body.find('<!-- ws:captured:')
-        head, tail = (body, '') if mark < 0 else (body[:mark], body[mark:])
-        placeholder = section((KIT / 'template/vault/Templates/Task.md').read_text(encoding='utf-8'), 'Handoff')
-        head = '' if head.strip() == placeholder else head.strip()
+        head, tail = _split_handoff(original)
         line = f'Branch renamed {old} to {current} ({now()[:10]}).'
         text = set_section(original, 'Handoff', '\n'.join(filter(None, (head, line))) + ('\n\n' + tail if tail else ''))
         text = re.sub(rf'^# {re.escape(old)}$', lambda _: f'# {current}', text, count=1, flags=re.M)  # a title that was the branch name follows it
