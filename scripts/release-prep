@@ -227,7 +227,7 @@ def main(argv=None):
     for rel in writes:
         print(f'  {rel}  ({notes[rel]})' if args.dry_run else f'  {rel}')
     for path in removals:
-        print(f'  {path.relative_to(root)} (deleted)')
+        print(f'  {path.relative_to(root).as_posix()} (deleted)')
     if args.date:
         print('\nNext: review the diff and open the dating PR (docs/MAINTAINING.md step 2).')
     else:

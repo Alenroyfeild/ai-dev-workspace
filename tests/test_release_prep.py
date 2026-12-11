@@ -62,7 +62,7 @@ def fragments(root):
 
 
 def tree_hashes(root):
-    return {str(p.relative_to(root)): hashlib.sha256(p.read_bytes()).hexdigest()
+    return {p.relative_to(root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
             for p in sorted(root.rglob('*')) if p.is_file()}
 
 
@@ -269,7 +269,11 @@ class ReleasePrepTests(unittest.TestCase):
         self.assertNotEqual(dirty.returncode, 0)
         self.assertIn('dirty', dirty.stderr)
         self.assertEqual({k: v for k, v in tree_hashes(self.root).items() if not k.startswith('.git/')},
-                         {k: v for k, v in before.items()})
+                         before)
+
+    def test_posix_listing_of_windows_style_relative_path(self):
+        from pathlib import PureWindowsPath
+        self.assertEqual(PureWindowsPath('changelog.d\\a-first.md').as_posix(), 'changelog.d/a-first.md')
 
 
 if __name__ == '__main__':
