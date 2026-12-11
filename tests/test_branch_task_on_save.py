@@ -135,6 +135,16 @@ class BranchTaskOnSaveTests(unittest.TestCase):
         self.assertEqual(hint, 'Branch second-task has no task yet: the first ws remember or ws checkpoint creates and claims it.')
         self.assertFalse(core.task_path(self.root, 'second-task').exists())
 
+    def test_brief_with_frontmatterless_branch_task_file_still_gives_a_hint(self):
+        self.second_branch()
+        path = core.task_path(self.root, 'second-task'); path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b'just some notes, no frontmatter\n'); before = path.read_bytes()
+        code, out, err = self.run_ws('brief')
+        self.assertEqual(code, 0, err)
+        self.assertNotIn('Traceback', out + err)
+        self.assertIn('Branch second-task has no task yet', out)  # the hint falls back to a fresh task name
+        self.assertEqual(path.read_bytes(), before)
+
     def test_brief_hint_with_capture_off_gives_the_commands(self):
         self.second_branch()
         (self.root / 'workspace.json').write_text(json.dumps({**core.config(self.root), 'capture': False}), encoding='utf-8')

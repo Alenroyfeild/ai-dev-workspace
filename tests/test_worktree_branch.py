@@ -92,6 +92,19 @@ class WorktreeBranchTests(unittest.TestCase):
             for text in mine: self.assertIn(text, out)
             for text in other: self.assertNotIn(text, out)
 
+    def test_detached_worktree_picks_and_creates_no_branch_task(self):
+        main_task = self.started_with_worktree()
+        detached = self.repo / '.claude' / 'worktrees' / 'd'
+        git(self.repo, 'worktree', 'add', '-q', '--detach', str(detached))
+        before, tasks = self.handoff(main_task), sorted(t['id'] for t in core.task_list(self.root))
+        os.chdir(detached)
+        self.assertEqual(core.sole_local_claim(self.root), '')
+        code, _, err = self.run_ws('brief')
+        self.assertEqual(code, 0, err)
+        self.run_ws('remember', 'Detached decision')
+        self.assertEqual(self.handoff(main_task), before)  # never saved into the main checkout's task
+        self.assertEqual(sorted(t['id'] for t in core.task_list(self.root)), tasks)  # and no task created
+
     def test_other_repo_or_no_repo_keeps_old_rule(self):
         main_task = self.started_with_worktree()
         os.chdir(self.root)  # the workspace folder is not a checkout of the repo
