@@ -309,11 +309,44 @@ def vault(root):
     return inside(root / value, [root])
 
 
+def _worktree_paths(repo):
+    """Live worktrees a declared repo's `git worktree list -z` reports, prunable ones skipped; () on any doubt (fail closed)."""
+    try: out = git_read(repo, 'worktree', 'list', '--porcelain', '-z')
+    except (OSError, subprocess.SubprocessError): return ()
+    paths, block = [], []
+    for field in out.split('\0'):
+        if field:
+            block.append(field)
+            continue
+        if not block: continue
+        # NUL-separated fields cannot be forged by a name; a newline in a name or an odd block refuses the whole list.
+        if not block[0].startswith('worktree ') or '\n' in block[0] or '\r' in block[0]: return ()
+        if not any(f.startswith('prunable') for f in block):
+            try: paths.append(Path(block[0][9:]).resolve())
+            except (OSError, RuntimeError): return ()
+        block = []
+    return () if block else tuple(paths)
+
+
+def _listed_worktree(path, repos):
+    """True when a declared repo's own live `git worktree list` has path as, or above, a worktree; nothing is read from path."""
+    return any(_at_or_under(path, _worktree_paths(repo)) for repo in repos)  # read live: a removed worktree stops counting at once
+
+
+def _at_or_under(path, tops):
+    return any(path == top or top in path.parents for top in tops)
+
+
+class _Roots(list):
+    """read_roots result; `declared` are the repos allowed to vouch for their linked worktrees."""
+
+
 def inside(path, roots):
     original = Path(path).expanduser()
     try: path = original.resolve()
     except (OSError, RuntimeError): raise WsError('Path cannot be resolved safely; check it, then run ws doctor.')
     if not any(path == Path(r).resolve() or Path(r).resolve() in path.parents for r in roots):
+        if _listed_worktree(path, getattr(roots, 'declared', ())): return original
         raise WsError('Path is outside declared roots; review workspace.json repos or use an explicit CLI path.')
     return original
 
@@ -339,7 +372,9 @@ def read_roots(root):
     repos = cfg.get('repos', [])
     if not isinstance(repos, list) or any(not isinstance(p, str) or not p for p in repos):
         raise WsError('Repos must be a list of paths; review workspace.json, then run ws doctor.')
-    return [root] + [repo_path(root, p) for p in repos]
+    found = _Roots([root] + [repo_path(root, p) for p in repos])
+    found.declared = found[1:]
+    return found
 
 
 MAX_READ_BYTES = 50 * 1024 * 1024
