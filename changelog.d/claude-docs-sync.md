@@ -1,0 +1,1 @@
+Changed: Docs now list `ws doctor --support`, `ws export --output`, the `antigravity` client for `ws brief`/`ws nudge` and `copilot` for `ws connect`, and the `ws start` tutorial sample shows current output.

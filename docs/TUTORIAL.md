@@ -40,10 +40,11 @@ The branch name becomes the task name.
 ws start
 ```
 
-It prints a preview and asks once (`Apply this setup? [y/N]`). Add `--yes` to skip the question. Use `--dry-run` to see every file without writing. The preview lists only the detected clients' files (for example, it can include `GEMINI.md` and `.agents/mcp_config.json` when Gemini CLI or Antigravity are detected).
+It prints a preview and asks once (`Apply this setup? [y/N]`). Add `--yes` to skip the question. Use `--dry-run` to see every file without writing. The preview lists only the detected clients' files (for example, it can include `GEMINI.md` and `.agents/mcp_config.json` when Gemini CLI or Antigravity are detected). The sample below is real output for Claude and Codex, with paths shortened to `~/...`.
 
 ```text
 Preview: local repo files (Git-excluded) and private workspace ~/.ai-dev-workspace/demo-app
+Assistant files: Claude and Codex by default, plus detected assistants; use ws start --assistants to select.
   ~/code/demo-app/.ws-start.json
   ~/code/demo-app/CLAUDE.local.md
   ~/code/demo-app/AGENTS.override.md
@@ -51,6 +52,13 @@ Preview: local repo files (Git-excluded) and private workspace ~/.ai-dev-workspa
   ~/code/demo-app/.codex/hooks.json
   ~/code/demo-app/.mcp.json
   ~/code/demo-app/.codex/config.toml
+  CLAUDE.local.md: +4 -0
+  AGENTS.override.md: +5 -0
+  .claude/settings.local.json: +48 -0
+  .codex/hooks.json: +48 -0
+  .mcp.json: +12 -0
+  .codex/config.toml: +4 -0
+Full diff: ws start --dry-run (before applying), or ws start --yes --diff.
   ~/code/demo-app/.git/info/exclude (local exclusions)
   plus 25 private workspace files (ws start --dry-run lists them)
 Set up: ~/.ai-dev-workspace/demo-app; assistants: claude, codex; Codex: connected

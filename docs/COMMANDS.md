@@ -39,7 +39,7 @@ Most commands run from inside a workspace folder, or with `WS_ROOT` set. `ws dem
 | `ws needs-you [--text] [--json]` | List what is waiting on you: tasks in `review`, `blocked` tasks with their blocker, tasks with git conflict markers, and worker runs waiting for you (`ws worker review`, or `discard` when blocked and `accept` when already approved). Each item shows the command to act on it. Read-only. |
 | `ws resume [ID]` | Read bounded task state, next action, blockers, latest checkpoint, matching lessons and local notices in one result; MCP `brief` returns the same view. The result shows checkpoint commands when safe. Notices are local and read-only; `ws notices` refreshes them. |
 | `ws audit [repo] [--text]` | Score a repo's AI assistant setup (instruction files and size, references to missing files, memory, hooks, MCP server count, stale tasks) and list the top 3 fixes. Read-only, offline, safe to paste. `--text` forces the readable summary. |
-| `ws doctor` | Show what is installed, which assistants are connected and what is missing. `--mcp` runs the MCP connection checks; each server gets 10 seconds, or `WS_MCP_DOCTOR_TIMEOUT` seconds if set. In a terminal it prints a short text summary starting with an `OK:` or `Needs attention:` line (`--text` forces it); piped output and scripts get JSON, and `--json` forces JSON in a terminal. |
+| `ws doctor` | Show what is installed, which assistants are connected and what is missing. `--mcp` runs the MCP connection checks; each server gets 10 seconds, or `WS_MCP_DOCTOR_TIMEOUT` seconds if set. In a terminal it prints a short text summary starting with an `OK:` or `Needs attention:` line (`--text` forces it); piped output and scripts get JSON, and `--json` forces JSON in a terminal. `--support` prints a local counts-only support card as JSON (no paths, task text or errors) that you can paste into feedback. |
 
 Details:
 
@@ -48,7 +48,7 @@ Details:
 - After `claude --resume` or a fork, the checkpoint proof is in the earlier transcript, so post-done capture does not run (fails closed).
 - `ws brief` lists newest captured constraints and explicit decisions first, then next action and blockers, then long Handoff prose and matching lessons. `[truncated: see task record]` marks clipped context; read the task's sections for the full text. It cannot recover decisions missing from the saved record.
 - `Memory check` flags changed or undone code. Lesson paths that match nothing show `(paths gone)`; more than three matches collapse to `Lessons: N more`.
-- `ws brief --refresh` (and every checkpoint) updates existing Copilot and Cursor native blocks. `ws brief` and `ws nudge` also accept `--client claude|codex|cursor|gemini|vscode` and `--hook` (read hook input on stdin).
+- `ws brief --refresh` (and every checkpoint) updates existing Copilot and Cursor native blocks. `ws brief` and `ws nudge` also accept `--client claude|codex|cursor|gemini|vscode|antigravity` and `--hook` (read hook input on stdin).
 - `ws nudge --pause` queues a pause for 10 minutes; the next nudge hook binds it to that hook session for up to 24 hours. With several sessions active, the first one to run its nudge hook gets the pause. `ws nudge --resume` queues a resume for the next hook session. SessionEnd hooks clear the matching pause; clients without a session-end hook rely on the 24-hour expiry. Repeated-failure guards and the Stop hook's unrecorded-work check remain active while paused.
 - In Claude Code and Codex, the session-start hook also shows one line, for example `Remembered: 3 decisions · next: ...`, or how to save memory when there is none. Other clients get the brief only.
 - `ws status` and `ws doctor` show `Codex goals: N active, M complete` for Codex goals that mention an in-progress task. `ws checkpoint --status done` hints while one is still active. Read-only; close goals in Codex.
@@ -287,7 +287,7 @@ Details:
 
 | Command | What it does |
 |---|---|
-| `ws export --handoff [TASK] [--goal TEXT] [-o FILE]` | Write one task as a standalone Markdown handoff (task, status, next step, saved decisions quoted exactly, blockers, do-not-redo, stale-memory warnings, repo state) that needs no `ws` to read. Redacted; captured material stays labelled unverified. With `--goal`, a goal and the branch's changed files come first, ready to paste into a fresh session. Prints to stdout, or to `FILE` without overwriting. |
+| `ws export --handoff [TASK] [--goal TEXT] [-o FILE]` | Write one task as a standalone Markdown handoff (task, status, next step, saved decisions quoted exactly, blockers, do-not-redo, stale-memory warnings, repo state) that needs no `ws` to read. Redacted; captured material stays labelled unverified. With `--goal`, a goal and the branch's changed files come first, ready to paste into a fresh session. Prints to stdout, or to `FILE` without overwriting (`-o` is short for `--output`). |
 | `ws route [role] [--text]` | Show the configured binding for a role (default `lead`) and whether its CLI or model setting is available. |
 | `ws delegate <task> --role <role> [--run]` | Prepare a redacted brief for a worker and print the exact command to run. |
 | `ws delegate <task> --role reviewer --diff <range> [--run]` | Same, with a diff stat, changed files and bounded hunks. |
