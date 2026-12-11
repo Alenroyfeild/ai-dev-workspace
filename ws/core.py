@@ -334,7 +334,9 @@ def long_path(path):
 
 
 def read_roots(root):
-    repos = config(root).get('repos', [])
+    cfg = config(root)
+    if not isinstance(cfg, dict): raise WsError('workspace.json must be a JSON object; review it, then run ws doctor.')
+    repos = cfg.get('repos', [])
     if not isinstance(repos, list) or any(not isinstance(p, str) or not p for p in repos):
         raise WsError('Repos must be a list of paths; review workspace.json, then run ws doctor.')
     return [root] + [repo_path(root, p) for p in repos]
