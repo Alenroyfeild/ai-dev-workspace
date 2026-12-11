@@ -1,9 +1,11 @@
 """One bounded, private-safe resume result for CLI and existing MCP brief."""
 import json
+import subprocess
 import unittest
 from unittest import mock
 
 from mcp import server
+import test_start
 from test_ws import Base
 from testutil import run_ws
 from ws import core, resume
@@ -168,10 +170,23 @@ class ResumeTests(Base):
         empty = Path(self.tmp.name) / 'empty-workspace'; core.init(empty, 'fixture')
         text = resume.build(empty, notices=[{'message': 'Synthetic notice.'}])
         self.assertIn('No task selected', text)
+        self.assertIn('ws remember or ws checkpoint', text)
+        self.assertNotIn('claim the intended task', text)
+        mcp = resume.build(empty, notices=[], mcp=True)
+        self.assertNotIn('claim_task', mcp)
+        self.assertIn('Save a decision with remember', mcp)
+        self.assertIn('use find_task', mcp)
         self.assertIn('Synthetic notice.', text)
-        self.assertNotIn('ws checkpoint', text)
         with self.assertRaisesRegex(core.WsError, 'No task'):
             resume.build(empty, 'MISSING')
+        from unittest import mock
+        with mock.patch.object(core, '_default_branch_open', return_value=[{'id': 'loose'}]):  # open work on the default branch
+            self.assertIn('Run ws task list and claim the intended task.', resume.build(empty, notices=[]))
+        (empty / 'workspace.json').write_text(json.dumps({**core.config(empty), 'capture': False}), encoding='utf-8')
+        off = resume.build(empty, notices=[]), resume.build(empty, notices=[], mcp=True)
+        self.assertIn('Run ws task list and claim the intended task.', off[0])
+        self.assertIn('Use find_task, then pass its ID to remember or checkpoint.', off[1])
+        self.assertNotIn('first save', ''.join(off))
 
     def test_resume_is_discoverable_in_cli_help(self):
         result = run_ws('--help')
@@ -356,7 +371,8 @@ class ResumeTests(Base):
             product = [line for line in text.splitlines() if not line.startswith(saved)]
             with self.subTest(text=text[:60]):
                 self.assertEqual([line for line in product if re.search(r'\bws [a-z]', line)], [])
-        self.assertIn('use find_task, then claim_task', no_task)
+        self.assertIn('use find_task.', no_task)
+        self.assertNotIn('claim_task', no_task)
         self.assertIn('User standing rules unavailable: config path must be absolute.', no_task)
         self.assertNotIn('use the search_lessons tool', no_task)
         self.assertIn('see the search_lessons tool]', resume.build(self.root, 'T-1', mcp=True))
@@ -432,3 +448,50 @@ class ResumeTests(Base):
         self.assertIn('ws checkpoint T-1 --status done', result.stdout)
         self.assertIn(' '.join(['alpha'] * 40), result.stdout)
         self.assertLess(len(result.stdout.split()), core.BRIEF_TOTAL_WORDS)
+
+
+class NoTaskSaveWordingTests(unittest.TestCase):
+    """resume and the MCP brief word the no-task save like ws brief: create, reopen, or pick a task."""
+    setUp = test_start.StartTests.setUp
+
+    def prepare(self, branch='second-task'):
+        code, _, err = test_start.StartTests.start(self, '--yes')
+        self.assertEqual(code, 0, err)
+        self.root = core.find_root(None)
+        subprocess.run(['git', '-C', str(self.repo), 'switch', '-q', '-c', branch], check=True)
+
+    def both(self):
+        return resume.build(self.root, notices=[]), resume.build(self.root, notices=[], mcp=True)
+
+    def test_new_branch_still_promises_a_create(self):
+        self.prepare()
+        for text in self.both(): self.assertIn("the first save creates or claims this branch's task", text)
+
+    def test_done_branch_task_gives_the_reopen_command(self):
+        self.prepare()
+        core.task_new(self.root, 'second-task', 'second-task', branch='second-task', repo=str(self.repo))
+        core.claim(self.root, 'second-task', 'me')
+        core.checkpoint(self.root, 'second-task', 'done', 'Merged')
+        core.release(self.root, 'second-task', None, None)
+        cli_text, mcp_text = self.both()
+        self.assertIn(core._branch_hint(self.root), cli_text)
+        self.assertIn('ws checkpoint second-task --status in_progress', cli_text)
+        self.assertIn('checkpoint tool with {"id": "second-task", "status": "in_progress"', mcp_text)
+        self.assertNotIn('ws checkpoint', mcp_text)
+        for text in (cli_text, mcp_text): self.assertNotIn('first save', text)
+
+    def test_detached_head_asks_to_pick_a_task(self):
+        self.prepare()
+        subprocess.run(['git', '-C', str(self.repo), 'switch', '-q', '--detach'], check=True)
+        cli_text, mcp_text = self.both()
+        self.assertIn('Run ws task list and claim the intended task.', cli_text)
+        self.assertIn('Use find_task, then pass its ID to remember or checkpoint.', mcp_text)
+        for text in (cli_text, mcp_text): self.assertNotIn('first save', text)
+
+    def test_two_open_tasks_on_one_branch_ask_to_pick_a_task(self):
+        self.prepare()
+        for name in ('first-one', 'first-two'): core.task_new(self.root, name, name, branch='second-task', repo=str(self.repo))
+        cli_text, mcp_text = self.both()
+        self.assertIn('Run ws task list and claim the intended task.', cli_text)
+        self.assertIn('Use find_task, then pass its ID to remember or checkpoint.', mcp_text)
+        for text in (cli_text, mcp_text): self.assertNotIn('first save', text)

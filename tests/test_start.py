@@ -539,9 +539,8 @@ class StartTests(unittest.TestCase):
         with mock.patch.object(core, 'git_timeout', return_value=60):
             brief = core.brief(root)
         self.assertIn('No in-progress task', brief)
-        self.assertIn('git switch -c', brief)
-        self.assertIn('ws task new', brief)
-        self.assertIn('session', brief.lower())
+        self.assertIn('Branch unstarted has no task yet: the first ws remember or ws checkpoint creates and claims it.', brief)
+        self.assertNotIn('ws task new', brief)
 
     def test_start_and_session_hook_share_one_task_per_repo_and_branch(self):
         from ws import repo as repo_mod
@@ -553,12 +552,12 @@ class StartTests(unittest.TestCase):
         self.assertEqual(len(core.task_list(root)), 1)
         # Branch with characters ID_RE rejects: the hook creates the record, start/brief resolve to it.
         git(self.repo, 'switch', '-q', '-c', 'feature/login')
-        self.assertIn('Branch feature/login has no task yet: run ws task new feature-login', core.brief(root))
+        self.assertIn('Branch feature/login has no task yet: the first ws remember or ws checkpoint creates and claims it.', core.brief(root))
         hooked = core.session_task(root, str(repo))
         self.assertEqual(repo_mod.branch_task(root, repo, 'feature/login'), hooked)
         self.assertEqual(self.start('--yes')[0], 0); self.assertEqual(len(core.task_list(root)), 2)
         git(self.repo, 'switch', '-q', '-c', 'other'); core.task_new(root, 'T-9', 'Other', branch='other', repo=str(repo))
-        self.assertIn('Branch other has task T-9: run ws claim T-9.', core.brief(root))
+        self.assertIn('Branch other has task T-9: the next ws remember or ws checkpoint claims it, or run ws claim T-9.', core.brief(root))
         # Reverse order in a fresh workspace: hook first, then start's resolver.
         other = Path(self.tmp.name) / 'other'; other.mkdir(); ws2 = Path(self.tmp.name) / 'ws2'
         subprocess.run(['git', 'init', '-q', '-b', 'main'], cwd=other, check=True)

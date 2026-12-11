@@ -132,8 +132,23 @@ class BranchTaskOnSaveTests(unittest.TestCase):
     def test_brief_hint_unchanged_when_nothing_saved(self):
         self.second_branch()
         hint = core._branch_hint(self.root)
-        self.assertRegex(hint, r'^Branch second-task has no task yet: run ws task new second-task second-task --branch second-task --repo \S+, then ws claim second-task\. Or create a branch')
+        self.assertEqual(hint, 'Branch second-task has no task yet: the first ws remember or ws checkpoint creates and claims it.')
         self.assertFalse(core.task_path(self.root, 'second-task').exists())
+
+    def test_brief_hint_with_capture_off_gives_the_commands(self):
+        self.second_branch()
+        (self.root / 'workspace.json').write_text(json.dumps({**core.config(self.root), 'capture': False}), encoding='utf-8')
+        self.assertRegex(core._branch_hint(self.root), r'^Branch second-task has no task yet: run ws task new second-task second-task --branch second-task --repo \S+, then ws claim second-task\.$')
+        core.task_new(self.root, 'second-task', 'second-task', branch='second-task', repo=str(self.repo))
+        self.assertEqual(core._branch_hint(self.root), 'Branch second-task has task second-task: run ws claim second-task.')
+
+    def test_brief_hint_for_done_task_gives_reopen_command(self):
+        self.second_branch()
+        core.task_new(self.root, 'second-task', 'second-task', branch='second-task', repo=str(self.repo))
+        core.claim(self.root, 'second-task', 'me')
+        self.assertEqual(self.run_ws('checkpoint', '--status', 'done', '--next', 'Merged')[0], 0)
+        core.release(self.root, 'second-task', None, None)
+        self.assertEqual(core._branch_hint(self.root), 'Task second-task for branch second-task is done. To reopen it: ws checkpoint second-task --status in_progress --next "<next step>"; for new work, create a branch.')
 
 
 if __name__ == '__main__':
