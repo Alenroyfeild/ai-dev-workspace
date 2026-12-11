@@ -16,4 +16,5 @@ def done_next_warning(result, next_action):
 
 def with_done_next_warning(result, next_action):
     warning = done_next_warning(result, next_action)
-    return {**result, 'warning': warning} if warning else result
+    if not warning: return result
+    return {**result, 'warning': f"{result['warning']} {warning}" if result.get('warning') else warning}  # keep the criteria warning
