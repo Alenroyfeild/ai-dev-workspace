@@ -1824,6 +1824,9 @@ def claimed_task_id(root, task_id=None, how='pass --task <id>'):
     """The given task ID, else the one claimed task; the error says how to get an ID (`how` is the command's own form)."""
     task_id = task_id or sole_local_claim(root)
     if not task_id:
+        several = _local_claims_here(root)
+        if len(several) > 1:
+            raise WsError(f'No single claimed task: this branch has {len(several)} claimed tasks ({", ".join(several[:5])}); choose one ({how}).')
         raise WsError(f'No single claimed task. Run {NEW_TASK_STEP}, then `ws claim <id>` (or {how}).')
     return task_id
 
@@ -3320,12 +3323,17 @@ def capture_health(root):
         return {'outcome': 'unknown', 'reason': 'unreadable_health'}
 
 
-def sole_local_claim(root):
-    """The one unfinished local claim on this branch, or '' when ambiguous."""
+def _local_claims_here(root):
+    """IDs of unfinished local claims on this branch; tasks bound to the branch win over branchless ones."""
     tasks = [t for t in task_list(root) if t['status'] not in ('done', 'conflicted') and _on_current_branch(root, t)
              and _local_claim_matches(root, t['id'], task_read(root, t['id'], ['Next action'])['meta'])]
-    tasks = [t for t in tasks if t['branch']] or tasks
-    return tasks[0]['id'] if len(tasks) == 1 else ''
+    return [t['id'] for t in ([t for t in tasks if t['branch']] or tasks)]
+
+
+def sole_local_claim(root):
+    """The one unfinished local claim on this branch, or '' when ambiguous."""
+    claims = _local_claims_here(root)
+    return claims[0] if len(claims) == 1 else ''
 
 
 def nudge_pause(root, session_id=None, paused=None):
