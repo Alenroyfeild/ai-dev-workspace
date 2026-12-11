@@ -1845,13 +1845,14 @@ def _adopt_branch_task(root):
     """The branch task made and claimed by session_task; '' when there is none (the caller then reports the usual error)."""
     target = _branch_task_target(root)
     if not target: return ''  # unknown repo, detached HEAD, or several tasks on this branch
-    _, name, guess = target
+    here, name, guess = target
     existed = task_path(root, guess).exists()
     if existed and task_read(root, guess, ['Next action'])['meta'].get('status') == 'done':
         raise WsError(_done_branch_task_text(guess, name))
+    renamed = not existed and _rename_candidate(root, here, name)  # session_task reports a followed rename itself
     try: task = session_task(root, str(Path.cwd()))
     except WsError: return ''
-    if task:
+    if task and not renamed:
         print(f'{"Claimed" if existed else "Created and claimed"} task {task} for branch {name}.', file=sys.stderr)
     return task or ''
 
@@ -2349,6 +2350,49 @@ def _open_task_claims(tasks, checkpoint=False):
         f"{t['id']} ({plain_text(t['title'])}) — ws claim {t['id']}" for t in tasks)
 
 
+def _renamed_from(repo, current):
+    """Old name from the newest `git branch -m <old> <current>` in the branch reflog; '' when unknown."""
+    try: log = git_read(repo, 'reflog', 'show', '--format=%gs', f'refs/heads/{current}')
+    except (OSError, subprocess.SubprocessError): return ''
+    prefix, suffix = 'Branch: renamed refs/heads/', f' to refs/heads/{current}'
+    for line in log.splitlines():
+        if line.startswith(prefix) and line.endswith(suffix):
+            old = line[len(prefix):-len(suffix)]
+            return old if old and old != current and not LINE_BREAK_RE.search(old) else ''
+    return ''
+
+
+def _rename_candidate(root, repo, current):
+    """(old branch, task ID) when the one open task of this repo sits on the branch `current` was renamed from."""
+    old = _renamed_from(repo, current)
+    if not old: return None
+    found = []
+    for candidate in task_list(root):
+        if candidate['branch'] != old: continue
+        declared = task_read(root, candidate['id'], ['Next action'])['meta'].get('repo')
+        if declared and repo_path(root, declared).resolve() == Path(repo).resolve(): found.append(candidate)
+    if len(found) != 1 or found[0]['status'] in ('done', 'conflicted'): return None
+    return old, found[0]['id']
+
+
+def _follow_rename(root, task, old, current):
+    """Point the task at the renamed branch and log it in the Handoff, under the workspace lock."""
+    with lock(root):
+        path = task_path(root, task)
+        original = read_exact(path)
+        if conflicted(original): raise WsError(conflict_hint(task))
+        body = section(original, 'Handoff')
+        mark = body.find('<!-- ws:captured:')
+        head, tail = (body, '') if mark < 0 else (body[:mark], body[mark:])
+        placeholder = section((KIT / 'template/vault/Templates/Task.md').read_text(encoding='utf-8'), 'Handoff')
+        head = '' if head.strip() == placeholder else head.strip()
+        line = f'Branch renamed {old} to {current} ({now()[:10]}).'
+        text = set_section(original, 'Handoff', '\n'.join(filter(None, (head, line))) + ('\n\n' + tail if tail else ''))
+        text = re.sub(rf'^# {re.escape(old)}$', lambda _: f'# {current}', text, count=1, flags=re.M)  # a title that was the branch name follows it
+        atomic_write(path, set_meta(text, {'branch': current, 'updated': now()}))
+        refresh_native(root, locked=True)
+
+
 def session_task(root, cwd=None, *, session_id=None, client=None):
     """Create/claim local branch memory only; never start assistant work."""
     if not (root / 'workspace.json').is_file() or config(root).get('capture') is False: return None
@@ -2406,6 +2450,13 @@ def session_task(root, cwd=None, *, session_id=None, client=None):
             return eligible[0]  # Preserve the established task and its saved next action.
         if open_tasks:
             return None
+    if not matches:
+        renamed = _rename_candidate(root, repo, current)
+        if renamed:
+            claim(root, renamed[1], 'local')  # first: a task claimed elsewhere stays untouched
+            _follow_rename(root, renamed[1], renamed[0], current)
+            print(f'Task {renamed[1]} follows the renamed branch {renamed[0]} -> {current}.', file=sys.stderr)
+            return renamed[1]
     created = not matches
     task = matches[0]['id'] if matches else 'BR-' + digest_text(str(repo) + '\0' + current)[:10]
     if created:
@@ -2938,6 +2989,8 @@ def _branch_hint(root):
         return f'Branch {name} has task {task}: the next ws remember or ws checkpoint claims it, or run ws claim {task}.'
     if not capture:
         return f'Branch {name} has no task yet: run ws task new {shlex.quote(task)} {shlex.quote(name)} --branch {shlex.quote(name)} --repo {shlex.quote(str(here))}, then ws claim {shlex.quote(task)}.'
+    renamed = _rename_candidate(root, here, name)
+    if renamed: return f'Branch {name} was renamed from {renamed[0]}: the first ws remember or ws checkpoint moves task {renamed[1]} to it.'
     return f'Branch {name} has no task yet: the first ws remember or ws checkpoint creates and claims it.'
 
 
