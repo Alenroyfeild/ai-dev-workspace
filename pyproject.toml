@@ -1,3 +1,11 @@
 [build-system]
 requires = ["setuptools>=58", "wheel"]
 build-backend = "setuptools.build_meta"
+
+[tool.ruff]
+target-version = "py39"  # matches python_requires in setup.py, so no rule suggests syntax or APIs newer than 3.9
+
+[tool.ruff.lint]
+# The default rules, minus seven style rules this code follows on purpose: compact imports, dict(...), re.S,
+# explicit returncode checks, nested with, %-formatting in messages and unpacked-but-unused test results.
+ignore = ["I001", "FURB167", "C408", "PLW1510", "SIM117", "UP031", "RUF059"]
