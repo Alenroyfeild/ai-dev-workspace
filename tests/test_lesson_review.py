@@ -1,4 +1,3 @@
-import datetime
 import json
 from unittest import mock
 from test_ws import Base

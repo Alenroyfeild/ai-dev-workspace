@@ -9,7 +9,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from ws import core
-from mcp import server
 from testutil import isolate_home, rmtree_owned
 
 

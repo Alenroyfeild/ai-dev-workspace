@@ -1,4 +1,3 @@
-import json
 import unittest
 from unittest import mock
 import test_sharing

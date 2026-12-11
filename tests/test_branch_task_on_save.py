@@ -1,7 +1,6 @@
 import contextlib
 import io
 import json
-import os
 import subprocess
 import unittest
 from ws import cli, core

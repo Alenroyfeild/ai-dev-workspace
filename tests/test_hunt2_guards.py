@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest import mock
 
 from test_ws import Base
-from ws import cli, core, guards, repo as repo_setup
+from ws import core, guards, repo as repo_setup
 
 KIT = Path(__file__).resolve().parents[1]
 DEEP = '[' * 200000 + ']' * 200000

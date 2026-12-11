@@ -7,7 +7,6 @@ A best-effort safety net, not a sandbox: it reads command text, it never runs it
 import base64
 import collections
 import itertools
-import json
 import os
 import posixpath
 import re

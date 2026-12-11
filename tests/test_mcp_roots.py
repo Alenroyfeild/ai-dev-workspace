@@ -1,6 +1,5 @@
 """Fake stdio clients only; no assistant sessions or real configuration."""
 import json
-import os
 import queue
 import subprocess
 import sys
@@ -9,7 +8,6 @@ import unittest
 from pathlib import Path
 
 import test_plugin_runtime as fixture
-from ws import core
 from testutil import needs_symlinks
 
 P = 'io.modelcontextprotocol/'

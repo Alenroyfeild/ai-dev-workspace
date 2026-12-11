@@ -7,7 +7,6 @@ import shlex
 import signal
 import subprocess
 import sysconfig
-import tempfile
 import time
 from pathlib import Path
 from bench import run

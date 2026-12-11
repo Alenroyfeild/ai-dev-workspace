@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 from test_ws import Base
-from ws import cli, core, scope
+from ws import core, scope
 
 
 def notes(root, **files):

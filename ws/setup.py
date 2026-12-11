@@ -2,8 +2,6 @@
 import json
 import difflib
 import subprocess
-import sys
-from pathlib import Path
 from . import core, orchestration, upgrade
 
 

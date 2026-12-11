@@ -4,7 +4,6 @@ import os
 import subprocess
 import sys
 from unittest import mock
-from pathlib import Path
 from test_ws import Base, KIT
 from ws import core
 from ws import upgrade
