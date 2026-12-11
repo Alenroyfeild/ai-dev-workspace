@@ -109,3 +109,17 @@ class RememberReplacesTests(Base):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
             code = cli.main(['--workspace-root', str(self.root), 'remember', 'x', '--replaces', 'nomatch'])
         self.assertNotEqual(code, 0)
+
+    def test_cli_unicode_digit_is_text_not_a_crash(self):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(['--workspace-root', str(self.root), 'remember', 'x', '--replaces', '²'])
+        self.assertNotEqual(code, 0)
+        self.assertNotIn('Traceback', out.getvalue() + err.getvalue())
+
+    def test_resume_hides_replaced_lines(self):
+        from ws import resume
+        core.remember(self.root, 'prices are integer cents', 'T-1', replaces='float')
+        text = resume.build(self.root, 'T-1')
+        self.assertIn('Decision: prices are integer cents', text)
+        self.assertNotIn('Replaced ', text)

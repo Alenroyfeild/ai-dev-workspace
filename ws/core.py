@@ -1869,12 +1869,17 @@ def other_task_note(root, used, command):
     return f"Saved to {used} (this branch's task). You also claimed {other}; to save there: {command.format(id=other)}"
 
 
+def drop_replaced(text):
+    """Drop superseded `Replaced` lines; they stay in the record only."""
+    return '\n'.join(l for l in text.splitlines() if not l.startswith('Replaced '))
+
+
 def _replace_decision(head, replaces, decision):
     """Rewrite the one matched `Decision:` line as a `Replaced` line (readers skip it); returns (head, old text)."""
     lines = head.split('\n')
     found = [(i, l.strip()[len('Decision:'):].strip()) for i, l in enumerate(lines) if l.strip().startswith('Decision:')]
     key = replaces.strip()
-    if key.isdigit(): hits = found[int(key) - 1:int(key)] if int(key) > 0 else []
+    if key.isascii() and key.isdigit(): hits = found[int(key) - 1:int(key)] if int(key) > 0 else []
     else: hits = [f for f in found if key.lower() in f[1].lower()]
     if len(hits) != 1:
         shown = hits if len(hits) > 1 else found
@@ -3022,7 +3027,7 @@ def _brief_once(root, task_id=None, hint=False):
     explicit = _drop_captured(re.sub(native_pattern, '', re.sub(capture_pattern, '', handoff, flags=re.S), flags=re.S)).strip()
     placeholder = section((KIT / 'template/vault/Templates/Task.md').read_text(encoding='utf-8'), 'Handoff')
     explicit = explicit if explicit != placeholder else ''
-    explicit = '\n'.join(l for l in explicit.splitlines() if not l.startswith('Replaced ')).strip()  # superseded decisions stay in the record only
+    explicit = drop_replaced(explicit).strip()
     decisions = [clause for clause in _constraint_clauses(explicit) if _is_decision_clause(clause)]
     constraint_items = []; truncated = False; captured_step = ''; plan_warning = ''; remembered = sum(1 for d in decisions if _is_counted_decision_clause(d)); unverified_count = 0
     if captured:
