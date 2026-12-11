@@ -3,6 +3,10 @@
 The pre-1.0 tool is usable for personal session memory and consent-based team sharing.
 Compatibility claims stay limited to tested behavior; see the [client table](CLIENT-VERIFICATION.md).
 
+## 0.2.1 (released)
+
+A fix release: `ws` runs on Python 3.15. See [the 0.2.1 changelog](../CHANGELOG.md#021-2026-12-11).
+
 ## 0.2.0 (released)
 
 See [the 0.2.0 changelog](../CHANGELOG.md#020-2026-11-20) for the full release and its limits.
