@@ -480,7 +480,21 @@ def stripped(name, raw, before=None):
 
 def _stale_here(root, repo):
     """This repo's ws-written hooks point to a moved kit, so a plain rerun should refresh them."""
-    return any(Path(item['repo']).resolve() == repo.resolve() for item in stale_hooks(root))
+    return any(Path(item['repo']).resolve() == repo.resolve() for item in stale_hooks(root)) or _other_kit_here(repo)
+
+
+def _other_kit_here(repo):
+    """This repo's ws-written hooks run another installed copy (for example pipx, then uv tool): ws start moves them to this one."""
+    try: names = [n for n in load(repo)['files'] if n in HOOK_FILES]
+    except (OSError, ValueError, core.WsError): return False
+    mine = (core.KIT / 'bin/ws').resolve()
+    for name in names:
+        try: data = json.loads((repo / name).read_text(encoding='utf-8-sig'))
+        except (OSError, ValueError): continue
+        for command in _strings(data.get('hooks') if isinstance(data, dict) else None):
+            parts = _ws_hook_parts(command)
+            if parts and Path(parts[1]).name == 'ws' and Path(parts[1]).exists() and Path(parts[1]).resolve() != mine: return True
+    return False
 
 
 def stale_hooks(root):

@@ -130,6 +130,23 @@ class StaleHookTests(Base):
         self.assertEqual(repo_setup.stale_hooks(root), [])
         self.assertIn(json.dumps(str(core.KIT))[1:-1], file.read_text())
 
+    def test_plain_rerun_refreshes_hooks_that_run_another_installed_kit(self):
+        # Same version installed elsewhere (pipx, then uv tool): the old copy still exists, so nothing is "missing".
+        import hashlib
+        repo, root = self.started(); file = repo / '.claude/settings.local.json'
+        other = repo.parent / 'other-kit'; (other / 'bin').mkdir(parents=True); (other / 'bin/ws').write_text('# old copy\n')
+        self.swap(file, core.KIT, other)
+        link = repo / '.ws-start.json'; state = json.loads(link.read_text())
+        state['files']['.claude/settings.local.json']['sha'] = hashlib.sha256(file.read_bytes()).hexdigest(); link.write_text(json.dumps(state))
+        self.assertEqual(repo_setup.stale_hooks(root), [])  # doctor's missing-path check stays quiet
+        cwd = os.getcwd(); os.chdir(repo)
+        try:
+            with mock.patch('ws.setup.detect', return_value=[]), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                repo_setup.start(yes=True)
+        finally: os.chdir(cwd)
+        self.assertIn(json.dumps(str(core.KIT))[1:-1], file.read_text())
+        self.assertNotIn(json.dumps(str(other))[1:-1], file.read_text())
+
     def test_corrupt_start_record_does_not_crash_doctor(self):
         repo, root = self.started()
         (repo / '.ws-start.json').write_text('{not json')
