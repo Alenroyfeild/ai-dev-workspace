@@ -309,7 +309,8 @@ class WsParser(argparse.ArgumentParser):
         return super().format_help()
 
     def error(self, message):
-        bad = re.search(r"invalid choice: '(.*?)' \(choose from (.*)\)$", message)
+        # Python 3.15 argparse inserts ", maybe you meant 'x'?" before the choices list.
+        bad = re.search(r"invalid choice: '(.*?)'(?:, maybe you meant '.*?'\?)? \(choose from (.*)\)$", message)
         if not bad: return super().error(message)
         if self.prog == 'ws' and bad[1] in UNDO_GUESSES:
             self.print_usage(sys.stderr)

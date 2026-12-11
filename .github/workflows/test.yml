@@ -44,6 +44,8 @@ jobs:
         include:
           - os: ubuntu-latest
             python: "3.14"
+          - os: ubuntu-latest
+            python: "3.15"
     steps:
       - if: env.RUN_TESTS != 'true'
         run: echo "Docs-only PR, so this OS is skipped here; the full matrix runs after merge on dev."
