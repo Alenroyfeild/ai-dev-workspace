@@ -108,5 +108,44 @@ class WorktreeOutsideTests(unittest.TestCase):
         with self.assertRaises(core.WsError): core.inside(wt, core.read_roots(self.root)[1:])
 
 
+class WorktreeParserTests(unittest.TestCase):
+    """_worktree_paths on hand-made `-z` output, so the refusals hold on every OS."""
+    def parse(self, out):
+        real = core.git_read
+        core.git_read = lambda *a: out
+        try: return core._worktree_paths('repo')
+        finally: core.git_read = real
+
+    def setUp(self):
+        self.a, self.b = os.path.abspath('pa'), os.path.abspath('pb')
+
+    def test_good_listings_are_parsed(self):
+        a, b = self.a, self.b
+        main = f'worktree {a}\0HEAD 1\0branch refs/heads/main\0\0'
+        for out, want in (
+            ('', ()),
+            (main, (Path(a).resolve(),)),
+            (main + f'worktree {b}\0HEAD 2\0branch refs/heads/x\0\0', (Path(a).resolve(), Path(b).resolve())),
+            (f'worktree {a}\0bare\0\0', (Path(a).resolve(),)),
+            (f'worktree {a}\0HEAD 1\0detached\0\0', (Path(a).resolve(),)),
+            (f'worktree {a}\0HEAD 1\0detached\0locked why\0\0', (Path(a).resolve(),)),
+            (main + f'worktree {b}\0HEAD 2\0detached\0prunable gone\0\0', (Path(a).resolve(),)),
+        ):
+            self.assertEqual(self.parse(out), want, out)
+
+    def test_missing_trailing_terminator_is_refused(self):
+        self.assertEqual(self.parse(f'worktree {self.a}\0HEAD 1\0'), ())
+        self.assertEqual(self.parse(f'worktree {self.a}\0HEAD 1\0\0worktree {self.b}\0HEAD 2'), ())
+
+    def test_empty_or_relative_path_is_refused(self):
+        for bad in ('', 'rel', './rel', '../up'):
+            self.assertEqual(self.parse(f'worktree {self.a}\0\0worktree {bad}\0HEAD 2\0\0'), (), bad)
+
+    def test_newline_in_a_path_is_refused(self):
+        self.assertEqual(self.parse(f'worktree {self.a}\0\0worktree {self.b}\nx\0\0'), ())
+        self.assertEqual(self.parse(f'worktree {self.b}\n\nworktree /\n\0\0'), ())
+        self.assertEqual(self.parse(f'worktree {self.b}\rx\0\0'), ())
+
+
 if __name__ == '__main__':
     unittest.main()

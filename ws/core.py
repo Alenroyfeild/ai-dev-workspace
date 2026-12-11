@@ -313,6 +313,7 @@ def _worktree_paths(repo):
     """Live worktrees a declared repo's `git worktree list -z` reports, prunable ones skipped; () on any doubt (fail closed)."""
     try: out = git_read(repo, 'worktree', 'list', '--porcelain', '-z')
     except (OSError, subprocess.SubprocessError): return ()
+    if out and not out.endswith('\0\0'): return ()  # real git ends every block with NUL, then a blank NUL; a cut-off listing is refused whole
     paths, block = [], []
     for field in out.split('\0'):
         if field:
@@ -321,7 +322,9 @@ def _worktree_paths(repo):
         if not block: continue
         # NUL-separated fields cannot be forged by a name; a newline in a name or an odd block refuses the whole list.
         if not block[0].startswith('worktree ') or '\n' in block[0] or '\r' in block[0]: return ()
-        if not any(f.startswith('prunable') for f in block):
+        raw = block[0][9:]
+        if not raw or not os.path.isabs(raw): return ()  # empty or relative would resolve against the cwd; git prints C:/... on Windows, which isabs accepts
+        if not any(f.startswith('prunable') for f in block):  # a case-insensitive filesystem alias of a listed path is refused (safe), not matched
             try: paths.append(Path(block[0][9:]).resolve())
             except (OSError, RuntimeError): return ()
         block = []
