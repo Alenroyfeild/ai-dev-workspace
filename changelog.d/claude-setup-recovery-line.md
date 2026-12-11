@@ -1,0 +1,1 @@
+Added: `ws start` now ends with a recovery step naming the task: if a new session does not mention it, run `ws brief` there and paste the output. The share-memory guide now works on a named branch instead of `checkpoint main`.
