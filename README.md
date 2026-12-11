@@ -136,6 +136,7 @@ Memory storage makes no background model calls. Task memory is plain Markdown yo
 - **Private by default:** Memory is stored outside checkout paths in `~/.ai-dev-workspace/<repo-name>`.
 - **Redaction is best-effort:** `ws` masks known API keys, tokens, and private spans (`<private>...</private>`), but does not reliably catch names or amounts. Review previews before sharing; regex redaction does not replace secret hygiene.
 - **Network checks:** Session-start notices can check GitHub releases and linked issues about once a day; set `WS_OFFLINE=1` to disable these checks.
+- **What the hooks run:** only in a repo set up with `ws start`, all on your machine. SessionStart injects the task brief; PreCompact and Stop read the local session transcript for cue-word decisions and remind you to checkpoint (Stop asks once when work is unrecorded); UserPromptSubmit blocks a prompt over 12 KB or 150 lines, saves it redacted to `.ws/inbox/<timestamp>.log`, and tells you to send a short question plus an excerpt or run `ws digest` on the saved file; it does not show a digest (`!raw` alone on the first line skips this). The MCP server runs locally over stdio.
 - **Guards are a safety net:** The `guards` PreToolUse hook blocks known risky shell patterns and secrets in commands or written files, but it is a safety net, not an unbypassable security boundary.
 
 ## Experimental
