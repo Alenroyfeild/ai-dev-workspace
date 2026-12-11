@@ -17,7 +17,6 @@ import posixpath
 import re
 import shlex
 import shutil
-import sre_parse
 import stat
 import subprocess
 import sys
@@ -2588,6 +2587,9 @@ def _focus_pattern(source):
     """Compile a deliberately small regex subset with predictable matching cost."""
     if len(source) > 256:
         raise WsError('Focus regular expressions are limited to 256 characters.')
+    # Imported here so a future rename of this private module breaks only --focus, not every command.
+    try: from re import _parser as sre_parse  # Python 3.11+ (the sre_parse module is gone in 3.15)
+    except ImportError: import sre_parse  # Python 3.9 and 3.10
     try:
         parsed = sre_parse.parse(source)
     except re.error as exc:
