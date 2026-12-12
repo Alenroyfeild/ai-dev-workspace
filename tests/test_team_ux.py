@@ -1,7 +1,6 @@
 import contextlib
 import io
 import json
-import os
 import unittest
 from unittest import mock
 import test_sharing

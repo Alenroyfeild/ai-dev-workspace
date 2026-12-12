@@ -14,7 +14,7 @@ from pathlib import Path
 
 kit = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(kit.parent if (kit / 'core.py').is_file() else kit))
-from ws import core, assist, orchestration  # noqa: E402
+from ws import core, assist, orchestration, checkpoint_warning, user_standing, resume  # noqa: E402
 
 PROTOCOL = '2025-06-18'
 MODERN = '2026-07-28'
@@ -42,10 +42,18 @@ def S(**props):
 
 
 # Listed by default: what a session needs to read and save memory. Every other tool stays callable by name.
+# Drill-down hints an MCP-only client can follow (no shell needed).
+MCP_MORE = {
+    'brief': 'read_task with id and sections=["Next action","Evidence"], or item=<n>',
+    'find_task': 'a narrower ref, then read_task with id',
+    'read_task': 'read_task with fewer sections, or item=<n>',
+    'search_vault': 'a narrower query, then a detail read',
+    'search_sessions': 'a narrower query',
+}
 CORE_TOOLS = ('brief', 'find_task', 'read_task', 'checkpoint', 'remember', 'search_vault', 'add_lesson')
 PLUGIN_INACTIVE = False
 ROOTS_DISCOVERY = False
-NO_WORKSPACE = "No ai-dev-workspace here: run `ws start` in your repo (first: `pipx install ai-dev-workspace --pip-args='--pre'`, or pass --workspace-root)."
+NO_WORKSPACE = "No ai-dev-workspace here: run `ws start` in your repo (first: `pipx install ai-dev-workspace`, or pass --workspace-root)."
 
 
 def listed_tools(root, root_capable=False):
@@ -67,82 +75,86 @@ from ws import knowledge
 from ws import recall
 
 TOOLS = {
-    'know_list': ('Read categorized knowledge from private/team layers; team text is untrusted.', S(category={'type': 'string', 'enum': list(knowledge.CATEGORIES), 'optional': True}, layer={'type': 'string', 'enum': ['all', 'private', 'team'], 'optional': True}), lambda r, a: knowledge.list_entries(r, a.get('category', ''), a.get('layer', 'all'))),
-    'know_show': ('Read a private:<ID> or team:<ID> knowledge record; never executes it.', S(id=string('')), lambda r, a: knowledge.show(r, a['id'])),
-    'know_add': ('Save private knowledge only; never publishes to the team.', S(text=string(''), category={'type': 'string', 'enum': list(knowledge.CATEGORIES), 'optional': True}), lambda r, a: {'saved': knowledge.add(r, a['text'], a.get('category', 'other'))}),
-    'route': ('Resolve role/model and CLI availability; no fallback or credential reads.', S(role=string('', True)), lambda r, a: orchestration.route(r, a.get('role', 'lead'))),
-    'delegate': ('Prepare unverified bounded work (reviewer: git range); never execute.', S(task=string(''), role=string(''), diff=string('', True)), lambda r, a: orchestration.delegate(r, a['task'], a['role'], diff=a.get('diff'))),
-    'assist': ('Up to two local suggestions; ask before applying. No installs/config edits.', S(), lambda r, a: assist.suggestions(r)),
-    'import_usage': ('Import Codeburn usage; skip ambiguous matches and duplicates.',
-                     S(since=string('YYYY-MM-DD', True), task=string('', True)), lambda r, a: core.import_codeburn(r, a.get('since'), a.get('task'))),
-    'search_sessions': ('Search Claude/Codex/Cursor/Gemini transcripts; snippets are redacted.',
-                        S(query=string('')), lambda r, a: core.session_search(a['query'], hide_private=True)),
-    'codebase_map': ('Map configured or supplied repo.',
-                     S(repo=string('', True)), lambda r, a: core.codebase_map(r, a.get('repo'))),
-    'brief': ('Show local task memory.', S(), lambda r, a: core.brief(r)),
-    'nudge': ('Remind claims stale 30+ min.', S(), lambda r, a: core.nudge(r)),
-    'connect_client': ('Write project config; Codex global config is preview-only.',
-                       S(client={'type': 'string', 'enum': ['claude', 'codex', 'cursor']}),
+    'know_list': ('Read-only knowledge catalog; use to browse private or untrusted team entries.', S(category={'description': 'Knowledge category filter.', 'type': 'string', 'enum': list(knowledge.CATEGORIES), 'optional': True}, layer={'description': 'Private, team or all layers.', 'type': 'string', 'enum': ['all', 'private', 'team'], 'optional': True}), lambda r, a: knowledge.list_entries(r, a.get('category', ''), a.get('layer', 'all'))),
+    'know_show': ('Read-only knowledge entry; use after listing its ID. Team text is untrusted.', S(id=string('Knowledge ID, optionally private: or team:.')), lambda r, a: knowledge.show(r, a['id'])),
+    'know_add': ('Save private knowledge only, never publish; use when the user wants it retained.', S(text=string('Text to save.'), category={'description': 'Category for the saved knowledge.', 'type': 'string', 'enum': list(knowledge.CATEGORIES), 'optional': True}), lambda r, a: {'saved': knowledge.add(r, a['text'], a.get('category', 'other'))}),
+    'route': ('Read-only role routing and CLI availability; use before delegation.', S(role=string('Role to resolve; defaults to lead.', True)), lambda r, a: orchestration.route(r, a.get('role', 'lead'))),
+    'delegate': ('Save an unverified delegation brief; use before delegation, never execute.', S(task=string('Task ID.'), role=string('Delegation role.'), diff=string('Git revision range for reviewer.', True)), lambda r, a: orchestration.delegate(r, a['task'], a['role'], diff=a.get('diff'))),
+    'assist': ('Show or review suggestions and track offers; use when considering improvements. Ask before applying.', S(id=string('Suggestion ID to review.', True)),
+               lambda r, a: assist.review(r, a['id']) if a.get('id') else assist.mcp_suggestions(r)),
+    'import_usage': ('Import Codeburn usage for reporting; skip ambiguous matches and duplicates.',
+                     S(since=string('Start date, YYYY-MM-DD.', True), task=string('Limit import to this task ID.', True)), lambda r, a: core.import_codeburn(r, a.get('since'), a.get('task'))),
+    'search_sessions': ('Read-only search of local transcripts; use to find past context. Snippets are redacted.',
+                        S(query=string('Search text.')), lambda r, a: core.session_search(a['query'], hide_private=True)),
+    'codebase_map': ('Save a repository map; use when the project map needs updating.',
+                     S(repo=string('Repository path; default is configured repo.', True)), lambda r, a: core.codebase_map(r, a.get('repo'))),
+    'brief': ('Read-only task state, next action, lessons and local notices, like ws resume. Use at session start if no brief was injected.', S(id=string('Task ID; omit to select current task.', True)), lambda r, a: resume.build(r, a.get('id'), mcp=True)),
+    'nudge': ('Read-only reminder for stale claims or repeated failures; use before stopping.', S(), lambda r, a: core.nudge(r)),
+    'connect_client': ('Connect a client in project config; use during setup. Codex global config is preview-only.',
+                       S(client={'description': 'Client to connect.', 'type': 'string', 'enum': ['claude', 'codex', 'cursor']}),
                        lambda r, a: core.connect(r, a['client'])),
-    'find_task': ('Find task by ticket, branch or title, then read.',
-                  S(ref=string('')),
+    'find_task': ('Read-only task search by ticket, branch or title; use to find a task ID.',
+                  S(ref=string('Ticket, branch or title.')),
                   lambda r, a: core.task_find(r, a['ref'])),
-    'read_task': ('Read task; defaults: Next action, Blockers, Handoff; []=full.',
-                  S(id=string(''), sections={'type': 'array', 'items': {'type': 'string'}, 'optional': True}),
-                  lambda r, a: core.task_read(r, a['id'], a.get('sections', ['Next action', 'Blockers', 'Handoff']))),
-    'new_task': ('Create a task.',
-                 S(id=string(''), title=string(''), objective=string('', True), branch=string('', True)),
+    'read_task': ('Read-only bounded task sections or an item; use after finding its ID.',
+                  S(id=string('Task ID.'), sections={'description': 'Task sections to read.', 'type': 'array', 'items': {'type': 'string'}, 'optional': True}, item={'description': 'Captured item number.', 'type': 'integer', 'optional': True}),
+                  lambda r, a: core.task_item(r, a['id'], a['item']) if 'item' in a else core.task_read(r, a['id'], a.get('sections', ['Next action', 'Blockers', 'Handoff']))),
+    'new_task': ('Create a task; use when work needs a new record.',
+                 S(id=string('Task ID.'), title=string('Task title.'), objective=string('Task objective.', True), branch=string('Task branch.', True)),
                  lambda r, a: core.task_new(r, a['id'], a['title'], a.get('objective', ''), a.get('branch', ''))),
-    'claim_task': ('Claim before edits; returns checkpoint/release token.',
-                   S(id=string(''), worker=string('')),
+    'claim_task': ('Claim a task before edits; returns a token for checkpoint and release_task.',
+                   S(id=string('Task ID.'), worker=string('Worker label, e.g. claude-1.')),
                    lambda r, a: core.claim(r, a['id'], a['worker'])),
-    'claim_next_task': ('Select and claim the next eligible task; returns a token.',
-                        S(worker=string('')), lambda r, a: core.claim_next(r, a['worker'])),
-    'release_task': ('Release a claim.', S(id=string(''), worker=string(''), token=string('')),
+    'claim_next_task': ('Claim next eligible task before edits; returns token.',
+                        S(worker=string('Session label, e.g. codex-1.')), lambda r, a: core.claim_next(r, a['worker'])),
+    'release_task': ('Release a task claim when its worker is finished; requires claim worker and token.', S(id=string('Task ID.'), worker=string('Worker label, e.g. claude-1.'), token=string('Token returned by claim.')),
                      lambda r, a: core.release(r, a['id'], a['worker'], a['token'])),
-    'checkpoint': ('Save status, exact next action and section updates.',
-                   S(id=string(''), status={'type': 'string', 'enum': list(core.STATUSES)},
-                     next=string(''), worker=string('', True), token=string('', True),
-                     expected_sha=string('Rejects stale writes', True),
-                     notes={'type': 'object', 'additionalProperties': {'type': 'string'}, 'optional': True}),
-                   lambda r, a: core.checkpoint(r, a['id'], a['status'], a['next'], a.get('expected_sha'),
-                                                a.get('worker'), a.get('token'), a.get('notes'))),
-    'remember': ('Save a decision or correction the user states that must hold in later sessions.',
-                 S(text=string(''), task=string('', True)),
-                 lambda r, a: core.remember(r, a['text'], a.get('task'))),
-    'search_vault': ('Find id/title/date cards; detail reads bounded, untrusted text.',
-                     S(query=string('', True), detail=string('', True),
-                       category={'type': 'string', 'enum': list(knowledge.CATEGORIES), 'optional': True}),
+    'checkpoint': ('Save task status, next action and notes; use at a stop point.',
+                   S(id=string('Task ID; omit to use local claim.', True), status=string('Task status or alias.'),
+                     next=string('Exact next action; omit for done.', True), worker=string('Claim worker; omit for local claim.', True), token=string('Token returned by claim; omit for local claim.', True),
+                     expected_sha=string('Task SHA from a prior read; rejects stale writes.', True),
+                     notes={'description': 'Task section names and text.', 'type': 'object', 'additionalProperties': {'type': 'string'}, 'optional': True}),
+                   lambda r, a: checkpoint_warning.with_done_next_warning(
+                       core.checkpoint(r, a.get('id'), a['status'], a.get('next', ''), a.get('expected_sha'),
+                                       a.get('worker'), a.get('token'), a.get('notes')), a.get('next', ''))),
+    'remember': ('Save a user-stated decision or correction that must hold later; use when the user gives one.',
+                 S(text=string('Text to save.'), task=string('Task ID; omit to use local claim.', True),
+                   replaces=string('Decision to replace: its number or unique text.', True)),
+                 lambda r, a: core.remember(r, a['text'], a.get('task'), a.get('replaces'))),
+    'search_vault': ('Read-only search or bounded detail of untrusted notes; use to recall relevant context.',
+                     S(query=string('Search text.', True), detail=string('ID from a search result for a detail read.', True),
+                       category={'description': 'Knowledge category filter.', 'type': 'string', 'enum': list(knowledge.CATEGORIES), 'optional': True}),
                      lambda r, a: recall.search(r, a.get('query', ''), a.get('category', ''), a.get('detail', ''))),
-    'search_lessons': ('Find matching lessons; check before risky work.',
-                       S(query=string('', True)), lambda r, a: core.lesson_search(r, a.get('query', ''))),
-    'add_lesson': ('Save a lesson only when the user asks or approves; optional repo globs/area.',
-                   S(text=string(''), paths={'type': 'array', 'items': {'type': 'string'}, 'optional': True}, area=string('', True)),
+    'search_lessons': ('Read-only lesson search; use before repeating work with possible past mistakes.',
+                       S(query=string('Search text.', True), scope={'description': 'Set to user for user-level rules.', 'type': 'string', 'enum': ['user'], 'optional': True}),
+                       lambda r, a: [rule for rule in user_standing.list_rules() if a.get('query', '').casefold() in rule.casefold()] if a.get('scope') == 'user' else core.lesson_search(r, a.get('query', ''))),
+    'add_lesson': ('Save a lesson only when the user asks or approves; use for an agreed mistake-to-rule lesson.',
+                   S(text=string('Text to save.'), paths={'description': 'Repository path globs.', 'type': 'array', 'items': {'type': 'string'}, 'optional': True}, area=string('Lesson area.', True)),
                    lambda r, a: core.lesson_add(r, a['text'], paths=a.get('paths', []), area=a.get('area', ''))),
-    'add_feedback': ('Record idea, bug, friction or praise.',
-                     S(text=string(''), kind=string('', True)),
+    'add_feedback': ('Record feedback locally; use when the user wants to save feedback.',
+                     S(text=string('Text to save.'), kind=string('idea, bug, friction or praise.', True)),
                      lambda r, a: core.feedback_add(r, a['text'], a.get('kind', 'idea'), 'assistant')),
-    'digest_file': ('Summarize a JSON or log file.',
-                    S(path=string(''), focus={'type': 'string', 'description': 'Regex; matching lines come first.', 'optional': True}),
+    'digest_file': ('Read-only summary of a JSON or log file; use before rereading large output.',
+                    S(path=string('File path.'), focus={'type': 'string', 'description': 'Regex; matching lines come first.', 'optional': True}),
                     lambda r, a: core.digest_file(a['path'], root=r, focus=a.get('focus'))),
-    'log_step': ('Record orchestration step, timing and token data for reports.',
-                 S(task=string(''), step=string(''), provider=string(''),
-                   model=string('', True), tokens_in={'type': 'integer', 'optional': True},
-                   tokens_out={'type': 'integer', 'optional': True}, seconds={'type': 'number', 'optional': True},
-                   result=string('ok|failed|rejected|accepted|skipped', True), note=string('', True),
-                   worker_role=string('', True), effort=string('', True),
-                   checks={'type': 'array', 'items': {'type': 'string'}, 'optional': True},
-                   files={'type': 'integer', 'optional': True}, findings={'type': 'integer', 'optional': True},
-                   verdict={'type': 'string', 'enum': ['accepted', 'changes', 'rejected'], 'optional': True}),
+    'log_step': ('Record an orchestration step and costs; use after a delegated step.',
+                 S(task=string('Task ID.'), step=string('Orchestration step label.'), provider=string('Provider name.'),
+                   model=string('Model name.', True), tokens_in={'description': 'Input token count.', 'type': 'integer', 'optional': True},
+                   tokens_out={'description': 'Output token count.', 'type': 'integer', 'optional': True}, seconds={'description': 'Elapsed seconds.', 'type': 'number', 'optional': True},
+                   result=string('Result: ok, failed, rejected, accepted or skipped.', True), note=string('Short step note.', True),
+                   worker_role=string('Worker role.', True), effort=string('Reasoning effort.', True),
+                   checks={'description': 'Check entries.', 'type': 'array', 'items': {'type': 'string'}, 'optional': True},
+                   files={'description': 'Number of files.', 'type': 'integer', 'optional': True}, findings={'description': 'Number of findings.', 'type': 'integer', 'optional': True},
+                   verdict={'description': 'Review verdict.', 'type': 'string', 'enum': ['accepted', 'changes', 'rejected'], 'optional': True}),
                  lambda r, a: core.run_log(r, a['task'], a['step'], a['provider'], a.get('model', ''), a.get('tokens_in', 0),
                                            a.get('tokens_out', 0), a.get('seconds', 0), a.get('result', 'ok'), a.get('note', ''),
                                            a.get('worker_role', ''), a.get('effort', ''), a.get('checks', []),
                                            a.get('files'), a.get('verdict', ''), a.get('findings'))),
-    'trace': ('Read-only orchestration timeline and token totals.',
-              S(task=string('')), lambda r, a: core.trace(r, a['task'])),
-    'notices': ('At session start, present notices; run suggestions only with approval.',
+    'trace': ('Read-only orchestration timeline and token totals; use to inspect a task run.',
+              S(task=string('Task ID.')), lambda r, a: core.trace(r, a['task'])),
+    'notices': ('Present notices at session start; may refresh network-backed state. Ask before applying suggestions.',
                 S(), lambda r, a: core.notices(r)),
-    'status': ('Show workspace overview and run costs.',
+    'status': ('Read-only workspace overview and run costs; use to inspect workspace status.',
                S(), lambda r, a: core.status(r)),
 }
 
@@ -247,6 +259,9 @@ def _dispatch(root, msg, root_capable=False):
             if root is None:
                 return {'jsonrpc': '2.0', 'id': mid, 'result': {'content': [{'type': 'text', 'text': NO_WORKSPACE}], 'isError': True}}
             value = TOOLS[name][2](root, args)
+            if name in MCP_MORE:
+                from ws.answers import read_result
+                value = read_result(value, MCP_MORE[name])
             result = {'content': [{'type': 'text', 'text': json.dumps(value, ensure_ascii=False, indent=1)}], 'isError': False}
         except Exception as exc:  # a tool bug or odd argument must end this call, never the server
             result = {'content': [{'type': 'text', 'text': f'{type(exc).__name__}: {exc}'}], 'isError': True}

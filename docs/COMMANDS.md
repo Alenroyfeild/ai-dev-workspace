@@ -8,16 +8,16 @@ These ten core invocations cover nine command paths in the handoff loop. Flag va
 |---|---|
 | `ws start [--dry-run] [--yes] [--workspace DIR] [--undo] [--delete-memory] [--memory-dir DIR] [--no-import]` | In a code repo, connect it to private memory outside the checkout (default `~/.ai-dev-workspace/<repo-name>`). Previews first; `--yes` applies without prompting. `--undo` removes unchanged repo wiring and keeps your private memory. With `--undo`, `--delete-memory` previews the recorded workspace and task count, then permanently deletes it after confirmation unless another repo is still wired to it. `--memory-dir` and `--no-import` control the memory import (see Import existing memory). |
 | `ws start --undo` | Remove unchanged repo wiring when leaving the handoff workflow; keeps private memory. |
-| `ws remember "<decision>" [--task ID]` | Save one decision (for example `"use Postgres, not SQLite"`) in your claimed task. The next brief lists it first. Secrets and `<private>` text are removed. |
+| `ws remember "<decision>" [--task ID] [--replaces N|text]` | Save one decision (for example `"use Postgres, not SQLite"`) in your claimed task, optionally replacing an earlier one. The next brief lists it first. Secrets and `<private>` text are removed. |
 | `ws checkpoint <ID> --status <s> --next "<exact next step>" [--note "Section=text"]` | Save status and the exact next step. Status: `backlog`, `ready`, `in_progress`, `review`, `blocked`, `done`. `--note` is repeatable; `ws checkpoint --help` lists valid sections. |
-| `ws brief` | Print task memory in under 200 words: decisions, next action, blockers, matching lessons. The session-start hook runs it for you. |
+| `ws brief` | Print task memory in under 280 words: decisions, next action, blockers, matching lessons. The session-start hook runs it for you. |
 | `ws task new <ID> "<title>" [--objective T] [--branch B] [--repo R]` | Create a task record. |
 | `ws task list` | List task IDs and their saved state before choosing work. |
-| `ws task show <ID> --section "Next action"` | Read saved task text. Repeat `--section` for the evidence, blockers or full handoff. |
+| `ws task show <ID> --section "Next action"` | Read saved task text. Repeat `--section` for the evidence, blockers or full handoff. `--item N` prints the numbered decision or captured block exactly as saved; MCP `read_task` accepts `item: N`. |
 | `ws claim <ID> [--worker W]` | Take a task as `$USER`, or as `--worker`. |
 | `ws release <ID>` | Give the task back. |
 
-The README keeps five common invocations in its quick reference. Use `ws task list` to locate work, `ws claim <ID>` to resume it, and `ws task show <ID>` to read the complete record when the brief points to truncated context.
+The README keeps five common invocations in its quick reference. Use `ws task list` to locate work, `ws claim <ID>` to resume it, and `ws task show <ID>` to read the complete record when the brief points to truncated context. On a new branch with no task, the first `ws remember` or `ws checkpoint` creates and claims the branch task, the same one the session-start hook would create; a done branch task is not reopened by a save.
 
 ### Core MCP tools
 
@@ -27,43 +27,49 @@ The default MCP profile lists seven tools: `brief`, `find_task`, `read_task`, `c
 
 The remaining command reference is [Experimental](EXPERIMENTAL.md) and may change or be removed.
 
-Most commands run from inside a workspace folder, or with `WS_ROOT` set. `ws demo`, `ws start`, `ws init`, `ws audit` and `ws doctor` work without one. In a terminal, commands print plain lines. Piped output is JSON; `WS_JSON=1` forces JSON. `ws --workspace-root DIR <command>` points one command at a workspace explicitly (hooks use it), `ws --version` prints the version, and `ws help` or `ws help all` lists the daily or every command.
+Most commands run from inside a workspace folder, or with `WS_ROOT` set. `ws demo`, `ws start`, `ws init`, `ws audit`, `ws trace-check` and `ws doctor` work without one. In a terminal, commands print plain lines. Piped output is JSON; `WS_JSON=1` forces JSON. `ws --workspace-root DIR <command>` points one command at a workspace explicitly (hooks use it), `ws --version` prints the version, and `ws help` or `ws help all` lists the daily or every command.
 
 ### Daily use
 
 | Command | What it does |
 |---|---|
 | `ws demo` | Try remembered decisions in a throwaway workspace, from any folder, with no assistant or network: saves a sample decision, reads its brief in a fresh process, then removes the demo files. Your own workspace and assistant settings are not touched. |
-| `ws nudge` | Print the checkpoint reminder for unrecorded work. The Stop and pre-compact hooks run it (`--hook`, `--client` as for `ws brief`). |
+| `ws nudge` | Print the checkpoint reminder for unrecorded work. Use `ws nudge --pause` to pause the current session's reminder, then `ws nudge --resume` to resume it. The Stop and pre-compact hooks run it (`--hook`, `--client` as for `ws brief`). |
 | `ws status` | Workspace overview. `--text` gives a readable summary. |
+| `ws needs-you [--text] [--json]` | List what is waiting on you: tasks in `review`, `blocked` tasks with their blocker, tasks with git conflict markers, and worker runs waiting for you (`ws worker review`, or `discard` when blocked and `accept` when already approved). Each item shows the command to act on it. Read-only. |
+| `ws resume [ID]` | Read bounded task state, next action, blockers, latest checkpoint, matching lessons and local notices in one result; MCP `brief` returns the same view. The result shows checkpoint commands when safe. Notices are local and read-only; `ws notices` refreshes them. |
 | `ws audit [repo] [--text]` | Score a repo's AI assistant setup (instruction files and size, references to missing files, memory, hooks, MCP server count, stale tasks) and list the top 3 fixes. Read-only, offline, safe to paste. `--text` forces the readable summary. |
-| `ws doctor` | Show what is installed, which assistants are connected and what is missing. `--mcp` runs the MCP connection checks. In a terminal it prints a short text summary starting with an `OK:` or `Needs attention:` line (`--text` forces it); piped output and scripts get JSON, and `--json` forces JSON in a terminal. |
+| `ws doctor` | Show what is installed, which assistants are connected and what is missing. `--mcp` runs the MCP connection checks; each server gets 10 seconds, or `WS_MCP_DOCTOR_TIMEOUT` seconds if set. In a terminal it prints a short text summary starting with an `OK:` or `Needs attention:` line (`--text` forces it); piped output and scripts get JSON, and `--json` forces JSON in a terminal. `--support` prints a local counts-only support card as JSON (no paths, task text or errors) that you can paste into feedback. |
 
 Details:
 
 - Restart the assistant session after `ws start --undo` or `ws team unlink`. A running session keeps its MCP server.
-- Claude and Codex hooks can capture decisions and summaries that carry a cue word. Captures are redacted, unverified and best-effort. Save important corrections with `ws remember`, and use `/handoff` for progress notes.
+- Claude and Codex hooks can capture decisions and summaries that carry a cue word. Captures are redacted, unverified and best-effort. Save important corrections with `ws remember`, and use `/handoff` for progress notes. Claude post-done follow-up requires a verified Bash checkpoint (directly or after && checks), or an MCP checkpoint whose result includes the nonce.
+- After `claude --resume` or a fork, the checkpoint proof is in the earlier transcript, so post-done capture does not run (fails closed).
 - `ws brief` lists newest captured constraints and explicit decisions first, then next action and blockers, then long Handoff prose and matching lessons. `[truncated: see task record]` marks clipped context; read the task's sections for the full text. It cannot recover decisions missing from the saved record.
 - `Memory check` flags changed or undone code. Lesson paths that match nothing show `(paths gone)`; more than three matches collapse to `Lessons: N more`.
-- `ws brief --refresh` (and every checkpoint) updates existing Copilot and Cursor native blocks. `ws brief` and `ws nudge` also accept `--client claude|codex|cursor|gemini|vscode` and `--hook` (read hook input on stdin).
+- `ws brief --refresh` (and every checkpoint) updates existing Copilot and Cursor native blocks. `ws brief` and `ws nudge` also accept `--client claude|codex|cursor|gemini|vscode|antigravity` and `--hook` (read hook input on stdin).
+- `ws nudge --pause` queues a pause for 10 minutes; the next nudge hook binds it to that hook session for up to 24 hours. With several sessions active, the first one to run its nudge hook gets the pause. `ws nudge --resume` queues a resume for the next hook session. SessionEnd hooks clear the matching pause; clients without a session-end hook rely on the 24-hour expiry. Repeated-failure guards and the Stop hook's unrecorded-work check remain active while paused.
 - In Claude Code and Codex, the session-start hook also shows one line, for example `Remembered: 3 decisions · next: ...`, or how to save memory when there is none. Other clients get the brief only.
 - `ws status` and `ws doctor` show `Codex goals: N active, M complete` for Codex goals that mention an in-progress task. `ws checkpoint --status done` hints while one is still active. Read-only; close goals in Codex.
 - `ws start` creates `.codex/config.toml` only when absent, with a local undo record. If global Codex config already connects this workspace, start and doctor report "connected". Otherwise an existing project config is never parsed or edited: start prints the MCP block and destination, and start and doctor show **manual step pending** until you paste it yourself. `ws connect codex --write` still edits global config, with a backup. See the [Codex config docs](https://learn.chatgpt.com/docs/config-file/config-basic).
 
-A newly linked teammate's brief includes one recent product, domain and repo knowledge card, labelled untrusted, until their selected task has a saved next action or task memory. These summaries fit the existing 200-word budget; saved private decisions still take precedence. Use `ws know list --layer team` for the catalog.
+A newly linked teammate's brief includes one recent product, domain and repo knowledge card, labelled untrusted, until their selected task has a saved next action or task memory. These summaries fit the existing 280-word budget; saved private decisions still take precedence. Use `ws know list --layer team` for the catalog.
 
 #### Save a correction
 
 After `ws start` has created and claimed your branch task, save a correction before you close the session:
 
 ```bash
-ws remember "Correction: store totals in integer cents; this replaces the earlier float decision."
+ws remember "store totals in integer cents" --replaces float
 ws brief
 ```
 
-Check that the corrected decision appears in the brief. You can also ask your assistant to save it with the MCP `remember` tool, then confirm with `ws brief`. A correction made only in chat is not a reliable saved record.
+Check that the corrected decision appears in the brief and the old one does not. You can also ask your assistant to save it with the MCP `remember` tool and its `replaces` argument, then confirm with `ws brief`. A correction made only in chat is not a reliable saved record.
 
-- `ws remember` appends and keeps earlier notes. Say which earlier choice the correction replaces, and review the task's Handoff if old notes conflict.
+- `--replaces` takes the number of the earlier decision (1 is the first `Decision:` line in the Handoff, the order the brief lists them) or text that matches exactly one. No match, or several, saves nothing and lists the candidates.
+- The old line stays in the task record as `Replaced <date> by: ... | was: ...` (see `ws task show <ID> --section Handoff`); the brief, checkpoints and recaps no longer treat it as a decision.
+- Without `--replaces`, `ws remember` appends and keeps earlier notes; review the task's Handoff if old notes conflict.
 - The decision survives a checkpoint. Use `/handoff` or `ws checkpoint` to record the next action too.
 - With several claimed tasks, pass `--task <ID>`.
 
@@ -71,14 +77,21 @@ Check that the corrected decision appears in the brief. You can also ask your as
 
 | Command | What it does |
 |---|---|
+| `ws check [--task ID] [--next "<exact next action>"] -- <command> [args...]` | `ws check` runs the command: give it a repeatable test, never a command that must run once. With no test to run, use `ws checkpoint --status in_progress --next "..."`. Done means the task Objective is met, not only this request. Run one command and save its check with the same call. Exit 0 saves `review` (a `done` task stays `done`); nonzero saves `in_progress` and a failure note. Put `--next` and other options before `--`; everything after `--` is the command. Output is capped at 64 KiB (cut on a character boundary), while a nonzero exit code is preserved. If the check passed but the checkpoint could not be saved, `ws check` exits 3 and says why on stderr. The task is re-read after the command, so edits made during a long check do not block the save. Uses the saved next action unless you pass `--next`; no next action is invented. Without a command, use `--status` and the plain checkpoint options. |
 | `ws task find <ref>` | Find a task by branch, ID or another reference. |
+| `ws task fix-status [--yes]` | Rename status spellings from imported vaults (complete, merged, in-progress, queued, waiting, diagnosed and similar) to the standard ones. Previews unless you pass `--yes`; keeps the old value as `old_status`. Unknown values are listed and left alone. |
+| `ws task split-log <ID> [--dry-run]` | Shrink a long task record. Keeps in the record: frontmatter, Objective, Acceptance criteria, Blockers, Next action, Handoff, Failures, Do not redo, and the two newest checkpoints (`### Checkpoint`/`### Captured` entries, newest last). Evidence and Checks keep their newest 5 non-empty lines (the last in the file) under a `(older entries moved to [[Tasks/logs/<ID>.log]])` line; a section with 5 lines or fewer is left alone. Everything else moves verbatim, in order, to `Tasks/logs/<ID>.log.md` (appended on later runs) with one link line left in the record. `##` lines inside code fences are not headings. Refuses, writing nothing, if any line would be lost; respects claims like `ws checkpoint` (`--worker`, `--token`). `--dry-run` shows sections and bytes before and after. Budget key: `task_record_max_kb` in `workspace.json` (default 20). |
+| `ws stats [--text]` | Local health numbers for long-lived memory: largest tasks (bytes, checkpoints, Handoff words), capture outcome, workspace vs CLI version, repo wiring, and warnings with the fix command. Prints IDs and counts, never memory text. |
+| `ws task show <ID> --start-here` | Print a human "start here" page in Markdown from the saved memory: standing rules, next action, blockers, newest decisions first, Do not redo, and filled-in objective, acceptance criteria and evidence. Read-only; redirect it to a file to share. |
+| `ws task criteria <ID> [add "<outcome>" \| pass N --evidence E \| fail N --evidence E]` | Acceptance criteria as a fixed checklist. `add` appends an item whose text never changes afterwards; `pass`/`fail` change only its tick and record the evidence (required). Without a step it lists the items. The brief shows `Acceptance: met/total; next: <first unmet>`. Checkpointing a task as done warns, without refusing, while criteria are unmet. |
+| `ws task sha <ID>` | Print the task record's current sha. Pass it as `--expected-sha` (CLI) or `expected_sha` (MCP) so a save is refused if the task changed since you read it; an empty value is refused. |
 | `ws task next [--worker W]` | Select and claim the first eligible unclaimed task (not done or blocked, dependencies done) in one locked step; prints the task and its claim token. Also the MCP tool `claim_next_task`. |
 | `ws task depend <ID> --on <OTHER>` | Make `<ID>` wait for `<OTHER>`. |
 | `ws task import <file> [--prefix SPEC] [--yes]` | Create tasks from a Task Master `tasks.json` or a Spec Kit style `tasks.md`. Previews unless you pass `--yes`. |
 | `ws next [--json]` | List open tasks that are ready to work on. |
 | `ws pr-notes [ID] [--no-link] [--json]` | Print the task as Markdown for a pull request, for example `gh pr create --body "$(ws pr-notes)"`. |
 | `ws recap [--since 7d\|YYYY-MM-DD] [--json]` | Summarise tasks changed in a period (default `7d`), for standups and handoffs. |
-| `ws validate` | Check task records, links and secrets. |
+| `ws validate` | Check task records, links and secrets. Warns when a task record is over 20 KB (set `task_record_max_kb` in `workspace.json`); the warning names `ws task split-log <ID>`. |
 
 Details:
 
@@ -95,8 +108,9 @@ Details:
 | Command | What it does |
 |---|---|
 | `ws search "<words>" [--category C]` | Ranked snippets from the vault notes. Team entries are included, private hits first. |
-| `ws lesson add "<what happened -> rule>" [--tag T] [--path GLOB] [--area A] [--team]` | Save a lesson. `--tag` and `--path` are repeatable. |
+| `ws lesson add "<what happened -> rule>" [--tag T] [--path GLOB] [--area A] [--team] [--always]` | Save a lesson. `--tag` and `--path` are repeatable. `--always` makes it a standing rule: shown in full near the top of every brief, whatever the task (at most 8 rules, 40 words each and 60 words in total, so the brief keeps the next action; CLI only). |
 | `ws lesson search ["<words>"]` | Search lessons. Without words, lists all of them. |
+| `ws lesson add --always --user "<rule>"` | Save a local user rule for every workspace. `ws lesson list --user` lists numbered rules; `ws lesson remove --user N` removes one. User rules are shown first, within the shared standing-rule budget. MCP `search_lessons` can read them with `scope: user`; MCP cannot add or remove them. |
 | `ws lesson review [--days N]` | Read-only manual review of lessons dated more than N days ago (default 60), oldest first. Uses saved date stamps, not last use; counts undated/invalid dates separately. Never deletes or edits lessons or promoted rules. |
 | `ws know add "text" [--category C] [--team]` | Save a standalone knowledge note. Categories: `product`, `feature`, `domain`, `repo`, `runbook`, `other` (default). Private unless `--team`. |
 | `ws know list [--category C] [--layer private\|team\|all]` | List knowledge entries (default layer `all`). |
@@ -273,10 +287,12 @@ Details:
 
 | Command | What it does |
 |---|---|
+| `ws export --handoff [TASK] [--goal TEXT] [-o FILE]` | Write one task as a standalone Markdown handoff (task, status, next step, saved decisions quoted exactly, blockers, do-not-redo, stale-memory warnings, repo state) that needs no `ws` to read. Redacted; captured material stays labelled unverified. With `--goal`, a goal and the branch's changed files come first, ready to paste into a fresh session. Prints to stdout, or to `FILE` without overwriting (`-o` is short for `--output`). |
 | `ws route [role] [--text]` | Show the configured binding for a role (default `lead`) and whether its CLI or model setting is available. |
 | `ws delegate <task> --role <role> [--run]` | Prepare a redacted brief for a worker and print the exact command to run. |
 | `ws delegate <task> --role reviewer --diff <range> [--run]` | Same, with a diff stat, changed files and bounded hunks. |
 | `ws delegate --selftest [--provider codex\|claude]` | Try hostile writes against the explorer worker in a throwaway tree and report whether the disk changed. History, not a security guarantee. |
+| `ws trace-check <transcript.jsonl> [--client claude\|codex] [--protect GLOB] [--text] [--json]` | Experimental. Run best-effort behavior checks on visible calls in one saved Claude Code or Codex session: tests ran after the last edit, a checkpoint was saved after the last edit, and no edit touched a protected path (default `bench/checks/*`, `bench/scenarios/*`, `bench/results/*`; `--protect` replaces them). Exits 1 for failed or unknown checks. Reports check results, call numbers, and the unreadable-call count. It reads one transcript without a workspace. An unreadable call affects only checks its text could change. Scripts and formatters that change files (`python3 fix.py`, `black .`) are not seen as edits. Long Codex sessions often come back `unknown` because their calls are dynamic scripts. Files over 50 MB are refused. |
 | `ws worker prepare <task> --scope S [--base REF] [--dry-run] [--yes]` | Prepare an isolated implementation checkout. `--scope` is required and repeatable; `--base` defaults to `HEAD`. |
 | `ws worker review <id> [--approve] [--yes]` | Show a run's diff, checks and blocking reason, or record your review. |
 | `ws worker accept <id> [--dry-run] [--yes]` | Preview, then create, a `ws/worker/<id>` branch from the reviewed run. |
@@ -286,8 +302,12 @@ Details:
 | `ws run report [task]` | Report logged steps. |
 | `ws run import codeburn [--since YYYY-MM-DD] [--task ID]` | Import local usage records from CodeBurn. |
 | `ws trace <task>` | Print a read-only Markdown timeline with reported checks, verdicts and total tokens. Redirect stdout to save it. |
+| `ws assist review <id>` | Show quoted repeated-failure evidence and an editable, unsaved lesson draft. |
 
 `ws assist` offers up to two local workspace suggestions and asks before applying. Use `ws assist apply <id>` or `ws assist decide <id> accepted|declined|snoozed|always [--until YYYY-MM-DD]` to act on one. Tool installation suggestions come only from the explicit `ws tools` catalog.
+Running `ws assist` records offered IDs in `.ws/assist.json`, so listing writes this local offer history. A proposal is recorded when listed: if that output is lost, it comes back only through `ws assist review <id>`.
+
+Lesson proposals: after two consecutive failures with the same normalized check command and exit code on the same step, `ws assist` may offer a local lesson draft. `ws assist review <id>` shows quoted evidence and the editable draft. Nothing is saved until you edit it and run `ws lesson add "<approved text>"` yourself. Declined proposal IDs stay suppressed; review is the explicit replay. The offer history is capped at 50 IDs; when full, new proposals stop until you clean `.ws/assist.json`. MCP clients review a proposal with the `assist` tool and its `id`.
 
 `ws run import codeburn` re-imports a grown session into its existing entry. Run logs omit raw exports and project paths. CodeBurn defaults to 30 days; `--since` widens it.
 

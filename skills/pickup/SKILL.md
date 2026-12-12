@@ -1,10 +1,10 @@
 ---
 name: pickup
-description: Show where a workspace task stands (saved next action, blockers, evidence) when the user asks to resume or asks for status without giving a concrete task.
-compatibility: Requires ws on PATH (pipx install ai-dev-workspace --pip-args='--pre') and a Git repository initialized with ws start.
+description: Use when resuming saved work or asking status or blockers without a task.
+compatibility: Requires ws on PATH (pipx install ai-dev-workspace) and a Git repository initialized with ws start.
 ---
 
-If a "Saved task memory" brief is already in context, do not run `ws brief` again; treat its Next action and Blockers as already read, and request only missing sections such as Evidence or Handoff. Otherwise run `ws brief`, then read `Next action`, `Blockers` and `Handoff` by default: `ws task show <ID> --section "Next action" --section Blockers --section Handoff`, or call MCP `read_task` (which selects those sections by default). Request the full record only when needed: omit `--section` for `ws task show`, or pass `sections: []` to MCP `read_task`. Do not reread the whole vault.
+When an injected brief has the active task, exact next action and evidence, go straight to work. If a named field is missing or conflicting, use one scoped `ws resume [ID]`; search lessons or the vault only if that read leaves a relevant gap. MCP `brief` is an alternative only when configured. Without an injected brief, use one `ws resume [ID]` for task state, next action, blockers, latest checkpoint, lessons and local notices. Read only further sections needed; do not reread the vault.
 
 Before continuing, compare the repository and environment state against the saved handoff to check for drift:
 - compare the current branch and working tree (`git status -sb`) with the saved handoff

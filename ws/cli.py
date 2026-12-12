@@ -7,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import core, assist, native
+from . import core, assist, native, checkpoint_warning
 
 
 class InputTooLarge(core.WsError): pass
@@ -21,10 +21,10 @@ def _read_limited_stdin():
         if len(raw) > limit:
             raise InputTooLarge('Input exceeds 50 MB.')
         try: return raw.decode('utf-8')
-        except UnicodeDecodeError: raise core.WsError('Paste input must be UTF-8 text.')
+        except UnicodeDecodeError: raise core.WsError('Paste input must be UTF-8 text; re-save the input as UTF-8.')
     text = sys.stdin.read(limit + 1)
     try: size = len(text.encode('utf-8'))
-    except UnicodeEncodeError: raise core.WsError('Paste contains text that cannot be saved as UTF-8.')
+    except UnicodeEncodeError: raise core.WsError('Paste contains text that cannot be saved as UTF-8; remove the bad characters and retry.')
     if len(text) > limit or size > limit:
         raise InputTooLarge('Input exceeds 50 MB.')
     return text
@@ -39,7 +39,7 @@ def _block_prompt(client, reason):
     return 0
 
 
-DAILY_COMMANDS = ('demo', 'start', 'status', 'task', 'claim', 'checkpoint', 'remember', 'search', 'lesson', 'doctor')
+DAILY_COMMANDS = ('demo', 'start', 'status', 'resume', 'brief', 'task', 'claim', 'checkpoint', 'remember', 'search', 'lesson', 'doctor')
 
 
 class GroupedHelpFormatter(argparse.HelpFormatter):
@@ -78,7 +78,17 @@ def readable(value, indent=''):
 
 
 def out(value):
-    print(value if isinstance(value, str) else readable(value) if human() else json.dumps(value, indent=2, ensure_ascii=False))
+    """The one place printed text passes through: raw terminal controls are removed (JSON text is cleaned value by value, so its structure stays)."""
+    if isinstance(value, str): print(_stdout_text(core.printable(value)))
+    elif human(): print(_stdout_text(core.printable(readable(value))))
+    else: print(json.dumps(core.printable_tree(value), indent=2, ensure_ascii=False))
+
+
+def _stdout_text(value, windows=None):
+    """Avoid writing CRCRLF when Windows translates newlines on stdout."""
+    if windows is None:
+        windows = os.name == 'nt'
+    return value.replace('\r\n', '\n') if windows else value
 
 
 def show(plan, summary):
@@ -87,6 +97,7 @@ def show(plan, summary):
 
 
 def text_status(report):
+    from . import repo
     lines = [f"Workspace: {report['workspace']}"]
     tasks = ', '.join(f'{name} {count}' for name, count in sorted(report['tasks'].items())) or 'none'
     lines.append('Tasks: ' + tasks)
@@ -97,6 +108,12 @@ def text_status(report):
                   f"Recent runs: {report['runs']['steps']}"))
     if 'codex_goals' in report:
         lines.append(f"Codex goals: {report['codex_goals']['active']} active, {report['codex_goals']['complete']} complete")
+    for state in report.get('repo_wiring', []):
+        blocked = ', '.join(state['blocked_by']) or 'none'
+        lines.append(f"Repo wiring: {state['repo']}: {state['kit_version'] or 'unknown'}; "
+                     f"current: {str(state['current']).lower()}; blocked_by: {blocked}"
+                     + (f"; missing: {', '.join(state['missing'])}" if state.get('missing') else ''))
+    lines.extend(repo.wiring_hints(report.get('repo_wiring', [])))
     return '\n'.join(lines)
 
 
@@ -172,6 +189,7 @@ def text_doctor(report):
         outcome = health.get('outcome', 'unknown')
         detail = [health[k] for k in ('client', 'date') if health.get(k)] + ([health['reason']] if health.get('reason') not in (None, outcome) else [])
         lines.append('Last capture: not run yet' if outcome == 'not_run' else f'Last capture outcome: {outcome}' + (f" ({', '.join(detail)})" if detail else ''))
+        if health.get('spaces_removed_warning'): lines.append('Captured Handoff text may have lost spaces; inspect it before relying on it.')
     checks = report.get('protocol_checks', {})
     if checks:
         rendered = [f"{name}={value['status']}" + (f" ({value['step']})" if value.get('step') else '')
@@ -238,14 +256,29 @@ def unrecorded_work(root, uses):
     """Ask once for a checkpoint when this session edited files but never updated its task."""
     def recorded(use):
         name, data = str(use.get('name', '')), use.get('input') if isinstance(use.get('input'), dict) else {}
-        return (name.endswith('__checkpoint') or name == 'Skill' and data.get('skill') == 'handoff'
-                or name == 'Bash' and 'ws checkpoint' in str(data.get('command', '')))
+        if name.endswith('__checkpoint') or name == 'Skill' and data.get('skill') == 'handoff': return True
+        if name != 'Bash': return False
+        from . import trace_checks
+        command = data.get('command', '')
+        if any(kind in ('both', 'checkpoint') for kind, _, _ in trace_checks._shell(command)): return True
+        tokens = trace_checks._lex(command)
+        if tokens is None: return False
+        for words, _, dangling, _ in trace_checks._segments(tokens):
+            name, args, unproven = trace_checks._unwrap(words)
+            if name != 'ws' or dangling or unproven: continue
+            if args[:1] == ['--workspace-root']: args = args[2:]
+            elif args and args[0].startswith('--workspace-root='): args = args[1:]
+            if not args or args[0] not in ('check', 'checkpoint'): continue
+            options = args[1:args.index('--')] if '--' in args else args[1:]
+            if not {'--help', '-h', '--dry-run'} & set(options): return True
+        return False
     if not any(use.get('name') in ('Edit', 'Write', 'MultiEdit', 'NotebookEdit') for use in uses) or any(map(recorded, uses)):
         return ''
     task = core.sole_local_claim(root)
-    return (f'Files changed this session but {task} was not updated. Before stopping, run '
-            f'`ws checkpoint {task} --status in_progress|review|done --next "<exact next action>"` '
-            f'(done if the task is finished). Skip only if these edits were unrelated to {task}.') if task else ''
+    return (f'Files changed this session but {task} was not updated. Unfinished: '
+            f'`ws check [--next "..."] -- <test>` or `ws checkpoint {task} --status in_progress --next "..."`. '
+            f'If objective met: `[<test> &&] ws checkpoint {task} --status done`. '
+            f'Skip only if these edits were unrelated to {task}.') if task else ''
 
 
 def mcp_main():
@@ -268,6 +301,13 @@ UNDO_GUESSES = ('undo', 'uninstall', 'remove')  # not commands; `ws start --undo
 
 class WsParser(argparse.ArgumentParser):
     """Subparsers inherit this class: a mistyped command gets a short hint, not argparse's list of every name."""
+    def format_help(self):
+        if not getattr(self, '_full_help', False):
+            from .help_pages import compact
+            page = compact(self, DAILY_COMMANDS)
+            if page is not None: return page
+        return super().format_help()
+
     def error(self, message):
         # Python 3.15 argparse inserts ", maybe you meant 'x'?" before the choices list.
         bad = re.search(r"invalid choice: '(.*?)'(?:, maybe you meant '.*?'\?)? \(choose from (.*)\)$", message)
@@ -287,7 +327,21 @@ class WsParser(argparse.ArgumentParser):
 RELOAD_NOTE = 'Note: running assistant sessions and MCP servers keep the old code until you start a new session or reload MCP connections.'
 
 
+class _CleanStream:
+    """stderr reaches the same terminal as stdout: every write loses raw terminal controls (and is redacted again if that changed it)."""
+    def __init__(self, stream): self._stream = stream
+    def write(self, text): return self._stream.write(core.printable(text) if isinstance(text, str) else text)
+    def __getattr__(self, name): return getattr(self._stream, name)
+
+
 def main(argv=None):
+    stderr = sys.stderr
+    if stderr is not None: sys.stderr = _CleanStream(stderr)  # fd 2 closed: sys.stderr is None and print() skips it
+    try: return _main(argv)
+    finally: sys.stderr = stderr
+
+
+def _main(argv=None):
     if core.WINDOWS:  # the pip/pipx `ws` script skips bin/ws, whose cp1252 pipes cannot carry non-ASCII text
         for stream in (sys.stdin, sys.stdout, sys.stderr): getattr(stream, 'reconfigure', lambda **_: None)(encoding='utf-8')
     p = WsParser(prog='ws', description='AI Dev Workspace: shared memory and coordination for AI-assisted development.',
@@ -308,7 +362,14 @@ def main(argv=None):
     s = sub.add_parser('tools', help='list local tools and load estimates'); s.add_argument('--cost', action='store_true')
     s = sub.add_parser('pack', help='plug a pack into this workspace'); s.add_argument('action', choices=['add', 'remove']); s.add_argument('name', nargs='?')
     s.add_argument('--from', dest='source', help='private pack folder (kept outside the kit)')
+    s = sub.add_parser('stats', help='local health numbers for long-lived memory: task sizes, checkpoints, capture, versions (no memory text)'); s.add_argument('--text', action='store_true', help='show a human-readable summary')
     s = sub.add_parser('status', help='workspace overview'); s.add_argument('--text', action='store_true', help='show a human-readable summary')
+    s.add_argument('--json', action='store_true', help='print JSON even in a terminal')
+    s = sub.add_parser('trace-check', help='run fast behavior checks on one saved session transcript; read-only, prints no command text')
+    s.add_argument('transcript'); s.add_argument('--client', choices=('claude', 'codex')); s.add_argument('--protect', action='append', help='glob of paths agents must not edit (repeatable)')
+    s.add_argument('--text', action='store_true', help='show a human-readable summary'); s.add_argument('--json', action='store_true', help='print JSON even in a terminal')
+    s = sub.add_parser('needs-you', help='list what is waiting on you: reviews, blockers, conflicts, worker runs; read-only')
+    s.add_argument('--text', action='store_true', help='show a human-readable list'); s.add_argument('--json', action='store_true', help='print JSON even in a terminal')
     s = sub.add_parser('route', help='resolve an explicit role binding; PATH availability only'); s.add_argument('role', nargs='?', default='lead'); s.add_argument('--text', action='store_true', help='show a human-readable summary')
     s = sub.add_parser('delegate', help='prepare bounded work or test the read-only worker'); s.add_argument('task', nargs='?'); s.add_argument('--role'); s.add_argument('--run', action='store_true')
     s.add_argument('--selftest', action='store_true'); s.add_argument('--provider', choices=('codex', 'claude'))
@@ -323,6 +384,7 @@ def main(argv=None):
         s = w.add_parser(action); s.add_argument('id'); s.add_argument('--dry-run', action='store_true'); s.add_argument('--yes', action='store_true')
     sub.add_parser('validate', help='check task records, links and secrets')
     s = sub.add_parser('doctor', help='check which tools are installed'); s.add_argument('--mcp', action='store_true', help='run project MCP connection checks'); s.add_argument('--text', action='store_true', help='show a human-readable summary (default in a terminal)'); s.add_argument('--json', action='store_true', help='print JSON even in a terminal')
+    s.add_argument('--support', action='store_true', help='preview a local counts-only support card as JSON')
     s = sub.add_parser('audit', help="score this repo's AI assistant setup and list the top fixes (read-only)"); s.add_argument('repo', nargs='?'); s.add_argument('--text', action='store_true', help='show a human-readable summary')
     s = sub.add_parser('guard', help='guards pack: PreToolUse check that denies destructive commands, secrets and muted tests'); s.add_argument('--hook', action='store_true'); s.add_argument('--client', default='claude')
     s = sub.add_parser('digest-hint', help='digest pack: advisory hint for large tool output'); s.add_argument('--hook', action='store_true'); s.add_argument('--client', default='claude')
@@ -337,9 +399,11 @@ def main(argv=None):
                        epilog='Examples:\n  ws start --dry-run   preview only\n  ws start             preview, then confirm\n  ws start --undo      remove the repo wiring again')
     s.add_argument('--yes', action='store_true', help='apply the printed preview without prompting')
     s.add_argument('--dry-run', action='store_true', help='preview without writing anything')
+    s.add_argument('--diff', action='store_true', help='with --yes, print the full diff of every file instead of a one-line summary')
     s.add_argument('--workspace', help='private workspace folder (default ~/.ai-dev-workspace/<repo-name>)')
     s.add_argument('--undo', action='store_true', help='remove unchanged repo wiring; keep memory unless --delete-memory is also set')
     s.add_argument('--delete-memory', action='store_true', help='with --undo, delete the recorded private workspace after confirmation')
+    s.add_argument('--assistants', help='comma-separated assistants to wire')
     s.add_argument('--memory-dir', help='Claude auto-memory directory to preview for import')
     s.add_argument('--no-import', action='store_true', help='skip existing memory import')
     s = sub.add_parser('scope', help='read or change local record sharing eligibility; never publishes')
@@ -370,7 +434,10 @@ def main(argv=None):
     pulls = s.add_mutually_exclusive_group()
     pulls.add_argument('--auto-pull', dest='auto_pull', action='store_true', default=None)
     pulls.add_argument('--no-auto-pull', dest='auto_pull', action='store_false')
-    s = sub.add_parser('setup', help='choose assistants and configure project connections')
+    s = sub.add_parser('setup', help='choose assistants and configure project connections',
+                       description='Configure assistant routing and project connections for an existing workspace. '
+                                   'Before setup, run `ws start` in a Git repo or `ws init <dir>`; '
+                                   '`--detect` is read-only and needs no workspace.')
     s.add_argument('--assistants', help='comma-separated assistants; no client is launched')
     s.add_argument('--preset', help='routing preset name')
     s.add_argument('--detect', action='store_true', help='read-only CLI/app detection, no workspace needed')
@@ -380,7 +447,11 @@ def main(argv=None):
 
     t = sub.add_parser('task', help='task records', formatter_class=argparse.RawDescriptionHelpFormatter,
                        epilog='Examples:\n  ws task new fix-login "Fix login redirect"\n  ws task list\n  ws task show fix-login').add_subparsers(dest='action', required=True)
-    s = t.add_parser('new', help='create a task record'); s.add_argument('id', help='short ID such as JIRA-123 or fix-login'); s.add_argument('title')
+    s = t.add_parser('new', help='create a task record', formatter_class=argparse.RawDescriptionHelpFormatter,
+                     description='Create a record; this does not claim it. Claim it, then use its ID when saving.',
+                     epilog='Examples:\n  ws task new RETRY-1 "Add retry coverage"\n  ws claim RETRY-1\n'
+                            '  ws checkpoint RETRY-1 --status in_progress --next "<exact next step>"')
+    s.add_argument('id', help='short ID such as JIRA-123 or fix-login'); s.add_argument('title')
     s.add_argument('--objective', default='', help='one-line goal'); s.add_argument('--branch', default='', help='Git branch the task belongs to'); s.add_argument('--repo', default='', help='repo path the task belongs to')
     t.add_parser('list', help='list tasks with status, claim and next action')
     s = t.add_parser('next', help='select and claim the next eligible task',
@@ -389,7 +460,16 @@ def main(argv=None):
                      'a changed token refuses the release. A token left locally before the task write grants no claim.')
     s.add_argument('--worker', help='label for this session (default: $USER)')
     s = t.add_parser('find', help='find tasks by ID, branch or title'); s.add_argument('ref', help='ID, branch or title text')
+    s = t.add_parser('fix-status', help='rename imported status spellings (complete, in-progress, queued...) to standard ones; preview unless --yes'); s.add_argument('--yes', action='store_true')
+    s = t.add_parser('split-log', help='move old material out of a long task record into Tasks/logs/<ID>.log.md; --dry-run previews')
+    s.add_argument('id'); s.add_argument('--dry-run', action='store_true'); s.add_argument('--worker'); s.add_argument('--token')
+    s = t.add_parser('criteria', help='acceptance criteria as a fixed checklist: add items, then mark them pass/fail with evidence')
+    s.add_argument('id'); s.add_argument('step', nargs='?', default='list', choices=('list', 'add', 'pass', 'fail'))
+    s.add_argument('value', nargs='?', default='', help='criterion text (add) or number (pass/fail)'); s.add_argument('--evidence', default='')
+    s = t.add_parser('sha', help='print the task record\'s current sha (pass it as --expected-sha)'); s.add_argument('id')
     s = t.add_parser('show', help='print one task record'); s.add_argument('id'); s.add_argument('--section', action='append', help='print only this section; repeat for several')
+    s.add_argument('--start-here', action='store_true', help='print a human start-here page built from the saved memory (Markdown)')
+    s.add_argument('--item', type=int, help='print one numbered Handoff item')
     s = t.add_parser('depend', help='make a task wait for another'); s.add_argument('id'); s.add_argument('--on', required=True, metavar='OTHER')
     s = t.add_parser('import', help='create tasks from Task Master tasks.json or a Spec Kit tasks.md (preview unless --yes)')
     s.add_argument('file'); s.add_argument('--prefix', default='SPEC'); s.add_argument('--yes', action='store_true', help='write the tasks')
@@ -399,18 +479,30 @@ def main(argv=None):
     s = sub.add_parser('release', help='release a task claim'); s.add_argument('id')
     s.add_argument('--worker', help='default: the worker that claimed it here'); s.add_argument('--token', help='default: the token saved by ws claim')
     valid_notes = ', '.join(core.NOTE_SECTIONS)
+    check = sub.add_parser('check', help='run a check and save its result with one checkpoint',
+                           description='Run a command, stream at most 64 KiB of output, then checkpoint its result. '
+                                       'Pass an exact --next when no next action is already saved. '
+                                       'Without a command, use the plain checkpoint options.')
+    check.add_argument('--task', dest='id', help='task ID (default: your only claimed task)')
+    check.add_argument('--next', default=None, help='exact next action; defaults to the saved next action')
+    check.add_argument('--status', choices=core.STATUSES, help='required when no command is supplied')
+    check.add_argument('--expected-sha'); check.add_argument('--worker'); check.add_argument('--token')
+    check.add_argument('--note', action='append', default=[], metavar='SECTION=TEXT')
+    check.add_argument('command', nargs=argparse.REMAINDER, help='command after --')
+
     s = sub.add_parser('checkpoint', help='save task status and next action',
-                       description='Save task status, next action, and optional notes.', formatter_class=argparse.RawDescriptionHelpFormatter,
+                       description='Save task status, next action, and optional notes. Status aliases such as complete/completed and wip/in-progress are accepted; saved statuses are canonical.', formatter_class=argparse.RawDescriptionHelpFormatter,
                        epilog='Examples:\n  ws checkpoint --status in_progress --next "Write the migration"\n'
-                              '  ws checkpoint fix-login --status done --next "Open the PR" --note "Do not redo=Session cookies break mobile"\n\n'
+                              '  ws checkpoint fix-login --status done --note "Do not redo=Session cookies break mobile"\n\n'
                               'Valid note sections: ' + valid_notes)
-    s.add_argument('id', nargs='?', help='task ID (default: your only claimed task; see ws task list)'); s.add_argument('--status', required=True, choices=core.STATUSES)
-    s.add_argument('--next', required=True, help='exactly what the next person or AI should do')
+    s.add_argument('id', nargs='?', help='task ID (default: your only claimed task; see ws task list)'); s.add_argument('--status', required=True, help='canonical statuses: ' + ', '.join(core.STATUSES) + '; common aliases accepted')
+    s.add_argument('--next', default='', help='exact next action; required unless status resolves to done')
     s.add_argument('--expected-sha', help='refuse if the task changed since you read it'); s.add_argument('--worker', help='default: the worker that claimed it here'); s.add_argument('--token', help='default: the token saved by ws claim')
     s.add_argument('--note', action='append', default=[], metavar='SECTION=TEXT', help='save text into a section, e.g. "Handoff=Decision: use Postgres"; repeatable')
 
     s = sub.add_parser('remember', help='save one decision in the current task for the next session')
     s.add_argument('text', help='the decision, e.g. "use Postgres, not SQLite"'); s.add_argument('--task', metavar='ID', help='task to save into (default: your only claimed task)')
+    s.add_argument('--replaces', metavar='N|TEXT', help='earlier decision this replaces: its number in the brief, or text matching exactly one')
     s.add_argument('--team', action='store_true', help='also preview sharing it with the linked team'); s.add_argument('--yes', action='store_true', help='apply the team preview without asking'); s.add_argument('--author', help='name for the team copy')
     s = sub.add_parser('pr-notes', help="print the task's decisions and checks as a PR-description block")
     s.add_argument('id', nargs='?', help='task (default: your only claimed task or the current branch task)')
@@ -441,6 +533,10 @@ def main(argv=None):
     s = l.add_parser('add', help='save a lesson: what happened -> rule'); s.add_argument('text'); s.add_argument('--tag', action='append', default=[], help='topic tag; repeatable')
     s.add_argument('--team', action='store_true', help='also preview sharing it with the linked team'); s.add_argument('--yes', action='store_true', help='apply the team preview without asking'); s.add_argument('--author', help='name for the team copy')
     s.add_argument('--path', action='append', default=[], help='relative repo glob; repeat for multiple paths'); s.add_argument('--area', default='')
+    s.add_argument('--always', action='store_true', help='standing rule: shown in full in every brief (at most 8 rules, 40 words each, 60 words in total)')
+    s.add_argument('--user', action='store_true', help='save the standing rule in user config, not the workspace')
+    s = l.add_parser('list', help='list standing rules'); s.add_argument('--user', action='store_true', help='list only user rules')
+    s = l.add_parser('remove', help='remove a numbered user standing rule'); s.add_argument('--user', required=True, action='store_true'); s.add_argument('number', type=int)
     s = l.add_parser('search', help='find saved lessons'); s.add_argument('query', nargs='?', default='', help='words to look for (default: all)')
     s = l.add_parser('promote', help='write an inactive draft from a repeated-lesson ID'); s.add_argument('id')
     s = l.add_parser('review', help='list old lesson date stamps for manual review; never delete')
@@ -450,20 +546,29 @@ def main(argv=None):
     s = f.add_parser('list', help='list feedback items'); s.add_argument('--all', action='store_true', help='include items already done')
     s = f.add_parser('submit', help='turn item N into a GitHub issue (preview first)'); s.add_argument('n', type=int); s.add_argument('--yes', action='store_true')
     s = f.add_parser('link', help='record the issue URL for item N'); s.add_argument('n', type=int); s.add_argument('url')
-    f.add_parser('sync', help='tick items whose issue is closed')
+    _fs_help = 'refresh linked issues from GitHub (read-only GET; skipped with WS_OFFLINE=1): tick closed items, record closure evidence and release-note mentions in .ws/feedback-closures.json'
+    f.add_parser('sync', help=_fs_help, description=_fs_help)
     s = sub.add_parser('update', help='check for or install a new kit release'); s.add_argument('--check', action='store_true')
     sub.add_parser('version', help='print the installed kit version')
     s = sub.add_parser('upgrade', help='preview or apply managed workspace updates'); s.add_argument('--dry-run', action='store_true', help='print the changes without writing them'); s.add_argument('--diff', action='store_true', help='show the full diff of every file, not the summary'); s.add_argument('--yes', action='store_true', help='apply without asking (needed in scripts: closed input is no answer and refuses)')
     s.add_argument('--json', action='store_true', help='print JSON instead of human-readable text')
+    s = sub.add_parser('resume', help='one bounded read of task state, context and local notices'); s.add_argument('id', nargs='?', help='task ID; default current task')
+    s = sub.add_parser('export', help='export one task as a standalone handoff (experimental)'); s.add_argument('task', nargs='?', help='task ID; default current task')
+    s.add_argument('--handoff', action='store_true', help='print a self-contained handoff (Markdown) to stdout; use -o FILE to write it to a new file'); s.add_argument('-o', '--output', metavar='FILE', help='write to FILE instead of stdout (never overwrites)')
+    s.add_argument('--goal', help='with --handoff: put this goal and the branch\'s changed files at the top, for a fresh session')
     sub.add_parser('notices', help='updates, fixed issues and unshared feedback worth mentioning')
     s = sub.add_parser('assist', help='suggest improvements; apply only after explicit permission')
-    s.add_argument('action', nargs='?', choices=('apply', 'decide')); s.add_argument('id', nargs='?')
+    s.add_argument('action', nargs='?', choices=('apply', 'decide', 'review')); s.add_argument('id', nargs='?')
     s.add_argument('decision', nargs='?', choices=('accepted', 'declined', 'snoozed', 'always')); s.add_argument('--until')
     for command in ('brief', 'nudge'):
         s = sub.add_parser(command, help='local task memory for assistant sessions')
         s.add_argument('--hook', action='store_true', help='consume assistant hook input on stdin')
         s.add_argument('--client', choices=('claude', 'codex', 'cursor', 'gemini', 'vscode', 'antigravity'), default='claude')
         if command == 'brief': s.add_argument('--refresh', action='store_true', help='also update the current-task block in client instruction files')
+        else:
+            action = s.add_mutually_exclusive_group()
+            action.add_argument('--pause', action='store_true', help='pause the checkpoint reminder for 24 hours in the session whose nudge hook runs next (within 10 minutes); with several sessions open, run it when only this one is active')
+            action.add_argument('--resume', action='store_true', help='resume this hook session’s checkpoint reminder')
     s = sub.add_parser('digest', help='summarise a big log/JSON file deterministically'); s.add_argument('file')
     s.add_argument('--focus', help='show regex-matching line prefixes before the summary (bounded regex; 4096 chars/line)')
     s.add_argument('--local-summary', action='store_true', help='also use the configured local-llm pack')
@@ -471,23 +576,25 @@ def main(argv=None):
     s.add_argument('--hook', action='store_true', help=argparse.SUPPRESS)
     s.add_argument('--client', choices=('claude', 'codex', 'cursor', 'gemini'), default='claude')
     r = sub.add_parser('run', help='orchestration step tracking').add_subparsers(dest='action', required=True)
-    s = r.add_parser('log'); s.add_argument('task'); s.add_argument('step'); s.add_argument('--provider', required=True)
+    s = r.add_parser('log', help='record one delegated worker step (skip for solo work)', formatter_class=argparse.RawDescriptionHelpFormatter,
+                     epilog='Example:\n  ws run log T-1 build --provider codex --result ok --check "pytest=0" --files 3')
+    s.add_argument('task'); s.add_argument('step'); s.add_argument('--provider', required=True)
     s.add_argument('--model', default=''); s.add_argument('--tokens-in', type=int, default=0); s.add_argument('--tokens-out', type=int, default=0)
     s.add_argument('--seconds', type=float, default=0); s.add_argument('--result', default='ok'); s.add_argument('--note', default='')
     s.add_argument('--worker-role', default=''); s.add_argument('--effort', default='')
-    s.add_argument('--check', action='append', default=[]); s.add_argument('--files', type=int)
-    s.add_argument('--verdict', choices=('accepted', 'changes', 'rejected'), default=''); s.add_argument('--findings', type=int)
+    s.add_argument('--check', action='append', default=[]); s.add_argument('--files', help='count, or a comma/space-separated path list (only the count is stored)')
+    s.add_argument('--verdict', choices=('accepted', 'changes', 'rejected'), default=''); s.add_argument('--findings', help='count, or free text (stores a count; text goes into the note)')
     s = r.add_parser('report'); s.add_argument('task', nargs='?')
     s = r.add_parser('import'); s.add_argument('source', choices=('codeburn',)); s.add_argument('--since'); s.add_argument('--task')
     s = sub.add_parser('trace', help='read-only Markdown timeline of reported orchestration steps'); s.add_argument('task')
 
     args = sys.argv[1:] if argv is None else argv
-    if len(args) > 1 and args[0] == 'help' and args != ['help', 'all']:  # `ws help X` is `ws X --help`
-        args = argv = [*args[1:], '--help']
-    if args == ['help', 'all']:
-        p.formatter_class = argparse.HelpFormatter
-        p.print_help()
+    if args[:2] == ['help', 'all']:
+        from .help_pages import full
+        full(p, args[2:]).print_help()
         return 0
+    if len(args) > 1 and args[0] == 'help':  # `ws help X` is `ws X --help`
+        args = argv = [*args[1:], '--help']
     if args in (['--help'], ['-h'], ['help']):
         p.usage = '%(prog)s [options] {' + ','.join(DAILY_COMMANDS) + '}'
     if args == ['help']:
@@ -502,7 +609,7 @@ def main(argv=None):
             for text in (value if isinstance(value, list) else [value]):
                 if isinstance(text, str):
                     try: text.encode('utf-8')
-                    except UnicodeEncodeError: raise core.WsError('Text must be valid UTF-8.')
+                    except UnicodeEncodeError: raise core.WsError('Text must be valid UTF-8; re-save it as UTF-8 and retry.')
         if a.cmd == 'demo':
             from . import demo
             if a.workspace_root: raise core.WsError('ws demo uses its own disposable workspace; omit --workspace-root.')
@@ -510,34 +617,37 @@ def main(argv=None):
         if a.cmd == 'start':
             from . import repo
             if a.workspace_root: raise core.WsError('Run ws start inside the code repo; no --workspace-root is needed.')
-            try: result = repo.start(a.yes, a.dry_run, a.workspace, a.undo, a.memory_dir, a.no_import, delete_memory=a.delete_memory)
+            try: result = repo.start(a.yes, a.dry_run, a.workspace, a.undo, a.memory_dir, a.no_import, delete_memory=a.delete_memory, assistants=a.assistants, diff=a.diff)
             except core.WsError: raise  # already says what to do; the prefix below is for unexpected file errors
             except (OSError, ValueError) as exc: raise core.WsError('Repo setup stopped; review local files before retrying: ' + str(exc))
             if result and result.get('undone'):
                 message = ('Kept edited repo wiring; ' if result.get('partial') else 'Removed repo wiring; ')
                 message += ('private memory deleted at ' if result.get('memory_deleted') else 'private memory kept at ') + result['root']
-                print(message)
+                out(message)
                 return 2 if result.get('partial') else 0
             if result:
-                print(('Partial setup: ' if result.get('partial') else 'Already set up: ' if result['already'] else 'Set up: ') + result['root'] + '; assistants: ' + (', '.join(result['assistants']) or 'none detected') + ('; Codex: ' + result.get('codex_status', 'connected')))
-                print('Open this repo in Claude or Codex as usual; trust local hooks/MCP when asked.')
-                print('Next: ' + ('task ' + result['task'] if result['task'] else 'no saved task') + ' (' + result['branch'] + '); work normally and save a checkpoint before stopping.')
-                if result.get('starter'): print(f"Looks like {repo.STARTERS[result['starter']]}: ws pack add {result['starter']} adds a few starter rules (optional).")
+                out(('Partial setup: ' if result.get('partial') else 'Already set up: ' if result['already'] else 'Set up: ') + result['root'] + '; assistants: ' + (', '.join(result['assistants']) or 'none detected') + ('; Codex: ' + result.get('codex_status', 'connected')))
+                if result['already'] and a.assistants is None and not {'claude', 'codex'}.issubset(result['assistants']):
+                    out('To add assistants, run ws start --assistants claude,codex (include the assistants you want).')
+                recover = f"; if a new session does not mention task {result['task']}, run ws brief here and paste its output" if result['task'] else ''
+                out('Open this repo in Claude or Codex as usual and trust local hooks/MCP when asked' + recover + '.')
+                out('Next: ' + ('task ' + result['task'] if result['task'] else 'no saved task') + ' (' + result['branch'] + '); work normally and save a checkpoint before stopping.')
+                if result.get('starter'): out(f"Looks like {repo.STARTERS[result['starter']]}: ws pack add {result['starter']} adds a few starter rules (optional).")
                 if repo.plugin_duplicates(Path(result['root']), only=result.get('repo')):
                     print('Note: the ai-dev-workspace Claude Code plugin is also enabled, so Claude gets two briefs per session. Disable the plugin, or run ws start --undo here.', file=sys.stderr)
             return 2 if result and result.get('partial') else 0
         if a.cmd == 'setup' and a.detect:
             from . import setup
-            if a.assistants is not None or a.preset: raise core.WsError('--detect cannot configure assistants.')
+            if a.assistants is not None or a.preset: raise core.WsError('--detect cannot configure assistants; run ws setup --detect alone, then ws setup --assistants a,b.')
             out(setup.detect()); return 0
         if a.cmd == 'init':
             cfg = core.init(a.dir, a.name or Path(a.dir).expanduser().resolve().name, a.pack, a.repo)
             collision_notices(cfg)
             for connection in cfg.get('connections', []):
                 if connection['client'] == 'codex':
-                    print('codex: not connected yet; run `ws connect codex` if you use Codex.')
+                    out('codex: not connected yet; run `ws connect codex` if you use Codex.')
                 else:
-                    print(f"{connection['client']}: {connection.get('note', 'already connected')}")
+                    out(f"{connection['client']}: {connection.get('note', 'already connected')}")
             out(f"Workspace '{cfg['name']}' created in {Path(a.dir).resolve()} (packs: {', '.join(cfg['packs']) or 'none'}).\n"
                 f"Next: cd {a.dir} && ws connect claude   (or codex, cursor, vscode, gemini)\n"
                 f"Then: ws task new <ID> \"<title>\" && ws claim <ID>   — guide: docs/SETUP.md")
@@ -566,6 +676,13 @@ def main(argv=None):
                 out(res); return 0
             done = core.update_kit(); out(done); return installed(done)
         if a.cmd == 'doctor':
+            if a.support:
+                from . import support
+                if a.mcp or a.text:
+                    raise core.WsError('Use ws doctor --support without --mcp or --text for a local JSON card.')
+                card, status = support.snapshot(a.workspace_root)
+                print(core.redact(json.dumps(card, indent=2)))  # the card is an allowlist; redact anyway so a future free-text field cannot leak
+                return status
             problem = ''
             try:
                 root = core.find_root(a.workspace_root)
@@ -578,9 +695,14 @@ def main(argv=None):
                 problem = f'workspace.json is unreadable ({exc}); fix or restore it, or run ws start --undo in a started repo.'
                 report = core.doctor(None, a.mcp)
             if problem: report['workspace_error'] = problem
-            if a.json and not a.text: print(json.dumps(report, indent=2, ensure_ascii=False))
+            if a.json and not a.text: print(json.dumps(core.printable_tree(report), indent=2, ensure_ascii=False))
             else: out(text_doctor(report) if a.text or human() else report)
             return 0
+        if a.cmd == 'trace-check':  # no workspace needed: it reads only the named transcript
+            from . import trace_checks
+            report = trace_checks.check_file(a.transcript, a.client, a.protect)
+            out(trace_checks.text(report) if not a.json and (a.text or human()) else report)
+            return 0 if report['passed'] else 1
         if a.cmd == 'audit':
             from . import audit
             report = audit.audit(a.repo)
@@ -617,15 +739,31 @@ def main(argv=None):
                         raise core.WsError('Use ws sessions search <query> --root cursor=<dir> (or claude, codex, gemini).')
                     roots[client] = Path(directory).expanduser()
             out(core.session_search(a.query, roots)); return 0
+        if a.cmd == 'lesson' and getattr(a, 'user', False):
+            from . import user_standing
+            if a.action == 'add':
+                if not a.always or a.team or a.tag or a.path or a.area or a.yes or a.author:
+                    raise core.WsError('--user needs --always and cannot be combined with team or lesson metadata options; use ws lesson add --user --always "text".')
+                out(user_standing.add(a.text))
+            elif a.action == 'list':
+                rules = user_standing.list_rules()
+                out('\n'.join(f'{i}. {rule}' for i, rule in enumerate(rules, 1)) or 'No user standing rules.')
+            else:
+                out(user_standing.remove(a.number))
+            return 0
         try: root = core.find_root(a.workspace_root)
         except core.WsError as exc:
             if a.cmd != 'pack' or not str(exc).startswith('No workspace.json found'): raise
             name = a.name or '<name>'  # a pack needs a workspace, which `ws start` creates
             raise core.WsError(f'No workspace.json found here or above. In a git repo run `ws start` first, then `ws pack {a.action} {name}` and `ws start` again to wire it; otherwise `ws init <dir>`, or set WS_ROOT.')
+        def brief_with_commands(task_id):
+            from . import resume
+            message, summary = core.brief_and_summary(root, task_id, hint=True)
+            return resume.brief_with_commands(root, message), summary
         @core.contextlib.contextmanager
         def saved_locally():  # the record is already saved; say so when sharing it cannot go ahead
             try: yield
-            except (core.WsError, ValueError, OSError) as exc: raise core.WsError(f'Saved locally, not shared: {exc}') from None
+            except (core.WsError, ValueError, OSError) as exc: raise core.WsError(f'Saved locally, not shared: {exc}; fix that, then share again.') from None
         def share_gate(item, remove=False):
             from . import sharing
             author = getattr(a, 'author', None)
@@ -644,7 +782,7 @@ def main(argv=None):
             out(scope.record(root, a.item, a.value, a.expected_sha)); return 0
         if a.cmd == 'sync':
             from . import team_sync, team_auto
-            if a.automatic and not a.pull_only: raise core.WsError('--automatic requires --pull-only.')
+            if a.automatic and not a.pull_only: raise core.WsError('--automatic requires --pull-only; add --pull-only.')
             if a.pull_only:
                 if a.dry_run: raise core.WsError('--pull-only cannot combine with --dry-run; omit --dry-run for a read-only pull.')
                 out(team_auto.pull(root, a.automatic)); return 0
@@ -712,7 +850,7 @@ def main(argv=None):
                 detected = [item['assistant'] for item in setup.detect() if item['cli_available'] or item['apps']]
                 print('Detected: ' + (', '.join(detected) or 'none') + '. Login/model access is not checked.', file=sys.stderr)
                 selected = [name.strip().lower() for name in input('Which assistants do you use? (comma-separated names): ').split(',')]
-            else: raise core.WsError('Non-interactive setup needs --assistants a,b or --preset NAME.')
+            else: raise core.WsError('Non-interactive setup needs --assistants a,b or --preset NAME; pass one of them.')
             result = setup.configure(root, selected, a.preset, dry_run=not a.apply)
             out(result); return 2 if result.get('partial') else 0
         if a.cmd == 'route':
@@ -738,7 +876,7 @@ def main(argv=None):
                 binding = orchestration.route(root, 'explorer', a.provider)
                 result = orchestration.selftest(root, a.provider, run=binding['provider'] != 'claude' or a.run)
                 out(result); return result['exit_code']
-            if not a.task or not a.role or a.provider: raise core.WsError('Delegate requires task and --role; --provider is selftest-only.')
+            if not a.task or not a.role or a.provider: raise core.WsError('Delegate requires task and --role; pass both (--provider is selftest-only).')
             result = orchestration.delegate(root, a.task, a.role, a.run, a.diff); out(result); return 0 if result.get('exit_code', 0) == 0 else 2
         if a.cmd == 'upgrade':
             from . import upgrade
@@ -763,10 +901,28 @@ def main(argv=None):
             if not a.dry_run and result['changes']: print(RELOAD_NOTE, file=sys.stderr)  # only when files were written
             return 0
         if a.cmd == 'assist':
-            out(assist.apply(root, a.id) if a.action == 'apply' else assist.decide(root, a.id, a.decision, a.until) if a.action == 'decide' else assist.suggestions(root)); return 0
+            out(assist.apply(root, a.id) if a.action == 'apply' else
+                assist.decide(root, a.id, a.decision, a.until) if a.action == 'decide' else
+                assist.review(root, a.id) if a.action == 'review' else assist.present_suggestions(root)); return 0
+        if a.cmd == 'stats':
+            res = core.stats(root)
+            if a.text or human():
+                capture_warning = '; captured text may have lost spaces' if res['capture'].get('spaces_removed_warning') else ''
+                lines = [f"Tasks: {res['tasks']}; capture: {res['capture']['outcome']} ({res['capture']['reason']}){capture_warning}; "
+                         f"workspace {res['workspace_version'] or 'unknown'}, CLI {res['cli_version']}"]
+                lines += [f"  {t['id']}: {t['status']}, {t['bytes']} bytes, {t['checkpoints']} checkpoints, Handoff {t['handoff_words']} words"
+                          for t in res['largest']]
+                lines += ['Warnings:'] + [f'  - {w}' for w in res['warnings']] if res['warnings'] else ['No warnings.']
+                out('\n'.join(lines))
+            else: out(res)
+            return 0
         if a.cmd == 'status':
             result = core.status(root)
-            out(text_status(result) if a.text or human() else result)
+            out(text_status(result) if not a.json and (a.text or human()) else result)
+        elif a.cmd == 'needs-you':
+            from . import needs_you
+            result = needs_you.items(root)
+            out(needs_you.text(result) if not a.json and (a.text or human()) else result)
         elif a.cmd == 'map': out(core.codebase_map(root, a.repo, allow_external=bool(a.repo)))
         elif a.cmd == 'pack':
             from . import packs
@@ -779,10 +935,16 @@ def main(argv=None):
         elif a.cmd in ('brief', 'nudge'):
             if a.hook: core.memo_git(True)  # session_task, observe and the brief share one git state
             try: payload = core.stdin_json() if a.hook else {}
-            except ValueError: raise core.WsError('Hook input must be a JSON object; stdin was empty or not JSON.')
+            except ValueError: raise core.WsError('Hook input must be a JSON object; stdin was empty or not JSON. Check the client hook config (ws connect).')
             branch_task = None
             if not isinstance(payload, dict):
-                raise core.WsError('Hook input must be a JSON object.')
+                raise core.WsError('Hook input must be a JSON object; check the client hook config (ws connect).')
+            if a.cmd == 'nudge' and (a.pause or a.resume):
+                if a.hook and not payload.get('session_id'):
+                    raise core.WsError('--pause/--resume --hook requires a non-empty session_id; check the client hook config (ws connect).')
+                core.nudge_pause(root, payload.get('session_id') if a.hook else None, paused=a.pause)
+                out({})
+                return 0
             if a.client == 'antigravity':
                 if 'transcriptPath' in payload and 'transcript_path' not in payload:
                     payload['transcript_path'] = payload.get('transcriptPath')
@@ -798,18 +960,23 @@ def main(argv=None):
                 from . import team_auto
                 update = team_auto.maybe_pull(root)
                 if update and update.get('warning'): print(update['warning'], file=sys.stderr)
-                try: branch_task = core.session_task(root, payload.get('cwd'))
+                try: branch_task = core.session_task(root, payload.get('cwd'), session_id=payload.get('session_id'), client=a.client)
                 except core.WsError: branch_task = None  # a bad cwd must not hide the brief
             if a.hook:
-                try: assist.observe(root, payload)
+                try: assist.observe(root, {**payload, 'client': a.client}, selected_task=branch_task)
                 except OSError: pass  # Optional usage metadata must not block read-only memory.
+            if a.hook and a.cmd == 'nudge' and payload.get('hook_event_name') in ('SessionEnd', 'sessionEnd'):
+                core.nudge_pause(root, payload.get('session_id'), paused=False)
+            elif a.hook and a.cmd == 'nudge':
+                core.nudge_pause(root, payload.get('session_id'))
             if a.hook and a.client != 'claude':
                 if a.client == 'codex' and a.cmd == 'brief' and payload.get('hook_event_name') == 'SessionStart':
-                    core.codex_catchup(root, branch_task or assist.session_task(root, payload.get('session_id')))
+                    core.codex_catchup(root, branch_task or assist.session_task(root, payload.get('session_id')),
+                                       session_selected=bool(branch_task))
                 if a.cmd == 'nudge' and payload.get('hook_event_name') in ('PreCompact', 'Stop', 'preCompact', 'stop', 'sessionEnd', 'PreCompress', 'AfterAgent', 'SessionEnd'):
                     core.capture_decisions(root, payload.get('transcript_path'), a.client,
                                            assist.session_task(root, payload.get('session_id')), payload.get('session_id'))
-                message, summary = core.brief_and_summary(root, branch_task) if a.cmd == 'brief' else ('', '')
+                message, summary = brief_with_commands(branch_task) if a.cmd == 'brief' else ('', '')
                 if a.client == 'antigravity':
                     out({'injectSteps': [{'systemMessage': {'systemMessage': message}}]} if message else {})
                     return 0
@@ -818,17 +985,22 @@ def main(argv=None):
                     {'systemMessage': summary, 'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': message}} if summary else
                     {'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': message}} if message else {})
                 return 0
-            if a.hook and a.cmd == 'nudge' and payload.get('hook_event_name') in ('PreCompact', 'Stop'):
+            if a.hook and a.cmd == 'nudge' and payload.get('hook_event_name') in ('PreCompact', 'Stop', 'SessionEnd'):
                 core.capture_decisions(root, payload.get('transcript_path'), 'claude',
-                                       assist.session_task(root, payload.get('session_id')))
+                                       assist.session_task(root, payload.get('session_id')), payload.get('session_id'))
             if a.cmd == 'brief' and a.refresh: core.refresh_native(root)
-            message, summary = core.brief_and_summary(root, branch_task) if a.cmd == 'brief' else (core.nudge(root), '')
+            message, summary = brief_with_commands(branch_task) if a.cmd == 'brief' else (core.nudge(root, payload.get('session_id') if a.hook else None), '')
             if a.hook and a.cmd == 'nudge':
                 if payload.get('hook_event_name') == 'Stop':
                     uses = claude_tool_uses(payload.get('transcript_path'))
                     idle = uses == []
                     message = message or unrecorded_work(root, uses or [])
                     out({'decision': 'block', 'reason': message} if message and not payload.get('stop_hook_active') and not idle else {})
+                elif payload.get('hook_event_name') == 'PreCompact' and message:
+                    stale = re.fullmatch(r'Please checkpoint (' + core.ID_RE.pattern + r') with its current progress and exact next action before stopping\.', message)
+                    suffix = (f' After compaction, run `ws checkpoint {stale.group(1)} --status in_progress --next "<exact next step>"`.'
+                              if stale else '')
+                    out(f'Keep in the summary: {message}{suffix}')
                 elif message:
                     out({'systemMessage': message})
             elif message:
@@ -860,22 +1032,47 @@ def main(argv=None):
                 else:
                     print('Codex MCP config: preview only; not applied. To apply it, run `ws connect codex --write` (an existing config is backed up).', file=sys.stderr)
             out(result['config'] if a.client == 'codex' and not a.write else result)
+        elif a.cmd == 'resume':
+            from . import resume
+            out(resume.build(root, a.id))
+        elif a.cmd == 'export':
+            from . import portable_export
+            if not a.handoff: raise core.WsError('Nothing to export. Next: pass --handoff [TASK].')
+            if a.output:
+                portable_export.write_handoff(root, a.task, a.output, goal=a.goal); print(f'Wrote {a.output}', file=sys.stderr)
+            else: sys.stdout.write(core.printable(portable_export.render_handoff(root, a.task, goal=a.goal)))
         elif a.cmd == 'notices':
             out('\n'.join(f"- {n['message']} → {n['suggest']}" for n in core.notices(root)) or 'Nothing to report.')
         elif a.cmd == 'validate':
             res = core.validate(root); out(res); return 0 if res['valid'] else 1
         elif a.cmd == 'task':
-            if a.action == 'new': out(core.task_new(root, a.id, a.title, a.objective, a.branch, a.repo))
+            if a.action == 'new':
+                result = core.task_new(root, a.id, a.title, a.objective, a.branch, a.repo)
+                result['note'] = 'Created, not claimed. Use this ID when saving; no-ID commands may use an existing branch task.'
+                result['next'] = [f'ws claim {a.id}', f'ws checkpoint {a.id} --status in_progress --next "<exact next step>"']
+                out(result)
             elif a.action == 'list': out(core.task_list(root))
             elif a.action == 'next':
                 worker = a.worker or os.environ.get('USER') or os.environ.get('USERNAME')
                 if not worker: raise core.WsError('Set USER (USERNAME on Windows) or pass --worker.')
                 out(core.claim_next(root, worker))
-            elif a.action == 'find': out(core.task_find(root, a.ref))
+            elif a.action == 'find':
+                from .answers import read_result
+                out(read_result(core.task_find(root, a.ref), 'ws task show <ID> --section "Next action"'))
             elif a.action == 'depend': out(core.task_depend(root, a.id, a.on))
+            elif a.action == 'sha': out(core.task_read(root, a.id)['sha'])
+            elif a.action == 'criteria': out(core.task_criteria(root, a.id, a.step, a.value, a.evidence))
+            elif a.action == 'split-log': out(core.task_split_log(root, a.id, a.dry_run, a.worker, a.token))
+            elif a.action == 'fix-status': out(core.task_fix_status(root, a.yes))
             elif a.action == 'import':
                 res = core.task_import(root, a.file, a.prefix, a.yes); out(res)
                 if res['errors']: return 1
+            elif getattr(a, 'item', None) is not None:
+                if a.section or a.start_here: raise core.WsError('--item cannot be combined with --section or --start-here.')
+                sys.stdout.buffer.write(core.printable(core.task_item(root, a.id, a.item)).encode('utf-8'))
+            elif getattr(a, 'start_here', False):
+                if a.section: raise core.WsError('--start-here prints the whole page; drop --section, or use --section without --start-here.')
+                out(core.start_here(root, a.id).rstrip('\n'))
             else:
                 for name in a.section or ():
                     if name not in core.NOTE_SECTIONS: raise core.WsError(f'Unknown section {name}. Valid sections: {", ".join(core.NOTE_SECTIONS)}.')
@@ -895,24 +1092,40 @@ def main(argv=None):
                 raise core.WsError('Set USER (USERNAME on Windows) or pass --worker.')
             out(core.claim(root, a.id, worker))
         elif a.cmd == 'release': out(core.release(root, a.id, a.worker, a.token))
+        elif a.cmd == 'check':
+            command = list(a.command or [])
+            if command[:1] == ['--']: command = command[1:]
+            if (bad := [n for n in a.note if '=' not in n]):
+                raise core.WsError(f'--note needs SECTION=TEXT; got "{bad[0]}".')
+            notes = dict(n.split('=', 1) for n in a.note)
+            if command:
+                if a.status is not None: raise core.WsError('With a command, status comes from its exit code; omit `--status`.')
+                from . import check as check_command
+                return check_command.run(root, a.id, command, a.next, a.expected_sha, a.worker, a.token, notes)
+            if a.status is None: raise core.WsError('Without a command, pass `--status` as with `ws checkpoint`.')
+            out(core.checkpoint(root, a.id, a.status, a.next or '', a.expected_sha, a.worker, a.token, notes))
         elif a.cmd == 'checkpoint':
             if (bad := [n for n in a.note if '=' not in n]):
                 raise core.WsError(f'--note needs SECTION=TEXT, e.g. --note "Handoff=Decision: use Postgres"; got "{bad[0]}".')
             notes = dict(n.split('=', 1) for n in a.note)
-            out(core.checkpoint(root, a.id, a.status, a.next, a.expected_sha, a.worker, a.token, notes))
-            if a.status == 'done' and (hint := native.goal_hint(root, a.id)): print(hint, file=sys.stderr)  # stderr keeps stdout JSON clean
+            result = core.checkpoint(root, a.id, a.status, a.next, a.expected_sha, a.worker, a.token, notes)
+            out(result)
+            if not a.id and (note := core.other_task_note(root, result['task'], 'ws checkpoint {id} --status in_progress --next "<exact next step>"')): print(note, file=sys.stderr)
+            if warning := checkpoint_warning.done_next_warning(result, a.next): print(warning, file=sys.stderr)
+            if result['status'] == 'done' and (hint := native.goal_hint(root, a.id)): print(hint, file=sys.stderr)  # stderr keeps stdout JSON clean
         elif a.cmd == 'remember':
-            result = core.remember(root, a.text, a.task)
-            out(f"Remembered in {result['task']}: {result['remembered']}" if human() else result)
+            result = core.remember(root, a.text, a.task, a.replaces)
+            out(f"Remembered in {result['task']}: {result['remembered']}" + (f" (replaced: {result['replaced']})" if 'replaced' in result else '') if human() else result)
+            if not a.task and (note := core.other_task_note(root, result['task'], 'ws remember "<decision>" --task {id}')): print(note, file=sys.stderr)
             if a.team:
                 from . import sharing
                 with saved_locally(): share_gate(sharing.standalone(root, 'decision', a.text))
         elif a.cmd == 'pr-notes':
             result = core.pr_notes(root, a.id, link=not a.no_link)
-            print(json.dumps(result, indent=2, ensure_ascii=False) if a.json else result['markdown'], end='' if not a.json else '\n')
+            print(json.dumps(core.printable_tree(result), indent=2, ensure_ascii=False) if a.json else core.printable(result['markdown']), end='' if not a.json else '\n')
         elif a.cmd == 'recap':
             result = core.recap(root, a.since)
-            print(json.dumps(result, indent=2, ensure_ascii=False) if a.json else result['markdown'], end='' if not a.json else '\n')
+            print(json.dumps(core.printable_tree(result), indent=2, ensure_ascii=False) if a.json else core.printable(result['markdown']), end='' if not a.json else '\n')
         elif a.cmd == 'know':
             from . import knowledge
             if a.action == 'add':
@@ -928,12 +1141,19 @@ def main(argv=None):
             else: out(native.import_native(root, a.client, a.task, a.yes))
         elif a.cmd == 'search': out(core.search(root, a.query, category=a.category))
         elif a.cmd == 'lesson':
+            if a.action == 'list':
+                from . import user_standing
+                user = user_standing.list_rules()
+                repo_rules = core.standing_rules(root)
+                lines = [f'User {i}. {rule}' for i, rule in enumerate(user, 1)]
+                lines += [f'Workspace {i}. {rule}' for i, rule in enumerate(repo_rules, 1)]
+                out('\n'.join(lines) or 'No standing rules.'); return 0
             if a.action == 'review':
                 out(core.lesson_review(root, a.days)); return 0
             if a.action == 'promote':
                 from . import lesson_rules
                 out(lesson_rules.promote(root, a.id)); return 0
-            out(core.lesson_add(root, a.text, a.tag, a.path, a.area) if a.action == 'add' else '\n'.join(core.lesson_search(root, a.query)) or 'No lessons match.')
+            out(core.lesson_add(root, a.text, a.tag, a.path, a.area, a.always) if a.action == 'add' else '\n'.join(core.lesson_search(root, a.query)) or 'No lessons match.')
             if a.action == 'add' and a.team:
                 from . import sharing
                 with saved_locally(): share_gate(sharing.standalone(root, 'lesson', a.text))
@@ -941,7 +1161,9 @@ def main(argv=None):
             if a.action == 'add': out(core.feedback_add(root, a.text, a.kind, a.source))
             elif a.action == 'submit': out(core.feedback_submit(root, a.n, a.yes))
             elif a.action == 'link': out(core.feedback_link(root, a.n, a.url))
-            elif a.action == 'sync': out(core.feedback_sync(root))
+            elif a.action == 'sync':
+                from . import support
+                out(support.sync_feedback(root))
             else: out([f"{i['n']}. {'[x]' if i['done'] else '[ ]'} {i['kind']}: {i['text']}" + (f" ({i['issue']})" if i['issue'] else '')
                        for i in core.feedback_items(root) if a.all or not i['done']] or 'No open feedback.')
         elif a.cmd == 'digest':

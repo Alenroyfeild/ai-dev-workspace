@@ -223,15 +223,26 @@ def upgrade(root, dry_run=False, expected=None):
         return dict(dry_run=dry_run, changes=changes, pending=pending, backups=backups)
 
 
+def _reason(error):
+    # One short line; WsError text is user-facing and json errors carry positions, not file content.
+    return (str(error).splitlines() or [type(error).__name__])[0][:160]
+
+
 def migration_result(root, result):
     root = Path(root).resolve()
     cli_v = core.kit_meta()['version']
-    try: tmpl_v = core.config(root).get('kit_version') or 'none'
-    except Exception: tmpl_v = 'none'
+    try:
+        cfg = core.config(root)
+        if not isinstance(cfg, dict): raise ValueError('workspace.json is not a JSON object')  # noqa: TRY004 - caught below as an unreadable config
+        tmpl_v = cfg.get('kit_version') or 'none'
+    except (OSError, ValueError) as error: tmpl_v = f'unreadable ({_reason(error)})'
     from . import repo
+    repo_problem = None
     try: repos = core.read_roots(root)[1:]
-    except Exception: repos = []
-    if repos:
+    except (OSError, ValueError) as error: repos, repo_problem = [], _reason(error)
+    if repo_problem:
+        repo_v = f'could not be read ({repo_problem})'
+    elif repos:
         repo_states = []
         for r in repos:
             st = {}
@@ -260,6 +271,7 @@ def migration_result(root, result):
         f'Repo wiring kit_version: {repo_v}',
         f'Files changed: {len(changes)} ({changed_count} updated, {new_count} new), kept: {kept_count}',
     ]
+    lines.extend(repo.wiring_hints(repo.wiring_status(root)))
     if pending:
         lines.append(f'Pending proposals (.ws-new): {", ".join(pending)}')
     else:
@@ -277,7 +289,7 @@ def migration_result(root, result):
     try:
         val = core.validate(root)
         status = 'valid' if val.get('valid') else 'invalid'
-    except Exception:
-        status = 'not checked'
+    except Exception as error:  # the migration already ran; name any validate failure, never crash the report
+        status = f'failed ({type(error).__name__}: {_reason(error)})' if not isinstance(error, (OSError, ValueError)) else f'failed ({_reason(error)})'
     lines.append(f'Offline config check: {status} (configuration check, not live health)')
     return '\n'.join(lines)

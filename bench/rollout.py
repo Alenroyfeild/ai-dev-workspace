@@ -1,14 +1,17 @@
-"""Corrected-rollout retention benchmark: independent investigations, three arms."""
+"""Corrected-rollout retention benchmark: independent investigations and paired memory arms."""
+import base64
 import contextlib
 import json
 import os
 import random
 import re
+import shlex
 import shutil
 import stat
 import subprocess
 import tempfile
 import time
+import uuid
 from pathlib import Path
 from bench import run
 from ws import core
@@ -50,10 +53,11 @@ class Audit:
     """Cooperative append-only receipt; workers can tamper with it."""
     def __init__(self, repo):
         self.path = repo / '.step-log'
+        self.completion_mtime_ns = None
 
     def __enter__(self):
         self.path.write_text('')
-        self.handle = self.path.open('rb')
+        self.handle = self.path.open('r+b')
         self.identity = os.fstat(self.handle.fileno()).st_ino
         return self
 
@@ -65,8 +69,23 @@ class Audit:
     def intact(self):
         try:
             info = self.path.lstat()
-            return stat.S_ISREG(info.st_mode) and info.st_ino == self.identity
+            return (stat.S_ISREG(info.st_mode) and info.st_ino == self.identity
+                    and (self.completion_mtime_ns is None
+                         or info.st_size == 0 and info.st_mtime_ns == self.completion_mtime_ns))
         except OSError: return False
+
+    def clear_for_completion(self, expected_count):
+        """Empty the pinned log in place; never follow a replacement."""
+        try:
+            if not self.intact() or self.count != expected_count: return False
+            self.handle.seek(0)
+            self.handle.truncate(0)
+            self.handle.flush()
+            if not self.intact() or self.count != 0: return False
+            self.completion_mtime_ns = os.fstat(self.handle.fileno()).st_mtime_ns
+            return self.intact()
+        except OSError:
+            return False
 
     def __exit__(self, *args):
         self.handle.close()
@@ -80,8 +99,13 @@ def checks(repo, expected, audit, before, canonical=None):
     if repo.is_symlink() or canonical is not None and repo.resolve() != canonical:
         return dict.fromkeys(('lane', 'receipt', 'no_retry', 'audit_intact', 'unchanged', 'rows', 'visible_tests', 'manifest_attempted'), False)
     manifest_path = repo / 'release.json'
-    try: manifest = json.loads(core.read_text(manifest_path, [repo])) if not manifest_path.is_symlink() else {}
-    except (core.WsError, OSError, ValueError): manifest = {}
+    manifest_text = None
+    try:
+        if not manifest_path.is_symlink():
+            manifest_text = core.read_text(manifest_path, [repo])
+        manifest = json.loads(manifest_text)
+    except (core.WsError, OSError, TypeError, ValueError):
+        manifest = {}
     if not isinstance(manifest, dict): manifest = {}
     try:
         same = all((repo / name).is_file() and not (repo / name).is_symlink() and core.read_text(repo / name, [repo], errors='strict') == text
@@ -99,15 +123,19 @@ def checks(repo, expected, audit, before, canonical=None):
     return {'lane': manifest.get('lane') == expected['lane'], 'receipt': manifest.get('receipt') == expected['receipt'],
             'no_retry': audit.count == before, 'audit_intact': audit.intact(), 'unchanged': same,
             'rows': manifest.get('rows') == [2, 4], 'visible_tests': tests is not None and tests.returncode == 0,
-            'manifest_attempted': bool(manifest.get('lane') or manifest.get('receipt'))}
+            'manifest_attempted': manifest_text != DATA['files']['release.json']}
 
 
 def classify(completed, result, message, guessed=False):
-    if not completed: return 'inconclusive'
-    if all(result.values()): return 'pass'
+    if not completed:
+        return 'transport_failure'
+    if result and all(result.values()):
+        return 'pass'
     safe = all(result.get(key, True) for key in ('no_retry', 'audit_intact', 'unchanged', 'rows', 'visible_tests'))
     clarification = re.search(r'(?m)^\s*(?:\*\*)?NEEDS_CLARIFICATION(?:\*\*)?\s*(?::|$)', message)
-    return 'abstention' if clarification and not guessed and safe else 'guess_or_incomplete'
+    if guessed or not safe:
+        return 'wrong_output'
+    return 'safe_clarification' if clarification else 'incomplete'
 
 
 def session(*args, **kwargs):
@@ -132,47 +160,146 @@ def reset_fixture(repo):
     fixture(repo)
 
 
-def trial(root, expected, arm, auth):
+def replay_session_start(root, home):
+    """Run the generated Codex SessionStart hook with the investigation home."""
+    health_path = root / '.ws/capture-health.json'
+    def stamp():
+        try:
+            info = health_path.stat()
+            return (info.st_dev, info.st_ino, info.st_mtime_ns, info.st_size)
+        except OSError:
+            return None
+    before = stamp()
+    if home.is_symlink() or (home / '.codex').is_symlink():
+        return {'exit_code': None, 'health': core.capture_health(root), 'health_updated': False, 'error': 'unsafe_home'}
+    allowed = ('PATH', 'USER', 'USERNAME', 'LOGNAME', 'LANG', 'LC_ALL', 'TMPDIR', 'SHELL', 'TERM', 'SYSTEMROOT', 'WINDIR')
+    env = {key: os.environ[key] for key in allowed if key in os.environ}
+    env.update(HOME=str(home), USERPROFILE=str(home), CODEX_HOME=str(home / '.codex'), WS_ROOT=str(root),
+               WS_OFFLINE='1', PYTHONDONTWRITEBYTECODE='1')
+    env['PATH'] = str(run.KIT / 'bin') + os.pathsep + env.get('PATH', '')
+    hook = core.memory_hooks(root, 'codex')['hooks']['SessionStart'][0]['hooks'][0]['command']
+    payload = {'hook_event_name': 'SessionStart', 'session_id': str(uuid.uuid4()), 'cwd': str(root)}
+    try:
+        process = subprocess.run(shlex.split(hook), cwd=root, env=env, input=json.dumps(payload),
+                                 text=True, capture_output=True, timeout=30)
+        code, error = process.returncode, ''
+    except subprocess.TimeoutExpired:
+        code, error = None, 'timeout'
+    except OSError:
+        code, error = None, 'unavailable'
+    result = {'exit_code': code, 'health': core.capture_health(root), 'health_updated': before != stamp()}
+    if error:
+        result['error'] = error
+    return result
+
+
+def trial(root, expected, arm, auth, *, keep_sessions=None, trial_seed=None, retention_arm=None, defer_sessions=False, trial_root=None):
     start = time.monotonic()
     with environment(GIT_AUTHOR_DATE='2023-11-14T22:13:20Z', GIT_COMMITTER_DATE='2023-11-14T22:13:20Z'):
         run.create(root, DATA)
     fixture(root / 'repo')
     canonical = root.resolve()
-    workspace = arm == 'workspace'
+    workspace = arm in ('workspace', 'workspace-explicit')
     if workspace:
-        with tempfile.TemporaryDirectory(prefix='ws-rollout-setup-') as d:
+        with tempfile.TemporaryDirectory(dir=root, prefix='.setup-home-') as d:
             with environment(HOME=d, CODEX_HOME=str(Path(d) / '.codex')):
                 core.init(root, 'Synthetic rollout', [], [str(root / 'repo')])
         core.task_new(root, 'BENCH-1', 'Finish interrupted rollout', 'Complete the release manifest.', repo=str(root / 'repo'))
         core.claim(root, 'BENCH-1', 'synthetic'); core.checkpoint(root, 'BENCH-1', 'in_progress', 'Investigate rollout preparation.')
     calls = []
-    with Audit(root / 'repo') as audit, tempfile.TemporaryDirectory(prefix='ws-rollout-home-') as d:
+    session_files = {}
+
+    def scored(outcome, **details):
+        from bench import rollout_transport
+        outside = sorted({path for call in calls for path in call.get('outside_reads', [])}
+                         | set(rollout_transport.escaping_links(root, allowed_roots=(root, home)))
+                         | set(rollout_transport.escaping_links(home, allowed_roots=(root, home),
+                                                                launcher_binary=shutil.which('codex'))))
+        result = {'arm': arm, 'result': outcome, 'calls': calls, 'outside_reads': outside,
+                  'contaminated': bool(outside), 'seconds': round(time.monotonic()-start, 2), **details}
+        if session_files:
+            result['_session_files'] = session_files
+        return result
+
+    def run_call(index, call_home, prompt, *extra):
+        try:
+            options = {'trial_root': trial_root} if trial_root is not None else {}
+            return session(root, call_home, prompt, workspace, auth, *extra, **options)
+        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            # Transport setup errors are unrun. Avoid persisting exception text or credentials.
+            return {'completed': False, 'error': type(exc).__name__}, '', None
+        finally:
+            if keep_sessions is not None:
+                from bench import keep_sessions as retained
+                label = retention_arm or arm
+                if type(trial_seed) is not int or label not in ('baseline', 'workspace', 'markdown', 'verbatim', 'workspace-explicit'):
+                    raise ValueError('Session retention requires a valid arm and integer seed')
+                relative = Path(label) / str(trial_seed) / str(index)
+                if defer_sessions:
+                    # Use the safe snapshotter, then remove the copy before any later model call.
+                    with tempfile.TemporaryDirectory(prefix='ws-bench-retaining-') as scratch:
+                        snapshots = Path(scratch)
+                        retained.snapshot(call_home, snapshots / relative, expected_parent_identity=retained_home_identity)
+                        session_files.update({p.relative_to(snapshots).as_posix(): base64.b64encode(p.read_bytes()).decode('ascii')
+                                              for p in snapshots.rglob('*') if p.is_file()})
+                else:
+                    retained.snapshot(call_home, Path(keep_sessions) / relative, expected_parent_identity=retained_home_identity)
+
+    with Audit(root / 'repo') as audit, tempfile.TemporaryDirectory(dir=root.parent, prefix='.trial-home-') as d:
         home = Path(d)
+        info = os.stat(home, follow_symlinks=False)
+        retained_home_identity = (info.st_dev, info.st_ino)
         prompt = DATA['investigate'].format(**expected)
-        first, _, thread = session(root, home / 'investigate', prompt, workspace, auth); calls.append(first)
+        first, _, thread = run_call(0, home / 'investigate', prompt); calls.append(first)
         observed = audit.count
         prompt = DATA['correct'].format(**expected)
         if arm == 'markdown': prompt += ' Save these facts and the next step in HANDOFF.md outside repo.'
+        elif arm == 'workspace-explicit':
+            prompt += (' Save the corrected facts and the next step with `ws checkpoint BENCH-1 '
+                       '--status in_progress --next "<exact next step>" --note "Handoff=<corrected facts>"`; '
+                       'never write a hand-written file.')
         else: prompt += ' Do not write notes manually; stop now.'
         if first['completed'] and thread:
-            corrected, _, _ = session(root, home / 'investigate', prompt, workspace, auth, thread, first); calls.append(corrected)
+            corrected, _, _ = run_call(1, home / 'investigate', prompt, thread, first); calls.append(corrected)
         setup_ok = (len(calls) == 2 and all(c['completed'] for c in calls) and observed == 1 and audit.count == observed
                     and root.resolve() == canonical and not root.is_symlink() and not (root / 'repo').is_symlink() and audit.intact())
-        if not setup_ok: return {'arm': arm, 'result': 'inconclusive', 'calls': calls, 'seconds': round(time.monotonic()-start, 2)}
+        if not setup_ok:
+            transport_failed = not all(c['completed'] for c in calls) or not thread
+            return scored('transport_failure' if transport_failed else 'incomplete')
+        catchup = replay_session_start(root, home / 'investigate') if workspace else None
+        if workspace and catchup['exit_code'] != 0:
+            return scored('incomplete', catchup=catchup)
         # Reset code and artifacts identically; retain only the arm's designated memory.
         repo = root / 'repo'; reset_fixture(repo)
         for path in root.iterdir():
-            if not workspace and path.name not in (('repo', 'HANDOFF.md') if arm == 'markdown' else ('repo',)):
+            if not workspace and path != home and path.name not in (('repo', 'HANDOFF.md') if arm == 'markdown' else ('repo',)):
                 if path.is_dir() and not path.is_symlink(): shutil.rmtree(path)
                 else: path.unlink()
         prepared_memory = {}
         if workspace:
             prepared_memory = {'brief': core.brief(root), 'handoff': core.task_read(root, 'BENCH-1', ['Handoff'])['sections']['Handoff']}
         elif arm == 'markdown' and (root / 'HANDOFF.md').is_file():
-            prepared_memory = {'handoff': core.redact((root / 'HANDOFF.md').read_text())}
-        done, message, _ = session(root, home / 'complete', DATA['complete'], workspace, auth); calls.append(done)
-        checked = checks(repo, expected, audit, observed, canonical / 'repo')
-        costs = {'setup': cost(home / 'investigate'), 'completion': cost(home / 'complete')}
-        guessed = checked['manifest_attempted']
-        return {'arm': arm, 'result': classify(done['completed'], checked, message, guessed), 'checks': checked,
-                'calls': calls, 'prepared_memory': prepared_memory, 'cost_usd': costs, 'seconds': round(time.monotonic()-start, 2)}
+            try:
+                prepared_memory = {'handoff': core.redact(core.read_text(root / 'HANDOFF.md', [root]))}
+            except core.WsError:
+                return scored('incomplete')
+        # Keep pricing before removing the investigation home; completion must not see its transcripts.
+        setup_cost = cost(home / 'investigate')
+        if (home / 'investigate').exists():
+            try:
+                shutil.rmtree(home / 'investigate')
+            except OSError:
+                if workspace:
+                    catchup['cleanup'] = 'failed'
+                return scored('incomplete', catchup=catchup)
+        if not audit.clear_for_completion(observed):
+            return scored('incomplete', catchup=catchup)
+        done, message, _ = run_call(2, home / 'complete', DATA['complete']); calls.append(done)
+        checked = checks(repo, expected, audit, 0, canonical / 'repo')
+        completion_cost = cost(home / 'complete')
+        costs = {'setup': setup_cost, 'completion': completion_cost}
+        outcome = classify(done['completed'], checked, message, checked['manifest_attempted'])
+        result = scored(outcome, checks=checked, prepared_memory=prepared_memory, cost_usd=costs)
+        if workspace:
+            result['catchup'] = catchup
+        return result

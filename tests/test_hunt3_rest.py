@@ -1,12 +1,11 @@
+# test-parallel: serial (wall-clock limits; see scripts/test-parallel)
 """Bug hunt round 3: input-robustness and wording fixes (feedback, Runs lines, Codeburn shapes, deep JSON, sync, recap, --folder, pr-notes)."""
 import contextlib
 import io
-import json
 import os
 import re
 import stat
 import subprocess
-import tempfile
 import time
 import unittest
 from pathlib import Path

@@ -1,4 +1,5 @@
 import json
+import importlib.machinery
 import importlib.util
 import subprocess
 import sys
@@ -20,14 +21,14 @@ HAS_BUILD_TOOLS = all(importlib.util.find_spec(name) for name in ('setuptools', 
 class PackagingTests(unittest.TestCase):
     def test_beta_kit_version_is_published_as_pep440(self):
         version = json.loads((ROOT / 'kit.json').read_text())['version']
-        self.assertEqual(packaging.package_version(version), '0.2.1')
+        self.assertEqual(packaging.package_version(version), '0.3.0')
 
     def test_cli_prints_kit_version_without_a_command(self):
         output = StringIO()
         with redirect_stdout(output), self.assertRaises(SystemExit) as exit_info:
             cli.main(['--version'])
         self.assertEqual(exit_info.exception.code, 0)
-        self.assertEqual(output.getvalue().strip(), 'ws 0.2.1')
+        self.assertEqual(output.getvalue().strip(), 'ws 0.3.0')
 
     def _check_plugin_versions(self, root):
         kit_version = json.loads((root / 'kit.json').read_text(encoding='utf-8'))['version']
@@ -100,6 +101,27 @@ class PackagingTests(unittest.TestCase):
             self.assertTrue(list(Path(temp).glob('*.whl')))
 
     @unittest.skipUnless(HAS_BUILD_TOOLS, 'setuptools and wheel are needed for artifact builds')
+    def test_shipped_files_pass_the_release_smoke_banned_text_check(self):
+        # Same strings as scripts/release-smoke's package step, so a PR fails here instead of at release time.
+        loader = importlib.machinery.SourceFileLoader('release_smoke', str(ROOT / 'scripts/release-smoke'))
+        smoke = importlib.util.module_from_spec(importlib.util.spec_from_loader(loader.name, loader))
+        loader.exec_module(smoke)
+        banned = [text.lower() for text in smoke.BANNED_TEXT]
+        def hits(name, data):
+            text = '' if b'\0' in data else data.decode('utf-8', 'replace').lower()
+            return [(name, word) for word in banned if word in text]
+        with tempfile.TemporaryDirectory() as temp:
+            subprocess.run([sys.executable, 'setup.py', 'sdist', '--dist-dir', temp, 'bdist_wheel', '--dist-dir', temp],
+                           cwd=ROOT, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            found = []
+            with ZipFile(next(Path(temp).glob('*.whl'))) as archive:
+                for name in archive.namelist(): found += hits(name, archive.read(name))
+            with tarfile.open(next(Path(temp).glob('*.tar.gz')), 'r:gz') as archive:
+                for member in archive.getmembers():
+                    if member.isfile(): found += hits(member.name, archive.extractfile(member).read())
+        self.assertEqual(found, [])
+
+    @unittest.skipUnless(HAS_BUILD_TOOLS, 'setuptools and wheel are needed for artifact builds')
     def test_sdist_and_wheel_include_pep440_metadata_and_runtime_files(self):
         with tempfile.TemporaryDirectory() as temp:
             dist = Path(temp)
@@ -115,7 +137,7 @@ class PackagingTests(unittest.TestCase):
                 self.assertFalse(any('/build/' in '/' + name for name in names), 'video build artifacts in wheel')
                 self.assertFalse(any(name.endswith(('.gif', '.mp4')) for name in names), 'demo media in wheel')
                 metadata = archive.read(next(name for name in names if name.endswith('.dist-info/METADATA'))).decode()
-                self.assertIn('Version: 0.2.1\n', metadata)
+                self.assertIn('Version: 0.3.0\n', metadata)
                 self.assertNotIn('](docs/', metadata)  # relative README links break on the PyPI page
                 self.assertIn('](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/', metadata)
                 self.assertIn('Project-URL: Changelog, ', metadata)
@@ -130,7 +152,7 @@ class PackagingTests(unittest.TestCase):
                 self.assertFalse(any(item.name.endswith(('.gif', '.mp4')) for item in archive.getmembers()), 'demo media in sdist')
                 metadata = next(item for item in archive.getmembers() if item.name.endswith('/PKG-INFO'))
                 body = archive.extractfile(metadata).read().decode()
-                self.assertIn('Version: 0.2.1\n', body)
+                self.assertIn('Version: 0.3.0\n', body)
                 self.assertIn('License: MIT\n', body)
                 self.assertNotIn('Classifier: License :: OSI Approved :: MIT License', body)
                 self.assertTrue(any(item.name.endswith('/ws/cli.py') for item in archive.getmembers()))

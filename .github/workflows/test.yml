@@ -14,6 +14,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: {fetch-depth: 0}
+      - name: Windows preflight
+        run: python scripts/windows-preflight
       - id: c
         shell: bash
         run: |
@@ -29,6 +31,7 @@ jobs:
           fi
   test:
     needs: changes
+    timeout-minutes: 30  # a stuck job should not hold a runner for the 360-minute default
     # ubuntu-latest became 26.04, which has no Python 3.9; run that one leg on 24.04 and keep the required check name
     runs-on: ${{ (matrix.os == 'ubuntu-latest' && matrix.python == '3.9') && 'ubuntu-24.04' || matrix.os }}
     env:  # the six required checks still report; on a docs-only PR the macOS/Windows ones pass without running tests
@@ -39,6 +42,8 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python: ["3.9", "3.12"]
         include:
+          - os: ubuntu-latest
+            python: "3.14"
           - os: ubuntu-latest
             python: "3.15"
     steps:
@@ -52,12 +57,22 @@ jobs:
       - if: env.RUN_TESTS == 'true' && runner.os == 'Windows'
         run: chcp 65001
       - if: env.RUN_TESTS == 'true'
-        run: python -m unittest discover -s tests -v
+        run: python scripts/test-parallel -j 4  # each test module in its own process; same tests as `unittest discover -s tests`
         env: {PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8"}
-      - name: Shallow checkout, offline, minimal PATH
-        if: env.RUN_TESTS == 'true' && runner.os != 'Windows'
+      - name: Shallow checkout, offline, minimal PATH  # macOS runners are scarce and slow: one leg only
+        if: env.RUN_TESTS == 'true' && runner.os != 'Windows' && (runner.os != 'macOS' || matrix.python == '3.12')
         shell: bash
         run: |
           python_path="$(command -v python)"
-          PATH=/usr/bin:/bin WS_OFFLINE=1 "$python_path" -m unittest discover -s tests
+          PATH=/usr/bin:/bin WS_OFFLINE=1 "$python_path" scripts/test-parallel -j 4
         env: {PYTHONUTF8: "1", PYTHONIOENCODING: "utf-8"}
+  lint:  # ruff's default rules cannot pass on today's code, so scripts/lint fails only on findings above scripts/ruff-baseline.json
+    runs-on: ubuntu-24.04  # ubuntu-latest has no Python 3.9
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: {python-version: "3.9"}
+      - run: python -m compileall -q ws mcp tests bench scripts
+      - run: python -m pip install ruff==0.17.7
+      - run: python scripts/lint

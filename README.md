@@ -2,6 +2,8 @@
 
 **Handoffs you can verify.** When an assistant stops, a configured client can start from a handoff with what was done, what was decided, the evidence you recorded and what not to retry. No background AI; plain Markdown you own.
 
+The next step and the dead ends survive compaction, restarts and a switch to another assistant. Built-in memory keeps notes about you and the project; `ws` keeps the task ([compared with](#compared-with)).
+
 [![PyPI version](https://img.shields.io/pypi/v/ai-dev-workspace)](https://pypi.org/project/ai-dev-workspace/) [![CI](https://github.com/Alenroyfeild/ai-dev-workspace/actions/workflows/test.yml/badge.svg)](https://github.com/Alenroyfeild/ai-dev-workspace/actions) [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 <!-- Demo GIF -->
@@ -10,11 +12,23 @@
 ## Quick start
 
 ```bash
-pipx install ai-dev-workspace
-cd ~/code/myapp && ws start
+python3 -m venv ~/.ws && ~/.ws/bin/pip install ai-dev-workspace
+export PATH="$HOME/.ws/bin:$PATH"   # add this line to ~/.zshrc or ~/.bashrc to keep it
+cd ~/code/myapp && git switch -c my-first-task   # any git repo; the branch is the task
+ws start --dry-run                         # preview the files and private memory
+ws start --yes                             # approve and wire this repo
+ws remember "Use the retry wrapper, not raw requests"
+ws checkpoint --status in_progress --next "Add the retry test in tests/test_api.py"
+# new terminal or new AI session:
+ws brief                                   # excerpt of what it prints:
+# Task my-first-task: my-first-task
+# Decision: Use the retry wrapper, not raw requests
+# Next action: Add the retry test in tests/test_api.py
 ```
 
-`ws start` previews every file and writes nothing until you confirm. No pipx? `brew install pipx`, or `python3 -m venv ~/.ws && ~/.ws/bin/pip install ai-dev-workspace`; put its `bin` directory on `PATH` first. Follow the [5-minute tutorial](docs/TUTORIAL.md).
+The branch is the task: create a branch first. Saves go to the branch you are on. On `main`, `ws start` creates and claims a task named `main`; on a branch with no task yet, `ws brief` says "No in-progress task". No repo to try it on? [The tutorial](docs/TUTORIAL.md) uses a throwaway one. `ws start` without `--yes` previews every file and writes nothing until you confirm; run `ws start --dry-run` to look first. Debian/Ubuntu: `sudo apt install python3-venv` first. Prefer pipx? `pipx install ai-dev-workspace` works too (`brew install pipx` if you lack it). With uv: `uv tool install ai-dev-workspace` (upgrade with `uv tool upgrade ai-dev-workspace`); not `uvx`, because the hooks need an installed `ws` that stays put.
+
+More: [5-minute tutorial](docs/TUTORIAL.md) · [CLI commands](docs/COMMANDS.md) · [Advanced usage](docs/ADVANCED.md).
 
 ## The 5 commands
 
@@ -26,25 +40,12 @@ cd ~/code/myapp && ws start
 | `ws brief` | Print the task memory: decisions, next action, blockers, `Do not redo:`; the session-start hook runs it for you |
 | `ws start --undo` | Remove the repo wiring again; private memory is kept |
 
-Full list: [CLI commands](docs/COMMANDS.md).
-
 - **Switch Claude Code ↔ Codex mid-task:** save a checkpoint, then continue with a bounded brief from the saved task memory; client context can differ ([guide](docs/guides/share-memory-claude-code-codex.md)).
 
 ## Results
 
-Measured in [`bench/README.md`](bench/README.md) across independent paired investigations (Codex `gpt-6-luna`/high). In the workspace arms the assistant was told not to write notes, so they measure automatic capture; the Markdown arm was told to write `HANDOFF.md`.
-
-| Arm | Pass (November 18) | Pass (October 11) | Pass (October 10) |
-|---|---|---|---|
-| Fresh baseline (no memory) | 0/8 | 0/5 | 0/5 |
-| Workspace (automatic brief) | 2/7 | 2/5 | 1/5 |
-| Workspace, handoff injected as written | 0/7 | – | – |
-| Plain Markdown handoff | 6/7 | 5/5 | 4/5 |
-
-On November 18 the handoff-as-written arm also used 1.6x the plain Markdown arm's input tokens (339,168 against 208,720 per trial). That cohort stopped after 29 of 40 scheduled trials (two consecutive transport failures at a usage limit); the remaining trials cannot change the order against plain Markdown. [Raw results](bench/results/2026-11-18-ARM4-n10-codex.json).
-
-**Automatic capture does not yet produce a reliable handoff.** Save the handoff explicitly with `ws checkpoint` and `ws remember`; those are deterministic. The win for the workspace is structure, cross-assistant handoff, and avoiding manual file management, not automatic memory. Details and earlier runs: [bench/README.md](bench/README.md) and [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md).
-
+Resuming from the `ws` handoff passed 30 of 30 isolated paired trials, against 27 of 30 for a plain Markdown handoff, at 1.33x its total tokens (2026-12-09; one synthetic task, one model, one Mac).
+Method, intervals and limits: [measurements](docs/MEASUREMENTS.md#handoff-as-written-vs-plain-markdown-2026-12-09) · [bench/README.md](bench/README.md).
 
 ## Compatibility
 
@@ -70,7 +71,7 @@ Live-checked on beta.7 (2026-11-05). See the [plugin preview](docs/ADVANCED.md#c
 - [Watch the 2-minute explainer](https://youtu.be/sfcBNSELq-8)
 - [Under the hood: real commands, real output](https://youtu.be/ZmwwgYzZUJY)
 - Feature shorts: [Switch assistants](https://youtu.be/GAX8Jbl4KqY) · [Resume the next step](https://youtu.be/d4iicMtNq0o) · [Dead ends](https://youtu.be/Pf5JuXsKz98) · [Skills](https://youtu.be/NI69JfxGR_s) · [Team workspace (Preview)](https://youtu.be/-BlKcnaS6yM) · [Guards](https://youtu.be/_jmPEb2wSj4) · [Assistants](https://youtu.be/R6-hfqvz1YA) · [Install as a plugin (Preview)](https://youtu.be/BnbVLSl1vVs) · [Review old lessons](https://youtu.be/mcec1EtTi0A) · [Guards read git's grammar](https://youtu.be/GSZikn9b9qE) · [Check before updating](https://youtu.be/VbDFCLC5qPY) · [Read the upgrade result](https://youtu.be/m7JLC4pFLmg) · [Delete private memory](https://youtu.be/vacxo_HHfpc) · [Claim the next task](https://youtu.be/2O4C0JhMaxw)
-- Earlier editions: [0.1.0b5](https://youtu.be/w5EwQNO8Lz0) · [0.1.0b6](https://youtu.be/sfcBNSELq-8) · [0.1.0b7](https://youtu.be/sfcBNSELq-8)
+- Earlier editions: [0.1.0b5](https://youtu.be/w5EwQNO8Lz0)
 <!-- videos:end -->
 
 ## Example
@@ -95,7 +96,6 @@ You: “Yes, continue.”
 | Lessons | Stable | Records cross-task guidance through the lesson tools; tools should save only when the user asks or approves | [Commands](docs/COMMANDS.md) |
 | MCP server | Stable | Exposes 7 core tools by default; others by name on request via stdio | [MCP](docs/MCP.md) |
 | Guards pack | Stable | PreToolUse hook denies risky commands and secrets before execution; beta.7 reads git push option grammar (abbreviations, `--prune`, `--mirror`); a safety net, not a security boundary | [Packs](docs/PACKS.md) |
-| Claude Code plugin | Preview | Hooks + MCP + the handoff, pickup, lesson and thinkbeforeact skills; needs CLI + `ws start`; not in Anthropic directory; Windows untested | [Advanced](docs/ADVANCED.md#claude-code-plugin-preview) |
 | Skills packaging | Stable | Format checked; third-party installer not verified; CLI and setup still required | [Skills](docs/SKILLS.md) |
 | Compact MCP recall | Stable | Bounded note cards and explicit untrusted detail; CLI snippets unchanged | [Advanced](docs/ADVANCED.md#compact-mcp-recall) |
 
@@ -122,9 +122,10 @@ Memory storage makes no background model calls. Task memory is plain Markdown yo
 
 ## Compared with
 
+- **Built-in automatic memory (Claude Code auto memory, Codex memories):** Each assistant keeps its own notes about you and the project. `ai-dev-workspace` keeps per-task state that every configured assistant reads at session start: next action, decisions, blockers and `Do not redo:`. Use both; `ws import native` reads existing memory files.
 - **Built-in memory files (CLAUDE.md, AGENTS.md):** Plain instructions per assistant; `ai-dev-workspace` adds cross-assistant handoffs, active task state, and `Do not redo:` constraints.
-- **A plain HANDOFF.md:** Works well for manual notes (and beat automatic workspace capture in the last three benchmark cohorts, 6/7 vs 2/7 on November 18); `ai-dev-workspace` adds cross-assistant automation, structured brief injection, and staleness warnings.
-- **claude-mem:** Captures tool use through hooks and compresses it with AI into SQLite + vector search ([upstream docs](https://github.com/thedotmack/claude-mem)), providing automatic memory capture without explicit commands; `ai-dev-workspace` keeps explicit Markdown you own, makes no background model calls for memory (explicit delegation can call declared CLIs or a configured gateway), and focuses on durable handoffs with next steps and dead ends ([guide](docs/guides/keep-decisions-without-background-ai.md)).
+- **A plain HANDOFF.md:** Works well for manual notes; `ai-dev-workspace` adds cross-assistant automation, structured brief injection, and staleness warnings.
+- **claude-mem:** Captures tool use through hooks and compresses it with AI into SQLite + vector search ([upstream docs](https://github.com/thedotmack/claude-mem)), providing automatic memory capture without explicit commands; `ai-dev-workspace` keeps explicit Markdown you own, makes no background model calls for memory, and focuses on durable handoffs with next steps and dead ends ([guide](docs/guides/keep-decisions-without-background-ai.md)).
 
 ## Known limits
 
@@ -133,9 +134,10 @@ Memory storage makes no background model calls. Task memory is plain Markdown yo
 
 ## Privacy & safety
 
-- **Private by default:** Memory is stored outside checkout paths in `~/.ai-dev-workspace/<repo-name>`. Team sharing requires an explicit private repo with manual confirmation ([Experimental](docs/EXPERIMENTAL.md)).
+- **Private by default:** Memory is stored outside checkout paths in `~/.ai-dev-workspace/<repo-name>`.
 - **Redaction is best-effort:** `ws` masks known API keys, tokens, and private spans (`<private>...</private>`), but does not reliably catch names or amounts. Review previews before sharing; regex redaction does not replace secret hygiene.
 - **Network checks:** Session-start notices can check GitHub releases and linked issues about once a day; set `WS_OFFLINE=1` to disable these checks.
+- **What the hooks run:** only in a repo set up with `ws start`, all on your machine. SessionStart injects the task brief; PreCompact and Stop read the local session transcript for cue-word decisions and remind you to checkpoint (Stop asks once when work is unrecorded); UserPromptSubmit blocks a prompt over 12 KB or 150 lines, saves it redacted to `.ws/inbox/<timestamp>.log`, and tells you to send a short question plus an excerpt of the saved file instead; it does not digest the paste itself (`!raw` alone on the first line skips this). The MCP server runs locally over stdio.
 - **Guards are a safety net:** The `guards` PreToolUse hook blocks known risky shell patterns and secrets in commands or written files, but it is a safety net, not an unbypassable security boundary.
 
 ## Experimental
@@ -149,11 +151,8 @@ For an isolated offline walkthrough, run `ws demo`.
 | Feature | Release status | What it does | Docs link |
 |---|---|---|---|
 | `ws demo` | Stable | Creates an isolated sandbox repo to test commands safely | [Tutorial](docs/TUTORIAL.md) |
-| `ws task next` | Experimental | Selects and claims the next eligible task atomically (also over MCP) | [Commands](docs/COMMANDS.md#tasks-and-checkpoints) |
 | `ws lesson review` | Stable | Read-only list of lessons with old date stamps (`--days N`); changes or deletes nothing | [Commands](docs/COMMANDS.md#search-and-lessons) |
 | Native imports | Stable | Reads existing Claude and Codex memory files (`ws import native`) | [Commands](docs/COMMANDS.md#import-existing-memory) |
-
-Memory storage makes no background model calls. `ws delegate --run` starts only declared assistant CLIs or sends a redacted brief to an explicitly configured gateway; output is unverified. Task memory is plain Markdown you own.
 
 ## Coming next
 
@@ -164,12 +163,11 @@ Memory storage makes no background model calls. `ws delegate --run` starts only 
 
 - **Start:** [5-minute tutorial](docs/TUTORIAL.md) · [Setup guide](docs/SETUP.md) · [Demo walkthrough](docs/DEMO.md) · [Cross-client guide](docs/guides/share-memory-claude-code-codex.md)
 - **Use:** [CLI commands](docs/COMMANDS.md) · [Packs catalog](docs/PACKS.md) · [Skills distribution](docs/SKILLS.md) · [MCP server](docs/MCP.md) · [Advanced usage](docs/ADVANCED.md)
-- **Guides:** [Keep decisions without background AI](docs/guides/keep-decisions-without-background-ai.md) · [Stop retrying dead ends](docs/guides/stop-retrying-failed-approaches.md)
-- **Team:** [Team use](docs/TEAM.md) · [Team workspace setup](docs/TEAM-WORKSPACE.md)
+- **Guides:** [Keep decisions without background AI](docs/guides/keep-decisions-without-background-ai.md) · [Stop retrying dead ends](docs/guides/stop-retrying-failed-approaches.md) · [Keep the next step through compaction](docs/guides/keep-the-next-step-through-compaction.md)
 - **Reference:** [Overview](docs/OVERVIEW.md) · [Architecture](docs/ARCHITECTURE.md) · [Benchmark measurements](docs/MEASUREMENTS.md) · [Client verification](docs/CLIENT-VERIFICATION.md) · [Windows support](docs/WINDOWS.md) · [Roadmap](docs/ROADMAP.md)
 
 ## Status & contributing
 
-`ai-dev-workspace` is pre-1.0 (v0.2.0 on PyPI). Planned improvements are tracked in the [Roadmap](docs/ROADMAP.md). Bug reports and feedback are welcome through [Something broke](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=bug.yml).
+`ai-dev-workspace` is pre-1.0 (v0.3.0 on PyPI). Planned improvements are tracked in the [Roadmap](docs/ROADMAP.md). Bug reports and feedback are welcome through [Something broke](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=bug.yml).
 
 Released under the [MIT License](LICENSE). <!-- mcp-name: io.github.Alenroyfeild/ai-dev-workspace mcp-name: io.github.alenroyfeild/ai-dev-workspace -->

@@ -16,6 +16,8 @@ ws --help
 
 macOS, Linux and Windows. Linux: CI only; no live session on record. Windows: CI only. Requires Python 3.9+ and git. No pip packages.
 
+Offline (no PyPI access): use the git-clone route above, which needs no install step. To pip-install from a source checkout without network, install `wheel` into that venv first (an older venv's setuptools cannot build without it), then run `pip install --no-index --no-build-isolation <checkout>`.
+
 ## 2. Create a workspace
 
 One workspace per product (it can serve several repos). `ws map` also links an existing `graphify-out/GRAPH_REPORT.md` and its top headings; `ws search` searches that report. The kit never runs Graphify.
@@ -31,7 +33,7 @@ Existing files are kept. Proposed kit content goes beside them as `.ws-new`; rev
 
 ## 3. Connect your assistant
 
-Run `ws connect claude`, `ws connect cursor`, `ws connect codex`, `ws connect vscode`, `ws connect gemini`, or `ws connect antigravity`. Project config collisions are staged as `.ws-new` and kept for review. Codex prints a global-config preview; it is not applied unless you run `ws connect codex --write`, which appends it with a backup and refuses conflicting entries. VS Code uses `.vscode/mcp.json`; Gemini CLI uses `.gemini/settings.json`. The managed `.github/copilot-instructions.md` and `GEMINI.md` pointers tell those clients to follow `AGENTS.md`; existing files are preserved and the proposed pointer is staged as `.ws-new`. `ws doctor` lists the connections and pointer files; `ws doctor --mcp` starts configured servers to check them. Approve the server in the client before using its tools.
+Run `ws connect claude`, `ws connect cursor`, `ws connect codex`, `ws connect copilot`, `ws connect vscode`, `ws connect gemini`, or `ws connect antigravity`. Project config collisions are staged as `.ws-new` and kept for review. Codex prints a global-config preview; it is not applied unless you run `ws connect codex --write`, which appends it with a backup and refuses conflicting entries. VS Code uses `.vscode/mcp.json`; Gemini CLI uses `.gemini/settings.json`. The managed `.github/copilot-instructions.md` and `GEMINI.md` pointers tell those clients to follow `AGENTS.md`; existing files are preserved and the proposed pointer is staged as `.ws-new`. `ws doctor` lists the connections and pointer files; `ws doctor --mcp` starts configured servers to check them. Approve the server in the client before using its tools.
 
 On `ws checkpoint` and `ws brief --refresh`, the current brief is also written into a managed `current-task` block in the existing `.github/copilot-instructions.md` and (when `.cursor/` exists) `.cursor/rules/ws-current-task.mdc`, so the task's decisions are available in their instruction files at session start (fixture-tested in CI; no live session recorded); text outside the block is never touched. `AGENTS.md`, `CLAUDE.md` and `GEMINI.md` are left alone because those clients get the brief from their session-start hooks. Set `"native_writeback": false` in `workspace.json` to turn this off.
 
@@ -111,6 +113,8 @@ The model only sees the deterministic digest, and its answer is checked against 
 The assistant can check `ws notices` at session start. `ws tools` lists optional tools; nothing installs automatically. `ws assist` offers local workspace suggestions and asks before applying. Optional routing, tool profiles and cost controls are in [Advanced settings](ADVANCED.md).
 
 ## Upgrading
+
+For local branches without an upstream, backups and custom-hook checks, see the [existing-installation upgrade guide](UPGRADE-CHECK.md#upgrade-an-existing-installation).
 
 Short route: `ws update` (the ws software), `ws upgrade --dry-run` then `ws upgrade --yes` (managed private-workspace files), `ws start` in each repo (repo wiring). Running assistant sessions and MCP servers keep the old code until you start a new session or reload MCP connections; `ws update` and `ws upgrade --yes` print this once when they really changed something.
 

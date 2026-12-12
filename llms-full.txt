@@ -6,7 +6,7 @@
 
 Nine core CLI paths (ten invocations with cleanup): `ws start`, `ws remember`, `ws checkpoint`, `ws brief`, `ws task new`, `ws task list`, `ws task show`, `ws claim`, `ws release`. Flag variations, including `ws start --undo`, use the same path. The default MCP profile lists seven tools: `brief`, `find_task`, `read_task`, `checkpoint`, `remember`, `search_vault`, `add_lesson`. [Core reference](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/COMMANDS.md#core).
 
-## Stable — published 0.2.0
+## Stable — published 0.3.0
 
 - Local Markdown task records, explicit `ws remember`, `ws checkpoint` and `ws brief`.
 - Seven core MCP tools by default; other tools remain callable by name.
@@ -16,7 +16,7 @@ Nine core CLI paths (ten invocations with cleanup): `ws start`, `ws remember`, `
 - Only saved information is remembered; automatic transcript capture is best-effort.
 - The optional guards pack is a safety net, not a security boundary.
 
-## Stable workflow — published 0.2.0
+## Stable workflow — published 0.3.0
 
 ```sh
 pipx install ai-dev-workspace
@@ -61,9 +61,18 @@ Commands beyond the core list are Experimental and may change or be removed. Exp
 - Codex plugin and Cursor plugin (Preview), MCP plugin roots discovery (Preview), Codex SessionStart catch-up (Preview).
 - Cursor, Copilot (VS Code), Gemini CLI and Antigravity: fixture-tested (CI); [live reports welcome](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=bug.yml).
 
-## Released in 0.2.1
+## Released in 0.3.0
 
-- Fixed: `ws` starts on Python 3.15 (it imported the removed `sre_parse` module), and a mistyped command keeps its short "did you mean" hint under Python 3.15's new argparse wording. No new commands.
+Labels in the release sections below are as published in that release; the current split between the 1.0 promise and Experimental is in the sections above.
+
+- `ws needs-you` lists what is waiting on you (tasks in review, blocked or conflicted tasks, worker runs to review), read-only.
+- `ws stats [--text]` shows local health numbers for long-lived memory without printing memory text; `ws validate` warns when a task record is over 20 KB and `ws task split-log <ID>` moves old material to a log.
+- `ws trace-check <transcript>` runs fast behavior checks on a saved Claude Code or Codex session and prints no command text.
+- `ws check` runs a command and saves its result with one checkpoint; `ws checkpoint --status done` warns when acceptance criteria are unmet (`ws task criteria <ID>`).
+- `ws export --handoff [TASK] [-o FILE]` prints a standalone handoff; `--goal` puts your goal and the changed files first.
+- `ws lesson add "<rule>" --always` saves a standing rule shown in every brief; `ws task show <ID> --start-here` prints a start-here page; `ws remember --replaces` retires an earlier decision.
+- Briefs keep whole sentences, index older decisions with exact reads, and state a worker's time limit; `ws task fix-status` renames imported status spellings.
+- Also: `ws doctor --support` counts-only card, pause/resume nudges, local user standing rules, `--resume PARTIAL.json` for rollout benchmarks, and `scripts/release-prep` for maintainers. Full list: [CHANGELOG](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/CHANGELOG.md).
 
 ## Released in 0.2.0
 
@@ -127,6 +136,7 @@ plugin MCP paths, so use `ws start` for MCP. Clients that offer roots get the be
 - [Share memory between Claude Code and Codex](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/guides/share-memory-claude-code-codex.md)
 - [Keep decisions without a background AI](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/guides/keep-decisions-without-background-ai.md)
 - [Stop retrying failed approaches](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/guides/stop-retrying-failed-approaches.md)
+- [Keep the next step through compaction](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/guides/keep-the-next-step-through-compaction.md)
 
 - [README](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/README.md): install, client verification and results with limits
 - [Setup](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/SETUP.md) and [Tutorial](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/TUTORIAL.md)

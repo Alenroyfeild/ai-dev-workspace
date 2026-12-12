@@ -2,6 +2,35 @@
 
 Most workspaces need only `ws tools`, `ws assist` and the defaults. These settings are optional; the CLI remains compatible with existing configuration.
 
+## Preview and experimental features
+
+| Feature | Status | What it does | Docs link |
+|---|---|---|---|
+| Claude Code plugin | Preview | Hooks + MCP + the handoff, pickup, lesson and thinkbeforeact skills; needs CLI + `ws start`; not in Anthropic directory; Windows untested | [Advanced](#claude-code-plugin-preview) |
+| `ws task next` | Experimental | Selects and claims the next eligible task atomically (also over MCP) | [Commands](COMMANDS.md#tasks-and-checkpoints) |
+
+See [Experimental features](EXPERIMENTAL.md) for the full list and its limits.
+
+## Commands added in 0.3.0
+
+Reference for the 0.3.0 commands that are not in the five-command quick start; full syntax is in [CLI commands](COMMANDS.md).
+
+- `ws needs-you` lists what is waiting on you, with the command to act on each. Read-only.
+- `ws stats [--text]` shows local memory health numbers; it prints no memory text.
+- `ws validate` also warns when a task record is over 20 KB (`task_record_max_kb`) and names the standard status for a known spelling.
+- `ws trace-check <transcript>` checks a saved Claude Code or Codex session and prints no command text.
+- `ws export --handoff --goal "<text>"` writes a standalone handoff that starts with your goal and the changed files.
+- `ws lesson add "<rule>" --always` saves a standing rule shown in every brief (at most 8 rules, 60 words in total).
+- `ws task show <ID> --start-here` prints a start-here page from saved memory. Read-only.
+- `ws task criteria <ID>` keeps acceptance criteria as a checklist the brief summarises.
+- `ws task fix-status [--yes]` renames status spellings from imported vaults to the standard ones; it previews first.
+
+## Teams, workers and gateways
+
+Team sharing requires an explicit private repo with manual confirmation: [Team use](TEAM.md) and [Team workspace setup](TEAM-WORKSPACE.md). [Workers](COMMANDS.md#workers) are Preview; review their unverified output.
+
+Memory storage makes no background model calls. `ws delegate --run` starts only declared assistant CLIs or sends a redacted brief to an explicitly configured gateway; output is unverified. Task memory is plain Markdown you own. See the [gateway preview](#openai-compatible-gateway-preview).
+
 ## Codex SessionStart catch-up
 
 **Preview in 0.2.0; fixture-tested, not live-tested with Codex resume.**
@@ -23,11 +52,15 @@ without catching up. Unchanged transcripts add no duplicate block. Private
 markers and secrets still pass through the existing capture filters. Tests use
 synthetic transcripts; they do not establish live hook delivery or capture rates.
 
+## Git worktrees
+
+A linked worktree of a declared repo, inside it or outside (`git worktree add ../app-fix fix`), uses its own branch as the task target; `ws` accepts a path outside the declared roots only when that repo's own `git worktree list` names it, so a hand-made `.git` file elsewhere is still refused.
+
 ## Routing
 
 `ws route [role]` resolves a binding from `routing.json` (default role: lead). Availability means the CLI is on `PATH` and a model is configured; it does not verify login or account access. Ordered preferences choose an available provider and report every skipped provider; an explicit provider override pins one provider and stops if it is unavailable. There is no silent fallback. Root `role_overrides` can set provider/preference, tier, family, model or effort. Managed defaults may change on upgrade; root overrides are preserved. Claude family aliases and explicit Codex model IDs are supported. Ollama requires an already-installed local model; the kit never pulls models.
 
-Preview in 0.2.0: `ws delegate <task> --role <role>` prepares a bounded, redacted brief and prints the exact command. Only explorer and reviewer support `--run`; all other roles are preparation-only. Codex uses read-only controls, Claude uses project-only settings and read tools, and Ollama is preparation-only. Fallback tries only the declared providers; a timeout counts as a failed attempt. Output is unverified and lead-reviewed. Allowed paths describe prompt scope, not an operating-system read boundary. See [command details](COMMANDS.md#delegate).
+Preview in 0.2.0: `ws delegate <task> --role <role>` prepares a bounded, redacted brief and prints the exact command. Only explorer and reviewer support `--run`; all other roles are preparation-only. Codex uses read-only controls, Claude uses project-only settings and read tools, and Ollama is preparation-only. Fallback tries only the declared providers; a timeout counts as a failed attempt. The brief states the run's time limit (`timeout_seconds` in routing.json, default 600) and asks the worker to report what it has and what blocks it before then. Output is unverified and lead-reviewed. Allowed paths describe prompt scope, not an operating-system read boundary. See [command details](COMMANDS.md#delegate).
 
 ### OpenAI-compatible gateway (Preview)
 
@@ -91,6 +124,8 @@ The generated `routing.json` records `preset`, `assistants` and `delegation_mode
 ## Framework recipes
 
 Existing ADK or LangGraph users can opt into the [stub-model-tested MCP examples](examples/frameworks/README.md). They use four native-adapter tools and disposable memory, add no core dependencies, and distinguish saved task memory from framework execution state. Hosted models are untested.
+
+Using Spec Kit, OpenSpec or beads? [Use their ids as task ids](guides/use-spec-tool-ids.md); `ws` only reuses the string and syncs nothing.
 
 Internal Codex launch and collection exist only for the isolation probe. Public `workers.launch` and `ws worker launch <run-id>`
 refuse to run and say why; no live client has passed the isolation check yet.

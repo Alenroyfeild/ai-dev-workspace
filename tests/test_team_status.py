@@ -2,7 +2,7 @@ import json
 import unittest
 from unittest import mock
 import test_sharing
-from ws import core, sharing
+from ws import core
 
 
 class TeamStatusTests(unittest.TestCase):

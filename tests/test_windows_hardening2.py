@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import tempfile
+import stat
 import unittest
 from pathlib import Path, PureWindowsPath
 from unittest import mock
@@ -32,6 +33,14 @@ def junction_lstat(fake, real=os.lstat):
 
 
 class JunctionTests(Base):
+    def test_junction_fake_preserves_real_directory_stat_fields(self):
+        folder = self.root / 'fake-stat'; folder.mkdir()
+        actual = os.lstat(folder)
+        simulated = junction_lstat(folder)(folder)
+        self.assertTrue(stat.S_ISDIR(simulated.st_mode))
+        self.assertEqual(simulated.st_ino, actual.st_ino)
+        self.assertEqual(simulated.st_reparse_tag, MOUNT_POINT)
+
     def test_is_link_sees_a_junction_only_on_windows(self):
         folder = self.root / 'plain'; folder.mkdir()
         with mock.patch.object(core, 'WINDOWS', False): self.assertFalse(core.is_link(folder))

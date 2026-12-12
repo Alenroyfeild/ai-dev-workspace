@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 from test_ws import Base
-from ws import cli, core
+from ws import cli
 
 CLI = Path(__file__).resolve().parents[1] / 'bin/ws'
 
@@ -28,7 +28,7 @@ class MessagePolishTests(Base):
         self.assertEqual(result.returncode, 2)
         self.assertIn("ws pack: unknown choice 'lisst'. Choose from: add, remove", result.stderr)
         result = subprocess.run([sys.executable, str(CLI), 'statuss'], text=True, capture_output=True)
-        self.assertIn("ws: unknown command 'statuss'; did you mean: status, start? Run ws --help", result.stderr)
+        self.assertIn("ws: unknown command 'statuss'; did you mean: status, stats, start? Run ws --help", result.stderr)
 
     def test_doctor_text_has_no_empty_parens_and_reads_the_capture_state(self):
         text = cli.text_doctor({'setup': {'preset': 'not selected', 'assistants': []},

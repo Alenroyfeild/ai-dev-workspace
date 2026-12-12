@@ -40,6 +40,82 @@ def _dict(value):
     return value if isinstance(value, dict) else {}  # Codeburn output of any other shape is ignored
 
 
+LEARN_HISTORY_LIMIT = 50
+LEARN_PROPOSAL_ID = re.compile(r'learn-[a-f0-9]{24}')
+
+
+def _learn_history(data):
+    raw = data.get('learn_proposals', {}) if isinstance(data, dict) else {}
+    if not isinstance(raw, dict): return {'offered': [], 'declined': []}, True
+    offered, declined, evidence = raw.get('offered', []), raw.get('declined', []), raw.get('evidence', {})
+    if not isinstance(offered, list) or not isinstance(declined, list) or not isinstance(evidence, dict):
+        return {'offered': [], 'declined': []}, True
+    offered = list(dict.fromkeys(item for item in offered if isinstance(item, str) and LEARN_PROPOSAL_ID.fullmatch(item)))
+    declined = list(dict.fromkeys(item for item in declined if isinstance(item, str) and item in offered))
+    evidence = {key: value for key, value in evidence.items() if key in offered and isinstance(value, dict)}
+    return {'offered': offered, 'declined': declined, 'evidence': evidence}, len(offered) > LEARN_HISTORY_LIMIT
+
+
+def _record_learn_offers(data, identifiers, evidence_refs=None):
+    history, malformed = _learn_history(data)
+    offered, declined, evidence = history['offered'], history['declined'], history['evidence']
+    evidence_refs = evidence_refs or {}
+    accepted = []
+    if malformed: return accepted
+    for identifier in identifiers:
+        if not isinstance(identifier, str) or not LEARN_PROPOSAL_ID.fullmatch(identifier): continue
+        if identifier in offered or identifier in declined:
+            continue
+        if len(offered) >= LEARN_HISTORY_LIMIT: break
+        offered.append(identifier); accepted.append(identifier)
+        if isinstance(evidence_refs.get(identifier), dict): evidence[identifier] = evidence_refs[identifier]
+    if accepted or 'learn_proposals' not in data:
+        data['learn_proposals'] = {'offered': offered, 'declined': declined, 'evidence': evidence}
+    return accepted
+
+
+def present_suggestions(root):
+    """Present suggestions and record only newly offered lesson proposal IDs."""
+    items = suggestions(root)
+    learn_ids = [item['id'] for item in items if LEARN_PROPOSAL_ID.fullmatch(item.get('id', ''))]
+    if not learn_ids: return items
+    from . import learn_propose
+    refs = {item['id']: item['source_refs'] for item in learn_propose.candidates(root) if item['id'] in learn_ids}
+    with core.lock(root):
+        data = state(root)
+        accepted = set(_record_learn_offers(data, learn_ids, refs))
+        if accepted: save(root, data)
+    return [item for item in items if item['id'] not in learn_ids or item['id'] in accepted]
+
+
+def mcp_suggestions(root):
+    """present_suggestions for MCP clients: a lesson review names the assist tool, not a shell command."""
+    return [dict(item, command=f'assist tool with {{"id": "{item["id"]}"}}')
+            if LEARN_PROPOSAL_ID.fullmatch(item.get('id', '')) else item for item in present_suggestions(root)]
+
+
+def review(root, identifier):
+    from . import learn_propose
+    proposal = learn_propose.review(root, identifier)
+    if proposal.get('stale'): return proposal
+    refs = proposal['source_refs']
+    with core.lock(root):
+        data = state(root)
+        history, malformed = _learn_history(data)
+        if malformed:
+            return {'id': identifier, 'stale': True,
+                    'message': 'Lesson proposal history is unavailable; nothing was saved.'}
+        previous = history['evidence'].get(identifier)
+        if previous and previous != refs:
+            # Explicit review refreshes only opaque refs; another review revalidates the refreshed evidence.
+            history['evidence'][identifier] = refs
+            data['learn_proposals'] = history
+            save(root, data)
+            return {'id': identifier, 'stale': True, 'evidence': proposal['evidence'],
+                    'message': 'Source evidence changed since this proposal was offered. Review again to inspect the refreshed evidence; nothing was saved.'}
+    return proposal
+
+
 def _rows(value):
     return [row for row in value if isinstance(row, dict)] if isinstance(value, list) else []
 
@@ -57,17 +133,22 @@ def _scan():
         return {}, {}
 
 
-def observe(root, payload):
+def observe(root, payload, *, selected_task=None):
     if not payload.get('session_id') and not payload.get('transcript_path'):
         return
     with core.lock(root):
         data = state(root)
         if payload.get('hook_event_name') in ('SessionStart', 'sessionStart') and payload.get('session_id'):
             data.pop('long_session_bytes', None)
-            current = core.sole_local_claim(root)
+            if selected_task is None:
+                current = core.sole_local_claim(root)
+            else:
+                current = selected_task if core.session_local_claim(root, selected_task) else ''
             bindings = data.setdefault('session_tasks', {}); sid = core.digest_text(str(payload['session_id']))
             previous = bindings.pop(sid, current)
-            bindings[sid] = current if previous == current else ''
+            from . import closed_followup
+            keep_closed = not current and closed_followup.is_closing_session(root, previous, payload.get('client'), payload['session_id'])
+            bindings[sid] = previous if keep_closed else current if previous == current else ''
             while len(bindings) > 200:
                 del bindings[next(iter(bindings))]
             for task in core.task_list(root):
@@ -148,6 +229,24 @@ def suggestions(root, include_hidden=False):
     def add(identifier, why, command, safety, saving='unmeasured'):
         items.append(dict(id=identifier, why=' '.join(core.redact(why).split()), command=command, safety=safety, estimated_saving=saving))
     feature_suggestions(root, add)
+    from . import learn_propose
+    history, history_malformed = _learn_history(data)
+    proposals = learn_propose.candidates(root)
+    available = [proposal for proposal in proposals if not proposal['matches']['exact']
+                 and proposal['id'] not in history['offered'] and proposal['id'] not in history['declined']]
+    if available and (history_malformed or len(history['offered']) >= LEARN_HISTORY_LIMIT):
+        items.insert(0, dict(id='learn-history-full',
+                             why='Lesson proposal history is full; review and clean .ws/assist.json before new offers.',
+                             command='ws assist', safety='local-reversible', estimated_saving='unmeasured'))
+    else:
+        learned = []
+        for proposal in available:
+            why = f"Same check failure repeated in unfinished task {proposal['task']}; inspect evidence and edit the proposed lesson."
+            if proposal['matches']['near']:
+                why += ' A similar saved lesson exists; compare it before saving.'
+            learned.append(dict(id=proposal['id'], why=why, command='ws assist review ' + proposal['id'],
+                                safety='local-reversible', estimated_saving='unmeasured'))
+        items[0:0] = learned
     repos = core.config(root).get('repos', [])
     mapped = core.vault(root) / 'Project/Codebase map.md'
     if repos and (not mapped.exists() or core.time.time() - mapped.stat().st_mtime > 14 * 86400):
@@ -198,6 +297,26 @@ def suggestions(root, include_hidden=False):
 
 
 def decide(root, identifier, decision, until=None):
+    if isinstance(identifier, str) and LEARN_PROPOSAL_ID.fullmatch(identifier):
+        if decision not in ('accepted', 'declined'):
+            raise core.WsError('Lesson proposals may only be accepted for review or declined; they are never auto-saved.')
+        proposal = review(root, identifier)
+        if proposal.get('stale'):
+            raise core.WsError('This lesson proposal is stale; inspect the current task trace before deciding.')
+        with core.lock(root):
+            data = state(root)
+            history, malformed = _learn_history(data)
+            if malformed: raise core.WsError('Lesson proposal history is full or invalid; review .ws/assist.json before deciding.')
+            if identifier not in history['offered'] and len(history['offered']) >= LEARN_HISTORY_LIMIT:
+                raise core.WsError('Lesson proposal history is full; review and clean .ws/assist.json before new offers.')
+            _record_learn_offers(data, [identifier])
+            history, _ = _learn_history(data)
+            if decision == 'declined' and identifier not in history['declined']:
+                history['declined'].append(identifier)
+            data['learn_proposals'] = history
+            save(root, data)
+        return {'id': identifier, 'decision': decision, 'saved': False,
+                'next': 'Edit the draft and run `ws lesson add "<approved text>"` yourself.'}
     items = {item['id']: item for item in suggestions(root, True)}
     if identifier not in items or decision not in ('accepted', 'declined', 'snoozed', 'always'):
         raise core.WsError('Choose a current suggestion and accepted, declined, snoozed or always.')
@@ -218,6 +337,8 @@ def decide(root, identifier, decision, until=None):
 
 
 def apply(root, identifier):
+    if isinstance(identifier, str) and LEARN_PROPOSAL_ID.fullmatch(identifier):
+        raise core.WsError('Lesson proposals are never auto-saved; edit the draft and run `ws lesson add "<approved text>"` yourself.')
     permission = state(root).get('permissions', {}).get(identifier, {}).get('decision')
     items = {item['id']: item for item in suggestions(root, True)}
     if identifier not in items or identifier not in ('map', 'trace') or permission not in ('accepted', 'always'):
@@ -227,9 +348,16 @@ def apply(root, identifier):
 
 def notices(root, limit, existing=()):
     candidates = [dict(id='notice-' + core.digest_text(json.dumps(item)), notice=item) for item in existing] + suggestions(root, True)
+    from . import learn_propose
+    learn_ids = {item['id'] for item in candidates if LEARN_PROPOSAL_ID.fullmatch(item.get('id', ''))}
+    refs = {item['id']: item['source_refs'] for item in learn_propose.candidates(root) if item['id'] in learn_ids}
     with core.lock(root):
         data = state(root); seen = data.get('offered', [])
         items = [item for item in candidates if item['id'] not in seen and data.get('permissions', {}).get(item['id'], {}).get('until', '') <= core.now()[:10]][:limit]
+        learn_ids = [item['id'] for item in items if LEARN_PROPOSAL_ID.fullmatch(item.get('id', ''))]
+        learned = set(_record_learn_offers(data, learn_ids, refs))
+        if learn_ids:
+            items = [item for item in items if item['id'] not in learn_ids or item['id'] in learned]
         data['offered'] = seen + [item['id'] for item in items]; save(root, data)
     return [item['notice'] if 'notice' in item else dict(kind='toolbox' if item['id'].startswith('tool-') else 'assist', tool=item['id'].removeprefix('tool-'),
                  message=item['why'] + (' Review options with ws tools before installing.' if item['id'].startswith('tool-') else ' Ask before applying.'),

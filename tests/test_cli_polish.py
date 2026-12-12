@@ -19,11 +19,17 @@ class CliPolishTests(unittest.TestCase):
         return subprocess.run([sys.executable, str(CLI), *args], cwd=cwd, env=env,
                               text=True, capture_output=True)
 
+    def test_setup_help_explains_workspace_prerequisite(self):
+        result = self.run_ws('setup', '--help')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for phrase in ('existing workspace', 'ws start', 'ws init <dir>', '--detect'):
+            with self.subTest(phrase=phrase): self.assertIn(phrase, result.stdout)
+
     def test_short_help_only_shows_daily_commands_and_all_help_keeps_rest(self):
         short = self.run_ws('--help')
         self.assertEqual(short.returncode, 0, short.stderr)
-        usage = short.stdout.splitlines()[0]
-        self.assertIn('{demo,start,status,task,claim,checkpoint,remember,search,lesson,doctor}', usage)
+        usage = next(line for line in short.stdout.splitlines() if line.startswith('usage:'))
+        self.assertIn('{demo,start,status,resume,brief,task,claim,checkpoint,remember,search,lesson,doctor}', usage)
         self.assertNotIn('init', usage)
         for command in ('start', 'status', 'task', 'claim', 'checkpoint', 'search', 'lesson', 'doctor'):
             self.assertIn('    ' + command, short.stdout)
@@ -31,7 +37,7 @@ class CliPolishTests(unittest.TestCase):
             self.assertNotIn('    ' + command, short.stdout)
         invalid = self.run_ws('not-a-command')
         self.assertIn('COMMAND ...', invalid.stderr)
-        self.assertNotIn('{demo,start,status,task,claim,checkpoint,remember,search,lesson,doctor}', invalid.stderr)
+        self.assertNotIn('{demo,start,status,resume,brief,task,claim,checkpoint,remember,search,lesson,doctor}', invalid.stderr)
 
         full = self.run_ws('help', 'all')
         self.assertEqual(full.returncode, 0, full.stderr)
@@ -57,7 +63,8 @@ class CliPolishTests(unittest.TestCase):
                          [readme.index(section) for section in sections])
         self.assertLessEqual(readme.index('## Results'), len('\n'.join(lines[:45])))  # the first screen ends at Results
         self.assertIn('docs/OVERVIEW.md', readme)
-        self.assertIn('cd ~/code/myapp && ws start', readme)
+        self.assertIn('cd ~/code/myapp && git switch -c my-first-task', readme)
+        self.assertIn('The branch is the task: create a branch first.', readme)
         compatibility = readme.split('## Compatibility', 1)[1].split('\n## ', 1)[0]
         for status in ('Claude Code | supported, tested live on macOS | CI-tested',
                        'Codex | supported, tested live on macOS | CI-tested'):

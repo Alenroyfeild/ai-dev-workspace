@@ -566,7 +566,8 @@ class ReleaseSyncTests(unittest.TestCase):
 
     def test_readme_mentions_new_commands_on_repo(self):
         changelog_text = (ROOT / 'CHANGELOG.md').read_text(encoding='utf-8')
-        readme_text = (ROOT / 'README.md').read_text(encoding='utf-8')
+        # The front door links to docs/ADVANCED.md, which holds the Preview and Experimental commands.
+        readme_text = (ROOT / 'README.md').read_text(encoding='utf-8') + (ROOT / 'docs/ADVANCED.md').read_text(encoding='utf-8')
         verify_readme_mentions_new_commands(changelog_text, readme_text, self.version)
 
     def test_readme_command_check_fails_first_when_missing(self):

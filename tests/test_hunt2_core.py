@@ -1,3 +1,4 @@
+# test-parallel: serial (wall-clock limits; see scripts/test-parallel)
 import contextlib
 import io
 import time

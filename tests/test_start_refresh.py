@@ -1,0 +1,135 @@
+import json
+import unittest
+import test_start
+from ws import core
+
+
+class RefreshTests(unittest.TestCase):
+    setUp = test_start.StartTests.setUp
+    start = test_start.StartTests.start
+    age_setup = test_start.StartTests.age_setup
+
+    def test_replaced_hooks_are_named_in_preview(self):
+        self.start('--yes')
+        target = self.repo / '.codex/hooks.json'
+        self.age_setup('.codex/hooks.json', target.read_bytes())
+        target.write_text(json.dumps({'hooks': {'SessionStart': [{'hooks': [{'type': 'command', 'command': 'echo custom'}]}]}}))
+        code, _, preview = self.start('--dry-run')
+        self.assertEqual(code, 0)
+        self.assertIn('User-edited hooks will be refreshed: .codex/hooks.json', preview)
+        self.assertIn('echo custom', target.read_text())
+
+    def test_refresh_patches_owned_codex_block_and_keeps_other_servers(self):
+        self.start('--yes')
+        target = self.repo / '.codex/config.toml'
+        old = target.read_bytes().replace(b'server.py"', b'old-server.py"')  # separator-free: Windows writes mcp\\\\server.py
+        self.assertNotEqual(old, target.read_bytes(), 'fixture did not contain the server path')
+        self.age_setup('.codex/config.toml', old)
+        other = b'\n[mcp_servers.other]\ncommand = "fixture-server"\n'
+        target.write_bytes(old + other)
+        code, _, preview = self.start('--dry-run')
+        self.assertEqual(code, 0, preview)
+        self.assertEqual(target.read_bytes(), old + other)
+        self.assertEqual(self.start('--yes')[0], 0)
+        self.assertEqual(target.read_bytes(), core.codex_mcp_config(core.find_root()).encode() + other)
+        undo = self.start('--undo')
+        self.assertEqual(undo[0], 0, undo)
+        self.assertIn(other, target.read_bytes())
+        self.assertNotIn(b'ai-dev-workspace', target.read_bytes())
+
+    def test_refresh_preview_includes_real_diff_without_writing(self):
+        self.start('--yes')
+        self.age_setup('AGENTS.override.md', b'old fixture instruction\n')
+        target = self.repo / 'AGENTS.override.md'
+        before = target.read_bytes()
+        code, _, preview = self.start('--dry-run')
+        self.assertEqual(code, 0)
+        self.assertIn('-old fixture instruction', preview)
+        self.assertIn('+++ AGENTS.override.md', preview)
+        self.assertEqual(target.read_bytes(), before)
+
+    def test_symlink_only_change_is_labeled(self):
+        self.start('--yes')
+        root = core.find_root()
+        alias = self.home / 'workspace-alias'
+        try: alias.symlink_to(root, target_is_directory=True)
+        except OSError: self.skipTest('symlink creation unavailable')
+        target = self.repo / '.codex/config.toml'
+        # TOML/JSON store the path escaped (Windows backslashes doubled), so swap the escaped spelling
+        old = target.read_bytes().replace(json.dumps(str(root))[1:-1].encode(), json.dumps(str(alias))[1:-1].encode())
+        self.assertNotEqual(old, target.read_bytes(), 'fixture did not contain the workspace path')
+        self.age_setup('.codex/config.toml', old)
+        code, _, preview = self.start('--dry-run')
+        self.assertEqual(code, 0)
+        self.assertIn('symlink-only path resolution', preview)
+        self.assertEqual(target.read_bytes(), old)
+
+
+class PreviewRedactionTests(unittest.TestCase):
+    def test_preview_masks_env_values_secret_keys_and_auth_headers(self):
+        from ws import repo
+        old = (b'[mcp_servers.other.env]\nAPI_KEY = "SECRET2"\nPLAIN = "SECRET3"\n'
+               b'[mcp_servers.ai-dev-workspace]\ncommand = "/old/ws"\nTOKEN = "SECRET5"\n')
+        diff = repo.wiring_diff('.codex/config.toml', old, old.replace(b'/old/ws', b'/new/ws'))
+        hooks = (b'{"hooks": {"Stop": [{"command": "curl -H \\"Authorization: Bearer SECRET4\\" x"}]},\n'
+                 b' "env": {\n  "PASSWORD": "SECRET6",\n  "X": "SECRET7"\n }\n}\n')
+        diff += repo.wiring_diff('.codex/hooks.json', hooks, b'{}\n')
+        for secret in ('SECRET2', 'SECRET3', 'SECRET4', 'SECRET5', 'SECRET6', 'SECRET7'):
+            self.assertNotIn(secret, diff)
+        self.assertIn('+command = "/new/ws"', diff)  # ws-owned, non-secret lines still show
+
+    def test_masking_leaves_file_bytes_alone(self):
+        from ws import repo
+        old = b'[a.env]\nK = "v"\n'
+        self.assertEqual(repo._mask_lines(old.decode()), ['[a.env]\n', 'K = "[REDACTED]"\n'])
+        self.assertEqual(old, b'[a.env]\nK = "v"\n')
+
+    def test_preview_masks_minified_json_flags_and_url_passwords(self):
+        from ws import repo
+        hooks = b'{"hooks":{"S":[{"hooks":[{"type":"command","command":"x","env":{"A":"ENVSEC1"}}]}]}}'
+        diff = repo.wiring_diff('.codex/hooks.json', hooks, b'{}')
+        toml = (b'[mcp_servers.x]\nargs = ["--token", "ENVSEC2", "--api-key=ENVSEC3"]\n'
+                b'url = "https://u:ENVSEC4@host/p"\nenv = { K = "ENVSEC5" }\n')
+        diff += repo.wiring_diff('.codex/config.toml', toml, toml + b'[z]\nq = 1\n')
+        for secret in ('ENVSEC1', 'ENVSEC2', 'ENVSEC3', 'ENVSEC4', 'ENVSEC5'):
+            self.assertNotIn(secret, diff)
+        self.assertIn('"type": "command"', diff)  # structure stays readable
+
+    def test_preview_is_deny_by_default_outside_ws_entries(self):
+        from ws import repo
+        toml = (b'[mcp_servers.z]\nheaders = { "X-Api" = "LEAK1" }\ncommand = "curl -u user:LEAK2 x"\nargs = ["-p", "LEAK3"]\n'
+                b'[mcp_servers.z.http_headers]\nX-Api = "LEAK4"\n[mcp_servers.ai-dev-workspace]\ncommand = "python3"\n')
+        js = (b'{"mcpServers":{"x":{"command":"npx","args":["--token","LEAK5"],"headers":{"X":"LEAK6"}}},'
+              b'"hooks":{"S":[{"hooks":[{"type":"command","command":"python3 /k/bin/ws brief --hook"}]}]}}')
+        diff = repo.wiring_diff('c.toml', toml, b'') + repo.wiring_diff('h.json', js, b'{}')
+        for secret in ('LEAK1', 'LEAK2', 'LEAK3', 'LEAK4', 'LEAK5', 'LEAK6'):
+            self.assertNotIn(secret, diff)
+        self.assertIn('-command = "python3"', diff)  # ws's own table shows
+        self.assertIn('python3 /k/bin/ws brief --hook', diff)  # ws's own hook shows
+
+    def test_user_additions_inside_ws_entries_are_masked(self):
+        from ws import repo
+        toml = (b'[mcp_servers.ai-dev-workspace]\ncommand = "python3"\nargs = ["m","--token","OWN1","--root","/r"]\n'
+                b'startup = "curl -u u:OWN2 x"\napi_key = "OWN3"\n')
+        js = (b'{"mcpServers":{"ai-dev-workspace":{"command":"ws","args":["m","--api-key","OWN4"],"extra":"OWN5"}},'
+              b'"hooks":{"S":[{"hooks":[{"type":"command","command":"python3 /k/bin/ws brief -u me:OWN6 --hook"}]}]}}')
+        diff = repo.wiring_diff('c.toml', toml, b'') + repo.wiring_diff('h.json', js, b'{}')
+        for secret in ('OWN1', 'OWN2', 'OWN3', 'OWN4', 'OWN5', 'OWN6'):
+            self.assertNotIn(secret, diff)
+        self.assertIn('"--root", "/r"', diff)  # ws-written args still show
+
+    def test_ws_entries_show_only_tokens_ws_writes(self):
+        from ws import repo
+        toml = (b'[mcp_servers.ai-dev-workspace]\ncommand = "python3"\n'
+                b'args = ["/k/mcp/server.py","--root","/r","-H","Authorization: Bearer BYP3","BYP5"]\n'
+                b'[mcp_servers.ai-dev-workspace]\nargs = [\n "--token",\n "BYP6"\n]\n')
+        js = (b'{"hooks":{"S":[{"hooks":[{"type":"command","command":"sh -c \'TOKEN=BYP7 run\'"},'
+              b'{"type":"command","command":"python3 /k/bin/ws --workspace-root /r brief --hook --client codex"}]}]},'
+              b'"mcpServers":{"ai-dev-workspace":{"command":"ws","args":["mcp","BYP8"]}}}')
+        diff = repo.wiring_diff('c.toml', toml, b'') + repo.wiring_diff('h.json', js, b'{}')
+        for secret in ('BYP3', 'BYP5', 'BYP6', 'BYP7', 'BYP8'):
+            self.assertNotIn(secret, diff)
+        self.assertIn('python3 /k/bin/ws --workspace-root /r brief --hook --client codex', diff)
+        self.assertIn('"/k/mcp/server.py", "--root", "/r"', diff)
+        for word in ('discipline', 'digest-hint'):  # pack hooks stay readable
+            self.assertIn(word, repo._owned_value('python3 /k/bin/ws --workspace-root /r %s --hook --client claude' % word))

@@ -8,8 +8,17 @@ You will save a decision in one session, then see the next session start with it
 - [Watch the 2-minute explainer](https://youtu.be/sfcBNSELq-8)
 - [Under the hood: real commands, real output](https://youtu.be/ZmwwgYzZUJY)
 - Feature shorts: [Switch assistants](https://youtu.be/GAX8Jbl4KqY) · [Resume the next step](https://youtu.be/d4iicMtNq0o) · [Dead ends](https://youtu.be/Pf5JuXsKz98) · [Skills](https://youtu.be/NI69JfxGR_s) · [Team workspace (Preview)](https://youtu.be/-BlKcnaS6yM) · [Guards](https://youtu.be/_jmPEb2wSj4) · [Assistants](https://youtu.be/R6-hfqvz1YA) · [Install as a plugin (Preview)](https://youtu.be/BnbVLSl1vVs) · [Review old lessons](https://youtu.be/mcec1EtTi0A) · [Guards read git's grammar](https://youtu.be/GSZikn9b9qE) · [Check before updating](https://youtu.be/VbDFCLC5qPY) · [Read the upgrade result](https://youtu.be/m7JLC4pFLmg) · [Delete private memory](https://youtu.be/vacxo_HHfpc) · [Claim the next task](https://youtu.be/2O4C0JhMaxw)
-- Earlier editions: [0.1.0b5](https://youtu.be/w5EwQNO8Lz0) · [0.1.0b6](https://youtu.be/sfcBNSELq-8) · [0.1.0b7](https://youtu.be/sfcBNSELq-8)
+- Earlier editions: [0.1.0b5](https://youtu.be/w5EwQNO8Lz0)
 <!-- videos:end -->
+
+## Record a pilot run
+
+On macOS or Linux, run `sh scripts/stranger-check.sh .` from the product checkout.
+The [pilot script](../scripts/stranger-check.sh) needs Python 3.9+ with venv, Git,
+and access to PyPI and GitHub. It checks the README handoff in a disposable home
+and public sample repo without an API key. It prints the report folder and the
+steps for recording two real assistant sessions. Fill in `manual-sessions.md`
+using your signed-in assistant, then score it with `sh scripts/stranger-check.sh --score manual-sessions.md` (only an `automatic` second answer within 5 minutes counts as activation). Review the folder before sharing it.
 
 ## 1. Install and make a demo repo
 
@@ -31,10 +40,11 @@ The branch name becomes the task name.
 ws start
 ```
 
-It prints a preview and asks once (`Apply this setup? [y/N]`). Add `--yes` to skip the question. Use `--dry-run` to see every file without writing. The preview lists only the detected clients' files (for example, it can include `GEMINI.md` and `.agents/mcp_config.json` when Gemini CLI or Antigravity are detected).
+It prints a preview and asks once (`Apply this setup? [y/N]`). Add `--yes` to skip the question. Use `--dry-run` to see every file without writing. The preview lists only the detected clients' files (for example, it can include `GEMINI.md` and `.agents/mcp_config.json` when Gemini CLI or Antigravity are detected). The sample below is real output for Claude and Codex, with paths shortened to `~/...`.
 
 ```text
 Preview: local repo files (Git-excluded) and private workspace ~/.ai-dev-workspace/demo-app
+Assistant files: Claude and Codex by default, plus detected assistants; use ws start --assistants to select.
   ~/code/demo-app/.ws-start.json
   ~/code/demo-app/CLAUDE.local.md
   ~/code/demo-app/AGENTS.override.md
@@ -42,6 +52,13 @@ Preview: local repo files (Git-excluded) and private workspace ~/.ai-dev-workspa
   ~/code/demo-app/.codex/hooks.json
   ~/code/demo-app/.mcp.json
   ~/code/demo-app/.codex/config.toml
+  CLAUDE.local.md: +4 -0
+  AGENTS.override.md: +5 -0
+  .claude/settings.local.json: +48 -0
+  .codex/hooks.json: +48 -0
+  .mcp.json: +12 -0
+  .codex/config.toml: +4 -0
+Full diff: ws start --dry-run (before applying), or ws start --yes --diff.
   ~/code/demo-app/.git/info/exclude (local exclusions)
   plus 25 private workspace files (ws start --dry-run lists them)
 Set up: ~/.ai-dev-workspace/demo-app; assistants: claude, codex; Codex: connected
@@ -121,7 +138,7 @@ Explicit Handoff (saved task record): Decision: Use argon2 for password hashing,
 Next action: Add the rate limit to /login, then run the auth tests
 Blockers: None yet.
 Do not redo: Session cookies were tried; they break the mobile app
-Claim: claimed in this workspace: continue; ws claim resumes it
+Claim: claimed in this workspace: continue
 ```
 
 The hook form also prints a one-line summary to you:

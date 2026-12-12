@@ -1,4 +1,6 @@
 import json
+import datetime
+from unittest import mock
 from test_ws import Base
 from ws import cli, core
 from testutil import run_ws
@@ -9,6 +11,104 @@ def use(name, **data):
 
 
 class FinishNudgeTests(Base):
+    def make_stale(self):
+        core.claim(self.root, 'T-1', 'synthetic')
+        path = core.task_path(self.root, 'T-1')
+        text = path.read_text()
+        stamp = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=31)).isoformat()
+        path.write_text(text.replace('claimed_at: ' + core.parse_meta(text)['claimed_at'], 'claimed_at: ' + stamp))
+
+    def shell_nudge(self, *args):
+        proc = run_ws('nudge', *args, cwd=self.root)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return proc.stdout
+
+    def nudge_hook(self, session_id, *args, event='PreCompact'):
+        proc = run_ws('nudge', '--hook', *args, cwd=self.root,
+                      input=json.dumps({'hook_event_name': event, 'session_id': session_id}))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        if event == 'PreCompact' and not args: return proc.stdout.strip()
+        return json.loads(proc.stdout) if proc.stdout.strip() else {}
+
+    def test_precompact_stale_claim_is_plain_summary_instruction(self):
+        self.make_stale()
+        result = run_ws('nudge', '--hook', cwd=self.root,
+                        input=json.dumps({'hook_event_name': 'PreCompact', 'session_id': 'session-test'}))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Keep in the summary:', result.stdout)
+        self.assertIn('T-1', result.stdout)
+        self.assertIn('ws checkpoint T-1 --status in_progress --next "<exact next step>"', result.stdout)
+        self.assertNotIn('systemMessage', result.stdout)
+        with self.assertRaises(json.JSONDecodeError): json.loads(result.stdout)
+
+    def test_precompact_preserves_repeat_guard_without_inventing_a_checkpoint(self):
+        with mock.patch.object(core, 'nudge', return_value='Task T-1: stop: two failed attempts'):
+            result = run_ws('nudge', '--hook', cwd=self.root,
+                            input=json.dumps({'hook_event_name': 'PreCompact', 'session_id': 'session-test'}))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, 'Keep in the summary: Task T-1: stop: two failed attempts\n')
+
+    def test_session_end_still_uses_json_system_message(self):
+        with mock.patch.object(core, 'nudge', return_value='synthetic reminder'):
+            result = run_ws('nudge', '--hook', cwd=self.root,
+                            input=json.dumps({'hook_event_name': 'SessionEnd', 'session_id': 'session-test'}))
+        self.assertEqual(json.loads(result.stdout), {'systemMessage': 'synthetic reminder'})
+
+    def test_precompact_without_a_stale_claim_is_empty(self):
+        result = run_ws('nudge', '--hook', cwd=self.root,
+                        input=json.dumps({'hook_event_name': 'PreCompact', 'session_id': 'session-test'}))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, '')
+
+    def test_pause_is_scoped_to_session_and_resume_restores_its_nudge(self):
+        self.make_stale()
+        future = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=31)).isoformat()
+        with mock.patch.object(core, 'now', return_value=future):
+            self.assertEqual(self.nudge_hook('session-a', '--pause'), {})
+            self.assertEqual(self.nudge_hook('session-a'), '')
+            self.assertIn('T-1', self.nudge_hook('session-b'))
+            self.assertEqual(self.nudge_hook('session-a', '--resume'), {})
+            self.assertIn('T-1', self.nudge_hook('session-a'))
+
+    def test_pause_expires_after_24_hours(self):
+        self.make_stale()
+        now = datetime.datetime.now(datetime.timezone.utc)
+        with mock.patch.object(core, 'now', return_value=now.isoformat()):
+            self.nudge_hook('session-a', '--pause')
+        later = (now + datetime.timedelta(hours=24, seconds=1)).isoformat()
+        with mock.patch.object(core, 'now', return_value=later):
+            self.assertIn('T-1', self.nudge_hook('session-a'))
+
+    def test_shell_pause_binds_to_first_hook_session_and_resume_clears_it(self):
+        self.make_stale()
+        future = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(minutes=31)).isoformat()
+        with mock.patch.object(core, 'now', return_value=future):
+            self.shell_nudge('--pause')
+            self.assertEqual(self.nudge_hook('session-a'), '')
+            self.assertIn('T-1', self.nudge_hook('session-b'))
+            self.shell_nudge('--resume')
+            self.assertIn('T-1', self.nudge_hook('session-a'))
+
+    def test_pending_pause_expires_after_10_minutes(self):
+        self.make_stale()
+        now = datetime.datetime.now(datetime.timezone.utc)
+        with mock.patch.object(core, 'now', return_value=now.isoformat()):
+            self.shell_nudge('--pause')
+        later = (now + datetime.timedelta(minutes=10, seconds=1)).isoformat()
+        with mock.patch.object(core, 'now', return_value=later):
+            self.assertIn('T-1', self.nudge_hook('session-a'))
+
+    def test_paused_session_still_gets_repeat_guard(self):
+        core.nudge_pause(self.root, 'session-a', paused=True)
+        with mock.patch.object(core, 'repeat_guard', return_value='repeat guard'):
+            self.assertEqual(core.nudge(self.root, 'session-a'), 'repeat guard')
+
+    def test_pause_with_clock_skew_beyond_24_hours_fails_open(self):
+        core.nudge_pause(self.root, 'session-a', paused=True)
+        skewed = (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(days=30)).isoformat()
+        with mock.patch.object(core, 'now', return_value=skewed):
+            self.assertFalse(core.nudge_paused(self.root, 'session-a'))
+
     def stop(self, uses, **payload):
         path = self.root / 'session.jsonl'
         path.write_text(json.dumps({'type': 'assistant', 'message': {'content': uses}}) + '\n')
@@ -33,6 +133,26 @@ class FinishNudgeTests(Base):
                      [use('Edit'), use('Skill', skill='handoff')]):
             with self.subTest(uses=[u['name'] for u in uses]):
                 self.assertEqual(cli.unrecorded_work(self.root, uses), '')
+
+    def test_only_executed_ws_check_or_checkpoint_suppresses_reminder(self):
+        core.claim(self.root, 'T-1', 'synthetic')
+        for command in ('ws check -- x', 'ws check --next "y" -- x',
+                        'ws --workspace-root /tmp/memory check -- x', 'ws --workspace-root=/tmp/memory check -- x',
+                        'ws check -- pytest --help', 'ws checkpoint T-1 --status done',
+                        'true && ws check -- x'):
+            with self.subTest(command=command):
+                self.assertEqual(cli.unrecorded_work(self.root, [use('Edit'), use('Bash', command=command)]), '')
+        for command in ('echo "ws check -- x"', 'cat /tmp/ws/check', 'echo ws checkpoint',
+                        'ws checking -- x', 'echo /tmp/ws/checkpoint'):
+            with self.subTest(command=command):
+                self.assertIn('Files changed', cli.unrecorded_work(self.root, [use('Edit'), use('Bash', command=command)]))
+
+    def test_stop_reminder_names_repeatable_check_and_objective(self):
+        core.claim(self.root, 'T-1', 'synthetic')
+        text = cli.unrecorded_work(self.root, [use('Edit')])
+        for expected in ('ws check [--next "..."] -- <test>', 'ws checkpoint T-1 --status in_progress --next "..."',
+                         'objective met', '[<test> &&] ws checkpoint T-1 --status done'):
+            self.assertIn(expected, text)
 
     def test_several_local_claims_are_ambiguous(self):
         core.task_new(self.root, 'T-2', 'Second synthetic task')

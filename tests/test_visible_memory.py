@@ -1,7 +1,7 @@
 import json
 
 from test_ws import Base
-from ws import core
+from ws import core, resume
 from testutil import run_ws
 
 
@@ -77,7 +77,11 @@ class VisibleMemoryTests(Base):
             data = self.hook(*client)
             self.assertEqual(data['systemMessage'], 'Remembered: 1 decision · next: Write the migration')
             self.assertEqual(data['hookSpecificOutput']['hookEventName'], 'SessionStart')
-            self.assertEqual(data['hookSpecificOutput']['additionalContext'], core.brief(self.root))
+            expected = core.brief(self.root) + ''.join(  # platform quoting
+                '\nCheckpoint: ' + line for line in resume.checkpoint_commands('T-1', 'Write the migration'))
+            self.assertEqual(data['hookSpecificOutput']['additionalContext'], expected)
+            self.assertIn('ws checkpoint T-1 --status in_progress --next', expected)
+            self.assertIn('ws checkpoint T-1 --status done', expected)
             self.assertIn('use Postgres', data['hookSpecificOutput']['additionalContext'])
 
     def test_no_task_keeps_todays_output(self):
@@ -85,7 +89,10 @@ class VisibleMemoryTests(Base):
         self.assertEqual(run.stdout.strip(), core.brief(self.root))
         self.assertNotIn('systemMessage', run.stdout)
 
-    def test_cursor_output_is_unchanged(self):
+    def test_cursor_output_keeps_brief_and_adds_checkpoint_commands(self):
         core.claim(self.root, 'T-1', 'synthetic')
         core.remember(self.root, 'use Postgres')
-        self.assertEqual(self.hook('--client', 'cursor'), {'additional_context': core.brief(self.root)})
+        expected = (core.brief(self.root) + '\nCheckpoint: ws checkpoint T-1 --status in_progress --next "<exact next step>"'
+                    '\nCheckpoint: ws checkpoint T-1 --status done')
+        self.assertEqual(self.hook('--client', 'cursor'), {'additional_context': expected})
+        self.assertIn('ws checkpoint T-1 --status done', expected)

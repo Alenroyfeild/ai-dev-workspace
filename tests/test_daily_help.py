@@ -35,6 +35,10 @@ class DailyHelpTests(unittest.TestCase):
         self.assertIn('Valid note sections', ws('checkpoint', '--help').stdout)
         self.assertIn('private', ws('start', '--help').stdout.split('Examples:')[0])  # has a description
 
+    def test_daily_help_lists_brief(self):
+        daily = ws('--help').stdout.split('Daily:', 1)[1]
+        self.assertRegex(daily, r'(?m)^\s+brief\s+')
+
     def test_short_help_lists_demo(self):
         self.assertIn('demo', ws('--help').stdout.split('Daily:')[1])
 

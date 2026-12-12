@@ -10,7 +10,7 @@ FILES = ('README.md', 'docs/ADVANCED.md', 'docs/OVERVIEW.md', 'docs/SETUP.md',
          'docs/PACKS.md', 'docs/CLIENT-VERIFICATION.md', 'llms.txt', 'llms-full.txt')
 
 # The version currently published on PyPI. Bumped after PyPI publish.
-PUBLISHED_VERSION = '0.2.0'
+PUBLISHED_VERSION = '0.3.0'
 PUBLISHED_CANONICAL = packaging.package_version(PUBLISHED_VERSION)
 PUBLISHED_BETA = PUBLISHED_VERSION.split('-')[-1] if '-' in PUBLISHED_VERSION else PUBLISHED_VERSION
 
@@ -35,9 +35,9 @@ class PublishedDocsTests(unittest.TestCase):
                 self.assertIn('unavailable', line)
 
     def test_readme_plugins_keep_preview_and_their_distinct_limits(self):
-        # Claude Code plugin stays in the README; Codex and Cursor plugins are Experimental (docs/EXPERIMENTAL.md).
+        # Claude Code plugin lives in docs/ADVANCED.md; Codex and Cursor plugins are Experimental (docs/EXPERIMENTAL.md).
         readme = (ROOT / 'README.md').read_text()
-        text = readme + '\n' + (ROOT / 'docs/EXPERIMENTAL.md').read_text()
+        text = readme + '\n' + (ROOT / 'docs/EXPERIMENTAL.md').read_text() + '\n' + (ROOT / 'docs/ADVANCED.md').read_text()
         expected = {'Claude Code plugin': ('ws start', 'directory', 'Windows'),
                     'Codex plugin': ('trusted', 'desktop', 'no MCP'),
                     'Cursor plugin': ('fixture-tested', 'not submitted')}

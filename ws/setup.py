@@ -2,8 +2,6 @@
 import json
 import difflib
 import subprocess
-import sys
-from pathlib import Path
 from . import core, orchestration, upgrade
 
 
@@ -21,14 +19,14 @@ def branch(repo):
 def selection_json(text, values):
     """Replace selected top-level values, keeping every other byte intact."""
     decoder = json.JSONDecoder(); data = json.loads(text)
-    if not isinstance(data, dict): raise core.WsError('Routing configuration must be an object.')
+    if not isinstance(data, dict): raise core.WsError('Routing configuration must be an object. Edit `routing.json`, then retry `ws setup --apply`.')
     def skip(at):
         while at < len(text) and text[at].isspace(): at += 1
         return at
     at = skip(0) + 1; edits = []; seen = set()
     while text[skip(at)] != '}':
         key, at = decoder.raw_decode(text, skip(at))
-        if key in seen: raise core.WsError('Ambiguous duplicate routing key.')
+        if key in seen: raise core.WsError('Duplicate routing key. Remove it from `routing.json`, then retry `ws setup --apply`.')
         seen.add(key); start = skip(skip(at) + 1); _, at = decoder.raw_decode(text, start)
         if key in values: edits.append((start, at, json.dumps(values[key], ensure_ascii=False)))
         at = skip(at)
@@ -42,20 +40,29 @@ def selection_json(text, values):
     return text
 
 
-def configure(root, assistants, preset=None, dry_run=False):
+def assistant_names():
+    return json.loads((core.KIT / 'template/routing.json').read_text(encoding='utf-8'))['_ws_managed']['providers']
+
+
+def validate_assistants(assistants):
     if not isinstance(assistants, list) or not assistants or any(not isinstance(name, str) for name in assistants):
         raise core.WsError('Choose assistants with --assistants a,b.')
     assistants = list(dict.fromkeys('copilot' if name == 'vscode' else name for name in assistants))
-    known = json.loads((core.KIT / 'template/routing.json').read_text(encoding='utf-8'))['_ws_managed']['providers']
+    known = assistant_names()
     if (bad := [name for name in assistants if name not in known and name != 'vscode']):
         raise core.WsError(f'Unknown assistant {bad[0]}. Choose from: {", ".join(known)}.')
+    return assistants
+
+
+def configure(root, assistants, preset=None, dry_run=False):
+    assistants = validate_assistants(assistants)
     preset = preset or (assistants[0] + '-only' if len(assistants) == 1 and assistants[0] != 'ollama' else
                         'claude+codex' if set(assistants) == {'claude', 'codex'} else 'mixed')
     if preset == 'claude+codex': assistants = ['claude', 'codex']
     candidate = orchestration.routing_template(preset, assistants)
     path = root / 'routing.json'
     for target in (path, root / 'workspace.json', root / '.ws', root / '.ws/backups'):
-        if core.is_link(target): raise core.WsError('Setup refuses symlinked configuration/backups.')
+        if core.is_link(target): raise core.WsError('Setup refuses symlinked configuration/backups. Replace the symlink, then preview with `ws setup --dry-run`.')
     clients = ['vscode' if name == 'copilot' else name for name in assistants]
     config_paths = ['routing.json', 'workspace.json']
     hook_paths = {'codex': '.codex/hooks.json', 'cursor': '.cursor/hooks.json', 'vscode': '.github/hooks/ai-dev-workspace.json'}

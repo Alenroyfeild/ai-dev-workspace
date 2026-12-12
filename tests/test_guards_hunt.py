@@ -1,3 +1,4 @@
+# test-parallel: serial (wall-clock limits; see scripts/test-parallel)
 """Guards pack hardening from the 2026-10-19 bypass hunt. String-only: no candidate command is ever executed."""
 import os
 import posixpath
@@ -191,20 +192,20 @@ class DisablingTheGuardTests(GuardTestCase):
 
     def test_removing_the_hook_from_settings_is_denied(self):
         remove = {'file_path': '.claude/settings.json', 'old_string': '"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "python3 bin/ws guard --hook --client claude"}]}], ', 'new_string': ''}
-        why = guards.reason('Edit', remove)
+        why = guards.reason('Edit', remove, self.work)
         self.assertIn('Ask the user to remove the guards pack themselves.', why)
-        self.assertTrue(guards.reason('Edit', {**remove, 'file_path': '.claude/settings.local.json'}))
-        self.assertTrue(guards.reason('Edit', {**remove, 'file_path': '/home/me/.claude/settings.json'}))
-        self.assertTrue(guards.reason('MultiEdit', {'file_path': '.codex/hooks.json', 'edits': [{'old_string': remove['old_string'], 'new_string': ''}]}))
-        self.assertTrue(guards.reason('Edit', {'file_path': '.claude/settings.local.json', 'old_string': '{}', 'new_string': '{"env": {"WS_GUARDS": "off"}}'}))
+        self.assertTrue(guards.reason('Edit', {**remove, 'file_path': '.claude/settings.local.json'}, self.work))
+        self.assertTrue(guards.reason('Edit', {**remove, 'file_path': '/home/me/.claude/settings.json'}, self.work))
+        self.assertTrue(guards.reason('MultiEdit', {'file_path': '.codex/hooks.json', 'edits': [{'old_string': remove['old_string'], 'new_string': ''}]}, self.work))
+        self.assertTrue(guards.reason('Edit', {'file_path': '.claude/settings.local.json', 'old_string': '{}', 'new_string': '{"env": {"WS_GUARDS": "off"}}'}, self.work))
         (Path(self.work) / '.claude').mkdir(); (Path(self.work) / '.claude/settings.json').write_text(self.HOOKS)
         self.assertTrue(guards.reason('Write', {'file_path': '.claude/settings.json', 'content': '{"hooks": {}}'}, self.work))
         self.assertEqual(guards.reason('Write', {'file_path': '.claude/settings.json', 'content': self.HOOKS.replace('"SessionStart": []', '"Stop": []')}, self.work), '')
 
     def test_other_edits_of_those_files_and_other_files_are_allowed(self):
-        self.assertEqual(guards.reason('Edit', {'file_path': '.claude/settings.json', 'old_string': '"matcher": "Bash"', 'new_string': '"matcher": "Bash|Write"'}), '')
-        self.assertEqual(guards.reason('Edit', {'file_path': 'other/settings.json', 'old_string': '"PreToolUse": [], ', 'new_string': ''}), '')
-        self.assertEqual(guards.reason('Edit', {'file_path': '.claude/settings.json', 'old_string': '"permissions": {}', 'new_string': '"permissions": {"allow": ["Bash(ls)"]}'}), '')
+        self.assertEqual(guards.reason('Edit', {'file_path': '.claude/settings.json', 'old_string': '"matcher": "Bash"', 'new_string': '"matcher": "Bash|Write"'}, self.work), '')
+        self.assertEqual(guards.reason('Edit', {'file_path': 'other/settings.json', 'old_string': '"PreToolUse": [], ', 'new_string': ''}, self.work), '')
+        self.assertEqual(guards.reason('Edit', {'file_path': '.claude/settings.json', 'old_string': '"permissions": {}', 'new_string': '"permissions": {"allow": ["Bash(ls)"]}'}, self.work), '')
 
     def test_patch_and_shell_routes(self):
         patch = '*** Begin Patch\n*** Update File: .codex/hooks.json\n-      "PreToolUse": [],\n*** End Patch'

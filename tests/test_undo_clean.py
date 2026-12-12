@@ -87,8 +87,26 @@ class UndoCleanTests(unittest.TestCase):
                 self.assertNotEqual(run.returncode, 0)
                 self.assertIn(str(workspace), run.stdout + run.stderr)
                 self.assertRegex(run.stdout + run.stderr, r'1\s+task')
+                self.assertIn('Nothing was changed', run.stderr)
+                self.assertIn('ws start --undo --delete-memory --yes', run.stderr)
                 self.assertEqual(snapshot_files(project), before_repo)
                 self.assertEqual(snapshot_files(self.home), before_home)
+
+    def test_invalid_recorded_workspace_names_an_action_that_applies_to_undo(self):
+        project = self.make_repo('one', 'project')
+        self.started(project)
+        record = project / '.ws-start.json'
+        state = json.loads(record.read_text())
+        state['workspace'] = str(project)
+        record.write_text(json.dumps(state))
+        run = self.ws(project, 'start', '--undo', '--delete-memory', '--yes')
+        self.assertNotEqual(run.returncode, 0)
+        message = run.stderr.strip().splitlines()[-1]
+        self.assertIn('workspace', message)
+        self.assertIn('.ws-start.json', message)
+        self.assertIn('ws start --undo', message)
+        self.assertNotIn('--workspace', message)
+        self.assertTrue(record.exists())
 
     def test_workspace_change_during_confirmation_keeps_new_file_and_repo_wiring(self):
         project = self.make_repo('one', 'project')
@@ -228,16 +246,21 @@ class UndoCleanTests(unittest.TestCase):
         )
         env = dict(self.env, PYTHONPATH=str(KIT))
         with safe_delete.guard(workspace):
-            process = subprocess.Popen([sys.executable, '-c', script, str(marker), str(workspace)],
-                                       cwd=second, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            out_path, err_path = self.base / 'second.out', self.base / 'second.err'
+            # files, not pipes: start's preview can exceed a Windows pipe buffer and block before the guard
+            with open(out_path, 'w') as out_file, open(err_path, 'w') as err_file:
+                process = subprocess.Popen([sys.executable, '-c', script, str(marker), str(workspace)],
+                                           cwd=second, env=env, stdout=out_file, stderr=err_file, text=True)
             deadline = time.monotonic() + 30
             while not marker.exists() and process.poll() is None and time.monotonic() < deadline:
                 time.sleep(0.05)
+            if not marker.exists() and process.poll() is not None:
+                self.fail('second start exited before its registration guard: %s' % err_path.read_text()[-2000:])
             self.assertTrue(marker.exists(), 'second start did not reach its registration guard')
             self.assertIsNone(process.poll())
             self.assertFalse((second / '.ws-start.json').exists())
-        stdout, stderr = process.communicate(timeout=120)
-        self.assertEqual(process.returncode, 0, stdout + stderr)
+        process.wait(timeout=120)
+        self.assertEqual(process.returncode, 0, out_path.read_text() + err_path.read_text())
         self.assertTrue((second / '.ws-start.json').is_file())
 
     @needs_symlinks
@@ -524,9 +547,37 @@ class UndoCleanTests(unittest.TestCase):
             run = run_ws('start', '--undo', '--delete-memory', '--yes', cwd=project, env=self.env)
         self.assertNotEqual(run.returncode, 0)
         self.assertIn('wiring was removed', run.stderr)
-        self.assertIn(str(workspace), run.stderr)
+        message = run.stderr.strip().splitlines()[-1]
+        self.assertIn(str(workspace), message)
+        self.assertIn('delete', message.lower())
+        self.assertNotIn('retry', message.lower())
+        self.assertNotIn('ws start --undo --delete-memory', message)
         self.assertEqual(snapshot_files(workspace), before_memory)
         self.assertFalse((project / '.ws-start.json').exists())
+
+    def test_post_undo_workspace_change_identifies_the_retained_path(self):
+        import contextlib
+        import types
+        from ws import core, repo
+        project = self.make_repo('one', 'project')
+        record = project / '.ws-start.json'
+        record.write_text('{}')
+        workspace = self.base / 'private memory'
+        preview = (workspace, 1, b'manifest', 'identity', [], None)
+        changed = (workspace, 2, b'manifest', 'identity', [], None)
+        state = {'workspace': str(workspace)}
+        with mock.patch.object(repo, 'os', types.SimpleNamespace(name='nt')), \
+             mock.patch.object(repo, '_memory_deletion_details', side_effect=[preview, preview, changed]), \
+             mock.patch.object(repo.safe_delete, 'guard', return_value=contextlib.nullcontext()), \
+             mock.patch.object(core, 'lock', return_value=contextlib.nullcontext()), \
+             mock.patch.object(repo, 'undo', return_value={'partial': False}), \
+             self.assertRaises(core.WsError) as caught:
+            repo._undo_and_delete_memory(project, state, True)
+        message = str(caught.exception)
+        self.assertIn(str(workspace), message)
+        self.assertIn('delete', message.lower())
+        self.assertNotIn('retry', message.lower())
+        self.assertNotIn('ws start --undo --delete-memory', message)
 
     @needs_symlinks
     def test_lock_swapped_for_symlink_during_confirmation_never_writes_outside(self):

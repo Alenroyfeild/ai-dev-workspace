@@ -1,0 +1,49 @@
+# Use a Spec Kit, OpenSpec or beads id as the task id
+
+If you plan with [Spec Kit](https://github.com/github/spec-kit), [OpenSpec](https://github.com/Fission-AI/OpenSpec) or [beads](https://github.com/steveyegge/beads), those tools already name the work. Give `ws` the same string as its task id, and your spec folder, your issue and your saved memory all point at the same work. `ws` does not read or write those tools' files; it only uses your string as a task name.
+
+Task ids may use letters, digits, dot, dash and underscore, start with a letter or digit, and be at most 80 characters (`ws task new` rejects anything else).
+
+## Spec Kit
+
+Spec Kit's `/speckit.specify` creates a numbered branch and a matching folder, for example branch `003-chat-system` and `specs/003-chat-system/` ([spec-driven.md](https://github.com/github/spec-kit/blob/main/spec-driven.md)). Use the branch name as the id and tie it to that branch:
+
+```sh
+ws task new 003-chat-system "Chat system" --branch 003-chat-system --repo .
+ws claim 003-chat-system
+ws checkpoint --status in_progress --next "Write the message model"
+```
+
+On that branch, `ws checkpoint` and `ws brief` without an id use this task. Caveat: if your branch has a slash (`feature/003-chat-system`), `ws` rejects it as an id; use the part after the slash and pass `--branch` with the full branch name.
+
+## OpenSpec
+
+An OpenSpec change lives in `openspec/changes/<name>/`, for example `openspec/changes/add-dark-mode/` ([README](https://github.com/Fission-AI/OpenSpec)). Use the folder name:
+
+```sh
+ws task new add-dark-mode "Add dark mode"
+ws claim add-dark-mode
+ws checkpoint add-dark-mode --status in_progress --next "Add the theme toggle"
+```
+
+Caveat: archiving moves the folder to a dated name (`openspec/changes/archive/2025-01-23-add-dark-mode/`). The task keeps the original name; mark it done with `ws checkpoint add-dark-mode --status done`.
+
+## beads
+
+beads ids look like `bd-a1b2`, with child ids like `bd-a3f8.1` ([README](https://github.com/steveyegge/beads)). Find the id with `bd show <id>`, then:
+
+```sh
+ws task new bd-a1b2 "Fix login retry"
+ws claim bd-a1b2
+ws checkpoint bd-a1b2 --status in_progress --next "Add backoff"
+```
+
+Dots are allowed, so `bd-a3f8.1` works too. Caveat: do not add a space or a `#` (`#42`, `bd a1b2`); `ws` rejects them with "Use letters, digits, dot, dash or underscore in task IDs".
+
+## What `ws` does not do
+
+- It does not read, write or sync `specs/`, `openspec/` or beads data. Changing a status in one tool does not change the other.
+- It does not check that the id exists in the other tool. A typo makes a new, unrelated task.
+- It does not rename a task when the other tool renames or archives its item.
+
+See [Commands](../COMMANDS.md) for the full command list.
