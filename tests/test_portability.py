@@ -12,6 +12,26 @@ from test_ws import Base, KIT
 from ws import core, upgrade
 
 
+HOOK_TIMEOUT = 120  # a cold PowerShell + Python start under Defender and -j 4 has taken over 30 s on windows-latest
+
+
+def run_bounded(args, input, timeout=HOOK_TIMEOUT, **kwargs):
+    """subprocess.run that cannot hang: on timeout the whole process tree is killed and the failure names the command.
+    subprocess.run only kills cmd.exe on Windows, then waits for the pipes to close; the orphaned powershell/python
+    keep them open, so the test sat until the job timeout (CI run 48797746541, attempt 1)."""
+    process = subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               encoding='utf-8', **kwargs)
+    try:
+        out, err = process.communicate(input, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        if os.name == 'nt': subprocess.run(['taskkill', '/F', '/T', '/PID', str(process.pid)], capture_output=True, timeout=30)
+        else: process.kill()
+        try: out, err = process.communicate(timeout=15)
+        except subprocess.TimeoutExpired: out = err = '<pipes still held by an orphaned child>'
+        raise AssertionError(f'timed out after {timeout}s: {args!r}\nstdout: {out!r}\nstderr: {err!r}') from None
+    return subprocess.CompletedProcess(args, process.returncode, out, err)
+
+
 class PortabilityTests(Base):
     def test_percent_hook_encodes_all_paths_and_upgrade_checks_exact_launcher(self):
         root = Path(self.tmp.name) / 'workspace%WS_ESCAPE% with spaces'
@@ -46,10 +66,9 @@ class PortabilityTests(Base):
             hooks = core.memory_hooks(root)['hooks']
         env = {**os.environ, 'HOME': str(home), 'USERPROFILE': str(home), 'CODEX_HOME': str(home / '.codex'), 'WS_OFFLINE': '1', 'WS_ESCAPE': 'expanded', 'WS_KIT': 'expanded-kit'}
         def run(command, payload):
-            return subprocess.run(['cmd.exe', '/d', '/v:on', '/s', '/c', command], cwd=base, env=env,
-                                  input=json.dumps(payload, ensure_ascii=False), encoding='utf-8', capture_output=True, timeout=30)
+            return run_bounded(['cmd.exe', '/d', '/v:on', '/s', '/c', command], json.dumps(payload, ensure_ascii=False), cwd=base, env=env)
         unsafe = core.command_line([sys.executable, str(KIT / 'bin/ws'), '--workspace-root', str(root)]) + ' brief --hook'
-        legacy = subprocess.run(unsafe, shell=True, cwd=base, env=env, input='{}', encoding='utf-8', capture_output=True, timeout=30)
+        legacy = run_bounded(unsafe, '{}', shell=True, cwd=base, env=env)
         self.assertEqual(legacy.returncode, 0)  # Hooks fail open: the unquoted percent path skips the hook instead of blocking, with no brief.
         self.assertNotIn('violet', legacy.stdout)
         transcript = root / 'session.jsonl'
