@@ -3,6 +3,17 @@
 The pre-1.0 tool is usable for personal session memory and consent-based team sharing.
 Compatibility claims stay limited to tested behavior; see the [client table](CLIENT-VERIFICATION.md).
 
+## 0.3.0 (released)
+
+See [the 0.3.0 changelog](../CHANGELOG.md#030-unreleased) for the full release and its limits.
+
+- [x] `--resume PARTIAL.json` for paired rollout runs, so a cohort stopped by a usage limit continues without rerunning scored trials.
+- [x] Keep long-lived memory readable: the brief keeps whole sentences, newest first, with a count of what it left out and a way to open each older item.
+- [x] Standing instructions that always reach the next session, separate from one task's log: `ws lesson add "<rule>" --always`, plus user rules that follow you across workspaces.
+- [x] A human "start here" page generated from memory (standing rules, current facts, open questions, next actions): `ws task show <ID> --start-here`.
+- [x] Upgrades say which repos still run older wiring and the exact command to refresh them; `ws start` keeps hooks and config entries you changed, and previews the real diff.
+- [x] Imported vaults: accept common status spellings (`ws task fix-status`) and relative wikilinks.
+
 ## 0.2.0 (released)
 
 See [the 0.2.0 changelog](../CHANGELOG.md#020-2026-11-20) for the full release and its limits.
@@ -55,11 +66,6 @@ See [the 0.2.0 changelog](../CHANGELOG.md#020-2026-11-20) for the full release a
 
 From the first weeks of real daily use (a long-lived non-code workspace and an imported vault):
 
-- [x] Keep long-lived memory readable: the brief keeps whole sentences, newest first, with a count of what it left out and a way to open each older item (on `dev`, unreleased).
-- [x] Standing instructions that always reach the next session, separate from one task's log: `ws lesson add "<rule>" --always`, plus user rules that follow you across workspaces (on `dev`, unreleased).
-- [x] A human "start here" page generated from memory (standing rules, current facts, open questions, next actions): `ws task show <ID> --start-here` (on `dev`, unreleased).
-- [x] Upgrades say which repos still run older wiring and the exact command to refresh them; `ws start` keeps hooks and config entries you changed, and previews the real diff (on `dev`, unreleased).
-- [x] Imported vaults: accept common status spellings (`ws task fix-status`) and relative wikilinks (on `dev`, unreleased).
 - [ ] Five outside users on their own repos for a week, and a recorded fresh install on Linux.
 - [ ] Test Cursor, Copilot and Gemini CLI in live client sessions.
 - [ ] Add automatic decision capture only where another client exposes a suitable transcript or equivalent.

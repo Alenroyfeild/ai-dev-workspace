@@ -11,6 +11,20 @@ Most workspaces need only `ws tools`, `ws assist` and the defaults. These settin
 
 See [Experimental features](EXPERIMENTAL.md) for the full list and its limits.
 
+## Commands added in 0.3.0
+
+Reference for the 0.3.0 commands that are not in the five-command quick start; full syntax is in [CLI commands](COMMANDS.md).
+
+- `ws needs-you` lists what is waiting on you, with the command to act on each. Read-only.
+- `ws stats [--text]` shows local memory health numbers; it prints no memory text.
+- `ws validate` also warns when a task record is over 20 KB (`task_record_max_kb`) and names the standard status for a known spelling.
+- `ws trace-check <transcript>` checks a saved Claude Code or Codex session and prints no command text.
+- `ws export --handoff --goal "<text>"` writes a standalone handoff that starts with your goal and the changed files.
+- `ws lesson add "<rule>" --always` saves a standing rule shown in every brief (at most 8 rules, 60 words in total).
+- `ws task show <ID> --start-here` prints a start-here page from saved memory. Read-only.
+- `ws task criteria <ID>` keeps acceptance criteria as a checklist the brief summarises.
+- `ws task fix-status [--yes]` renames status spellings from imported vaults to the standard ones; it previews first.
+
 ## Teams, workers and gateways
 
 Team sharing requires an explicit private repo with manual confirmation: [Team use](TEAM.md) and [Team workspace setup](TEAM-WORKSPACE.md). [Workers](COMMANDS.md#workers) are Preview; review their unverified output.
