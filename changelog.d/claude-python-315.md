@@ -1,1 +1,0 @@
-Fixed: `ws` starts on Python 3.15 (it imported the removed `sre_parse` module), and a mistyped command keeps its short "did you mean" hint under Python 3.15's new argparse wording. CI now also tests Python 3.15.
