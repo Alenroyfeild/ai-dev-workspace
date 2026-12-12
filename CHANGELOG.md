@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 (Unreleased)
+## 0.3.0 (2026-12-12)
 
 This release makes long-lived task memory easier to hand off and keep healthy. New commands show what is waiting on you (`ws needs-you`), report memory health (`ws stats`), check a saved session (`ws trace-check`), run a command and save its result in one step (`ws check`) and export a standalone handoff (`ws export --handoff`). Session briefs now keep whole sentences and show standing rules in full, and a start-here page (`ws task show <ID> --start-here`) summarizes a task from saved memory. `ws` also starts on Python 3.15 and runs there, which fixes the 0.2.0 failure on Homebrew's default `python3`.
 

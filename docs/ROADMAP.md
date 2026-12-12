@@ -3,9 +3,9 @@
 The pre-1.0 tool is usable for personal session memory and consent-based team sharing.
 Compatibility claims stay limited to tested behavior; see the [client table](CLIENT-VERIFICATION.md).
 
-## 0.3.0 (unreleased)
+## 0.3.0 (released)
 
-See [the 0.3.0 changelog](../CHANGELOG.md#030-unreleased) for the full release and its limits.
+See [the 0.3.0 changelog](../CHANGELOG.md#030-2026-12-12) for the full release and its limits.
 
 - [x] `--resume PARTIAL.json` for paired rollout runs, so a cohort stopped by a usage limit continues without rerunning scored trials.
 - [x] Keep long-lived memory readable: the brief keeps whole sentences, newest first, with a count of what it left out and a way to open each older item.
