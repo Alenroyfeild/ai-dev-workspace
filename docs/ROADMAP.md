@@ -3,7 +3,7 @@
 The pre-1.0 tool is usable for personal session memory and consent-based team sharing.
 Compatibility claims stay limited to tested behavior; see the [client table](CLIENT-VERIFICATION.md).
 
-## 0.3.0 (released)
+## 0.3.0 (unreleased)
 
 See [the 0.3.0 changelog](../CHANGELOG.md#030-unreleased) for the full release and its limits.
 
