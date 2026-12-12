@@ -1,1 +1,0 @@
-Fixed: `ws start` now also excludes `.claude/worktrees/` locally, so Claude Code's linked worktrees no longer show as `?? .claude/` in the main checkout's git status (`ws start --undo` removes the line with the rest of the block).

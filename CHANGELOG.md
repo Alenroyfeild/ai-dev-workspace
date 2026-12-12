@@ -1,11 +1,134 @@
 # Changelog
 
-## 0.2.1 (2026-12-11)
+## 0.3.0 (Unreleased)
 
-0.2.1 fixes `ws` failing to start on Python 3.15; there are no new commands or behaviour changes on other Python versions.
+This release makes long-lived task memory easier to hand off and keep healthy. New commands show what is waiting on you (`ws needs-you`), report memory health (`ws stats`), check a saved session (`ws trace-check`), run a command and save its result in one step (`ws check`) and export a standalone handoff (`ws export --handoff`). Session briefs now keep whole sentences and show standing rules in full, and a start-here page (`ws task show <ID> --start-here`) summarizes a task from saved memory. `ws` also starts on Python 3.15 and runs there, which fixes the 0.2.0 failure on Homebrew's default `python3`.
+
+### New
+
+- `--resume PARTIAL.json` for paired rollout runs, so a cohort stopped by a usage limit continues without rerunning scored trials.
+- pre-registered five-session long-task benchmark (`python3 -m bench.longtask_run`), not yet run, comparing baseline, a plain HANDOFF.md and explicit `ws` memory.
+- CI now runs `compileall` on Python 3.9 and ruff 0.17.7 (default rules for Python 3.9, minus seven style rules the code follows on purpose) in a `lint` job; `scripts/lint` fails only on findings above `scripts/ruff-baseline.json`, and `scripts/lint --update` refreshes that baseline.
+- `ws checkpoint --status done` now warns, without refusing, when the task still has unmet acceptance criteria, and names the first three.
+- `ws export --handoff --goal "<text>"` puts your goal and the branch's changed files at the top, so the handoff can start a fresh session.
+- a guide on using a Spec Kit, OpenSpec or beads id as the `ws` task id (same string, no sync).
+- `ws needs-you` lists what is waiting on you (tasks in review, blocked tasks, conflicted tasks, worker runs to review) with the command to act on each: `ws worker discard` for a blocked worker run, `ws worker accept` for one that is already approved, and `ws worker review` otherwise. Read-only.
+- `ws task fix-status [--yes]` renames status spellings from imported vaults to the standard ones (preview first, old value kept as `old_status`), and `ws validate` names the standard status for a known spelling. SETUP.md covers offline installs.
+- A pilot script records README handoff timings and gives users a worksheet for checking pickup in two live assistant sessions; the worksheet now records one outcome (automatic, manual recovery, wrong task, abandoned) and `scripts/stranger-check.sh --score` passes activation only for an automatic answer within 5 minutes.
+- `ws delegate` briefs state the worker's time limit (`timeout_seconds`) and ask it to report what it has and what blocks it before the run is stopped.
+- `docs/GLOSSARY.md` explains agent terms (harness, subagent, skill, hook) and `docs/AGENT-TEAM.md` describes contributor subagents in `.claude/agents/`, local agent memory behind a write guard, a hook that keeps agents from editing benchmark graders, and a loop protocol template.
+- Maintainer tooling: `scripts/release-prep <version> [--date YYYY-MM-DD]` folds changelog fragments, bumps the release versions and moves the published-version text, then prints the manual steps that remain; `--dry-run` runs every check, lists the files and version changes it would make and writes nothing, and its tests now run on a small fixed fixture tree instead of the live repository.
+- `ws remember "<new>" --replaces <N|text>` (and the MCP `remember` `replaces` argument) retires an earlier decision so the brief shows only the new one, keeping the old text in the task record.
+- `ws start` now ends with a recovery step naming the task: if a new session does not mention it, run `ws brief` there and paste the output. The share-memory guide now works on a named branch instead of `checkpoint main`.
+- `ws lesson add "<rule>" --always` saves a standing rule that every brief shows in full near the top (at most 8 rules, 60 words in total), for instructions that must reach every session regardless of the task.
+- `ws task show <ID> --start-here` prints a human start-here page (standing rules, next action, blockers, newest decisions, Do not redo, objective and evidence) from saved memory, read-only.
+- `ws task criteria <ID>` keeps acceptance criteria as a fixed checklist (add an outcome once; pass or fail it with required evidence), and the brief shows how many are met and the next unmet one.
+- `ws trace-check <transcript>` runs fast behavior checks on a saved Claude Code or Codex session (tests and checkpoint after the last edit, no edits to protected paths) and prints no command text.
+- `ws stats [--text]` shows local health numbers for long-lived memory (largest tasks, checkpoints, Handoff size, capture outcome, versions, repo wiring) with warnings and the fix command; it prints no memory text.
+- `ws check` runs a command and saves its result with one checkpoint.
+- `ws assist` can propose a local, human-gated lesson after a repeated check failure.
+- Large tasks now get a once-daily topic-splitting hint in the brief and stats.
+- `ws export --handoff [TASK] [-o FILE]` prints the standalone handoff to stdout or writes it to a new file.
+- `ws validate` warns when a task record is over 20 KB (`task_record_max_kb`) and names `ws task split-log <ID> --dry-run`, and `ws task split-log <ID>` moves old material to `Tasks/logs/<ID>.log.md` and says when the record is still over budget after the split.
+- The rollout benchmark can compare a candidate verbatim handoff and an explicit workspace checkpoint as paired arms and records tool names without arguments or output.
+- Opt-in synthetic Codex session retention and offline request inspection for rollout benchmarks.
+- Index older task decisions and captured blocks in long briefs, with exact item reads through CLI and MCP.
+- Preserve verified Claude session corrections after a task is marked done.
+- Exercise long-lived synthetic beta.6 workspace upgrades and memory behavior.
+- A bounded resume view with task state, recent context, notices, lessons, and checkpoint commands.
+- Select assistant wiring with ws start --assistants.
+- `ws doctor --support` prints a counts-only card (no paths, task text or errors) you can paste into feedback, and `ws feedback sync` says which release notes mention a closed issue, keeping that evidence in `.ws/feedback-closures.json`; feedback nudges use that closure and release-note evidence to say when a fix ships.
+- Prepare a maintainer-dispatched PyPI Trusted Publishing workflow from a verified release tag.
+- Local user standing rules that follow the user across workspaces within the shared brief budget; briefs stay quiet when no user rules exist and explain genuine read errors.
+- Pause and resume checkpoint reminders for one assistant session for up to 24 hours; `ws nudge --pause --help` says the pause binds to the session whose nudge hook runs next, so run it when only that session is active.
+
+### Improved
+
+- stop instructions use repeatable tests, avoid rerunning one-shot commands, and mark done only when the task objective is met; stop reminders recognize `ws check` and give objective-aware checkpoint guidance.
+- CI runs each test module in its own parallel process (`scripts/test-parallel`, stdlib only); the same tests run, about 3-4x faster.
+- CONTRIBUTING.md starts with the steps for a first pull request, including that pull requests go to `dev`.
+- Docs now list `ws doctor --support`, `ws export --output`, the `antigravity` client for `ws brief`/`ws nudge` and `copilot` for `ws connect`, and the `ws start` tutorial sample shows current output.
+- README Privacy & safety says what each hook runs, that hooks act only in a repo set up with `ws start`, and that the MCP server runs locally.
+- No-task hints say what the next save does: on a branch, the first `ws remember` or `ws checkpoint` now creates and claims its task instead of failing with "No single claimed task"; with capture off, or open work on the default branch, they point to picking a task. A done branch task shows its reopen command.
+- The roadmap ticks the five toward-1.0 items already finished on `dev`: whole-sentence briefs, standing rules, the start-here page, wiring refresh, and imported-vault status spellings and relative wikilinks.
+- The contributor agent guide makes subagents optional, reviews the finished diff once, and a test keeps all-caps emphasis words and "double-check" rituals out of shipped skills, rules and packs.
+- README Results states the 2026-12-09 paired measurement (30 of 30 against 27 of 30 for a plain Markdown handoff, at 1.33x its tokens) with its limits, and Compared with covers Claude Code auto memory and Codex memories; a test keeps every README number backed by docs/MEASUREMENTS.md.
+- README quickstart is one copy-paste block that works on a stock Mac (Linux is not yet live-tested) (venv install, PATH line) and shows the full loop: remember, checkpoint, then `ws brief` in a new session, with an excerpt of the `ws brief` output. It also says the branch is the task. The walkthrough is streamlined and advanced features moved to their guide, and the repo-start guide offers `ws demo` and `ws start --dry-run` for people who are not ready to wire a repo.
+- `scripts/release-smoke` has a required "two worktrees" step: a save in each of two linked worktrees must land on that worktree's own task, in the brief and the first-save message.
+- `scripts/release-verify` fails for a final version while main still reads as a pre-release (public beta, in the beta, --pre); MAINTAINING lists the post-tag docs step for dev and main.
+- Template AGENTS.md says `ws run log` is for delegated worker steps only; `ws run log --help` shows a working example.
+- `ws run log` accepts natural values: result aliases (pass, success, done, fail, error), `--files` as a count or a path list (only the count is stored), `--findings` as a count or free text (stored as a count plus a redacted note). A bare `--check cmd` now shows an example of the right form.
+- release-verify also catches `--pip-args="--pre"` and unquoted `--pip-args=--pre` on main.
+- `ws status`, the upgrade hint and migration reports name older repo wiring, show the refresh command, identify edited refresh blockers, and list a missing recorded wiring file as missing (`ws start` recreates it) instead of as a file to fix first.
+- `ws doctor --mcp` reads its per-server timeout from `WS_MCP_DOCTOR_TIMEOUT` (default 10 seconds) and reports it on a timeout, and its JSON report no longer breaks when a timed-out MCP server leaves bytes on stderr.
+- Benchmark tool traces now identify nested `ws` commands by subcommand.
+- Pickup instructions trust a complete brief, skip redundant session-start and handoff calls, and reserve lookups for named gaps. The instruction block and the local-claim note no longer prompt extra tool calls: a local claim reads "claimed in this workspace: continue" (no command), `ws claim` is conditional, the workspace.json pointer is gone, the code gate applies to non-trivial code, and the stop rule chains one checkpoint to the last command after changes, with a full `pytest -q; ws checkpoint --status done` example. Safety pins are unchanged.
+- Captured constraints now display chronologically and identify superseded statements.
+- `ws setup --help` now explains how to create the workspace it requires.
+- the Claude Code plugin no longer puts maintainer scripts (`publish-release`, `release-verify`, `release-smoke`, `make-video`, `test-parallel` and others) on the user PATH; they moved from `bin/` to `scripts/`, and a test keeps `bin/` to `ws`, `ws-plugin` and `ws-python`.
+- Briefs prioritize saved action, blockers, retry constraints and latest evidence; oversized read results are capped with explicit drill-down pointers.
+- Halved replayed workspace instruction text by shortening managed rules and skill descriptions while retaining safety and hook-aware startup rules.
+- Daily, task and checkpoint help lead with short examples; complete parser help remains available through ws help all with an optional command path.
+- Use stable installation commands (the shipped skills and the plugin's inactive-install message no longer tell users to install with `--pip-args='--pre'`) and pre-1.0 wording, and summarize the 0.2.0 release in the roadmap.
+- Document backup-first upgrades, source branches without an upstream, repo wiring refresh and custom-hook verification.
+- a no-ID `ws remember` or `ws checkpoint` now says which task it saved to and the explicit-ID form for another unfinished task; when several tasks are claimed on the current branch, a save without a task ID names them and says how to choose one, instead of only "No single claimed task".
+- Warn when a task is marked done with a next action, while saving the requested checkpoint.
+- error messages in the core and CLI paths now say what to do next (a command, flag or action), and a test keeps it that way for audited modules.
+- Clarify daily brief, assistant setup preview and how to begin a branch task.
+- Clarify skill activation descriptions and check offline trigger distinctions.
+- Warn when remembered or handed-off text appears to have lost its spaces, while saving it unchanged, and surface a safe capture-health flag when transcript Handoff text may have lost its spaces.
+- when a task has no saved next action, the start brief, hooks, `ws resume` and the MCP brief now offer `ws checkpoint ID --status in_progress --next "<exact next step>"` before the done command, the same placeholder `ws claim` shows. Tasks whose saved action cannot be rendered safely keep the done-only line.
+- `ws start --yes` now prints a one-line summary per file (lines added and removed) and how to see the full diff, instead of about 11,000 characters of diff; `ws start --dry-run`, the confirm prompt and `ws start --yes --diff` still show the full diff. What is written is unchanged.
+- MCP tool and parameter descriptions explain their purpose and when to use them.
 
 ### Fixed
 
+- Correct benchmark trial read boundaries, scored totals and progress reporting.
+- Isolate rollout benchmark trials (session homes, completion step log reset in place, no trial-home directory descriptor held during Codex benchmark calls) and score the paired handoff comparison with contamination checks; a trial that failed to start is no longer marked contaminated by Codex's own leftover launcher link, so `--resume` reruns it, while any other link outside the trial still contaminates.
+- `ws check` re-reads the task after the command so a passing check is saved, exits 3 when a passing check could not be saved, keeps `done` tasks done, takes `--next` only before `--`, cuts capped output on a UTF-8 character boundary, and saves no failure checkpoint when the command cannot start; its error for a missing task ID shows `ws check --task <id> -- <command>` (the old hint used a positional ID, which `ws check` does not accept).
+- a task now follows its git branch after `git branch -m`, so the first save or session start on the new name keeps the old task instead of creating a new one.
+- when saved memory is longer than the brief allows, the brief keeps a short opening label, then the newest whole sentences, instead of a fragment that starts mid-sentence; the session-start brief no longer cuts the middle of a captured next step or drops its lane, receipt or path (the hook output limit is now 280 words, the brief 240); the newest next step and corrections get their words before lower-priority fields, clipped lines break only at spaces and outside backticks, and the truncation line appears only when something was dropped.
+- `ws start` now also excludes `.claude/worktrees/` locally, so Claude Code's linked worktrees no longer show as `?? .claude/` in the main checkout's git status (`ws start --undo` removes the line with the rest of the block).
+- the MCP brief names MCP tools (find_task, search_lessons, know_list) instead of ws shell commands and no longer names the hidden `claim_task` tool, so MCP-only clients can act on every hint.
+- the built package no longer trips the release-smoke banned-text check (a code comment held a home-path example), and a packaging test now runs that check on every pull request.
+- task metadata in files saved with Windows (CRLF) line endings is read correctly, so claims, status and capture keep working after a Windows editor saves a task.
+- the guards test for removing the hook from settings passes when the suite runs from the repository root.
+- the README hooks sentence no longer names `ws digest`, which made an 11th core command path and failed the 10-path docs check on dev.
+- The README no longer says `ws brief` shows "No in-progress task" on `main`; `ws start` creates a task named `main`.
+- The README and tutorial video links no longer list 0.1.0b6 and 0.1.0b7 editions that share the current explainer; `scripts/make-video --links` skips them.
+- `ws remember --replaces` with a non-ASCII digit such as `²` now gives a clean error instead of a traceback, and `ws resume` no longer shows `Replaced` lines.
+- After installing the same version from another place (for example pipx, then `uv tool`), `ws start` now moves the repo's hooks to the copy you are running. Before, it said "Already set up" and `ws doctor` kept reporting no assistant connected.
+- `ws trace-check` names why it refused a file (a link or folder, or over 50 MB) instead of "could not be read". `ws stats` puts the task ID on the large-task warning, prints one line per task for many checkpoints, and suggests `ws task fix-status` only for spellings it can rename; other statuses get the `ws checkpoint <id> --status` command.
+- `ws` printed output (text, errors and notices) no longer passes raw terminal control sequences (title changes, clipboard writes, hidden text) from saved or synced task text to your terminal.
+- the upgrade report now names an unreadable workspace.json, an unreadable repo list and a failed config check instead of showing none, no repos or not checked.
+- a `uv tool install` of ws now gets `uv tool upgrade ai-dev-workspace` from `ws update`, `ws update --check` and release notices instead of the pipx command; the README names `uv tool install` and why `uvx` does not fit.
+- `ws checkpoint` (CLI and MCP) refuses an empty `expected_sha` instead of silently skipping the stale-write check; new `ws task sha <ID>` prints the current sha, and both refusal messages name it.
+- In a git worktree of a started repo (for example `claude --worktree`, which uses `<repo>/.claude/worktrees/<name>`), the brief, no-ID saves, the no-task hint and the first-save message used the main checkout's claimed task and branch. They now use the task and branch of the worktree itself, and the main checkout no longer picks up a worktree's task. A worktree made outside the repo (`git worktree add ../app-fix fix`) now saves to its own branch task, because the declared repo's `git worktree list` vouches for it; unlisted directories are still refused.
+- a declared repo's worktree list is now refused whole when it is cut off, or names an empty or relative path.
+- after a task is closed and the user corrects it, the correction now stays visible in `ws brief`, the session hooks and `ws resume` when the agent creates and claims the untouched task named after its branch (for example `main`), not only for automatic BR- tasks. New closed-task follow-ups store only the user's words, not the assistant's paraphrase that could change an exact identifier; older records that still hold a summary render without it. Briefs of recently closed tasks prefer the user's correction when assistant summaries differ. A long closed-task follow-up keeps its newest corrections when it is saved as well as when it is shown, and every cut is marked: `[…]` for dropped words, `[…cut]` for one huge unbroken token that is shortened to its start, or an explicit "too long" pointer instead of a silent partial text. A save that cannot fit never overwrites the earlier record. `ws resume` drops the follow-up for a short pointer to the closed task instead of failing with "Resume result exceeds its safety limit".
+- Repo start and setup errors now name a concise recovery action.
+- Resolve relative wiki links from the note that contains them and report links that escape the vault.
+- Unrelated large, numerous or unreadable Claude transcripts no longer block verified post-done corrections; nonce matches still require full verification.
+- Verified closing Codex sessions can retain bounded quoted follow-ups for 24 hours without reopening done tasks, and idle pickup shows one recent closed follow-up with evidence.
+- Keep SessionStart on the established local task and quote its latest captured correction before older context.
+- Checkpoints accept common status aliases, allow done without a next action, and suppress remaining-work warnings for completion phrases.
+- Claimed-elsewhere notes abbreviate long worker names while keeping the complete ask-before-takeover warning within the brief budget.
+- Recent closed follow-ups no longer suppress new branch memory, remain visible over untouched branch placeholders, and skip task reads when local closed-session state is absent.
+- Default-branch sessions point to open branchless tasks instead of empty branch memory, and session-start routing resumes a single locally claimed branchless task for the current repo, with explicit claim and checkpoint commands that work with multiple local claims.
+- Briefs keep local claim proof immediately after status, including indexed long-task briefs, before optional context can consume the budget.
+- Validation and tracked-note secret warnings share reference and short-word placeholder exemptions while retaining literal credential warnings and unchanged stored-text redaction.
+- Start hints suggest widening only for an implicit narrow selection, and empty-selection errors omit assistants without repo wiring.
+- Repo refresh previews show wiring diffs (with env values, secret-named keys, auth headers and URL passwords masked) and edited hook files, patch recorded Codex server blocks without replacing other servers, and label symlink-only path changes.
+- Task creation now shows claim and explicit-ID checkpoint commands so new users can save to the task they just created.
+- Tests no longer fail under load: the branch-hint brief test no longer fails when a loaded runner makes the 2 s git probe time out, FIFO security checks tolerate subprocess scheduling delays, and test modules with wall-clock limits mark themselves `# test-parallel: serial` and run alone after the parallel pool, so CPU contention cannot fail them.
+- Avoid flagging ordinary workspace directories as benchmark session stores.
+- Replay workspace session-start catch-up before the rollout memory snapshot while keeping completion isolated.
+- Pin release-test Python and cover Python 3.14 without invalid escape warnings or incomplete stat fixtures.
+- Add assistants on repeat start and explain an empty selection.
+- Windows task output and same-tick feedback sync races; added a preflight for Windows-only CI hazards.
+- `ws checkpoint` and `ws check` (CLI and MCP) now refuse a next action that is only the hint placeholder `<exact next step>` or `<exact next action>`, with a one-line message to write the real next step; `ws check` refuses before running the command and nothing is saved. Text that merely contains the phrase is still allowed.
+- Reviewer and delegation contracts align on scope, evidence and bounded context.
+- Claude PreCompact nudges now reach the compaction summary as plain text.
 - `ws` starts on Python 3.15 (it imported the removed `sre_parse` module), and a mistyped command keeps its short "did you mean" hint under Python 3.15's new argparse wording. CI now also tests Python 3.15.
 
 ## 0.2.0 (2026-11-20)

@@ -1,1 +1,0 @@
-Fixed: In a git worktree of a started repo (for example `claude --worktree`, which uses `<repo>/.claude/worktrees/<name>`), the brief and no-ID saves used the main checkout's claimed task. They now use the task for the worktree's own branch, and the main checkout no longer picks up a worktree's task.

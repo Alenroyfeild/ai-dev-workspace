@@ -1,1 +1,0 @@
-Changed: the Claude Code plugin no longer puts maintainer scripts (`publish-release`, `release-verify`, `release-smoke`, `make-video`, `test-parallel` and others) on the user PATH; they moved from `bin/` to `scripts/`, and a test keeps `bin/` to `ws`, `ws-plugin` and `ws-python`.

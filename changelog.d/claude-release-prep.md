@@ -1,1 +1,0 @@
-Added: Maintainer tooling: `scripts/release-prep <version> [--date YYYY-MM-DD]` folds changelog fragments, bumps the release versions and moves the published-version text, then prints the manual steps that remain.

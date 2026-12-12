@@ -1,1 +1,0 @@
-Changed: The roadmap ticks the five toward-1.0 items already finished on `dev`: whole-sentence briefs, standing rules, the start-here page, wiring refresh, and imported-vault status spellings and relative wikilinks.

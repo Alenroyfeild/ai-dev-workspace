@@ -1,1 +1,0 @@
-Added: `ws stats [--text]` shows local health numbers for long-lived memory (largest tasks, checkpoints, Handoff size, capture outcome, versions, repo wiring) with warnings and the fix command; it prints no memory text.

@@ -1,0 +1,14 @@
+{
+  "schema_version": 2,
+  "kit_version": "0.3.0",
+  "content_version": "90c475a1a50d4a982091512fca7c78a080c8f7c9d2aeb2656f57df5d6c8d56c0",
+  "upgrade_pending": [],
+  "name": "repo",
+  "vault": "vault",
+  "packs": [],
+  "repos": [
+    "__REPO__"
+  ],
+  "created": "2026-10-16T17:10:13+00:00",
+  "share": "ask"
+}
