@@ -1,1 +1,0 @@
-Changed: No-task hints say what the next save does: on a branch, the first ws remember or ws checkpoint creates or claims its task; with capture off, or open work on the default branch, they point to picking a task. MCP text no longer names the hidden claim_task tool, and a done branch task shows its reopen command.

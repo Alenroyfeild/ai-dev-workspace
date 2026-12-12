@@ -1,1 +1,0 @@
-Changed: the instruction block and the local-claim note no longer prompt extra tool calls. A local claim reads "claimed in this workspace: continue" (no command), `ws claim` is conditional, the workspace.json pointer is gone, the code gate applies to non-trivial code, and the stop rule shows a full `pytest -q; ws checkpoint --status done` example. Safety pins are unchanged.

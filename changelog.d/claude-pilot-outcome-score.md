@@ -1,1 +1,0 @@
-Added: The pilot worksheet now records one outcome (automatic, manual recovery, wrong task, abandoned) and `scripts/stranger-check.sh --score` passes activation only for an automatic answer within 5 minutes.

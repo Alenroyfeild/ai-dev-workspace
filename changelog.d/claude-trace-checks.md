@@ -1,1 +1,0 @@
-Added: `ws trace-check <transcript>` runs fast behavior checks on a saved Claude Code or Codex session (tests and checkpoint after the last edit, no edits to protected paths) and prints no command text.

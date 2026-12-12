@@ -1,1 +1,0 @@
-Added: `ws task criteria <ID>` keeps acceptance criteria as a fixed checklist (add an outcome once; pass or fail it with required evidence), and the brief shows how many are met and the next unmet one.

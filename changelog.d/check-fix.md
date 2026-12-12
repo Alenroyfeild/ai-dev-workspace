@@ -1,1 +1,0 @@
-Fixed: `ws check` re-reads the task after the command so a passing check is saved, exits 3 when a passing check could not be saved, keeps `done` tasks done, takes `--next` only before `--`, and cuts capped output on a UTF-8 character boundary.
