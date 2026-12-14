@@ -39,7 +39,7 @@ class RepoWiringHintTests(Base):
                 state = core.status(self.root)['repo_wiring'][0]
                 self.assertEqual(state, dict(repo=str(self.project), kit_version='0.1.0-beta.6',
                                              current=False, blocked_by=['.codex/config.toml'] if edited else [],
-                                             missing=[]))
+                                             missing=[], started=True))
                 migration = upgrade.migration_result(self.root, {})
                 self.assertIn(f'Repo wiring for {self.project}: 0.1.0-beta.6 -> run: cd ', migration)
                 self.assertIn('&& ws start', migration)
@@ -89,7 +89,26 @@ class RepoWiringHintTests(Base):
         state = core.status(self.root)['repo_wiring'][1]
         self.assertIsNone(state['kit_version'])
         self.assertEqual(state['blocked_by'], ['.ws-start.json'])
+        self.assertTrue(state['started'])
         self.assertEqual(record.read_bytes(), before)
+
+    def test_declared_repo_never_started_is_not_blocked_by_the_missing_record(self):
+        other = self.project.parent / 'never-started'
+        other.mkdir()
+        cfg = core.config(self.root)
+        cfg['repos'].append(str(other))
+        (self.root / 'workspace.json').write_text(json.dumps(cfg))
+        state = core.status(self.root)['repo_wiring'][1]
+        self.assertEqual((state['repo'], state['kit_version'], state['blocked_by'], state['started']),
+                         (str(other), None, [], False))
+        self.assertEqual(repo.wiring_hints([state]), [])
+        result = run_ws('--workspace-root', self.root, 'status', '--text')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        line = next(l for l in result.stdout.splitlines() if str(other) in l)
+        self.assertIn('not started (no .ws-start.json)', line)
+        self.assertIn('ws start', line)
+        self.assertNotIn('blocked_by', line)
+        self.assertFalse((other / '.ws-start.json').exists())
 
     def test_missing_recorded_file_is_reported_as_missing_not_as_a_blocker(self):
         cfg = core.config(self.root)

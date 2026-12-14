@@ -327,8 +327,11 @@ def wiring_status(root):
     except (OSError, ValueError):
         return result
     for project in projects:
-        version, blockers, missing = None, [], []
+        version, blockers, missing, started = None, [], [], True
         try:
+            if not path(project, LINK).exists():
+                started = False  # declared but never wired: nothing is blocking it, ws start there wires it
+                raise FileNotFoundError(LINK)
             state = load(project)
             version = state.get('kit_version')
             if not isinstance(version, str):
@@ -349,10 +352,11 @@ def wiring_status(root):
                     continue
                 blockers.append(name)
         except (OSError, ValueError, TypeError, KeyError):
-            blockers.append(LINK)
+            if started:
+                blockers.append(LINK)
         result.append(dict(repo=str(project), kit_version=version,
                            current=version == current_version, blocked_by=sorted(set(blockers)),
-                           missing=sorted(set(missing))))
+                           missing=sorted(set(missing)), started=started))
     return result
 
 

@@ -4100,7 +4100,8 @@ def stats(root):
     return {'tasks': len(tasks), 'largest': tasks[:10], 'capture': capture_health(root),
             'workspace_version': workspace_version, 'cli_version': cli_version,
             'repo_wiring': [{'repo': w['repo'], 'kit_version': w['kit_version'], 'current': w['current'],
-                             'blocked_by': len(w['blocked_by']), 'missing': len(w.get('missing', []))} for w in wiring],
+                             'blocked_by': len(w['blocked_by']), 'missing': len(w.get('missing', [])),
+                             'started': w.get('started', True)} for w in wiring],
             'warnings': warnings}
 
 
