@@ -976,7 +976,7 @@ def _denial_streak(payload, denied):
         else: state.pop('denials', None)
         path.parent.mkdir(parents=True, exist_ok=True); core.atomic_write(path, json.dumps(state) + '\n')
         return new
-    except (OSError, ValueError, TypeError, RecursionError, core.WsError): return 0  # a guard must never break the tool call
+    except (OSError, ValueError, TypeError, RuntimeError, RecursionError, core.WsError): return 0  # a guard must never break the tool call
 
 
 def hook(payload, client='claude'):

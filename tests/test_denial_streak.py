@@ -47,6 +47,17 @@ class DenialStreakTests(unittest.TestCase):
         self.assertIn(guards.DENIAL_ASK, reasons[2]); self.assertIn(guards.DENIAL_ASK, reasons[3])
         self.assertTrue((self.root / '.ws' / 'discipline').is_dir())
 
+    def test_resolve_failure_still_denies(self):
+        from unittest import mock
+        with mock.patch.object(Path, 'resolve', side_effect=RuntimeError('Symlink loop')):
+            out = guards.hook({'session_id': 's1', 'cwd': str(self.root), 'tool_name': 'Bash', 'tool_input': {'command': 'rm -rf ~'}})
+        self.assertEqual(out['hookSpecificOutput']['permissionDecision'], 'deny')
+
+    def test_symlink_loop_cwd_still_denies(self):
+        loop = self.root / 'loop'; loop.symlink_to(loop)
+        out = guards.hook({'session_id': 's1', 'cwd': str(loop), 'tool_name': 'Bash', 'tool_input': {'command': 'rm -rf ~'}})
+        self.assertEqual(out['hookSpecificOutput']['permissionDecision'], 'deny')
+
     def test_no_session_or_no_workspace_still_denies(self):
         self.assertTrue(guards.hook({'cwd': str(self.root), 'tool_name': 'Bash', 'tool_input': {'command': 'rm -rf ~'}}))
         with tempfile.TemporaryDirectory() as bare:
