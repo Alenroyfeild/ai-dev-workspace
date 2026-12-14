@@ -20,7 +20,7 @@ def read_result(value, more):
             short = text_limit(value, more, width)
             if len(encoded(short)) <= LIMIT: return short
     def shrink(v, width, count):
-        if isinstance(v, str): return text_limit(v, 'see full record', width)
+        if isinstance(v, str): return text_limit(v, more, width)
         if isinstance(v, list): return [shrink(x, width, count) for x in v[:count]]
         if isinstance(v, dict): return {k: shrink(x, width, count) for k, x in list(v.items())[:20]}
         return v

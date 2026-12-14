@@ -1,0 +1,1 @@
+Changed: MCP tool errors now name the fix (bad status, unknown note section, private text, short lesson, a task claimed by someone else, missing or unknown arguments), and every shortened result says how to narrow it.

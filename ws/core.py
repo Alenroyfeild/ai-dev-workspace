@@ -1847,7 +1847,7 @@ def refuse_placeholder_next(next_action):
 def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=None, token=None, notes=None):
     status = status_aliases(root).get(status.strip().lower(), status.strip().lower())
     if status not in STATUSES:
-        raise WsError(f'Status must be one of: {", ".join(STATUSES)}')
+        raise WsError(f'Pass --status as one of: {", ".join(STATUSES)}')
     next_action = plain_text(next_action)
     refuse_placeholder_next(next_action)
     if status != 'done' and not next_action.strip():
@@ -1881,7 +1881,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
         text = set_section(text, 'Next action', next_action)
         for name, body in (notes or {}).items():
             if name not in NOTE_SECTIONS:
-                raise WsError(f'Unknown section {name}. Valid note sections: {", ".join(NOTE_SECTIONS)}.')
+                raise WsError(f'Unknown section {name}; pass one of the valid sections as --note "<section>=text". Valid note sections: {", ".join(NOTE_SECTIONS)}.')
             if name in ('Do not redo', 'Failures'):
                 # Dead ends only accumulate: earlier ones the new text does not repeat are kept (edit the file to drop one).
                 present = {i.lower() for i in _list_items(body)}
@@ -1995,7 +1995,7 @@ def _split_handoff(original):
 def remember(root, text, task_id=None, replaces=None):
     """Save one explicit decision in the task's Handoff, where the brief lists decisions (before captured blocks)."""
     if re.search(r'#private\b', text, re.I) or text.lstrip().lower().startswith('/private'):
-        raise WsError('Not saved: the text is marked private; remove #private to save it.')
+        raise WsError('Not saved: the text is marked private; pass the text without #private to save it.')
     warn_if_spaces_look_removed(text)
     decision = ' '.join(redact(strip_private(text)).split()).replace('<!--', '&lt;!--')
     decision = re.sub(r'^decision:\s*', '', decision, flags=re.I)  # the Handoff line adds the prefix itself
@@ -2012,7 +2012,7 @@ def remember(root, text, task_id=None, replaces=None):
         meta = parse_meta(original)
         worker, token = _claim_defaults(root, task_id, None, None)
         if meta.get('claimed_by') and (worker != meta['claimed_by'] or token != meta.get('claim_token')):
-            raise WsError(f'{task_id} is claimed by {meta["claimed_by"]}; claim it or ask them.')
+            raise WsError(f'{task_id} is claimed by {meta["claimed_by"]}; ask them to run `ws release {task_id}`, then `ws claim {task_id}`.')
         head, tail = _split_handoff(original)
         old = None
         if replaces and replaces.strip(): head, old = _replace_decision(head, replaces, decision)
@@ -2297,7 +2297,7 @@ def _user_standing_fields(root, include_repo=True):
 def lesson_add(root, text, tags=(), paths=(), area='', always=False):
     text = ' '.join(plain_text(text).split())
     if len(text) < 10:
-        raise WsError('Rephrase the lesson as: what happened → rule.')
+        raise WsError('Pass the lesson as: what happened → rule (at least 10 characters).')
     if always:
         if len(text.split()) > STANDING_MAX_WORDS:
             raise WsError(f'A standing rule must fit in {STANDING_MAX_WORDS} words, since every brief shows it in full; shorten it and retry.')
@@ -2873,7 +2873,7 @@ def task_criteria(root, task_id, action='list', value='', evidence=''):
         meta = parse_meta(text)
         worker, token = _claim_defaults(root, task_id, None, None)
         if meta.get('claimed_by') and (worker != meta['claimed_by'] or token != meta.get('claim_token')):
-            raise WsError(f'{task_id} is claimed by {meta["claimed_by"]}; claim it or ask them.')
+            raise WsError(f'{task_id} is claimed by {meta["claimed_by"]}; ask them to run `ws release {task_id}`, then `ws claim {task_id}`.')
         all_lines = section(text, 'Acceptance criteria').splitlines()  # prose the user wrote here is kept as it is
         slots = [i for i, l in enumerate(all_lines) if CRITERION_RE.match(l)]
         lines = [all_lines[i] for i in slots]
