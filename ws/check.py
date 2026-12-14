@@ -85,11 +85,17 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         note_values['Failures'] = f'Check failed with exit code {code}: {detail}'
     status = 'in_progress'
     try:
-        after = core.task_read(root, task_id, ['Next action'])  # the check may have run long: use the task as it is now
+        after = core.task_read(root, task_id, ['Next action', 'Evidence'])  # the check may have run long: use the task as it is now
         if after.get('conflicted'):
             raise core.WsError(core.conflict_hint(task_id))
         sha = expected_sha if expected_sha is not None else after['sha']
         if code == 0:
+            detail = core.redact(core.strip_private(shlex.join(command)))[:160]
+            head = core._task_git(root, task_id, 'rev-parse', 'HEAD').strip()
+            stamp = core.now().replace('+00:00', 'Z')
+            line = f'- Check passed (exit 0): {detail} at {head[:7] or "no repo"} on {stamp}'
+            old = [i for i in after['sections']['Evidence'].splitlines() if i.strip()]
+            note_values['Evidence'] = '\n'.join([*old[-9:], line])  # keep earlier lines; newest 10
             status = 'done' if after['meta'].get('status') == 'done' else 'review'
         core.checkpoint(root, task_id, status, next_action, sha, worker, token, note_values)
         print(f'ws check: checkpoint saved with status {status}.', file=sys.stderr)

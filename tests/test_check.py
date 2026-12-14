@@ -34,6 +34,32 @@ class CheckFuseTests(Base):
         self.assertIn('exit code 7', saved['sections']['Failures'])
         self.assertEqual(saved['sections']['Next action'], 'Run the focused check.')
 
+    def test_passing_check_records_evidence_line(self):
+        result = run_ws('--workspace-root', self.root, 'check', '--task', 'T-1', '--', sys.executable, '-c', 'pass')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        saved = core.task_read(self.root, 'T-1', ['Evidence', 'Failures'])
+        line = saved['sections']['Evidence']
+        self.assertIn('Check passed (exit 0)', line)
+        self.assertIn('-c pass', line)
+        self.assertRegex(line, r'on \d{4}-\d\d-\d\dT[\d:]+Z')
+        self.assertNotIn('exit code', saved['sections']['Failures'])
+        run_ws('--workspace-root', self.root, 'check', '--task', 'T-1', '--', sys.executable, '-c', 'pass')
+        again = core.task_read(self.root, 'T-1', ['Evidence'])['sections']['Evidence']
+        self.assertEqual(len(again.splitlines()), 2)  # earlier evidence is kept
+
+    def test_failing_check_records_no_evidence(self):
+        run_ws('--workspace-root', self.root, 'check', '--task', 'T-1', '--', sys.executable, '-c', 'raise SystemExit(3)')
+        saved = core.task_read(self.root, 'T-1', ['Evidence', 'Failures'])
+        self.assertNotIn('Check passed', saved['sections']['Evidence'])
+        self.assertIn('exit code 3', saved['sections']['Failures'])
+
+    def test_evidence_redacts_secrets_in_command(self):
+        secret = 'sk-ant-api03-' + 'A1b2C3d4' * 5
+        run_ws('--workspace-root', self.root, 'check', '--task', 'T-1', '--', sys.executable, '-c', 'pass', secret)
+        evidence = core.task_read(self.root, 'T-1', ['Evidence'])['sections']['Evidence']
+        self.assertIn('Check passed', evidence)
+        self.assertNotIn(secret, evidence)
+
     def test_no_claim_hint_names_the_task_flag(self):
         core.release(self.root, 'T-1', None, None)
         result = run_ws('--workspace-root', self.root, 'check', '--next', 'n', '--', sys.executable, '-c', 'pass')
