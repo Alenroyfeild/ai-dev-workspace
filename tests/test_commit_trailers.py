@@ -70,7 +70,7 @@ class CommitTrailerTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_record_separator_inside_a_body_does_not_hide_a_trailer(self):
-        self.commit('Odd body\n\nline with \x1e inside\n\nCo-authored-by: Someone <s@example.invalid>', 'b.txt')
+        self.commit('Odd body\n\nline with \x1e inside\nline ending in \x1e\nCo-authored-by: Someone <s@example.invalid>', 'b.txt')
         self.commit('Next', 'c.txt')
         result = self.check()
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
