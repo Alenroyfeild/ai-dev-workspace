@@ -184,13 +184,13 @@ def validate_input(value, schema, field='arguments'):
     if kind == 'object':
         props = schema.get('properties', {})
         if any(key not in value for key in schema.get('required', [])):
-            raise ValueError(f'{field} is missing required fields')
+            raise ValueError(f'{field} is missing required fields; pass every field marked required in the tool inputSchema (tools/list)')
         extra = schema.get('additionalProperties', True)
         for key, item in value.items():
             if key in props:
                 validate_input(item, props[key], f'{field}.{key}')
             elif extra is False:
-                raise ValueError(f'{field} has unknown fields')
+                raise ValueError(f'{field} has unknown fields; use only the fields listed in the tool inputSchema (tools/list)')
             elif isinstance(extra, dict):
                 validate_input(item, extra, f'{field}.{key}')
     elif kind == 'array':
