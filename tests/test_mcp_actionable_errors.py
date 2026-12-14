@@ -32,6 +32,10 @@ class ActionableErrorTests(unittest.TestCase):
     def assertFix(self, message, label):
         self.assertIsNotNone(message, f'{label}: expected an error')
         self.assertRegex(message, FIX, f'{label}: message names no fix: {message!r}')
+        for flag in re.findall(r'--[a-z][\w-]*', message):  # a CLI flag must come with the MCP argument that does the same
+            mcp = {'--status': 'status', '--note': 'notes', '--item': 'item', '--next': 'next', '--replaces': 'replaces'}.get(flag, 'inputSchema')
+            self.assertRegex(message, r'(?<![-\w])' + mcp + r'\b',
+                             f'{label}: {flag} is CLI-only syntax with no MCP argument named: {message!r}')
 
     def test_every_reachable_core_tool_error_names_a_fix(self):
         path = core.task_path(self.root, 'T-1')

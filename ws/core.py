@@ -1751,7 +1751,7 @@ def task_items(root, task_id):
 def task_item(root, task_id, number):
     items = task_items(root, task_id)
     if type(number) is not int or not 1 <= number <= len(items):
-        raise WsError(f'Item must be between 1 and {len(items)}; pass --item with a number in that range.')
+        raise WsError(f'Item must be between 1 and {len(items)}; pass item (CLI: --item) with a number in that range.')
     return redact(strip_private(items[number - 1]))  # same hygiene as every other read (CLI and MCP)
 
 def claim(root, task_id, worker):
@@ -1847,11 +1847,11 @@ def refuse_placeholder_next(next_action):
 def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=None, token=None, notes=None):
     status = status_aliases(root).get(status.strip().lower(), status.strip().lower())
     if status not in STATUSES:
-        raise WsError(f'Pass --status as one of: {", ".join(STATUSES)}')
+        raise WsError(f'Status must be one of: {", ".join(STATUSES)}; pass one as the status (CLI: --status).')
     next_action = plain_text(next_action)
     refuse_placeholder_next(next_action)
     if status != 'done' and not next_action.strip():
-        raise WsError('Next action is required: pass --next with exactly what the next person or AI should do (optional for done).')
+        raise WsError('Next action is required: pass next (CLI: --next) with exactly what the next person or AI should do (optional for done).')
     if not task_id and not sole_local_claim(root): _adopt_branch_task(root)  # before the lock: it takes the lock itself
     with lock(root):
         if not task_id:
@@ -1881,7 +1881,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
         text = set_section(text, 'Next action', next_action)
         for name, body in (notes or {}).items():
             if name not in NOTE_SECTIONS:
-                raise WsError(f'Unknown section {name}; pass one of the valid sections as --note "<section>=text". Valid note sections: {", ".join(NOTE_SECTIONS)}.')
+                raise WsError(f'Unknown section {name}; use one of the valid note sections as a key in notes (CLI: --note "<section>=text"). Valid note sections: {", ".join(NOTE_SECTIONS)}.')
             if name in ('Do not redo', 'Failures'):
                 # Dead ends only accumulate: earlier ones the new text does not repeat are kept (edit the file to drop one).
                 present = {i.lower() for i in _list_items(body)}
@@ -1977,7 +1977,7 @@ def _replace_decision(head, replaces, decision):
     if len(hits) != 1:
         shown = hits if len(hits) > 1 else found
         listing = ' '.join(f'{found.index(f) + 1}. {f[1]}' for f in shown[:10]) or '(the task has no decisions)'
-        raise WsError(f'--replaces {replaces!r} {"matches several decisions" if hits else "matches no decision"}; nothing saved. Use a number or longer text. Decisions: {listing}')
+        raise WsError(f'replaces (CLI: --replaces) {replaces!r} {"matches several decisions" if hits else "matches no decision"}; nothing saved. Use a number or longer text. Decisions: {listing}')
     i, old = hits[0]
     lines[i] = f'Replaced {now()[:10]} by: {decision[:60]} | was: {old}'
     return '\n'.join(lines), old
@@ -2012,7 +2012,7 @@ def remember(root, text, task_id=None, replaces=None):
         meta = parse_meta(original)
         worker, token = _claim_defaults(root, task_id, None, None)
         if meta.get('claimed_by') and (worker != meta['claimed_by'] or token != meta.get('claim_token')):
-            raise WsError(f'{task_id} is claimed by {meta["claimed_by"]}; ask them to run `ws release {task_id}`, then `ws claim {task_id}`.')
+            raise WsError(f'{task_id} is claimed by {meta["claimed_by"]}; ask them to release it (`ws release {task_id}` or the release_task tool), then claim it (`ws claim {task_id}` or claim_task).')
         head, tail = _split_handoff(original)
         old = None
         if replaces and replaces.strip(): head, old = _replace_decision(head, replaces, decision)
@@ -2873,7 +2873,7 @@ def task_criteria(root, task_id, action='list', value='', evidence=''):
         meta = parse_meta(text)
         worker, token = _claim_defaults(root, task_id, None, None)
         if meta.get('claimed_by') and (worker != meta['claimed_by'] or token != meta.get('claim_token')):
-            raise WsError(f'{task_id} is claimed by {meta["claimed_by"]}; ask them to run `ws release {task_id}`, then `ws claim {task_id}`.')
+            raise WsError(f'{task_id} is claimed by {meta["claimed_by"]}; ask them to release it (`ws release {task_id}` or the release_task tool), then claim it (`ws claim {task_id}` or claim_task).')
         all_lines = section(text, 'Acceptance criteria').splitlines()  # prose the user wrote here is kept as it is
         slots = [i for i, l in enumerate(all_lines) if CRITERION_RE.match(l)]
         lines = [all_lines[i] for i in slots]
