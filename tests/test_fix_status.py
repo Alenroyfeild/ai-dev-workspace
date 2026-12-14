@@ -1,3 +1,4 @@
+import json
 import sys
 import tempfile
 import unittest
@@ -9,8 +10,7 @@ from ws import core
 from testutil import isolate_home, rmtree_owned
 
 
-class FixStatusTests(unittest.TestCase):
-    """OFF-1: imported vaults use other status spellings; validate names the fix and fix-status renames them."""
+class _Base(unittest.TestCase):
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -25,6 +25,10 @@ class FixStatusTests(unittest.TestCase):
         path = core.task_path(self.root, task_id)
         path.write_text(core.set_meta(path.read_text(), {'status': status}), encoding='utf-8')
         return path
+
+
+class FixStatusTests(_Base):
+    """OFF-1: imported vaults use other status spellings; validate names the fix and fix-status renames them."""
 
     def test_validate_names_the_standard_status(self):
         self.task('A', 'complete'); self.task('B', 'weird')
@@ -55,6 +59,53 @@ class FixStatusTests(unittest.TestCase):
         statuses = {t['id']: t['status'] for t in core.task_list(self.root)}
         self.assertEqual(statuses['OLD'], 'done')
         self.assertEqual(core.claim_next(self.root, 'w1')['task'], 'NEW')
+
+class StatusAliasConfigTests(_Base):
+    """OFF-STATUS-ALIAS: workspace.json status_aliases extends the built-in map; the user's words win."""
+
+    def set_aliases(self, aliases):
+        path = self.root / 'workspace.json'
+        cfg = json.loads(path.read_text(encoding='utf-8'))
+        cfg['status_aliases'] = aliases
+        path.write_text(json.dumps(cfg), encoding='utf-8')
+
+    def test_alias_is_read_as_canonical(self):
+        self.set_aliases({'shipped': 'done', 'Wip': 'review'})
+        merged = core.status_aliases(self.root)
+        self.assertEqual(merged['shipped'], 'done')
+        self.assertEqual(merged['wip'], 'review')  # user wins over the built-in wip -> in_progress
+        self.assertEqual(merged['complete'], 'done')  # built-ins stay
+        self.task('A', 'shipped')
+        errors = '\n'.join(core.validate(self.root)['errors'])
+        self.assertIn('use done (`ws task fix-status` previews the rename)', errors)
+        core.task_new(self.root, 'B', 'B')
+        core.checkpoint(self.root, 'B', 'shipped')
+        self.assertEqual(core.parse_meta(core.task_path(self.root, 'B').read_text())['status'], 'done')
+
+    def test_bad_alias_value_is_a_validation_error_naming_each(self):
+        self.set_aliases({'x': 'finished_ok', 'y': 'done', 'z': 7})
+        errors = '\n'.join(core.validate(self.root)['errors'])
+        self.assertIn('"x" maps to \'finished_ok\'', errors)
+        self.assertIn('"z" maps to 7', errors)
+        self.assertNotIn('"y"', errors)
+        self.assertNotIn('x', core.status_aliases(self.root))
+        with self.assertRaises(core.WsError) as caught:
+            core.task_fix_status(self.root)
+        self.assertIn('"x"', str(caught.exception))
+
+    def test_fix_status_rewrites_and_keeps_old_value(self):
+        self.set_aliases({'shipped': 'done'})
+        path = self.task('S', 'shipped')
+        self.assertEqual(core.task_fix_status(self.root)['renames'], [{'task': 'S', 'from': 'shipped', 'to': 'done'}])
+        core.task_fix_status(self.root, apply=True)
+        meta = core.parse_meta(path.read_text())
+        self.assertEqual((meta['status'], meta['old_status']), ('done', 'shipped'))
+
+    def test_no_config_behaviour_unchanged(self):
+        self.assertEqual(core.status_aliases(self.root), core.STATUS_ALIASES)
+        self.task('A', 'shipped')
+        self.assertEqual(core.task_fix_status(self.root)['unknown'], [{'task': 'A', 'status': 'shipped'}])
+        self.assertEqual(core.status_alias_problems(core.config(self.root)), [])
 
 
 if __name__ == '__main__':
