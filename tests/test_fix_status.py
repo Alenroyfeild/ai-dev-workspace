@@ -41,7 +41,7 @@ class FixStatusTests(_Base):
         before = {s: p.read_bytes() for s, p in paths.items()}
         preview = core.task_fix_status(self.root)
         self.assertFalse(preview['applied'])
-        self.assertEqual(preview['next'], 'ws task fix-status --yes')
+        self.assertTrue(preview['next'].startswith('ws task fix-status --yes'))
         self.assertEqual({r['from']: r['to'] for r in preview['renames']},
                          {'in-progress': 'in_progress', 'Complete': 'done', 'queued': 'ready', 'waiting': 'blocked', 'diagnosed': 'review'})
         self.assertEqual(preview['unknown'], [{'task': 'T-5', 'status': 'mystery'}])
@@ -59,6 +59,42 @@ class FixStatusTests(_Base):
         statuses = {t['id']: t['status'] for t in core.task_list(self.root)}
         self.assertEqual(statuses['OLD'], 'done')
         self.assertEqual(core.claim_next(self.root, 'w1')['task'], 'NEW')
+
+class UnknownStatusHintTests(_Base):
+    """OFF2-FIXSTATUS: investigating/superseded are built in; unknown words get a next hint naming status_aliases."""
+
+    def test_investigating_and_superseded_are_renamed_keeping_old_status(self):
+        a = self.task('A', 'investigating'); b = self.task('B', 'superseded')
+        preview = core.task_fix_status(self.root)
+        self.assertEqual({r['from']: r['to'] for r in preview['renames']}, {'investigating': 'in_progress', 'superseded': 'done'})
+        self.assertEqual(preview['unknown'], [])
+        self.assertEqual(preview['next'], 'ws task fix-status --yes')
+        core.task_fix_status(self.root, apply=True)
+        meta_a, meta_b = core.parse_meta(a.read_text()), core.parse_meta(b.read_text())
+        self.assertEqual((meta_a['status'], meta_a['old_status']), ('in_progress', 'investigating'))
+        self.assertEqual((meta_b['status'], meta_b['old_status']), ('done', 'superseded'))
+        self.assertEqual(core.task_fix_status(self.root, apply=True)['next'], '')
+
+    def test_unknown_status_next_names_it_and_status_aliases(self):
+        self.task('A', 'parked-forever'); self.task('B', 'parked-forever'); self.task('C', 'abandoned')
+        result = core.task_fix_status(self.root)
+        self.assertEqual(len(result['unknown']), 3)
+        self.assertIn('abandoned, parked-forever', result['next'])  # sorted, deduplicated
+        self.assertEqual(result['next'].count('parked-forever'), 1)
+        self.assertIn('status_aliases', result['next'])
+        self.assertIn('ws task fix-status', result['next'])
+        self.assertFalse(result['next'].startswith('ws task fix-status --yes'))
+
+    def test_renames_pending_plus_unknown_keeps_yes_first(self):
+        self.task('A', 'complete'); self.task('B', 'parked-forever')
+        preview = core.task_fix_status(self.root)
+        self.assertTrue(preview['next'].startswith('ws task fix-status --yes; then map '), preview['next'])
+        self.assertIn('parked-forever', preview['next'])
+        applied = core.task_fix_status(self.root, apply=True)
+        self.assertTrue(applied['next'].startswith('map '), applied['next'])
+        self.assertIn('parked-forever', applied['next'])
+        self.assertNotIn('--yes', applied['next'])
+
 
 class StatusAliasConfigTests(_Base):
     """OFF-STATUS-ALIAS: workspace.json status_aliases extends the built-in map; the user's words win."""
