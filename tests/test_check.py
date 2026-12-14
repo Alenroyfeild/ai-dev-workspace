@@ -47,6 +47,18 @@ class CheckFuseTests(Base):
         again = core.task_read(self.root, 'T-1', ['Evidence'])['sections']['Evidence']
         self.assertEqual(len(again.splitlines()), 2)  # earlier evidence is kept
 
+    def test_evidence_keeps_foreign_lines_and_caps_check_lines(self):
+        path = core.existing_task_path(self.root, 'T-1')
+        block = '<!-- ws:captured:x -->\ncaptured fact\n<!-- /ws:captured -->'
+        text = core.set_section(path.read_text(encoding='utf-8'), 'Evidence', 'Ran the suite by hand.\n' + block + '\nSee PR 12.')
+        path.write_text(text, encoding='utf-8')
+        for _ in range(12):
+            run_ws('--workspace-root', self.root, 'check', '--task', 'T-1', '--', sys.executable, '-c', 'pass')
+        evidence = core.task_read(self.root, 'T-1', ['Evidence'])['sections']['Evidence']
+        for kept in ('Ran the suite by hand.', block, 'See PR 12.'):
+            self.assertIn(kept, evidence)
+        self.assertEqual(evidence.count('- Check passed (exit 0): '), 10)
+
     def test_failing_check_records_no_evidence(self):
         run_ws('--workspace-root', self.root, 'check', '--task', 'T-1', '--', sys.executable, '-c', 'raise SystemExit(3)')
         saved = core.task_read(self.root, 'T-1', ['Evidence', 'Failures'])

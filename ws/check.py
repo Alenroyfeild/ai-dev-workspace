@@ -8,6 +8,8 @@ from . import core
 
 MAX_OUTPUT = 64 * 1024
 _CHUNK = 8192
+CHECK_LINE = '- Check passed (exit 0): '
+MAX_CHECK_LINES = 10
 
 
 class CommandNotStarted(Exception):
@@ -93,9 +95,11 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
             detail = core.redact(core.strip_private(shlex.join(command)))[:160]
             head = core._task_git(root, task_id, 'rev-parse', 'HEAD').strip()
             stamp = core.now().replace('+00:00', 'Z')
-            line = f'- Check passed (exit 0): {detail} at {head[:7] or "no repo"} on {stamp}'
-            old = [i for i in after['sections']['Evidence'].splitlines() if i.strip()]
-            note_values['Evidence'] = '\n'.join([*old[-9:], line])  # keep earlier lines; newest 10
+            line = f'{CHECK_LINE}{detail} at {head[:7] or "no repo"} on {stamp}'
+            lines = [*after['sections']['Evidence'].splitlines(), line]
+            ours = [n for n, i in enumerate(lines) if i.startswith(CHECK_LINE)]
+            drop = set(ours[:-MAX_CHECK_LINES])  # only ws check's own oldest lines; every other line stays as written
+            note_values['Evidence'] = '\n'.join(i for n, i in enumerate(lines) if n not in drop).strip('\n')
             status = 'done' if after['meta'].get('status') == 'done' else 'review'
         core.checkpoint(root, task_id, status, next_action, sha, worker, token, note_values)
         print(f'ws check: checkpoint saved with status {status}.', file=sys.stderr)
