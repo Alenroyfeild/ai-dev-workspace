@@ -1350,10 +1350,29 @@ def claim_note(root, task_id, meta):
     if not meta.get('claimed_by'):
         return ''
     worker = ' '.join(plain_text(meta['claimed_by']).split()) or '[hidden]'
-    # Reserve the fixed ownership warning within the brief's 12-word allowance.
-    shown = ' '.join(worker.split()[:5])[:31].rstrip()
+    idle = _idle_days(meta)
+    # Reserve the fixed ownership warning (and the idle age) within the brief's 12-word allowance.
+    shown = ' '.join(worker.split()[:3 if idle else 5])[:31].rstrip()
     if shown != worker: shown += '…'
-    return f"claimed elsewhere by {shown}: ask before taking over"
+    age = f', idle {idle}d' if idle else ''
+    return f"claimed elsewhere by {shown}{age}: ask before taking over"
+
+
+def _idle_days(meta):
+    """Whole days since the newest timezone-aware claimed_at/checkpoint_at; 0 when under a day or unknown.
+
+    Display only: age never releases or changes a claim."""
+    dates = []
+    for value in (meta.get('claimed_at'), meta.get('checkpoint_at')):
+        try:
+            stamp = datetime.datetime.fromisoformat(value or '')
+            if stamp.tzinfo:
+                dates.append(stamp)
+        except (ValueError, TypeError):
+            pass
+    if not dates: return 0
+    seconds = (datetime.datetime.fromisoformat(now()) - max(dates)).total_seconds()
+    return int(seconds // 86400) if seconds >= 86400 else 0
 
 
 def task_list(root):
