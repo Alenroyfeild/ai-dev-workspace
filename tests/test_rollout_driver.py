@@ -32,6 +32,41 @@ class RolloutDriverTests(unittest.TestCase):
             self.assertEqual(len(result['runs']), 2)
             self.assertFalse(any(row['success'] for row in result['runs']))
 
+    def test_host_block_keys_and_load_warning(self):
+        keys = {'cpu_count', 'ram_gb', 'load_before', 'load_after', 'codex_processes'}
+        with tempfile.TemporaryDirectory() as d:
+            args = argparse.Namespace(n=5, seed=42, output=Path(d) / 'result.json')
+            benchmark = SimpleNamespace(seed=lambda n: n, trial=mock.Mock(return_value={'result': 'pass'}),
+                run=SimpleNamespace(KIT=Path(d), command=lambda *a: SimpleNamespace(stdout='fixture')))
+            err = io.StringIO()
+            with mock.patch.object(rollout_run.os, 'getloadavg', return_value=(99.0, 1.0, 1.0)), \
+                    mock.patch.object(rollout_run.os, 'cpu_count', return_value=4), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                rollout_run.run_trials(benchmark, args, Path(d) / 'absent-auth')
+            host = json.loads(args.output.read_text())['host']
+            self.assertEqual(set(host), keys)
+            self.assertEqual(host['cpu_count'], 4)
+            self.assertEqual(host['load_before'], [99.0, 1.0, 1.0]); self.assertEqual(host['load_after'], [99.0, 1.0, 1.0])
+            self.assertIn('warning: host 1-minute load 99.00 exceeds 4 CPUs', err.getvalue())
+
+    def test_host_info_failures_never_raise_and_low_load_is_quiet(self):
+        err = io.StringIO()
+        with mock.patch.object(rollout_run.os, 'getloadavg', side_effect=OSError), \
+                mock.patch.object(rollout_run.subprocess, 'run', side_effect=FileNotFoundError), \
+                contextlib.redirect_stderr(err):
+            host = rollout_run.host_start(); rollout_run.host_end(host)
+        self.assertEqual((host['ram_gb'], host['load_before'], host['load_after'], host['codex_processes']), (None,) * 4)
+        self.assertEqual(err.getvalue(), '')
+        with mock.patch.object(rollout_run.os, 'getloadavg', return_value=(0.5, 0.5, 0.5)), mock.patch.object(rollout_run.os, 'cpu_count', return_value=4), \
+                contextlib.redirect_stderr(err):
+            rollout_run.host_start()
+        self.assertEqual(err.getvalue(), '')
+
+    def test_codex_count_excludes_own_and_parent_pid(self):
+        out = SimpleNamespace(returncode=0, stdout='%d\n%d\n777\n' % (os.getpid(), os.getppid()))
+        with mock.patch.object(rollout_run.subprocess, 'run', return_value=out):
+            self.assertEqual(rollout_run._count_codex(), 1)
+
     def test_two_failed_transports_stop_and_keep_both_attempts(self):
         with tempfile.TemporaryDirectory() as d:
             args = argparse.Namespace(n=5, seed=42, output=Path(d) / 'result.json')
