@@ -51,6 +51,31 @@ class CommitTrailerTests(unittest.TestCase):
         result = self.check()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_upper_case_trailer_fails(self):
+        self.commit('Shout\n\nCO-AUTHORED-BY: Someone <s@example.invalid>', 'b.txt')
+        self.assertEqual(self.check().returncode, 1)
+
+    def test_empty_range_passes(self):
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, '')
+
+    def test_merge_commit_message_is_skipped(self):
+        self.git('checkout', '-q', '-b', 'side')
+        self.commit('Side work', 'b.txt')
+        self.git('checkout', '-q', '-')
+        self.commit('Main work', 'c.txt')
+        self.git('merge', '-q', '--no-ff', 'side', '-m', 'Merge side\n\nCo-authored-by: Bot <b@example.invalid>')
+        result = self.check()
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_record_separator_inside_a_body_does_not_hide_a_trailer(self):
+        self.commit('Odd body\n\nline with \x1e inside\n\nCo-authored-by: Someone <s@example.invalid>', 'b.txt')
+        self.commit('Next', 'c.txt')
+        result = self.check()
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('Odd body', result.stdout)
+
     def test_bad_range_is_an_error_not_a_pass(self):
         result = subprocess.run([sys.executable, str(CHECKER), 'no-such-ref', 'HEAD'], cwd=self.repo,
                                 capture_output=True, text=True)

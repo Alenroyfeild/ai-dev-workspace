@@ -12,13 +12,13 @@ TRAILER = re.compile(r'^\s*co-authored-by\s*:', re.I | re.M)
 
 
 def offenders(base, head):
-    out = subprocess.run(['git', 'log', '--no-merges', '--format=%H%x00%s%x00%B%x1e', f'{base}..{head}'],
+    out = subprocess.run(['git', 'log', '--no-merges', '--format=%H%x00%s%x00%B%x1e%n', f'{base}..{head}'],
                          capture_output=True, text=True, encoding='utf-8')
     if out.returncode:
         raise RuntimeError(out.stderr.strip() or f'git log {base}..{head} failed')
     found = []
-    for record in out.stdout.split('\x1e'):
-        parts = record.strip('\n').split('\x00')
+    for record in out.stdout.split('\x1e\n'):  # %B never ends a line with 0x1e, so a stray 0x1e inside a body stays put
+        parts = record.lstrip('\n').split('\x00', 2)
         if len(parts) == 3 and TRAILER.search(parts[2]):
             found.append((parts[0], parts[1]))
     return found
