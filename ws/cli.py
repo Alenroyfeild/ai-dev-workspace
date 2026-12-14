@@ -900,7 +900,10 @@ def _main(argv=None):
                 result = core.upgrade_workspace(root, False, result['changes'])  # refuses if the plan changed since the preview
                 if applied and not getattr(a, 'json', False):
                     print(upgrade.migration_result(root, result), file=sys.stderr)
-            out({'pending_review': result['pending'], 'backups': result['backups']})
+            if getattr(a, 'json', False) or os.environ.get('WS_JSON'): out({'pending_review': result['pending'], 'backups': result['backups']})
+            else:  # people get short lines, and nothing for an empty list; the JSON block is for --json (or WS_JSON=1)
+                if result['pending']: out(f"Pending review: {len(result['pending'])} file(s): {', '.join(result['pending'])}")
+                if result['backups']: out(f"Backups: {len(result['backups'])} file(s) under {'/'.join(result['backups'][0].split('/')[:3])}")
             if not a.dry_run and result['changes']: print(RELOAD_NOTE, file=sys.stderr)  # only when files were written
             return 0
         if a.cmd == 'assist':

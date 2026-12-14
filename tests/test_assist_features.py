@@ -51,8 +51,10 @@ class FeatureTests(Base):
 
         self.assertEqual(code, 0)
         out_text = out_buf.getvalue()
-        self.assertIn('"pending_review"', out_text)
-        self.assertIn('"backups"', out_text)
+        self.assertNotIn('pending_review', out_text)  # no --json: readable lines, not the JSON block
+        self.assertNotIn('{', out_text)
+        self.assertRegex(out_text, r'Pending review: \d+ file\(s\): ')
+        self.assertRegex(out_text, r'Backups: \d+ file\(s\) under \.ws/backups')
 
         err_text = err_buf.getvalue()
         self.assertIn('Migration result:', err_text)
@@ -101,6 +103,19 @@ class FeatureTests(Base):
         out_text = out_buf.getvalue()
         self.assertIn('+ routing.json', out_text)
         self.assertIn('ws upgrade --dry-run --diff', out_text)
+
+    def test_upgrade_human_mode_prints_no_json_block_when_nothing_changes(self):
+        for extra in (['--dry-run'], ['--yes']):
+            with redirect_stdout(StringIO()) as out_buf, redirect_stderr(StringIO()):
+                code = cli.main(['--workspace-root', str(self.root), 'upgrade', *extra])
+            self.assertEqual(code, 0)
+            self.assertEqual(out_buf.getvalue().strip(), 'No changes.', extra)
+
+    def test_upgrade_json_mode_still_prints_the_dict_when_nothing_changes(self):
+        with redirect_stdout(StringIO()) as out_buf, redirect_stderr(StringIO()):
+            code = cli.main(['--workspace-root', str(self.root), 'upgrade', '--json', '--dry-run'])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(out_buf.getvalue()), {'pending_review': [], 'backups': []})
 
     def test_upgrade_migration_result_suppressed_in_json_mode(self):
         cfg = core.config(self.root)
