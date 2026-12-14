@@ -116,7 +116,7 @@ STATUS_ALIASES = {'in-progress': 'in_progress', 'inprogress': 'in_progress', 'in
                   'wip': 'in_progress', 'started': 'in_progress', 'active': 'in_progress', 'delegated': 'in_progress', 'complete': 'done', 'completed': 'done', 'merged': 'done',
                   'closed': 'done', 'finished': 'done', 'queued': 'ready', 'todo': 'ready', 'to-do': 'ready', 'open': 'ready',
                   'waiting': 'blocked', 'on-hold': 'blocked', 'on hold': 'blocked', 'in-review': 'review', 'in review': 'review',
-                  'diagnosed': 'review'}
+                  'diagnosed': 'review', 'investigating': 'in_progress', 'superseded': 'done'}
 
 
 def status_alias_problems(cfg):
@@ -1564,8 +1564,13 @@ def task_fix_status(root, apply=False):
             renames.append({'task': path.stem, 'from': status, 'to': target})
             if apply:
                 atomic_write(path, set_meta(text, {'status': target, 'old_status': status}))
-    return {'applied': bool(apply and renames), 'renames': renames, 'unknown': unknown,
-            'next': '' if apply or not renames else 'ws task fix-status --yes'}
+    steps = []
+    if renames and not apply: steps.append('ws task fix-status --yes')
+    if unknown:
+        words = ', '.join(sorted({u['status'] or '(empty)' for u in unknown}))
+        steps.append(f'map each unknown status ({words}) in workspace.json status_aliases to one of {", ".join(STATUSES)}, '
+                     'for example {"<word>": "done"}, then rerun ws task fix-status')
+    return {'applied': bool(apply and renames), 'renames': renames, 'unknown': unknown, 'next': '; then '.join(steps)}
 
 
 SPLIT_KEEP = ('Objective', 'Acceptance criteria', 'Blockers', 'Next action', 'Handoff', 'Failures', 'Do not redo')
