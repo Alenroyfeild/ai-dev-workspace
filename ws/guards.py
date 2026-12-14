@@ -959,13 +959,11 @@ DENIAL_ASK = f'Denied {DENIAL_LIMIT} times in a row: stop trying variants, say w
 
 def _denial_streak(payload, denied):
     """Denials in a row for this session, kept in the discipline pack's per-session file; an allowed call resets it.
-    Best effort: no session id, no .ws folder above cwd, or an unreadable or corrupt file means no count (0)."""
+    Best effort: no session id, no workspace root for cwd, or an unreadable or corrupt file means no count (0)."""
     try:
         session = payload.get('session_id')
         if not isinstance(session, str) or not session: return 0
-        base = Path(payload.get('cwd') or os.getcwd()).resolve()
-        root = next((d for d in (base, *base.parents) if (d / '.ws').is_dir()), None)
-        if root is None: return 0
+        root = core.find_root(payload.get('cwd') or os.getcwd())  # the same root discipline.hook uses; no workspace means no count
         path = core.inside(root / '.ws' / 'discipline' / (core.digest_text(session)[:16] + '.json'), [root])
         try: state = json.loads(path.read_text(encoding='utf-8'))
         except (OSError, ValueError): state = {}
@@ -978,7 +976,7 @@ def _denial_streak(payload, denied):
         else: state.pop('denials', None)
         path.parent.mkdir(parents=True, exist_ok=True); core.atomic_write(path, json.dumps(state) + '\n')
         return new
-    except Exception: return 0  # a guard must never break the tool call
+    except (OSError, ValueError, TypeError, RecursionError, core.WsError): return 0  # a guard must never break the tool call
 
 
 def hook(payload, client='claude'):

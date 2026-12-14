@@ -8,7 +8,7 @@ from ws import core, discipline, guards
 class DenialStreakTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name).resolve(); (self.root / '.ws').mkdir()
+        self.root = Path(self.tmp.name).resolve(); (self.root / 'workspace.json').write_text('{}', encoding='utf-8')  # a workspace, but no .ws folder yet
 
     def call(self, command, session='s1'):
         payload = {'session_id': session, 'cwd': str(self.root), 'tool_name': 'Bash', 'tool_input': {'command': command}}
@@ -33,14 +33,21 @@ class DenialStreakTests(unittest.TestCase):
 
     def test_corrupt_state_does_not_crash(self):
         path = self.root / '.ws' / 'discipline' / (core.digest_text('s1')[:16] + '.json')
-        path.parent.mkdir(); path.write_text('{not json', encoding='utf-8')
+        path.parent.mkdir(parents=True); path.write_text('{not json', encoding='utf-8')
         self.assertTrue(self.call('rm -rf ~').startswith('ws guards:'))
         path.write_text('[1]', encoding='utf-8')
         self.assertTrue(self.call('rm -rf ~').startswith('ws guards:'))
         path.write_text('{"denials": "x"}', encoding='utf-8')
         self.assertNotIn(guards.DENIAL_ASK, self.call('rm -rf ~'))
 
-    def test_no_session_or_no_ws_folder_still_denies(self):
+    def test_fresh_workspace_without_ws_dir_counts(self):
+        self.assertFalse((self.root / '.ws').exists())
+        reasons = [self.call('rm -rf ~') for _ in range(4)]
+        self.assertNotIn(guards.DENIAL_ASK, reasons[1])
+        self.assertIn(guards.DENIAL_ASK, reasons[2]); self.assertIn(guards.DENIAL_ASK, reasons[3])
+        self.assertTrue((self.root / '.ws' / 'discipline').is_dir())
+
+    def test_no_session_or_no_workspace_still_denies(self):
         self.assertTrue(guards.hook({'cwd': str(self.root), 'tool_name': 'Bash', 'tool_input': {'command': 'rm -rf ~'}}))
         with tempfile.TemporaryDirectory() as bare:
             out = guards.hook({'session_id': 'x', 'cwd': bare, 'tool_name': 'Bash', 'tool_input': {'command': 'rm -rf ~'}})
