@@ -230,6 +230,7 @@ def build(root, task_id=None, *, notices=None, mcp=False):
     lines += ['Checkpoint: ' + command for command in commands]
     if not eligible:
         lines.append('Checkpoint: unavailable until the task conflict or claim is resolved.')
+    elif meta.get('status') == 'done': pass  # a done task needs no in_progress command; the done line stands alone
     elif not saved_action and (len(commands) < 2 or meta.get('status') in OFFER_NEXT and not _saved_action(original_action, meta)):
         lines.append('Checkpoint: no next action saved yet; checkpoint status in_progress with the real next step before stopping.')
     elif len(commands) < 2:
