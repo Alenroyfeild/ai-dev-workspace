@@ -1,0 +1,1 @@
+Added: `status_aliases` in workspace.json maps your vault's own status words to standard ones; `ws validate`, `ws stats`, `ws checkpoint` and `ws task fix-status` use it (the old value is kept as `old_status`), and a bad value is named in `ws validate`.

@@ -117,6 +117,29 @@ STATUS_ALIASES = {'in-progress': 'in_progress', 'inprogress': 'in_progress', 'in
                   'closed': 'done', 'finished': 'done', 'queued': 'ready', 'todo': 'ready', 'to-do': 'ready', 'open': 'ready',
                   'waiting': 'blocked', 'on-hold': 'blocked', 'on hold': 'blocked', 'in-review': 'review', 'in review': 'review',
                   'diagnosed': 'review'}
+
+
+def status_alias_problems(cfg):
+    """Errors for workspace.json `status_aliases` (word -> canonical status); one line names each bad entry."""
+    raw = cfg.get('status_aliases') if isinstance(cfg, dict) else None
+    if raw is None: return []
+    if not isinstance(raw, dict): return ['workspace.json status_aliases must be an object like {"wip": "in_progress"}']
+    return [f'workspace.json status_aliases: "{k}" maps to {v!r}, which is not a standard status (use one of: {", ".join(STATUSES)})'
+            for k, v in raw.items() if not isinstance(v, str) or v not in STATUSES]
+
+
+def status_aliases(root):
+    """Built-in STATUS_ALIASES merged with workspace.json `status_aliases`; the user's words win. Bad entries are skipped
+    here (validate and fix-status report them)."""
+    merged = dict(STATUS_ALIASES)
+    try: cfg = config(Path(root))
+    except (OSError, ValueError, WsError): return merged
+    raw = cfg.get('status_aliases') if isinstance(cfg, dict) else None
+    if isinstance(raw, dict):
+        merged.update({str(k).strip().lower(): v for k, v in raw.items() if isinstance(v, str) and v in STATUSES})
+    return merged
+
+
 ID_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,79}')
 SECRET_RE = re.compile(
     # Marker only: redact() splices whole key blocks (linear); this still locates a key for line numbers.
@@ -1524,6 +1547,9 @@ def task_import(root, file, prefix='SPEC', write=False):
 
 def task_fix_status(root, apply=False):
     """Rename known status spellings (STATUS_ALIASES) to the standard ones; preview unless apply. Keeps old_status."""
+    problems = status_alias_problems(config(root))
+    if problems: raise WsError('; '.join(problems) + '; fix workspace.json, then rerun.')
+    aliases = status_aliases(root)
     renames, unknown = [], []
     with lock(root):
         for path in sorted((vault(root) / 'Tasks').glob('*.md')):
@@ -1532,7 +1558,7 @@ def task_fix_status(root, apply=False):
             if conflicted(text): continue
             status = parse_meta(text).get('status', '')
             if status in STATUSES: continue
-            target = STATUS_ALIASES.get(status.lower())
+            target = aliases.get(status.strip().lower())
             if not target:
                 unknown.append({'task': path.stem, 'status': status}); continue
             renames.append({'task': path.stem, 'from': status, 'to': target})
@@ -1814,7 +1840,7 @@ def refuse_placeholder_next(next_action):
 
 
 def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=None, token=None, notes=None):
-    status = STATUS_ALIASES.get(status.strip().lower(), status.strip().lower())
+    status = status_aliases(root).get(status.strip().lower(), status.strip().lower())
     if status not in STATUSES:
         raise WsError(f'Status must be one of: {", ".join(STATUSES)}')
     next_action = plain_text(next_action)
@@ -3963,6 +3989,9 @@ def validate(root):
     errors, warnings, texts = [], [], {}
     v = vault(root)
     budget_kb = task_record_budget_kb(root)
+    aliases = status_aliases(root)
+    try: errors.extend(status_alias_problems(config(root)))
+    except (OSError, ValueError, WsError): pass
 
     def decode(path):
         # Strict first so a bad byte is reported (name + offset); links and secrets still scan the replaced text.
@@ -3988,7 +4017,7 @@ def validate(root):
         if meta.get('id') != path.stem:
             errors.append(f'{path.name}: id must equal the file name')
         if meta.get('status') not in STATUSES:
-            alias = STATUS_ALIASES.get(meta.get('status', '').lower())
+            alias = aliases.get(meta.get('status', '').strip().lower())
             hint = f'; use {alias} (`ws task fix-status` previews the rename)' if alias else ''
             errors.append(f'{path.name}: status must be one of {", ".join(STATUSES)}{hint}')
         for name in REQUIRED:
@@ -4037,6 +4066,7 @@ def stats(root):
     """Local-only health numbers for long-lived memory. Reports IDs, counts and sizes, never memory text."""
     from . import repo
     tasks, warnings = [], []
+    aliases = status_aliases(root)
     for path in sorted((vault(root) / 'Tasks').glob('*.md')):
         if not ID_RE.fullmatch(path.stem): continue
         try:
@@ -4052,7 +4082,7 @@ def stats(root):
                'handoff_words': len(handoff.split()), 'captured_blocks': text.count('<!-- ws:captured:')}
         tasks.append(row)
         if status not in STATUSES:  # the value itself is free text from the file, so it is not echoed
-            fix = ('run `ws task fix-status`' if STATUS_ALIASES.get(str(status).lower())
+            fix = ('run `ws task fix-status`' if aliases.get(str(status).strip().lower())
                    else f'set one with `ws checkpoint {row["id"]} --status <status> --next "<next step>"`')
             warnings.append(f"{row['id']}: status is not standard; {fix}")
         if row['handoff_words'] > 1000:
