@@ -24,6 +24,11 @@ class WorkspaceInstructionBudgetTests(unittest.TestCase):
         page = (core.KIT / 'docs/AGENT-RULES.md').read_text(encoding='utf-8')
         for line in text.splitlines()[:-1]:  # every shorthand line is spelled out on the page
             self.assertIn(line.split(':')[0].split(' ')[0].split('/')[0], page)
+        for command in ('ws task find', 'ws task new', 'ws resume ID', 'ws claim', 'ws remember', 'ws digest', 'ws run log',
+                        'ws check', 'ws checkpoint --status done', 'ws lesson add', 'ws feedback add', 'capture: false',
+                        '/thinkbeforeact', 'stop and ask'):
+            with self.subTest(command=command):
+                self.assertIn(command, page)
 
     def test_hooked_start_uses_brief_without_unconditional_commands(self):
         text = (core.KIT / 'template/AGENTS.md').read_text(encoding='utf-8')
