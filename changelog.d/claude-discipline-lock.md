@@ -1,0 +1,1 @@
+Fixed: parallel hook processes no longer lose updates in the per-session discipline state file (read counts, repeated-failure counts, denial streak); each update now holds a small lock on a sibling `.lock` file and is skipped if the lock cannot be taken in time.

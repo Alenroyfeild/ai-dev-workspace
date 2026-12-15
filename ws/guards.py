@@ -965,17 +965,19 @@ def _denial_streak(payload, denied):
         if not isinstance(session, str) or not session: return 0
         root = core.find_root(payload.get('cwd') or os.getcwd())  # the same root discipline.hook uses; no workspace means no count
         path = core.inside(root / '.ws' / 'discipline' / (core.digest_text(session)[:16] + '.json'), [root])
-        try: state = json.loads(path.read_text(encoding='utf-8'))
-        except (OSError, ValueError): state = {}
-        if not isinstance(state, dict): state = {}
-        old = state.get('denials')
-        old = old if isinstance(old, int) and not isinstance(old, bool) and old > 0 else 0
-        new = min(old + 1, 1000) if denied else 0
-        if new == old: return new
-        if new: state['denials'] = new
-        else: state.pop('denials', None)
-        path.parent.mkdir(parents=True, exist_ok=True); core.atomic_write(path, json.dumps(state) + '\n')
-        return new
+        if not denied and not path.exists(): return 0  # nothing to reset: no lock file or directory for an allowed call
+        with core.state_lock(path):
+            try: state = json.loads(path.read_text(encoding='utf-8'))
+            except (OSError, ValueError): state = {}
+            if not isinstance(state, dict): state = {}
+            old = state.get('denials')
+            old = old if isinstance(old, int) and not isinstance(old, bool) and old > 0 else 0
+            new = min(old + 1, 1000) if denied else 0
+            if new == old: return new
+            if new: state['denials'] = new
+            else: state.pop('denials', None)
+            path.parent.mkdir(parents=True, exist_ok=True); core.atomic_write(path, json.dumps(state) + '\n')
+            return new
     except (OSError, ValueError, TypeError, RuntimeError, RecursionError, core.WsError): return 0  # a guard must never break the tool call
 
 

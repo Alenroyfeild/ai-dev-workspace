@@ -18,7 +18,7 @@ def _advice(size):
 
 def _prune(directory):
     cutoff = time.time() - STATE_DAYS * 86400
-    for old in directory.glob('*.json'):
+    for old in [*directory.glob('*.json'), *directory.glob('*.lock')]:
         try:
             if old.stat().st_mtime < cutoff: old.unlink()
         except OSError: pass
@@ -37,22 +37,23 @@ def _repeat_read(root, payload):
         stamp = [info.st_mtime_ns, info.st_size]
         key = core.digest_text(f'{resolved}\0{tool_input.get("offset")}\0{tool_input.get("limit")}')[:16]
         path = core.inside(Path(root) / '.ws' / 'discipline' / (core.digest_text(session)[:16] + '.json'), [Path(root)])
-        try: state = json.loads(path.read_text(encoding='utf-8'))
-        except (OSError, ValueError): state = {}
-        if not isinstance(state, dict): state = {}
-        reads = state.get('reads')
-        if not isinstance(reads, dict): reads = {}
-        newest = bool(reads) and next(reversed(reads)) == key
-        if newest and reads[key] == stamp: return str(resolved)  # nothing to record: skip the write (an fsync) on a plain repeat
-        seen = reads.pop(key, None)  # re-inserted below so the newest read is last
-        reads[key] = stamp
-        while len(reads) > READ_CAP: reads.pop(next(iter(reads)))
-        state['reads'] = reads
-        fresh = not path.exists()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        if fresh: _prune(path.parent)
-        core.atomic_write(path, json.dumps(state) + '\n')
-        return str(resolved) if seen == stamp else ''
+        with core.state_lock(path):
+            try: state = json.loads(path.read_text(encoding='utf-8'))
+            except (OSError, ValueError): state = {}
+            if not isinstance(state, dict): state = {}
+            reads = state.get('reads')
+            if not isinstance(reads, dict): reads = {}
+            newest = bool(reads) and next(reversed(reads)) == key
+            if newest and reads[key] == stamp: return str(resolved)  # nothing to record: skip the write (an fsync) on a plain repeat
+            seen = reads.pop(key, None)  # re-inserted below so the newest read is last
+            reads[key] = stamp
+            while len(reads) > READ_CAP: reads.pop(next(iter(reads)))
+            state['reads'] = reads
+            fresh = not path.exists()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if fresh: _prune(path.parent)
+            core.atomic_write(path, json.dumps(state) + '\n')
+            return str(resolved) if seen == stamp else ''
     except (OSError, ValueError, TypeError, RuntimeError, RecursionError, core.WsError): return ''
 
 
