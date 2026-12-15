@@ -14,7 +14,7 @@ The three Claude subagents in `.claude/agents/` match roles that `ws` already ro
 | `ws-reviewer` | `reviewer` | Read, Glob, Grep | Only its memory folder | opus |
 | `ws-builder` | `worker` | Read, Glob, Grep, Edit, Write, Bash | In its own worktree only | sonnet |
 
-`ws-explorer` runs on Haiku because a read-only search on Haiku matched Sonnet on a 5-question bench at about 1/13 of the cost.
+`ws-explorer` runs on Haiku. On a small 5-question search bench of this repository (5/5 for each model), Haiku matched Sonnet at about 1/13 of the cost.
 
 The lead is your main Claude Code session. It is the only agent that commits, opens PRs or writes task memory. `ws-builder` is instructed not to commit or push; nothing enforces that.
 
