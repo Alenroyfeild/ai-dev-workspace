@@ -42,6 +42,8 @@ def _repeat_read(root, payload):
         if not isinstance(state, dict): state = {}
         reads = state.get('reads')
         if not isinstance(reads, dict): reads = {}
+        newest = bool(reads) and next(reversed(reads)) == key
+        if newest and reads[key] == stamp: return str(resolved)  # nothing to record: skip the write (an fsync) on a plain repeat
         seen = reads.pop(key, None)  # re-inserted below so the newest read is last
         reads[key] = stamp
         while len(reads) > READ_CAP: reads.pop(next(iter(reads)))
@@ -69,6 +71,6 @@ def hook(root, payload):
     size = len(text.encode('utf-8'))
     again = _repeat_read(root, payload)
     parts = []
-    if again: parts.append(f'You already read {again} in this session and it has not changed since; reuse what you have, or run ws digest <file> for a summary.')
+    if again: parts.append(f'You already read {again} in this session and it has not changed since; if it is still in your context, reuse it, or run ws digest <file> for a summary.')
     if size > 40000: parts.append(_advice(size)['hookSpecificOutput']['additionalContext'])
     return _context(' '.join(parts)) if parts else {}

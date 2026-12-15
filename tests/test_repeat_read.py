@@ -1,5 +1,6 @@
 import json
 import os
+from unittest import mock
 
 from test_ws import Base
 from ws import core, digest_hint
@@ -24,6 +25,7 @@ class RepeatReadTests(Base):
         self.assertEqual(self.read(), {})
         message = self.text(self.read())
         self.assertIn('already read', message); self.assertIn(str(self.target.resolve()), message)
+        self.assertIn('if it is still in your context, reuse it', message)
 
     def test_silent_after_change_in_size_or_mtime(self):
         self.read()
@@ -80,8 +82,17 @@ class RepeatReadTests(Base):
         directory = self.root / '.ws' / 'discipline'; directory.mkdir(parents=True)
         stale = directory / 'old.json'; stale.write_text('{}')
         os.utime(stale, (1, 1))
+        recent = directory / 'recent.json'; recent.write_text('{}')
         self.read()
-        self.assertFalse(stale.exists())
+        self.assertFalse(stale.exists()); self.assertTrue(recent.exists())
+
+    def test_plain_repeat_skips_the_state_write(self):
+        self.read()
+        (path,) = (self.root / '.ws' / 'discipline').glob('*.json')
+        with mock.patch.object(core, 'atomic_write', side_effect=AssertionError('write on repeat')):
+            self.assertIn('already read', self.text(self.read()))
+            self.assertIn('already read', self.text(self.read()))
+        self.assertIn('reads', json.loads(path.read_text()))
 
 
 if __name__ == '__main__':
