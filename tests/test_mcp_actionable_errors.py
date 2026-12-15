@@ -8,7 +8,7 @@ from pathlib import Path
 from mcp import server
 from unittest import mock
 
-from ws import answers, core, recall
+from ws import answers, core, knowledge, recall
 
 FIX = re.compile(r'`[^`]+`|--[a-z]|\b(pass|run|use)\b', re.I)
 
@@ -17,7 +17,7 @@ class ActionableErrorTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name) / 'workspace'
+        self.root = Path(self.tmp.name).resolve() / 'workspace'
         core.init(self.root, 'actionable-test')
         core.task_new(self.root, 'T-1', 'Actionable errors')
 
@@ -90,7 +90,13 @@ class ActionableErrorTests(unittest.TestCase):
         with mock.patch.object(resume, 'MAX_CHARS', 1):
             with self.assertRaises(core.WsError) as caught:
                 resume.build(self.root, 'T-1')
-        self.assertRegex(str(caught.exception), FIX, 'resume limit names no fix')
+            self.assertRegex(str(caught.exception), FIX, 'resume limit names no fix')
+            self.assertIn('ws task show', str(caught.exception))
+            with self.assertRaises(core.WsError) as mcp_caught:
+                resume.build(self.root, 'T-1', mcp=True)
+        self.assertNotIn('ws task', str(mcp_caught.exception))
+        self.assertIn('read_task', str(mcp_caught.exception))
+        self.assertIn('sections', str(mcp_caught.exception))
 
     def test_truncated_recall_detail_says_how_to_narrow(self):
         note = self.root / 'vault' / 'big.md'
@@ -98,7 +104,13 @@ class ActionableErrorTests(unittest.TestCase):
         note.write_text('# Big\n' + 'word ' * 6000, encoding='utf-8')
         result = recall.search(self.root, detail='vault/big.md')
         self.assertTrue(result['truncated'])
-        self.assertRegex(result['more'], r'narrower query')
+        self.assertRegex(result['more'], r'not available through recall; read the note file')
+        knowledge.add(self.root, 'word ' * 6000, 'other')
+        key = knowledge.list_entries(self.root)['entries'][0]['key']
+        private = recall.search(self.root, detail=key)
+        self.assertTrue(private['truncated'])
+        self.assertIn('not available through recall', private['more'])
+        self.assertNotIn('file tools', private['more'])
         small = self.root / 'vault' / 'small.md'
         small.write_text('# Small\nshort', encoding='utf-8')
         self.assertNotIn('more', recall.search(self.root, detail='vault/small.md'))

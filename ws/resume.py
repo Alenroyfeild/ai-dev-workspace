@@ -261,7 +261,10 @@ def build(root, task_id=None, *, notices=None, mcp=False):
             lines[at:at + len(closed_lines)] = replacement; closed_lines = replacement
             output = '\n'.join(lines)
             if len(output) <= MAX_CHARS: break
-    if len(output) > MAX_CHARS: raise core.WsError('Resume result exceeds its safety limit. Use `ws task show <id> --section "Next action"` to read one section at a time.')
+    if len(output) > MAX_CHARS:
+        raise core.WsError('Resume result exceeds its safety limit. ' + (
+            'Use the read_task tool with the sections argument (for example "Next action") to read one section at a time.' if mcp
+            else 'Use `ws task show <id> --section "Next action"` to read one section at a time.'))
     return output
 
 

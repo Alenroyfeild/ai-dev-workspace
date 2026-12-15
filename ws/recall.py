@@ -43,7 +43,9 @@ def _note(root, identifier, terms=()):
     date = meta.get('created') or meta.get('date') or datetime.datetime.fromtimestamp(path.stat().st_mtime, datetime.timezone.utc).date().isoformat()
     result = {'id': identifier, 'title': ' '.join(str(title).split())[:100], 'date': str(date)[:40],
             'content': body[:20000], 'truncated': len(body) > 20000, 'untrusted': True}
-    if result['truncated']: result['more'] = 'content is cut at 20000 characters; use search_vault with a narrower query to find the passage you need, or open the note file itself'
+    if result['truncated']:
+        result['more'] = 'content is cut at 20000 characters; the rest is not available through recall' + (
+            '' if identifier.startswith(('private:', 'team:', 'report:')) else '; read the note file with your own file tools for the full text')
     if terms: result['_matches'] = any(word.lower() in body.lower() for word in terms)
     return result
 
