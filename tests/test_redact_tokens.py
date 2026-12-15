@@ -35,8 +35,8 @@ class RedactTokenTests(unittest.TestCase):
 
 
 class GluedTokenTests(unittest.TestCase):
-    TOKENS = ('ghp_' + 'A1b2' * 9, 'gho_' + 'a' * 36, 'ghs_' + 'b' * 36, 'github_pat_' + 'x1' * 25, 'sk-' + 'Z9y8' * 6,
-              'sk-ant-api03-' + 'aB3x' * 6, 'xoxb-' + 'A' * 30, 'xoxp-1234567890-abcdef', 'AKIA' + 'ABCD1234EFGH5678',
+    TOKENS = ('ghp_' + 'A1b2' * 9, 'gho_' + 'a' * 36, 'ghs_' + 'b' * 36, 'github_pat_' + 'x1' * 25, 'sk-ant-api03-' + 'aB3x' * 6, 'sk-proj-' + 'aB3x' * 6, 'sk-svcacct-' + 'aB3x' * 6,
+              'xoxb-' + 'A' * 30, 'xoxp-1234567890-abcdef', 'AKIA' + 'ABCD1234EFGH5678',
               'glpat-' + 'aB3_' * 6, 'AIza' + 'Sy9-' * 8 + 'abc', 'npm_' + 'aB3x' * 9, 'hf_' + 'aB3x' * 8,
               'sk_live_' + 'aB3x' * 6, 'rk_test_' + 'aB3x' * 6)
 
@@ -59,8 +59,12 @@ class GluedTokenTests(unittest.TestCase):
                      'ghp_' + 'a' * 29, 'glued_ghp_' + 'a' * 29, 'xxAKIA' + 'A' * 15, 'xhf_' + 'a' * 29, 'sk-ant-short'):
             with self.subTest(text): self.assertEqual(core.redact(text), text)
 
-    def test_glued_sk_needs_a_digit(self):
-        self.assertEqual(core.redact('fillersk-' + 'a1' * 20), 'filler[REDACTED]')
+    def test_plain_sk_keeps_its_word_boundary(self):
+        for text in ('risk-assessment-for-the-release-2', 'disk-usage-report-2026-12-15-final', 'fillersk-' + 'a1' * 20):
+            with self.subTest(text): self.assertEqual(core.redact(text), text)
+        self.assertEqual(core.redact('task-sk-0123456789abcdefghij'), 'task-[REDACTED]')
+        self.assertEqual(core.redact('xxsk-ant-api03-' + 'aB3x' * 6), 'xx[REDACTED]')
+        self.assertEqual(core.redact('xxsk-proj-' + 'aB3x' * 6), 'xx[REDACTED]')
 
     def test_ten_megabytes_stay_fast(self):
         import time
