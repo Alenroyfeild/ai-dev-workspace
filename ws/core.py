@@ -148,8 +148,12 @@ SECRET_RE = re.compile(
     # Bounded dot precheck keeps repeated eyJ- fast; a recognized header/payload prefix hides the whole token.
     r'|\beyJ(?=.{1,4097}\.)[A-Za-z0-9_-]{1,4096}\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*'
     # Provider tokens recognisable by prefix alone. The group may also end on a `-` (Google keys can).
-    r'|\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{40,}'  # GitHub
-    r'|sk-[A-Za-z0-9_-]{20,}'  # OpenAI-style, Anthropic (sk-ant-)
+    # No leading \b: a token glued to letters, digits or `_` (logs, minified output) must still be hidden. The prefix, charset
+    # and minimum length stay, so short look-alikes do not match. Plain `sk-` keeps `\b` (`risk-assessment-for-the-release` must
+    # stay readable); only `sk-ant-`, `sk-proj-` and `sk-svcacct-` are distinctive enough to match glued.
+    r'|(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{40,}'  # GitHub
+    r'|sk-(?:ant|proj|svcacct)-[A-Za-z0-9_-]{20,}'  # Anthropic, OpenAI project/service keys: distinctive, so also glued
+    r'|\bsk-[A-Za-z0-9_-]{20,}'  # OpenAI-style; plain sk- keeps its word boundary (risk-, task-, disk-)
     r'|xox[abcdeprs]-[A-Za-z0-9-]{10,}'  # Slack
     r'|AKIA[0-9A-Z]{16}'  # AWS access key ID
     r'|glpat-[A-Za-z0-9_-]{20,}'  # GitLab

@@ -1,0 +1,1 @@
+Fixed: `core.redact` now hides provider tokens (GitHub, OpenAI/Anthropic, Slack, AWS, GitLab, Google, npm, Hugging Face, Stripe) glued straight after letters, digits or `_`, so they no longer leak into task records, Evidence lines and check logs.
