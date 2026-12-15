@@ -207,6 +207,7 @@ def build(root, task_id=None, *, notices=None, mcp=False):
     handoff = core.drop_replaced(core.section(safe, 'Handoff'))
     evidence = core.section(safe, 'Evidence')
     lessons = _visible_lessons(root, safe_task)
+    fresh = core._check_freshness(root, task['id'], evidence)
     notice_text = _notice_text(notices, mcp)
     team = _team_context(root, safe_title, action, handoff)
     from . import closed_followup
@@ -219,6 +220,7 @@ def build(root, task_id=None, *, notices=None, mcp=False):
              f'Last checkpoint: {checkpoint} (count {count})',
              f'Handoff: {"[includes unverified capture] " if "<!-- ws:captured:" in handoff else ""}{_latest(handoff, 400) or "None"}',
              f'Evidence: {_clean(evidence, 200) or "None"}',
+             *([fresh] if fresh else []),
              'Matching lessons: ' + ('; '.join(_clean(lesson, 120) for lesson in lessons) or 'None'),
              f'Team context: {team}',
              f'Notices: {notice_text}{refresh}']
@@ -236,6 +238,9 @@ def build(root, task_id=None, *, notices=None, mcp=False):
     elif len(commands) < 2:
         lines.append('Checkpoint: exact command unavailable; review the saved next action first.')
     output = '\n'.join(lines)
+    if len(output) > MAX_CHARS and fresh:
+        lines.remove(fresh)  # optional line: drop it whole rather than overflow
+        output = '\n'.join(lines)
     if len(output) > MAX_CHARS:
         # Keep every field and exact executable commands; reduce optional detail first.
         for prefix in ('Handoff: ', 'Evidence: ', 'Matching lessons: ', 'Team context: ', 'Notices: '):

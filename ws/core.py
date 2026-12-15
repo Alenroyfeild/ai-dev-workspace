@@ -2654,6 +2654,39 @@ def _memory_check(root, task_id, meta, next_action):
     return f'Memory check: written at {saved[:7]}; {"; ".join(parts)} (verify before acting).' if parts else ''
 
 
+_CHECK_EVIDENCE_RE = re.compile(r'^- Check passed \(exit 0\): (.+) at (no repo|[0-9a-f]{7,64}) on \S+$')
+
+
+def _check_freshness(root, task_id, evidence):
+    """One line saying whether the newest passing `ws check` still holds; '' when there is no such line or git cannot say."""
+    try:
+        found = [m for m in map(_CHECK_EVIDENCE_RE.match, (l.strip() for l in evidence.splitlines())) if m]
+        if not found: return ''
+        command, sha = found[-1].groups()
+        head = _task_git(root, task_id, 'rev-parse', 'HEAD').strip()
+        if not head: return ''  # no repo or git failed: nothing reliable to compare
+        short = sha[:7]
+        known = sha != 'no repo' and _task_git(root, task_id, 'rev-parse', '--verify', '--quiet', sha + '^{commit}').strip()
+        if not known: return "Last passing check's commit is not in this repo; rerun it."
+        count = _task_git(root, task_id, 'rev-list', '--count', f'{known}..{head}').strip()
+        if not count.isdigit(): return ''
+        status = _task_git(root, task_id, 'status', '--porcelain', '--untracked-files=normal')
+        files = {l for l in _task_git(root, task_id, 'diff', '--no-ext-diff', '--name-only', known, '--').splitlines() if l}
+        files |= {l[3:] for l in status.splitlines() if len(l) > 3}
+        label = _clean_command(command)
+        if int(count) == 0 and not files and not status.strip():
+            return f'Last passing check: {label} at {short}, still current.'
+        return (f'Last passing check: {label} at {short}, {count} commits and {len(files)} files changed since; '
+                'rerun before relying on it.')
+    except (WsError, OSError, ValueError, subprocess.SubprocessError):
+        return ''
+
+
+def _clean_command(command, limit=60):
+    command = ' '.join(redact(strip_private(command)).split())
+    return command if len(command) <= limit else command[:limit - 1].rstrip() + '…'
+
+
 def _tick_spans(text):
     """(start, end) of each backticked value, pairing backticks in order; a final unpaired one is ignored."""
     ticks = [m.start() for m in re.finditer('`', text)]
@@ -3227,7 +3260,8 @@ def _brief_once(root, task_id=None, hint=False):
                ('Do not redo:', _dead_ends(sections, template), 32),
                ('', plan_warning, 11),
                ('Captured next step (unverified):', captured_step, CAPTURED_STEP_WORDS),
-               ('', _memory_check(root, task['id'], meta, next_action + '\n' + '\n'.join(decisions)), 18)]
+               ('', _memory_check(root, task['id'], meta, next_action + '\n' + '\n'.join(decisions)), 18),
+               ('', _check_freshness(root, task['id'], sections['Evidence']), 40)]
     imported = '\n'.join(filter(None, [sections['Imported memory'], *native_lines]))
     if imported: fields.append(('Imported context (unverified):', imported, 35))
     evidence = '\n'.join(line for line in sections['Evidence'].splitlines() if line.strip())
