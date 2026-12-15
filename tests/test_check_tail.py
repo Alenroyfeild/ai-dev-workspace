@@ -49,7 +49,7 @@ class CheckTailTests(Base):
     def test_default_output_is_unchanged_and_writes_no_log(self):
         result = _check(self.root, code='print("a"); print("b")')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, 'a\nb\n')
+        self.assertEqual(result.stdout.replace('\r\n', '\n'), 'a\nb\n')  # Windows text-mode stdout
         self.assertEqual(self.logs(), [])
 
     def test_only_newest_five_logs_are_kept(self):
@@ -108,6 +108,11 @@ class CheckTailTests(Base):
         self.assertEqual(log.read_text().splitlines(), ['before', '[ws: line over 8 MiB dropped]', 'after'])
         self.assertNotIn('RAWTAIL', result.stdout)
         self.assertNotIn('zzzz', result.stdout)
+
+    def test_log_file_uses_plain_newlines(self):
+        _check(self.root, '--tail', '1', code='print("a"); print("b")')
+        (log,) = self.logs()
+        self.assertEqual(log.read_bytes(), b'a\nb\n')
 
 
 if __name__ == '__main__':
