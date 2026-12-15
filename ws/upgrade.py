@@ -98,6 +98,14 @@ def hooks(old, new, allow_new=(), remove=()):
         return None
 
 
+def _keep_order(value, previous):
+    """`value` with dict keys in `previous`'s order (recursively); keys new to `previous` follow in template order."""
+    if not isinstance(value, dict) or not isinstance(previous, dict): return value
+    ordered = {k: _keep_order(value[k], previous[k]) for k in previous if k in value}
+    ordered.update((k, v) for k, v in value.items() if k not in ordered)
+    return ordered
+
+
 def routing(old, new):
     try:
         json.loads(old); marker = r'"_ws_managed"\s*:\s*'
@@ -110,7 +118,10 @@ def routing(old, new):
         for name, settings in previous.get('providers', {}).items():
             value['providers'][name] = dict(value.get('providers', {}).get(name, {}), **settings)
         if previous == value: return old
-        return old[:start] + json.dumps(value, indent=2) + old[end:]
+        value = _keep_order(value, previous)  # unchanged keys stay on their lines, so a one-value change is a one-line diff
+        lead = old[old.rfind('\n', 0, matches[0].start()) + 1:matches[0].start()]
+        indent = lead if not lead.strip() else ''  # the block sits inside the file's object: nest it at the same depth
+        return old[:start] + json.dumps(value, indent=2).replace('\n', '\n' + indent) + old[end:]
     except (ValueError, KeyError, TypeError): return None
 
 
@@ -134,6 +145,14 @@ def json_keys(old, new):
     return ' '.join(f'{sign}{n}' for sign, n in zip('+-~', counts) if n)
 
 
+def changed_names(old, new):
+    """Sorted dotted key names that differ in a changed JSON object file ('' sides that are not JSON give [])."""
+    try:
+        a, b = flat(json.loads(old)), flat(json.loads(new))
+    except ValueError: return []
+    return sorted(a.keys() ^ b.keys() | {k for k in a.keys() & b.keys() if a[k] != b[k]})
+
+
 def summary(changes):
     """One line per file plus totals; the full diff stays behind --diff."""
     lines, added, edited = [], 0, 0
@@ -144,7 +163,7 @@ def summary(changes):
             lines.append(f'+ {path} (new{": " + reason if reason else ""})')
         else:
             n = sum(1 for l in c['diff'].splitlines() if l.startswith(('+', '-')) and not l.startswith(('+++', '---')))
-            edited += 1; lines.append(f'~ {path} (changed, {n} lines{"; keys " + c["keys"] if c.get("keys") else ""})')
+            edited += 1; lines.append(f'~ {path} (changed, {n} lines{"; keys " + c["keys"] + (": " + ", ".join(c["names"]) if 0 < len(c.get("names", ())) <= 3 else "") if c.get("keys") else ""})')
     lines.append(f'{added} new, {edited} changed. `ws upgrade --dry-run --diff` shows the full diff.')
     return '\n'.join(lines)
 
@@ -205,7 +224,7 @@ def upgrade(root, dry_run=False, expected=None):
         before = path.read_bytes(); after = (json.dumps(cfg, indent=2) + '\n').encode()
         if before != after: operations.append((path, before, after))
         claims = root / '.ws/claims'; safe(claims)
-        changes = [dict(path=p.relative_to(root).as_posix(), action='write', new=not old, keys=json_keys(old, new), diff=''.join(difflib.unified_diff(
+        changes = [dict(path=p.relative_to(root).as_posix(), action='write', new=not old, keys=json_keys(old, new), names=changed_names(old, new), diff=''.join(difflib.unified_diff(
             old.decode(errors='replace').splitlines(True), new.decode(errors='replace').splitlines(True),
             fromfile=p.relative_to(root).as_posix(), tofile=p.relative_to(root).as_posix()))) for p, old, new in operations]
         backups = []

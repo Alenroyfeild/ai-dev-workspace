@@ -2,7 +2,7 @@ import json
 from unittest import mock
 from pathlib import Path
 from test_ws import Base, KIT
-from ws import core
+from ws import core, upgrade
 from testutil import run_ws
 
 
@@ -58,6 +58,21 @@ class UpgradeTests(Base):
         self.assertIn('+ .claude/settings.json (new: hooks for Claude Code)', short.stdout)
         self.assertIn('+ .codex/hooks.json (new: hooks for Codex)', short.stdout)
         self.assertRegex(short.stdout, r'~ workspace\.json \(changed, \d+ lines; keys ')
+
+    def test_kit_version_only_change_is_a_one_line_diff_that_names_the_key(self):
+        path = self.root / 'routing.json'
+        data = json.loads(path.read_text(encoding='utf-8'))
+        managed = data['_ws_managed']
+        managed['kit_version'] = '0.0.1'
+        data['_ws_managed'] = {k: managed[k] for k in reversed(list(managed))}  # an older writer's key order
+        data['_ws_managed']['providers'] = {k: v for k, v in reversed(list(managed['providers'].items()))}
+        path.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
+        change = [c for c in core.upgrade_workspace(self.root, dry_run=True)['changes'] if c['path'] == 'routing.json'][0]
+        lines = [l for l in change['diff'].splitlines() if l.startswith(('+', '-')) and not l.startswith(('+++', '---'))]
+        self.assertEqual(len(lines), 2, change['diff'])
+        self.assertEqual((change['keys'], change['names']), ('~1', ['_ws_managed.kit_version']))
+        self.assertIn('keys ~1: _ws_managed.kit_version)', upgrade.summary([change]))
+        self.assertEqual(json.loads(path.read_text(encoding='utf-8')), data)  # the dry run wrote nothing
 
     def confirm_run(self, *args, stdin):
         return run_ws('upgrade', *args, cwd=self.root, input=stdin)
