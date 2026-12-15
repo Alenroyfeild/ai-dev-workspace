@@ -1,8 +1,12 @@
 """Run one bounded check and save its exit-derived checkpoint."""
 import codecs
+import datetime
+import glob
+import os
 import shlex
 import subprocess
 import sys
+from pathlib import Path
 
 from . import core
 
@@ -10,6 +14,7 @@ MAX_OUTPUT = 64 * 1024
 _CHUNK = 8192
 CHECK_LINE = '- Check passed (exit 0): '
 MAX_CHECK_LINES = 10
+KEEP_CHECK_LOGS = 5
 
 
 class CommandNotStarted(Exception):
@@ -63,7 +68,53 @@ def _stream(command):
     return process.wait()
 
 
-def run(root, task_id, command, next_action=None, expected_sha=None, worker=None, token=None, notes=None):
+def _log_path(root, task_id):
+    """A fresh Tasks/logs/<ID>.check-<UTC stamp>.txt next to split-log's file; never overwrites an older one."""
+    logs = core.inside(core.vault(root) / 'Tasks' / 'logs', [root])
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+    path, n = logs / f'{task_id}.check-{stamp}.txt', 1
+    while path.exists():
+        n += 1
+        path = logs / f'{task_id}.check-{stamp}-{n:03d}.txt'
+    return path
+
+
+def _prune(path, task_id):
+    """Keep only the newest KEEP_CHECK_LOGS check logs of this task."""
+    names = sorted(glob.glob(glob.escape(str(path.parent / f'{task_id}.check-')) + '*.txt'), key=lambda n: n[:-4])  # stem order: a same-second -002 follows its base
+    for old in names[:-KEEP_CHECK_LOGS]:
+        try: os.remove(old)
+        except OSError: pass
+
+
+def _stream_tail(root, task_id, command, tail):
+    """Run the command with all output in a log file (redacted); print only the last `tail` lines and the path."""
+    path = _log_path(root, task_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with open(path, 'wb') as handle:
+            try:
+                process = subprocess.Popen(command, stdout=handle, stderr=subprocess.STDOUT)
+            except OSError as exc:
+                raise CommandNotStarted(exc) from exc
+            code = process.wait()
+    except CommandNotStarted:
+        path.unlink(missing_ok=True)
+        raise
+    text = path.read_bytes().decode('utf-8', errors='replace')
+    text = core.redact(core.strip_private(text))
+    path.write_text(text, encoding='utf-8')
+    _prune(path, task_id)
+    lines = text.splitlines()
+    shown = lines[-tail:] if tail else []
+    relative = path.relative_to(Path(root).resolve()).as_posix() if Path(root).resolve() in path.parents else path.as_posix()
+    sys.stdout.write(''.join(f'{line}\n' for line in shown))
+    sys.stdout.write(f'full output: {relative} ({len(lines)} lines)\n')
+    sys.stdout.flush()
+    return code, relative
+
+
+def run(root, task_id, command, next_action=None, expected_sha=None, worker=None, token=None, notes=None, tail=None):
     """Run the command, then checkpoint its result without guessing a next action."""
     task_id = core.claimed_task_id(root, task_id, 'pass the ID: `ws check --task <id> -- <command>`')
     snapshot = core.task_read(root, task_id, ['Next action'])
@@ -74,8 +125,12 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         raise core.WsError('No saved next action; pass `--next "<exact next action>"` before running the check.')
     core.refuse_placeholder_next(core.plain_text(next_action))  # before anything runs
 
+    log_ref = None
     try:
-        code = _stream(command)
+        if tail is None:
+            code = _stream(command)
+        else:
+            code, log_ref = _stream_tail(root, task_id, command, tail)
     except CommandNotStarted as exc:
         detail = core.redact(str(exc.__cause__ or exc))
         hint = ' Pass the words unquoted after --.' if len(command) == 1 and any(c.isspace() for c in command[0]) else ''
@@ -96,6 +151,7 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
             head = core._task_git(root, task_id, 'rev-parse', 'HEAD').strip()
             stamp = core.now().replace('+00:00', 'Z')
             line = f'{CHECK_LINE}{detail} at {head[:7] or "no repo"} on {stamp}'
+            if log_ref: line += f' (full output: {log_ref})'
             lines = [*after['sections']['Evidence'].splitlines(), line]
             ours = [n for n, i in enumerate(lines) if i.startswith(CHECK_LINE)]
             drop = set(ours[:-MAX_CHECK_LINES])  # only ws check's own oldest lines; every other line stays as written

@@ -1,0 +1,1 @@
+Added: `ws check --tail N` prints only the last N lines of a long check and writes the full redacted output to `Tasks/logs/<ID>.check-<stamp>.txt` (newest 5 kept), so test output stays short in the context.
