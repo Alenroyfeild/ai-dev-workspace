@@ -4078,11 +4078,14 @@ def validate(root):
             if dep not in graph: warnings.append(f'{task}.md: depends_on names missing task {dep}')
         if _cycle_through(graph, task): warnings.append(f'{task}.md: depends_on forms a dependency cycle')
     # Obsidian links are case-insensitive and may name any vault file, with or without .md.
-    names = set()
+    names, by_name = set(), {}
     for path in (p for p in v.rglob('*') if p.is_file() and not any(part.startswith('.') for part in p.relative_to(v).parts)):
         rel = path.relative_to(v).as_posix().casefold()
         names |= {path.name.casefold(), rel}
-        if path.suffix.lower() == '.md': names |= {path.stem.casefold(), rel[:-3]}
+        by_name.setdefault(path.name.casefold(), []).append(path.relative_to(v).as_posix())
+        if path.suffix.lower() == '.md':
+            names |= {path.stem.casefold(), rel[:-3]}
+            by_name.setdefault(path.stem.casefold(), []).append(path.relative_to(v).as_posix())
     for path in vault_notes(v):
         text, _ = decode(path)
         if redact(text) != text and _secret_warning_lines(text):
@@ -4091,17 +4094,22 @@ def validate(root):
         for target in re.findall(r'\[\[([^\]|#]+)', scanned):
             link = target.strip()
             relative = link.startswith(('./', '../'))
+            escaped = False
             if relative:
                 base = path.parent.parent if path.parent.name == 'logs' and path.parent.parent.name == 'Tasks' else path.parent  # split-log text stays verbatim
                 resolved = (base / link).resolve()
                 try:
                     key = resolved.relative_to(v.resolve()).as_posix().casefold()
                 except ValueError:  # Relative links may not escape the vault.
-                    key = ''
+                    key, escaped = '', True
             else:
                 key = posixpath.normpath(link).casefold()
             if key not in names:
-                errors.append(f'{path.relative_to(root)}: broken link [[{target}]]')
+                elsewhere = sorted(by_name.get(posixpath.basename(link).casefold(), [])) if relative and not escaped else []  # an escape is always an error
+                if elsewhere:  # Obsidian resolves by name, so the note opens there; only the relative path is wrong
+                    warnings.append(f'{path.relative_to(root)}: link [[{target}]] fails at its relative path but resolves to {elsewhere[0]}' + (f' (+{len(elsewhere) - 1} more)' if len(elsewhere) > 1 else ''))
+                else:
+                    errors.append(f'{path.relative_to(root)}: broken link [[{target}]]')
     return {'valid': not errors, 'errors': errors, 'warnings': warnings}
 
 

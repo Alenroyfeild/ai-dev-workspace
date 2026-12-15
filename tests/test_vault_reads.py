@@ -82,6 +82,31 @@ class ValidateLinkTests(Base):
         self.assertIn('[[../../outside.md]]', errors[0])
         self.assertIn('[[../Missing/Note]]', errors[1])
 
+    def test_relative_link_that_resolves_elsewhere_warns_and_missing_target_errors(self):
+        notes(self.root, **{
+            'Projects__Plan.md': '[[../Elsewhere/Note]] and [[../Nowhere/Gone]]',
+            'Other__Note.md': '# Note',
+        })
+        report = core.validate(self.root)
+        self.assertEqual(len(report['errors']), 1, report['errors'])
+        self.assertIn('[[../Nowhere/Gone]]', report['errors'][0])
+        warned = [w for w in report['warnings'] if '[[../Elsewhere/Note]]' in w]
+        self.assertEqual(len(warned), 1, report['warnings'])
+        self.assertIn('resolves to Other/Note.md', warned[0])
+
+    def test_duplicate_names_say_how_many_more_and_escapes_stay_errors(self):
+        notes(self.root, **{
+            'Projects__Plan.md': '[[../Elsewhere/Note]] [[../../outside.md]] [[../../../etc/passwd]]',
+            'A__Note.md': '# a', 'B__Note.md': '# b', 'Projects__outside.md': '# x', 'A__passwd.md': '# y',
+        })
+        report = core.validate(self.root)
+        self.assertEqual(len(report['errors']), 2, report['errors'])
+        self.assertTrue(any('[[../../outside.md]]' in e for e in report['errors']))
+        self.assertTrue(any('[[../../../etc/passwd]]' in e for e in report['errors']))
+        warned = [w for w in report['warnings'] if '[[../Elsewhere/Note]]' in w]
+        self.assertEqual(len(warned), 1, report['warnings'])
+        self.assertIn('resolves to A/Note.md (+1 more)', warned[0])
+
     def test_duplicate_keys_missing_dependency_and_cycles_warn(self):
         core.task_new(self.root, 'T-2', 'Second', 'x'); core.task_new(self.root, 'T-3', 'Third', 'x')
         for tid, extra in (('T-1', 'depends_on: T-2'), ('T-2', 'depends_on: T-1'), ('T-3', 'depends_on: GONE\nstatus: done')):
