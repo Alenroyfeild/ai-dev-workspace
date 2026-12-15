@@ -1172,10 +1172,8 @@ LOCK_WAIT = 4.0
 
 
 @contextlib.contextmanager
-def lock(root):
-    inside(root / '.ws', [root]); inside(root / '.ws/lock', [root])
-    (root / '.ws').mkdir(exist_ok=True)
-    with (root / '.ws' / 'lock').open('a+b') as stream:
+def _hold(lock_path):
+    with lock_path.open('a+b') as stream:
         deadline = time.monotonic() + LOCK_WAIT  # hooks and MCP calls overlap; a short wait beats dropping a save
         while True:
             try:
@@ -1187,6 +1185,21 @@ def lock(root):
                 time.sleep(0.05)
         try: yield
         finally: file_lock(stream, release=True)
+
+
+@contextlib.contextmanager
+def lock(root):
+    inside(root / '.ws', [root]); inside(root / '.ws/lock', [root])
+    (root / '.ws').mkdir(exist_ok=True)
+    with _hold(root / '.ws' / 'lock'): yield
+
+
+@contextlib.contextmanager
+def state_lock(path):
+    """Lock for one per-session state file (read-modify-write by parallel hooks); a sibling .lock file, so the workspace lock stays free.
+    Raises WsError on timeout: advisory state callers skip the write."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _hold(path.with_suffix('.lock')): yield
 
 
 def file_lock(stream, release=False):

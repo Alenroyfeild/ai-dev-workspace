@@ -47,11 +47,14 @@ def hook(root, payload):
         nudge, extra = REPEAT, (json.dumps(response, sort_keys=True) if isinstance(response, dict) else str(response)).rstrip()
         if not extra or extra in ('{}', 'None'): return {}  # silent commands (git add, mkdir -p) repeat legitimately
     path = core.inside(root / '.ws' / 'discipline' / (core.digest_text(str(payload.get('session_id', '')))[:16] + '.json'), [root])
-    try: counts = json.loads(path.read_text(encoding='utf-8'))
-    except (OSError, ValueError): counts = {}
-    if not isinstance(counts, dict): counts = {}
-    key = core.digest_text(tokens + '\0' + extra)[:16]  # neither the command nor the output is stored
-    counts[key] = int(counts.get(key, 0)) + 1 if isinstance(counts.get(key, 0), int) else 1
-    path.parent.mkdir(parents=True, exist_ok=True); core.atomic_write(path, json.dumps(counts) + '\n')
-    if counts[key] != LIMIT: return {}  # once per key, at the third hit
+    try:
+        with core.state_lock(path):
+            try: counts = json.loads(path.read_text(encoding='utf-8'))
+            except (OSError, ValueError): counts = {}
+            if not isinstance(counts, dict): counts = {}
+            key = core.digest_text(tokens + '\0' + extra)[:16]  # neither the command nor the output is stored
+            counts[key] = int(counts.get(key, 0)) + 1 if isinstance(counts.get(key, 0), int) else 1
+            path.parent.mkdir(parents=True, exist_ok=True); core.atomic_write(path, json.dumps(counts) + '\n')
+            if counts[key] != LIMIT: return {}  # once per key, at the third hit
+    except core.WsError: return {}  # advisory state: skip the count when another hook holds the file
     return {'hookSpecificOutput': {'hookEventName': payload['hook_event_name'], 'additionalContext': nudge}}
