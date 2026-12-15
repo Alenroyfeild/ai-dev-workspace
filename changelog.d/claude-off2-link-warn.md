@@ -1,0 +1,1 @@
+Changed: `ws validate` now warns, instead of failing, on a relative `[[../X]]` link whose path is wrong but whose note exists elsewhere in the vault, and names where it resolves; truly missing targets still fail.
