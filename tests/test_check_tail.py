@@ -25,7 +25,7 @@ class CheckTailTests(Base):
         lines = result.stdout.splitlines()
         self.assertEqual(lines[:5], [f'line {i}' for i in range(16, 21)])
         self.assertEqual(len(lines), 6)
-        self.assertRegex(lines[5], r'^full output: .*Tasks/logs/T-1\.check-\d{8}T\d{6}Z\.txt \(20 lines\)$')
+        self.assertRegex(lines[5], r'^full output: .*Tasks/logs/T-1\.check-\d{8}T\d+Z(-\d{3})?\.txt \(20 lines\)$')
 
     def test_log_holds_full_redacted_output_and_evidence_names_it(self):
         secret = 'sk-' + 'A' * 40
@@ -59,6 +59,32 @@ class CheckTailTests(Base):
         logs = self.logs()
         self.assertEqual(len(logs), 5)
         self.assertEqual([p.read_text().strip() for p in logs], [f'run {i}' for i in range(2, 7)])
+
+    def test_eight_checks_in_one_second_keep_newest_five_and_the_new_file(self):
+        for i in range(8):
+            result = _check(self.root, '--tail', '1', code=f'print("run {i}")')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            printed = result.stdout.splitlines()[-1]
+            path = self.root / printed.split()[2]
+            self.assertTrue(path.exists(), printed)
+            self.assertEqual(path.read_text().strip(), f'run {i}')
+        self.assertEqual(len(self.logs()), 5)
+
+    def test_private_key_block_and_private_span_are_redacted_across_lines(self):
+        code = ('print("a"); print("-----BEGIN RSA PRIVATE KEY-----"); print("MIIBsecretbody"); '
+                'print("-----END RSA PRIVATE KEY-----"); print("<private>hidden"); print("inside</private>"); print("z")')
+        result = _check(self.root, '--tail', '10', code=code)
+        (log,) = self.logs()
+        for text in (log.read_text(), result.stdout):
+            self.assertNotIn('MIIBsecretbody', text)
+            self.assertNotIn('inside', text)
+            self.assertNotIn('hidden', text)
+        self.assertIn('z', log.read_text())
+
+    def test_nul_bytes_are_not_printed(self):
+        result = _check(self.root, '--tail', '2', code='import sys; sys.stdout.write("a\\x00b\\n")')
+        self.assertIn('ab', result.stdout.splitlines()[0])
+        self.assertNotIn('\x00', result.stdout)
 
 
 if __name__ == '__main__':
