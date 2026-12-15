@@ -18,9 +18,13 @@ def _advice(size):
 
 def _prune(directory):
     cutoff = time.time() - STATE_DAYS * 86400
-    for old in [*directory.glob('*.json'), *directory.glob('*.lock')]:
+    for old in directory.glob('*.json'):
         try:
             if old.stat().st_mtime < cutoff: old.unlink()
+        except OSError: pass
+    for old in directory.glob('*.lock'):  # flock never touches a lock's mtime: only drop one whose state file is gone
+        try:
+            if not old.with_suffix('.json').exists() and old.stat().st_mtime < cutoff: old.unlink()
         except OSError: pass
 
 

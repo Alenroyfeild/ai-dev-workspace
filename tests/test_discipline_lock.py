@@ -1,6 +1,10 @@
 """Parallel hook processes must not lose updates in the per-session discipline state file."""
 import json
 import multiprocessing
+import os
+import sys
+import time
+import unittest
 from pathlib import Path
 
 from test_ws import Base
@@ -29,6 +33,7 @@ def _worker(args):
 
 
 class DisciplineLockTests(Base):
+    @unittest.skipIf(sys.platform == 'win32', 'fork context is POSIX-only')
     def test_parallel_hooks_lose_no_updates(self):
         ctx = multiprocessing.get_context('fork')
         barrier = ctx.Barrier(PROCS)
@@ -53,3 +58,14 @@ class DisciplineLockTests(Base):
                     with core.state_lock(path): pass
         finally:
             core.LOCK_WAIT = old
+
+    def test_prune_keeps_a_lock_beside_a_live_state_file(self):
+        directory = self.root / '.ws' / 'discipline'
+        directory.mkdir(parents=True)
+        old = time.time() - 30 * 86400
+        for name in ('live.json', 'live.lock', 'gone.lock'):
+            (directory / name).write_text('x', encoding='utf-8')
+        for name in ('live.lock', 'gone.lock'): os.utime(directory / name, (old, old))
+        digest_hint._prune(directory)
+        self.assertTrue((directory / 'live.lock').exists())
+        self.assertFalse((directory / 'gone.lock').exists())
