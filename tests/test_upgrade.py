@@ -74,6 +74,18 @@ class UpgradeTests(Base):
         self.assertIn('keys ~1: _ws_managed.kit_version)', upgrade.summary([change]))
         self.assertEqual(json.loads(path.read_text(encoding='utf-8')), data)  # the dry run wrote nothing
 
+    def test_crlf_routing_file_keeps_its_line_endings_and_a_one_line_diff(self):
+        path = self.root / 'routing.json'
+        data = json.loads(path.read_text(encoding='utf-8'))
+        data['_ws_managed']['kit_version'] = '0.0.1'
+        path.write_bytes((json.dumps(data, indent=2) + '\n').replace('\n', '\r\n').encode())
+        change = next(c for c in core.upgrade_workspace(self.root, dry_run=True)['changes'] if c['path'] == 'routing.json')
+        lines = [l for l in change['diff'].splitlines() if l.startswith(('+', '-')) and not l.startswith(('+++', '---'))]
+        self.assertEqual(len(lines), 2, change['diff'][:300])
+        core.upgrade_workspace(self.root)
+        raw = path.read_bytes()
+        self.assertEqual(raw.count(b'\n'), raw.count(b'\r\n'))  # no bare LF was mixed in
+
     def confirm_run(self, *args, stdin):
         return run_ws('upgrade', *args, cwd=self.root, input=stdin)
 

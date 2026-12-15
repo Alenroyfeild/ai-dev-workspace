@@ -121,7 +121,8 @@ def routing(old, new):
         value = _keep_order(value, previous)  # unchanged keys stay on their lines, so a one-value change is a one-line diff
         lead = old[old.rfind('\n', 0, matches[0].start()) + 1:matches[0].start()]
         indent = lead if not lead.strip() else ''  # the block sits inside the file's object: nest it at the same depth
-        return old[:start] + json.dumps(value, indent=2).replace('\n', '\n' + indent) + old[end:]
+        newline = '\r\n' if '\r\n' in old else '\n'  # keep the file's line endings (Windows checkouts): every line would differ otherwise
+        return old[:start] + json.dumps(value, indent=2).replace('\n', newline + indent) + old[end:]
     except (ValueError, KeyError, TypeError): return None
 
 
