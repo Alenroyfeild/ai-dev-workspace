@@ -18,6 +18,13 @@ class WorkspaceInstructionBudgetTests(unittest.TestCase):
             with self.subTest(required=required):
                 self.assertIn(required, text)
 
+    def test_block_points_to_the_readable_rules_page(self):
+        text = (core.KIT / 'template/AGENTS.md').read_text(encoding='utf-8')
+        self.assertIn('docs/AGENT-RULES.md', text)
+        page = (core.KIT / 'docs/AGENT-RULES.md').read_text(encoding='utf-8')
+        for line in text.splitlines()[:-1]:  # every shorthand line is spelled out on the page
+            self.assertIn(line.split(':')[0].split(' ')[0].split('/')[0], page)
+
     def test_hooked_start_uses_brief_without_unconditional_commands(self):
         text = (core.KIT / 'template/AGENTS.md').read_text(encoding='utf-8')
         start = text.split('Nontrivial code:', 1)[0]
