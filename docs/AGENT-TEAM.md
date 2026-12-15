@@ -51,7 +51,7 @@ For other assistants, `ws delegate APP-1 --role explorer` and `--role reviewer` 
 
 ## Optional: an advisor model
 
-Claude Code has an experimental advisor: a stronger model that the main session can consult. This kit does not configure it; you turn it on yourself. See the [advisor docs](https://code.claude.com/docs/en/advisor).
+Claude Code has an experimental advisor: a second model, ranked at or above the main model, that the main session can consult. This kit does not configure it; you turn it on yourself. See the [advisor docs](https://code.claude.com/docs/en/advisor).
 
 - Enable it with `claude --advisor opus`, `/advisor opus` in a session, or the `advisorModel` setting. Turn it off with `/advisor off` or the env var `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1`.
 - The advisor must rank at or above the main model. A Sonnet main session can use an Opus advisor.
