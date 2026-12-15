@@ -56,6 +56,11 @@ blocks a call or creates a summary automatically. Save a log inside an allowed
 repo yourself before digesting it. Smaller, malformed or unrelated events are
 ignored. The hint is advisory and contains no tool-output text or input paths.
 
+Claude Code only: when a `Read` repeats the same file, offset and limit in one session and the file
+is unchanged (same modification time and size), the hook adds one line saying so, to save context.
+It keeps up to 300 hashed read keys per session in the discipline pack's session file under `.ws/`
+(no paths are stored) and removes session files older than 14 days.
+
 Remove it with `ws pack remove digest`, rerun `ws start`, and restart the client.
 This removes the advertised extra tool and hook. Existing digest calls remain
 available by name, as with other tools outside the selected MCP profile.
