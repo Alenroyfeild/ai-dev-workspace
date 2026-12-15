@@ -4094,17 +4094,18 @@ def validate(root):
         for target in re.findall(r'\[\[([^\]|#]+)', scanned):
             link = target.strip()
             relative = link.startswith(('./', '../'))
+            escaped = False
             if relative:
                 base = path.parent.parent if path.parent.name == 'logs' and path.parent.parent.name == 'Tasks' else path.parent  # split-log text stays verbatim
                 resolved = (base / link).resolve()
                 try:
                     key = resolved.relative_to(v.resolve()).as_posix().casefold()
                 except ValueError:  # Relative links may not escape the vault.
-                    key = ''
+                    key, escaped = '', True
             else:
                 key = posixpath.normpath(link).casefold()
             if key not in names:
-                elsewhere = sorted(by_name.get(posixpath.basename(link).casefold(), [])) if relative else []
+                elsewhere = sorted(by_name.get(posixpath.basename(link).casefold(), [])) if relative and not escaped else []  # an escape is always an error
                 if elsewhere:  # Obsidian resolves by name, so the note opens there; only the relative path is wrong
                     warnings.append(f'{path.relative_to(root)}: link [[{target}]] fails at its relative path but resolves to {elsewhere[0]}' + (f' (+{len(elsewhere) - 1} more)' if len(elsewhere) > 1 else ''))
                 else:
