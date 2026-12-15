@@ -1,0 +1,1 @@
+Changed: the read-only `ws-explorer` agent now runs on Haiku instead of Sonnet; on a small 5-question search bench of this repository (5/5 for each model) Haiku matched Sonnet at about 1/13 of the cost.

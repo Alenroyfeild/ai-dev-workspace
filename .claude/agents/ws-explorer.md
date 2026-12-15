@@ -2,7 +2,7 @@
 name: ws-explorer
 description: Read-only search of this repository. Use proactively to find where something lives, trace a call path or collect file:line evidence before a change. Never edits.
 tools: Read, Glob, Grep
-model: sonnet
+model: haiku
 effort: high
 permissionMode: dontAsk
 memory: local
