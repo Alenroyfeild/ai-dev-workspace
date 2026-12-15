@@ -54,7 +54,13 @@ suggestion to use `ws digest <file>` or `digest_file`. Structured responses are
 measured as compact UTF-8 JSON. The hook never saves the output, changes it,
 blocks a call or creates a summary automatically. Save a log inside an allowed
 repo yourself before digesting it. Smaller, malformed or unrelated events are
-ignored. The hint is advisory and contains no tool-output text or input paths.
+ignored. The size hint is advisory and contains no tool-output text or input paths.
+
+Claude Code only: when a `Read` repeats the same file, offset and limit in one session and the file
+is unchanged (same modification time and size), the hook adds one line saying so, to save context.
+That line echoes the path the assistant itself passed to `Read`. The state file under `.ws/`
+(the discipline pack's session file) keeps up to 300 hashed read keys per session and stores only
+hashes, no paths; session files older than 14 days are removed.
 
 Remove it with `ws pack remove digest`, rerun `ws start`, and restart the client.
 This removes the advertised extra tool and hook. Existing digest calls remain
