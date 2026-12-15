@@ -17,7 +17,7 @@ class ContextTrimTests(Base):
         brief = core.brief(self.root)
         prose = len(brief) - sum(map(len, ('T-1', 'Fix crash', 'in_progress', 'Inspect fixture')))
         # DEV5/base dev: 2697 owned chars. User task facts/Codex wrappers are excluded.
-        self.assertLessEqual(len(upgrade.block(rules)) + sum(map(len, descriptions)) + prose, 1425)  # ~52%: skill trigger words kept (review of #463); +25 for the one-line pointer to docs/AGENT-RULES.md
+        self.assertLessEqual(len(upgrade.block(rules)) + sum(map(len, descriptions)) + prose, 1489)  # ~52%: skill trigger words kept (review of #463). 1397 before the rules block gained its 92-char pointer URL line (docs/AGENT-RULES.md on GitHub, so it works without kit docs); 1489 is the smallest cap that fits
 
     def test_skill_descriptions_keep_trigger_words(self):
         desc = lambda n: re.search(r'^description: (.*)$', (core.KIT / 'skills' / n / 'SKILL.md').read_text(encoding='utf-8'), re.M)[1]

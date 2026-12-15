@@ -8,4 +8,4 @@ Delegating:ws run log per step;solo: skip
 Never commit or push unless asked this turn;preserve edits
 Stop:nothing new: skip;else `ws check [--next "..."] -- <test>` (runs it: no one-shots;failure=wip);objective met: `[<test> &&] ws checkpoint --status done`. Mistakes: ws lesson add.
 Friction: offer ws feedback add;yes to save;no company/client data.
-See docs/AGENT-RULES.md
+Plain words: https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/AGENT-RULES.md

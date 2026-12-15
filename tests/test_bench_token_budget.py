@@ -6,7 +6,7 @@ from ws import core
 class WorkspaceInstructionBudgetTests(unittest.TestCase):
     def test_workspace_instructions_remain_compact_and_actionable(self):
         text = (core.KIT / 'template/AGENTS.md').read_text(encoding='utf-8')
-        self.assertLessEqual(len(text), 1000)
+        self.assertLessEqual(len(text), 1051)  # 959 chars of rules + the 92-char 'Plain words: <URL>' pointer line
         self.assertIn('offer ws feedback add', text)
         for required in ('capture:false', 'ws task find', 'Next action', 'Blockers', 'Handoff',
                          'ws task new', 'ws claim', 'foreign claim', 'stop and ask', '1 writer',
@@ -20,7 +20,7 @@ class WorkspaceInstructionBudgetTests(unittest.TestCase):
 
     def test_block_points_to_the_readable_rules_page(self):
         text = (core.KIT / 'template/AGENTS.md').read_text(encoding='utf-8')
-        self.assertIn('docs/AGENT-RULES.md', text)
+        self.assertIn('https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/AGENT-RULES.md', text)
         page = (core.KIT / 'docs/AGENT-RULES.md').read_text(encoding='utf-8')
         for line in text.splitlines()[:-1]:  # every shorthand line is spelled out on the page
             self.assertIn(line.split(':')[0].split(' ')[0].split('/')[0], page)
