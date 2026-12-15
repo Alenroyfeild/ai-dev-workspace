@@ -131,3 +131,5 @@ Verdict rules:
 - No other claims. Requests per session are tool calls, a proxy; small n limits any claim.
 
 Run (live, from a maintainer shell, never inside a worker): `python3 -m bench.longtask_run -n 5 --provider codex --output /tmp/longtask.json [--keep-sessions DIR]`.
+
+Each result JSON carries a `host` block: `cpu_count`, `ram_gb` (null if `sysctl -n hw.memsize` fails), `load_before` / `load_after` (`os.getloadavg()` at start and end of the run), and `codex_processes` (count from `pgrep -f 'codex exec'` excluding this process and its parent, null if it fails). Infrastructure noise (CPU, RAM, timeouts) can shift scores, so compare two results only with their host blocks beside them. A one-line warning goes to stderr when the 1-minute load before the run exceeds `cpu_count`; unreadable host info never fails a run. Older results have no `host` block.

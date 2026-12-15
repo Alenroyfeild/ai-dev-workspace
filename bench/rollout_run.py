@@ -23,6 +23,37 @@ def save(output, result):
                       ',\n"runs": [\n' + ',\n'.join(map(json.dumps, result['runs'])) + '\n]}\n')
 
 
+def _load():
+    try: return [round(x, 2) for x in os.getloadavg()]
+    except (OSError, AttributeError): return None
+
+
+def _count_codex():
+    try:
+        out = subprocess.run(['pgrep', '-f', 'codex exec'], capture_output=True, text=True, timeout=10)
+        if out.returncode not in (0, 1): return None
+        return len([pid for pid in out.stdout.split() if pid not in (str(os.getpid()), str(os.getppid()))])
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError): return None
+
+
+def _ram_gb():
+    try: return round(int(subprocess.run(['sysctl', '-n', 'hw.memsize'], capture_output=True, text=True, timeout=10, check=True).stdout.strip()) / 2**30, 1)
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError): return None
+
+
+def host_start():
+    """Host conditions before a run; never raises. Warns on stderr when the 1-minute load exceeds the CPU count."""
+    cpus = os.cpu_count()
+    host = {'cpu_count': cpus, 'ram_gb': _ram_gb(), 'load_before': _load(), 'load_after': None, 'codex_processes': _count_codex()}
+    if host['load_before'] and cpus and host['load_before'][0] > cpus:
+        print('warning: host 1-minute load %.2f exceeds %d CPUs; results may be noisy' % (host['load_before'][0], cpus), file=sys.stderr)
+    return host
+
+
+def host_end(host):
+    host['load_after'] = _load()
+
+
 def transport_failures(calls, previous=0):
     for call in calls:
         previous = 0 if call['completed'] else previous + 1
@@ -287,7 +318,7 @@ def run_trials(benchmark, args, auth):
     claude = os.environ.get('WS_BENCH_PROVIDER') == 'claude'
     result = {'fixture_version': FIXTURE_VERSION, 'model': 'sonnet' if claude else 'gpt-6-luna', 'effort': 'default' if claude else 'high', 'provider': 'claude' if claude else 'codex', 'seed': base_seed, 'n': n,
               'kit': benchmark.run.command(['git', 'rev-parse', 'HEAD'], benchmark.run.KIT).stdout.strip(), 'runs': [],
-              'resumed_attempts': [], 'resumes': []}
+              'resumed_attempts': [], 'resumes': [], 'host': host_start()}
     candidate = getattr(args, 'verbatim_kit', None)
     if candidate:
         _, result['kit_dirty'] = read_candidate_head(benchmark, benchmark.run.KIT)
@@ -363,7 +394,7 @@ def run_trials(benchmark, args, auth):
         if partial:  # failures that were never rerun stay in the cohort; keep the original seed and arm order
             result['runs'] += pending.values()
             result['runs'].sort(key=lambda row: (row['seed_index'], result['arm_order'][row['seed_index']].index(row['arm'])))
-        result['summary'] = summarize(result)
+        result['summary'] = summarize(result); host_end(result['host'])
         save(args.output, result)
         if retained is not None:
             publish_sessions(retained, session_files)
