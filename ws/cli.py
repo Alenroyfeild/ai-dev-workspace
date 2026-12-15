@@ -201,7 +201,7 @@ def text_doctor(report):
         lines.append('Last protocol check: ' + ', '.join(rendered) + f' (date: {date})')
     routes = report.get('routes', {})
     if routes:
-        rendered = [f"{name}={value['provider']} ({'available' if value.get('available') else 'unavailable'})"
+        rendered = [f"{name}={value['provider']} ({'available' if value.get('available') else 'CLI not on PATH' if not value.get('executable') and not value.get('gateway') else 'unavailable'})"
                     for name, value in routes.items() if isinstance(value, dict) and 'provider' in value]
         lines.append('Routes: ' + (', '.join(rendered) or routes.get('error', 'unavailable')))
     if report.get('mcp_tools'):

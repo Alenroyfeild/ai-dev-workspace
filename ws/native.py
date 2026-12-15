@@ -46,8 +46,9 @@ def _query(name, sql, columns, table):
             return db.execute(sql).fetchall(), ''
         finally:
             db.close()
-    except sqlite3.Error:
-        return None, f'{name}: unreadable'
+    except sqlite3.Error as exc:
+        detail = _line(str(exc).replace(str(path), name).replace(str(Path.home()), '~'), 120)  # short, so env problems (locked, not a database) can be told apart
+        return None, f'{name}: unreadable' + (f' - {detail}' if detail else '')
 
 
 def _claude(root):

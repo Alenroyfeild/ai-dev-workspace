@@ -191,6 +191,20 @@ class SkillDuplicateTests(Base):
         self.assertEqual(report['routes']['lead']['model'], 'gpt-6-sol')
 
 
+    def test_doctor_says_cli_not_on_path_instead_of_unavailable(self):
+        from ws import cli
+        with mock.patch.object(core.shutil, 'which', return_value=None), \
+                mock.patch.dict(os.environ, {'CODEX_HOME': str(self.root / 'empty-codex')}):
+            text = cli.text_doctor(core.doctor(self.root))
+        routes = next(line for line in text.splitlines() if line.startswith('Routes: '))
+        self.assertIn('(CLI not on PATH)', routes)
+        self.assertNotIn('unavailable', routes)
+        with mock.patch.object(core.shutil, 'which', side_effect=lambda name: '/fake/' + name), \
+                mock.patch.dict(os.environ, {'CODEX_HOME': str(self.root / 'empty-codex')}):
+            text = cli.text_doctor(core.doctor(self.root))
+        self.assertNotIn('CLI not on PATH', text)
+
+
 class ToolCostTests(Base):
     def test_profiles_and_overrides_filter_assist_and_doctor(self):
         entries = [
