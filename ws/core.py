@@ -148,8 +148,11 @@ SECRET_RE = re.compile(
     # Bounded dot precheck keeps repeated eyJ- fast; a recognized header/payload prefix hides the whole token.
     r'|\beyJ(?=.{1,4097}\.)[A-Za-z0-9_-]{1,4096}\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*'
     # Provider tokens recognisable by prefix alone. The group may also end on a `-` (Google keys can).
-    r'|\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{40,}'  # GitHub
-    r'|sk-[A-Za-z0-9_-]{20,}'  # OpenAI-style, Anthropic (sk-ant-)
+    # No leading \b: a token glued to letters, digits or `_` (logs, minified output) must still be hidden. The prefix, charset
+    # and minimum length stay, so short look-alikes do not match. `sk-` glued to a word needs a digit in its body, or
+    # `risk-assessment-for-the-release` would match.
+    r'|(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{40,}'  # GitHub
+    r'|\bsk-[A-Za-z0-9_-]{20,}|(?<=\w)sk-(?=[A-Za-z_-]{0,100}\d)[A-Za-z0-9_-]{20,}'  # OpenAI-style, Anthropic (sk-ant-)
     r'|xox[abcdeprs]-[A-Za-z0-9-]{10,}'  # Slack
     r'|AKIA[0-9A-Z]{16}'  # AWS access key ID
     r'|glpat-[A-Za-z0-9_-]{20,}'  # GitLab
