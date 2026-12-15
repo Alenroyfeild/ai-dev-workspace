@@ -39,7 +39,7 @@ class RolloutDriverTests(unittest.TestCase):
             benchmark = SimpleNamespace(seed=lambda n: n, trial=mock.Mock(return_value={'result': 'pass'}),
                 run=SimpleNamespace(KIT=Path(d), command=lambda *a: SimpleNamespace(stdout='fixture')))
             err = io.StringIO()
-            with mock.patch.object(rollout_run.os, 'getloadavg', return_value=(99.0, 1.0, 1.0)), \
+            with mock.patch('os.getloadavg', return_value=(99.0, 1.0, 1.0), create=True), \
                     mock.patch.object(rollout_run.os, 'cpu_count', return_value=4), \
                     contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
                 rollout_run.run_trials(benchmark, args, Path(d) / 'absent-auth')
@@ -51,16 +51,22 @@ class RolloutDriverTests(unittest.TestCase):
 
     def test_host_info_failures_never_raise_and_low_load_is_quiet(self):
         err = io.StringIO()
-        with mock.patch.object(rollout_run.os, 'getloadavg', side_effect=OSError), \
+        with mock.patch('os.getloadavg', side_effect=OSError, create=True), \
                 mock.patch.object(rollout_run.subprocess, 'run', side_effect=FileNotFoundError), \
                 contextlib.redirect_stderr(err):
             host = rollout_run.host_start(); rollout_run.host_end(host)
         self.assertEqual((host['ram_gb'], host['load_before'], host['load_after'], host['codex_processes']), (None,) * 4)
         self.assertEqual(err.getvalue(), '')
-        with mock.patch.object(rollout_run.os, 'getloadavg', return_value=(0.5, 0.5, 0.5)), mock.patch.object(rollout_run.os, 'cpu_count', return_value=4), \
+        with mock.patch('os.getloadavg', return_value=(0.5, 0.5, 0.5), create=True), mock.patch.object(rollout_run.os, 'cpu_count', return_value=4), \
                 contextlib.redirect_stderr(err):
             rollout_run.host_start()
         self.assertEqual(err.getvalue(), '')
+
+    def test_missing_getloadavg_gives_null_load(self):
+        fake_os = SimpleNamespace(cpu_count=lambda: 4, getpid=os.getpid, getppid=os.getppid)
+        with mock.patch.object(rollout_run, 'os', fake_os), mock.patch.object(rollout_run.subprocess, 'run', side_effect=OSError):
+            host = rollout_run.host_start(); rollout_run.host_end(host)
+        self.assertEqual((host['load_before'], host['load_after']), (None, None))
 
     def test_codex_count_excludes_own_and_parent_pid(self):
         out = SimpleNamespace(returncode=0, stdout='%d\n%d\n777\n' % (os.getpid(), os.getppid()))

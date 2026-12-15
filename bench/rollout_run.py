@@ -33,12 +33,12 @@ def _count_codex():
         out = subprocess.run(['pgrep', '-f', 'codex exec'], capture_output=True, text=True, timeout=10)
         if out.returncode not in (0, 1): return None
         return len([pid for pid in out.stdout.split() if pid not in (str(os.getpid()), str(os.getppid()))])
-    except Exception: return None
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError): return None
 
 
 def _ram_gb():
     try: return round(int(subprocess.run(['sysctl', '-n', 'hw.memsize'], capture_output=True, text=True, timeout=10, check=True).stdout.strip()) / 2**30, 1)
-    except Exception: return None
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError): return None
 
 
 def host_start():
