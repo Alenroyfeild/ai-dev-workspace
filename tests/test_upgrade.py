@@ -67,7 +67,7 @@ class UpgradeTests(Base):
         data['_ws_managed'] = {k: managed[k] for k in reversed(list(managed))}  # an older writer's key order
         data['_ws_managed']['providers'] = {k: v for k, v in reversed(list(managed['providers'].items()))}
         path.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8')
-        change = [c for c in core.upgrade_workspace(self.root, dry_run=True)['changes'] if c['path'] == 'routing.json'][0]
+        change = next(c for c in core.upgrade_workspace(self.root, dry_run=True)['changes'] if c['path'] == 'routing.json')
         lines = [l for l in change['diff'].splitlines() if l.startswith(('+', '-')) and not l.startswith(('+++', '---'))]
         self.assertEqual(len(lines), 2, change['diff'])
         self.assertEqual((change['keys'], change['names']), ('~1', ['_ws_managed.kit_version']))
