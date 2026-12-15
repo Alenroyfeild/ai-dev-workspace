@@ -490,6 +490,7 @@ def _main(argv=None):
     check.add_argument('--next', default=None, help='exact next action; defaults to the saved next action')
     check.add_argument('--status', choices=core.STATUSES, help='required when no command is supplied')
     check.add_argument('--expected-sha'); check.add_argument('--worker'); check.add_argument('--token')
+    check.add_argument('--tail', type=int, default=None, metavar='N', help='print only the last N lines; the full output goes to Tasks/logs/<ID>.check-<stamp>.txt')
     check.add_argument('--note', action='append', default=[], metavar='SECTION=TEXT')
     check.add_argument('command', nargs=argparse.REMAINDER, help='command after --')
 
@@ -1107,7 +1108,8 @@ def _main(argv=None):
             if command:
                 if a.status is not None: raise core.WsError('With a command, status comes from its exit code; omit `--status`.')
                 from . import check as check_command
-                return check_command.run(root, a.id, command, a.next, a.expected_sha, a.worker, a.token, notes)
+                if a.tail is not None and a.tail < 0: raise core.WsError('--tail needs a number of lines, 0 or more.')
+                return check_command.run(root, a.id, command, a.next, a.expected_sha, a.worker, a.token, notes, a.tail)
             if a.status is None: raise core.WsError('Without a command, pass `--status` as with `ws checkpoint`.')
             out(core.checkpoint(root, a.id, a.status, a.next or '', a.expected_sha, a.worker, a.token, notes))
         elif a.cmd == 'checkpoint':

@@ -1,8 +1,13 @@
 """Run one bounded check and save its exit-derived checkpoint."""
 import codecs
+import collections
+import datetime
+import glob
+import os
 import shlex
 import subprocess
 import sys
+from pathlib import Path
 
 from . import core
 
@@ -10,6 +15,7 @@ MAX_OUTPUT = 64 * 1024
 _CHUNK = 8192
 CHECK_LINE = '- Check passed (exit 0): '
 MAX_CHECK_LINES = 10
+KEEP_CHECK_LOGS = 5
 
 
 class CommandNotStarted(Exception):
@@ -63,7 +69,132 @@ def _stream(command):
     return process.wait()
 
 
-def run(root, task_id, command, next_action=None, expected_sha=None, worker=None, token=None, notes=None):
+LOG_CAP = 64 * 1024 * 1024  # log bytes; later output is drained and counted but not written
+PIECE = 1 << 20  # read size; pieces of one line are joined before redaction
+LINE_CAP = 8 << 20  # longest line redacted as one unit; a longer one is dropped whole
+LINE_DROPPED = '[ws: line over 8 MiB dropped]'
+BLOCK_CAP = 1 << 20  # longest open private-key block or <private> span held back for redaction
+
+
+def _open_log(root, task_id):
+    """Create a fresh Tasks/logs/<ID>.check-<UTC stamp>.txt next to split-log's file (O_EXCL: never reuses a name)."""
+    logs = core.inside(core.vault(root) / 'Tasks' / 'logs', [root])
+    logs.mkdir(parents=True, exist_ok=True)
+    stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
+    n = 0
+    while True:
+        path = logs / (f'{task_id}.check-{stamp}.txt' if not n else f'{task_id}.check-{stamp}-{n:03d}.txt')
+        try:
+            return path, open(path, 'x', encoding='utf-8', newline='\n')
+        except FileExistsError:
+            n += 1
+
+
+def _prune(path, task_id):
+    """Keep the file just written plus the newest others, KEEP_CHECK_LOGS in all; names sort by time."""
+    others = sorted((n for n in glob.glob(glob.escape(str(path.parent / f'{task_id}.check-')) + '*.txt') if n != str(path)),
+                    key=lambda n: n[:-4])
+    for old in others[:max(0, len(others) - (KEEP_CHECK_LOGS - 1))]:
+        try: os.remove(old)
+        except OSError: pass
+
+
+def _is_open(text):
+    """True while text holds a private-key BEGIN without its END, or an unclosed <private> span."""
+    pos = 0
+    while (begin := core.PRIVATE_KEY_BEGIN_RE.search(text, pos)):
+        end = text.find(f"-----END {' '.join(begin[1].split())}-----", begin.end())
+        if end < 0: return True
+        pos = end
+    depth = 0
+    for tag in core.PRIVATE_TAG_RE.finditer(text):
+        depth = depth + 1 if not tag[1] else max(0, depth - 1)
+    return depth > 0
+
+
+class _Redactor:
+    """Redact streamed text with core.redact + strip_private. Those work on a whole text, and every pattern except
+    two is confined to one line, so complete lines are redacted one by one. The two multi-line ones (private-key
+    blocks, <private> spans) are held back until closed, up to BLOCK_CAP; past that the rest of the output is
+    dropped and replaced by one marker (fail closed)."""
+
+    def __init__(self):
+        self.pending = ''
+        self.dropping = False
+
+    def feed(self, line):
+        if self.dropping: return ''
+        self.pending += line
+        if _is_open(self.pending):
+            if len(self.pending) <= BLOCK_CAP: return ''
+            self.pending, self.dropping = '', True
+            return '[REDACTED: unclosed secret block; rest of output dropped]\n'
+        text, self.pending = self.pending, ''
+        return core.redact(core.strip_private(text))
+
+    def finish(self):
+        if self.dropping or not self.pending: return ''
+        text, self.pending = self.pending, ''
+        return core.redact(core.strip_private(text))
+
+
+def _stream_tail(root, task_id, command, tail):
+    """Run the command; redact its output line by line into a log file (no raw output reaches disk) and print only
+    the last `tail` lines and the path. Memory stays bounded however long the output is."""
+    try:
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    except OSError as exc:
+        raise CommandNotStarted(exc) from exc
+    path, log = _open_log(root, task_id)
+    decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
+    redactor = _Redactor()
+    shown = collections.deque(maxlen=tail) if tail else None
+    state = {'lines': 0, 'bytes': 0, 'capped': False}
+
+    def emit(text):
+        for line in text.splitlines():
+            state['lines'] += 1
+            if shown is not None: shown.append(line.replace('\x00', ''))
+            if state['capped']: continue
+            data = line + '\n'
+            if state['bytes'] + len(data.encode('utf-8')) > LOG_CAP:
+                state['capped'] = True
+                log.write(f'[ws check log truncated at {LOG_CAP // (1 << 20)} MiB]\n')
+            else:
+                log.write(data)
+                state['bytes'] += len(data.encode('utf-8'))
+
+    try:
+        with log:
+            parts, size, over = [], 0, False
+            while (piece := process.stdout.readline(PIECE)):
+                ended = piece.endswith(b'\n')
+                if over:  # past the cap: consume and discard until the line ends
+                    if ended: over = False
+                    continue
+                parts.append(decoder.decode(piece))
+                size += len(piece)
+                if size > LINE_CAP:  # never redact part of a line: drop the whole line
+                    parts, size, over = [], 0, not ended
+                    emit(redactor.feed(LINE_DROPPED + '\n'))
+                elif ended:
+                    emit(redactor.feed(''.join(parts)))
+                    parts, size = [], 0
+            if parts: emit(redactor.feed(''.join(parts) + decoder.decode(b'', final=True)))
+            emit(redactor.finish())
+    finally:
+        process.stdout.close()
+    code = process.wait()
+    _prune(path, task_id)
+    root_path = Path(root).resolve()
+    relative = path.relative_to(root_path).as_posix() if root_path in path.parents else path.as_posix()
+    if shown: sys.stdout.write(''.join(f'{line}\n' for line in shown))
+    sys.stdout.write(f'full output: {relative} ({state["lines"]} lines)\n')
+    sys.stdout.flush()
+    return code, relative
+
+
+def run(root, task_id, command, next_action=None, expected_sha=None, worker=None, token=None, notes=None, tail=None):
     """Run the command, then checkpoint its result without guessing a next action."""
     task_id = core.claimed_task_id(root, task_id, 'pass the ID: `ws check --task <id> -- <command>`')
     snapshot = core.task_read(root, task_id, ['Next action'])
@@ -74,8 +205,12 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         raise core.WsError('No saved next action; pass `--next "<exact next action>"` before running the check.')
     core.refuse_placeholder_next(core.plain_text(next_action))  # before anything runs
 
+    log_ref = None
     try:
-        code = _stream(command)
+        if tail is None:
+            code = _stream(command)
+        else:
+            code, log_ref = _stream_tail(root, task_id, command, tail)
     except CommandNotStarted as exc:
         detail = core.redact(str(exc.__cause__ or exc))
         hint = ' Pass the words unquoted after --.' if len(command) == 1 and any(c.isspace() for c in command[0]) else ''
@@ -96,6 +231,7 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
             head = core._task_git(root, task_id, 'rev-parse', 'HEAD').strip()
             stamp = core.now().replace('+00:00', 'Z')
             line = f'{CHECK_LINE}{detail} at {head[:7] or "no repo"} on {stamp}'
+            if log_ref: line += f' (full output: {log_ref})'
             lines = [*after['sections']['Evidence'].splitlines(), line]
             ours = [n for n, i in enumerate(lines) if i.startswith(CHECK_LINE)]
             drop = set(ours[:-MAX_CHECK_LINES])  # only ws check's own oldest lines; every other line stays as written
