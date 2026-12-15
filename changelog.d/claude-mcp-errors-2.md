@@ -1,0 +1,1 @@
+Changed: more MCP and recall errors now name their fix (recall detail IDs, private or hidden notes, oversize text, call and item limits, the resume size limit), and a truncated recall detail says how to narrow with a `more` hint.

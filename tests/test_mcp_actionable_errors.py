@@ -6,13 +6,13 @@ import unittest
 from pathlib import Path
 
 from mcp import server
-from ws import answers, core
+from unittest import mock
+
+from ws import answers, core, recall
 
 FIX = re.compile(r'`[^`]+`|--[a-z]|\b(pass|run|use)\b', re.I)
 
 
-# Follow-ups (still bare): recall detail IDs ("Recall ID is too long.", "Invalid knowledge ID.", "No knowledge entry with that ID."),
-# the three oversize validation messages (text, whole call, item count), and the resume safety limit.
 class ActionableErrorTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -61,6 +61,13 @@ class ActionableErrorTests(unittest.TestCase):
             'search_vault bad id': ('search_vault', {'detail': '/etc/passwd'}),
             'missing required field': ('read_task', {}),
             'unknown field': ('read_task', {'id': 'T-1', 'bogus': 1}),
+            'search_vault long id': ('search_vault', {'detail': 'a' * 600}),
+            'search_vault bad knowledge id': ('search_vault', {'detail': 'private:../x'}),
+            'search_vault missing knowledge id': ('search_vault', {'detail': 'private:nope'}),
+            'search_vault hidden note': ('search_vault', {'detail': 'runs/x.md'}),
+            'oversize text': ('remember', {'text': 'x' * (server.MAX_TEXT + 1), 'task': 'T-1'}),
+            'oversize call': ('add_lesson', {'text': 'A long enough lesson text', 'paths': ['p'] * 100, 'bogus': 'y' * (server.MAX_TOTAL + 1)}),
+            'too many items': ('add_lesson', {'text': 'A long enough lesson text', 'paths': ['p'] * (server.MAX_ITEMS + 1)}),
         }
         for label, (tool, args) in cases.items():
             with self.subTest(label):
@@ -73,6 +80,28 @@ class ActionableErrorTests(unittest.TestCase):
         }.items():
             with self.subTest(label):
                 self.assertFix(self.call(tool, **args), label)
+
+    def test_private_note_and_resume_limit_name_a_fix(self):
+        note = self.root / 'vault' / 'secret.md'
+        note.parent.mkdir(parents=True, exist_ok=True)
+        note.write_text('# Secret\n#private body\n', encoding='utf-8')
+        self.assertFix(self.call('search_vault', detail='vault/secret.md'), 'private note')
+        from ws import resume
+        with mock.patch.object(resume, 'MAX_CHARS', 1):
+            with self.assertRaises(core.WsError) as caught:
+                resume.build(self.root, 'T-1')
+        self.assertRegex(str(caught.exception), FIX, 'resume limit names no fix')
+
+    def test_truncated_recall_detail_says_how_to_narrow(self):
+        note = self.root / 'vault' / 'big.md'
+        note.parent.mkdir(parents=True, exist_ok=True)
+        note.write_text('# Big\n' + 'word ' * 6000, encoding='utf-8')
+        result = recall.search(self.root, detail='vault/big.md')
+        self.assertTrue(result['truncated'])
+        self.assertRegex(result['more'], r'narrower query')
+        small = self.root / 'vault' / 'small.md'
+        small.write_text('# Small\nshort', encoding='utf-8')
+        self.assertNotIn('more', recall.search(self.root, detail='vault/small.md'))
 
     def test_claimed_by_someone_else_names_a_fix(self):
         core.claim(self.root, 'T-1', 'other-worker')
