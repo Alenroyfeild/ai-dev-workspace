@@ -7,6 +7,7 @@ A best-effort safety net, not a sandbox: it reads command text, it never runs it
 import base64
 import collections
 import itertools
+import json
 import os
 import posixpath
 import re
@@ -952,6 +953,32 @@ def reason(tool_name, tool_input, cwd=None):
     return why or _edit_reason(*_added(tool_input, cwd))
 
 
+DENIAL_LIMIT = 3  # denials in a row (one session) before the message tells the assistant to stop and ask
+DENIAL_ASK = f'Denied {DENIAL_LIMIT} times in a row: stop trying variants, say what you were trying to do, and ask the user.'
+
+
+def _denial_streak(payload, denied):
+    """Denials in a row for this session, kept in the discipline pack's per-session file; an allowed call resets it.
+    Best effort: no session id, no workspace root for cwd, or an unreadable or corrupt file means no count (0)."""
+    try:
+        session = payload.get('session_id')
+        if not isinstance(session, str) or not session: return 0
+        root = core.find_root(payload.get('cwd') or os.getcwd())  # the same root discipline.hook uses; no workspace means no count
+        path = core.inside(root / '.ws' / 'discipline' / (core.digest_text(session)[:16] + '.json'), [root])
+        try: state = json.loads(path.read_text(encoding='utf-8'))
+        except (OSError, ValueError): state = {}
+        if not isinstance(state, dict): state = {}
+        old = state.get('denials')
+        old = old if isinstance(old, int) and not isinstance(old, bool) and old > 0 else 0
+        new = min(old + 1, 1000) if denied else 0
+        if new == old: return new
+        if new: state['denials'] = new
+        else: state.pop('denials', None)
+        path.parent.mkdir(parents=True, exist_ok=True); core.atomic_write(path, json.dumps(state) + '\n')
+        return new
+    except (OSError, ValueError, TypeError, RuntimeError, RecursionError, core.WsError): return 0  # a guard must never break the tool call
+
+
 def hook(payload, client='claude'):
     """PreToolUse output in the selected client dialect; unknown inputs fail open."""
     allow = {'permission': 'allow'} if client == 'cursor' else {}  # Cursor blocks a permission hook whose output it cannot read
@@ -973,8 +1000,10 @@ def hook(payload, client='claude'):
         payload = {'tool_name': call.get('name'), 'tool_input': mapped,
                    'cwd': paths[0] if isinstance(paths, list) and paths else None}
     why = reason(payload.get('tool_name', ''), payload.get('tool_input'), payload.get('cwd'))
+    streak = _denial_streak(payload, bool(why))
     if not why: return {'decision': 'allow'} if client == 'antigravity' else allow
     why = f'ws guards: {why} If the user really wants this, they can run it themselves or start the assistant with WS_GUARDS=off.'
+    if streak >= DENIAL_LIMIT: why += ' ' + DENIAL_ASK
     if client == 'cursor': return {'permission': 'deny', 'user_message': why, 'agent_message': why}
     if client == 'antigravity': return {'decision': 'deny', 'reason': why}
     return {'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny', 'permissionDecisionReason': why}}
