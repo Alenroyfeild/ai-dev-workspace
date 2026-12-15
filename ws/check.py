@@ -70,7 +70,9 @@ def _stream(command):
 
 
 LOG_CAP = 64 * 1024 * 1024  # log bytes; later output is drained and counted but not written
-PIECE = 1 << 20  # longest piece read at once; a longer line is handled as several lines
+PIECE = 1 << 20  # read size; pieces of one line are joined before redaction
+LINE_CAP = 8 << 20  # longest line redacted as one unit; a longer one is dropped whole
+LINE_DROPPED = '[ws: line over 8 MiB dropped]'
 BLOCK_CAP = 1 << 20  # longest open private-key block or <private> span held back for redaction
 
 
@@ -114,7 +116,7 @@ class _Redactor:
     """Redact streamed text with core.redact + strip_private. Those work on a whole text, and every pattern except
     two is confined to one line, so complete lines are redacted one by one. The two multi-line ones (private-key
     blocks, <private> spans) are held back until closed, up to BLOCK_CAP; past that the rest of the output is
-    dropped and replaced by one marker (fail closed). A line longer than PIECE is processed as several lines."""
+    dropped and replaced by one marker (fail closed)."""
 
     def __init__(self):
         self.pending = ''
@@ -164,9 +166,21 @@ def _stream_tail(root, task_id, command, tail):
 
     try:
         with log:
+            parts, size, over = [], 0, False
             while (piece := process.stdout.readline(PIECE)):
-                text = decoder.decode(piece)  # only an end-of-output piece or one of PIECE bytes lacks a newline
-                if text: emit(redactor.feed(text))
+                ended = piece.endswith(b'\n')
+                if over:  # past the cap: consume and discard until the line ends
+                    if ended: over = False
+                    continue
+                parts.append(decoder.decode(piece))
+                size += len(piece)
+                if size > LINE_CAP:  # never redact part of a line: drop the whole line
+                    parts, size, over = [], 0, not ended
+                    emit(redactor.feed(LINE_DROPPED + '\n'))
+                elif ended:
+                    emit(redactor.feed(''.join(parts)))
+                    parts, size = [], 0
+            if parts: emit(redactor.feed(''.join(parts) + decoder.decode(b'', final=True)))
             emit(redactor.finish())
     finally:
         process.stdout.close()

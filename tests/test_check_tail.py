@@ -86,6 +86,29 @@ class CheckTailTests(Base):
         self.assertIn('ab', result.stdout.splitlines()[0])
         self.assertNotIn('\x00', result.stdout)
 
+    def test_tokens_straddling_the_old_1mib_split_are_redacted(self):
+        ghp, sk = 'ghp_' + 'A' * 36, 'sk-' + 'B' * 40
+        code = (f'import sys; n = (1 << 20) - 10\n'
+                f'sys.stdout.write("x" * (n - 1) + " " + "{ghp}\\n")\n'
+                f'sys.stdout.write("y" * (n - 1) + " " + "{sk}\\n")\n')
+        result = _check(self.root, '--tail', '0', code=code)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (log,) = self.logs()
+        text = log.read_text()
+        for secret in (ghp, sk, ghp[:8], sk[:8]):
+            self.assertNotIn(secret, text)
+        self.assertEqual(len(text.splitlines()), 2)
+
+    def test_line_over_8mib_is_dropped_with_a_marker(self):
+        code = ('import sys; sys.stdout.write("before\\n"); sys.stdout.write("z" * (9 << 20) + "RAWTAIL\\n"); '
+                'sys.stdout.write("after\\n")')
+        result = _check(self.root, '--tail', '5', code=code)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        (log,) = self.logs()
+        self.assertEqual(log.read_text().splitlines(), ['before', '[ws: line over 8 MiB dropped]', 'after'])
+        self.assertNotIn('RAWTAIL', result.stdout)
+        self.assertNotIn('zzzz', result.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()
