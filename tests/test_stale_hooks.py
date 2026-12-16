@@ -160,3 +160,76 @@ class StaleHookTests(Base):
                                         {'hooks': [{'type': 'command', 'command': 'node /gone/bin/ws.js --workspace-root /nowhere check'}]}]
         file.write_text(json.dumps(data))
         self.assertEqual(repo_setup.stale_hooks(root), [])
+
+    def test_refresh_keeps_user_wrapper_that_runs_nudge_and_adds_no_second_reminder(self):
+        repo, root = self.started()
+        wrap = repo / 'wrap.sh'; wrap.write_text('#!/bin/sh\nexec python3 /kit/bin/ws --workspace-root /w nudge --hook\n')
+        file = repo / '.claude/settings.local.json'; data = json.loads(file.read_text())
+        for event in ('Stop', 'PreCompact'): data['hooks'][event] = [{'hooks': [{'type': 'command', 'command': 'sh ' + str(wrap)}]}]
+        file.write_text(json.dumps(data, indent=2) + '\n')
+        state = json.loads((repo / '.ws-start.json').read_text()); state['kit_version'] = '0.0.1'
+        (repo / '.ws-start.json').write_text(json.dumps(state, indent=2) + '\n')
+        cwd = os.getcwd(); os.chdir(repo)
+        try:
+            with mock.patch('ws.setup.detect', return_value=[]), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                repo_setup.start(yes=True)
+        finally: os.chdir(cwd)
+        after = json.loads(file.read_text())['hooks']
+        for event in ('Stop', 'PreCompact'):
+            commands = [h['command'] for g in after[event] for h in g['hooks']]
+            self.assertEqual(commands, ['sh ' + str(wrap)], event)  # the wrapper alone; no plain `ws nudge --hook` beside it
+        self.assertTrue(any('brief --hook' in h['command'] for g in after['SessionStart'] for h in g['hooks']))  # unwrapped events still get ours
+
+    def test_refresh_still_adds_nudge_for_unrelated_user_hook(self):
+        repo, root = self.started()
+        file = repo / '.claude/settings.local.json'; data = json.loads(file.read_text())
+        data['hooks']['Stop'] = [{'hooks': [{'type': 'command', 'command': 'echo done'}]}]
+        file.write_text(json.dumps(data, indent=2) + '\n')
+        state = json.loads((repo / '.ws-start.json').read_text()); state['kit_version'] = '0.0.1'
+        (repo / '.ws-start.json').write_text(json.dumps(state, indent=2) + '\n')
+        cwd = os.getcwd(); os.chdir(repo)
+        try:
+            with mock.patch('ws.setup.detect', return_value=[]), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                repo_setup.start(yes=True)
+        finally: os.chdir(cwd)
+        commands = [h['command'] for g in json.loads(file.read_text())['hooks']['Stop'] for h in g['hooks']]
+        self.assertEqual(len(commands), 2); self.assertIn('echo done', commands); self.assertTrue(any('nudge --hook' in c for c in commands))
+
+    def refreshed_hooks(self, repo, event, command, script=None):
+        file = repo / '.claude/settings.local.json'; data = json.loads(file.read_text())
+        data['hooks'][event] = [{'hooks': [{'type': 'command', 'command': command}]}]
+        file.write_text(json.dumps(data, indent=2) + '\n')
+        state = json.loads((repo / '.ws-start.json').read_text()); state['kit_version'] = '0.0.1'
+        (repo / '.ws-start.json').write_text(json.dumps(state, indent=2) + '\n')
+        cwd = os.getcwd(); os.chdir(repo)
+        try:
+            with mock.patch('ws.setup.detect', return_value=[]), redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
+                repo_setup.start(yes=True)
+        finally: os.chdir(cwd)
+        return [h['command'] for g in json.loads(file.read_text())['hooks'][event] for h in g['hooks']]
+
+    def test_comment_or_echo_never_stands_in_for_the_guard_or_nudge(self):
+        from ws import upgrade
+        for command in ('true # ws guard --hook', 'echo "ws guard --hook"'):
+            self.assertFalse(upgrade._wraps_hook(command, 'python3 /k/bin/ws --workspace-root /w guard --hook --client antigravity', '/'))
+        self.assertFalse(upgrade._wraps_hook(None, 'x ws nudge --hook')); self.assertFalse(upgrade._wraps_hook(['a'], 'x ws nudge --hook'))
+        repo, root = self.started()
+        commands = self.refreshed_hooks(repo, 'Stop', 'true')
+        self.assertTrue(any('nudge --hook' in c for c in commands))
+
+    def test_wrapper_script_outside_the_repo_is_not_honoured(self):
+        repo, root = self.started()
+        outside = repo.parent / 'outside.sh'; outside.write_text('exec python3 /kit/bin/ws nudge --hook\n')
+        commands = self.refreshed_hooks(repo, 'Stop', 'sh ' + str(outside))
+        self.assertEqual(len(commands), 2); self.assertTrue(any('nudge --hook' in c and 'outside.sh' not in c for c in commands))
+
+    def test_commented_out_nudge_in_script_is_not_a_wrapper_and_relative_script_resolves_in_repo(self):
+        repo, root = self.started()
+        (repo / 'off.sh').write_text('#!/bin/sh\n  # ws nudge --hook\n')
+        commands = self.refreshed_hooks(repo, 'Stop', 'sh off.sh')
+        self.assertEqual(len(commands), 2)
+        (repo / 'on.sh').write_text('exec python3 /k/bin/ws nudge --hook\n')
+        other = os.getcwd(); os.chdir(repo.parent)  # cwd is not the repo: the relative path must still resolve against it
+        try: commands = self.refreshed_hooks(repo, 'Stop', 'sh on.sh')
+        finally: os.chdir(other)
+        self.assertEqual(commands, ['sh on.sh'])

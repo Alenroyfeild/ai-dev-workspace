@@ -62,6 +62,30 @@ def managed_command(command):
             and (len(rest) == 2 or rest[2] == '--client' and rest[3] in ('claude', 'codex', 'cursor', 'gemini', 'vscode', 'antigravity')))
 
 
+def _wraps_hook(command, want, root=None):
+    """True when a user command (or a small script inside `root` it runs) already calls the same `ws <sub> --hook` we would add, so adding ours would double it.
+    Never true for guard (a comment must not switch off a safety hook) and never reads a script outside `root`."""
+    if not isinstance(command, str) or not isinstance(want, str): return False
+    sub = re.search(r'\b(brief|nudge|paste)\s+--hook\b', want)
+    if not sub: return False
+    pattern = re.compile(r'\bws\b.*\b' + sub.group(1) + r'\s+--hook\b', re.S)
+    live = lambda text: '\n'.join(line for line in text.splitlines() if not line.lstrip().startswith('#'))  # a commented-out call does not run
+    if pattern.search(live(command)): return True
+    if root is None: return False
+    try:
+        tokens = shlex.split(command, posix=not core.WINDOWS)
+        top = Path(root).resolve()
+    except (ValueError, OSError): return False
+    for token in tokens[:6]:
+        try:
+            file = Path(token).expanduser()
+            file = (file if file.is_absolute() else top / file).resolve()  # relative to the repo, not the process cwd
+            if top not in file.parents or not file.is_file() or file.stat().st_size > 65536: continue
+            if pattern.search(live(file.read_text(encoding='utf-8', errors='replace'))): return True
+        except (OSError, ValueError): continue
+    return False
+
+
 def hooks(old, new, allow_new=(), remove=()):
     """Replace only our hook commands (recognized by `ws brief|nudge --hook`); keep every other setting."""
     try:

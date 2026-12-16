@@ -1,0 +1,1 @@
+Fixed: ws start no longer adds a second ws nudge reminder when your Stop or PreCompact hook is your own wrapper (a command, or a script inside the repo) that runs ws nudge, brief or paste --hook; ws still adds its guard hook regardless, and ws doctor does not check wrappers.
