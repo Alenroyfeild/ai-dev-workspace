@@ -2671,7 +2671,7 @@ def _memory_check(root, task_id, meta, next_action):
     return f'Memory check: written at {saved[:7]}; {"; ".join(parts)} (verify before acting).' if parts else ''
 
 
-_CHECK_EVIDENCE_RE = re.compile(r'^- Check passed \(exit 0\): (.+) at (no repo|[0-9a-f]{7,64}) on \S+$')
+_CHECK_EVIDENCE_RE = re.compile(r'^- Check passed \(exit 0\): (.+) at (no repo|no-git|[0-9a-f]{7,64}) on \S+$')
 
 
 def _check_freshness(root, task_id, evidence):
@@ -2682,7 +2682,7 @@ def _check_freshness(root, task_id, evidence):
         command, sha = found[-1].groups()
         head = _task_git(root, task_id, 'rev-parse', 'HEAD').strip()
         if not head: return ''  # no repo or git failed: nothing reliable to compare
-        known = sha != 'no repo' and _task_git(root, task_id, 'rev-parse', '--verify', '--quiet', sha + '^{commit}').strip()
+        known = sha not in ('no repo', 'no-git') and _task_git(root, task_id, 'rev-parse', '--verify', '--quiet', sha + '^{commit}').strip()
         if not known: return "Last passing check's commit is not in this repo; rerun it."
         short = _task_git(root, task_id, 'rev-parse', '--short', known).strip() or sha[:7]
         count = _task_git(root, task_id, 'rev-list', '--count', f'{known}..{head}').strip()
