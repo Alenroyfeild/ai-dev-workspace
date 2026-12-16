@@ -89,10 +89,10 @@ def _runs_ws(segment, sub):
     """True when the command-position `segment` is `ws <sub> --hook` (ws, <path>/ws, ws-python -m ws, python[3] -m ws, python[3] <path>/bin/ws)."""
     path = PureWindowsPath if core.WINDOWS else PurePath
     head, rest = segment[0], segment[1:]
-    if path(head).name == 'ws': pass
+    if path(head).name.lower() in ('ws', 'ws.exe'): pass  # py -3 / pythonw launchers are a known limit
     elif path(head).name == 'ws-python' or _PY.fullmatch(path(head).name):
         if rest[:2] == ['-m', 'ws']: rest = rest[2:]
-        elif path(head).name != 'ws-python' and rest and path(rest[0]).name == 'ws' and path(rest[0]).parent.name == 'bin': rest = rest[1:]
+        elif path(head).name != 'ws-python' and rest and path(rest[0]).name.lower() in ('ws', 'ws.exe') and path(rest[0]).parent.name == 'bin': rest = rest[1:]
         else: return False
     else: return False
     if rest[:1] == ['--workspace-root']: rest = rest[2:]
@@ -108,7 +108,7 @@ def _wraps_hook(command, want, root=None):
     sub = re.search(r'\b(brief|nudge|paste)\s+--hook\b', want)
     if not sub: return False
     sub = sub.group(1)
-    live = lambda text: any(_runs_ws(seg, sub) for seg in _invocations(text))
+    live = lambda text: len(text) <= 65536 and any(_runs_ws(seg, sub) for seg in _invocations(text))
     if live(command): return True
     if root is None: return False
     try:
