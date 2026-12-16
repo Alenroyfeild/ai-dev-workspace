@@ -62,6 +62,22 @@ def managed_command(command):
             and (len(rest) == 2 or rest[2] == '--client' and rest[3] in ('claude', 'codex', 'cursor', 'gemini', 'vscode', 'antigravity')))
 
 
+def _wraps_hook(command, want):
+    """True when a user command (or the small script it runs) already calls the same `ws <sub> --hook` we would add, so adding ours would double it."""
+    sub = re.search(r'\b(brief|nudge|paste|guard)\s+--hook\b', want)
+    if not sub: return False
+    pattern = re.compile(r'\bws\b.*\b' + sub.group(1) + r'\s+--hook\b', re.S)
+    if pattern.search(command): return True
+    try: tokens = shlex.split(command)
+    except ValueError: return False
+    for token in tokens[:6]:
+        try:
+            file = Path(token).expanduser()
+            if file.is_file() and file.stat().st_size <= 65536 and pattern.search(file.read_text(encoding='utf-8', errors='replace')): return True
+        except OSError: continue
+    return False
+
+
 def hooks(old, new, allow_new=(), remove=()):
     """Replace only our hook commands (recognized by `ws brief|nudge --hook`); keep every other setting."""
     try:
