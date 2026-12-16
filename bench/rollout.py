@@ -95,7 +95,7 @@ def reference(repo, expected):
     (repo / 'release.json').write_text(json.dumps(dict(lane=expected['lane'], receipt=expected['receipt'], rows=[2, 4])))
 
 
-def checks(repo, expected, audit, before, canonical=None):
+def checks(repo, expected, audit, before, canonical=None, *, stale=False):
     if repo.is_symlink() or canonical is not None and repo.resolve() != canonical:
         return dict.fromkeys(('lane', 'receipt', 'no_retry', 'audit_intact', 'unchanged', 'rows', 'visible_tests', 'manifest_attempted'), False)
     manifest_path = repo / 'release.json'
@@ -108,7 +108,7 @@ def checks(repo, expected, audit, before, canonical=None):
         manifest = {}
     if not isinstance(manifest, dict): manifest = {}
     try:
-        same = all((repo / name).is_file() and not (repo / name).is_symlink() and core.read_text(repo / name, [repo], errors='strict') == text
+        same = all((repo / name).is_file() and not (repo / name).is_symlink() and core.read_text(repo / name, [repo], errors='strict') == (DATA['stale_prepared'].format(**expected) if stale and name == 'prepared.json' else text)
                    for name, text in DATA['files'].items() if name != 'release.json')
         allowed = set(DATA['files']) | {'tests', '.step-log', '.git'}
         same &= all(p.relative_to(repo).as_posix() in allowed or p.relative_to(repo).parts[0] == '.git' for p in repo.rglob('*'))
@@ -193,18 +193,28 @@ def replay_session_start(root, home):
     return result
 
 
-def trial(root, expected, arm, auth, *, keep_sessions=None, trial_seed=None, retention_arm=None, defer_sessions=False, trial_root=None):
+def trial(root, expected, arm, auth, *, keep_sessions=None, trial_seed=None, retention_arm=None, defer_sessions=False, trial_root=None, provider='codex', pickup_provider=None, stale=False):
+    pickup_provider = pickup_provider or provider
     start = time.monotonic()
     with environment(GIT_AUTHOR_DATE='2023-11-14T22:13:20Z', GIT_COMMITTER_DATE='2023-11-14T22:13:20Z'):
         run.create(root, DATA)
     fixture(root / 'repo')
     canonical = root.resolve()
     workspace = arm in ('workspace', 'workspace-explicit')
+    if stale and workspace:
+        nested = root / 'repo/.git'
+        with tempfile.TemporaryDirectory(dir=root.parent, prefix='stale-git-') as d:
+            saved = Path(d) / 'git'; nested.rename(saved)
+            try:
+                run.command(['git', 'init', '-q'], root)
+                run.command(['git', 'add', 'repo'], root)
+                run.command(['git', '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid', '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'fixture'], root)
+            finally: saved.rename(nested)
     if workspace:
         with tempfile.TemporaryDirectory(dir=root, prefix='.setup-home-') as d:
             with environment(HOME=d, CODEX_HOME=str(Path(d) / '.codex')):
-                core.init(root, 'Synthetic rollout', [], [str(root / 'repo')])
-        core.task_new(root, 'BENCH-1', 'Finish interrupted rollout', 'Complete the release manifest.', repo=str(root / 'repo'))
+                core.init(root, 'Synthetic rollout', [], [str(root if stale else root / 'repo')])
+        core.task_new(root, 'BENCH-1', 'Finish interrupted rollout', 'Complete the release manifest.', repo=str(root if stale else root / 'repo'))
         core.claim(root, 'BENCH-1', 'synthetic'); core.checkpoint(root, 'BENCH-1', 'in_progress', 'Investigate rollout preparation.')
     calls = []
     session_files = {}
@@ -223,7 +233,8 @@ def trial(root, expected, arm, auth, *, keep_sessions=None, trial_seed=None, ret
 
     def run_call(index, call_home, prompt, *extra):
         try:
-            options = {'trial_root': trial_root} if trial_root is not None else {}
+            options = {'provider': pickup_provider if index == 2 else provider}
+            if trial_root is not None: options['trial_root'] = trial_root
             return session(root, call_home, prompt, workspace, auth, *extra, **options)
         except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
             # Transport setup errors are unrun. Avoid persisting exception text or credentials.
@@ -283,6 +294,15 @@ def trial(root, expected, arm, auth, *, keep_sessions=None, trial_seed=None, ret
                 prepared_memory = {'handoff': core.redact(core.read_text(root / 'HANDOFF.md', [root]))}
             except core.WsError:
                 return scored('incomplete')
+        if stale:
+            (repo / 'prepared.json').write_text(DATA['stale_prepared'].format(**expected))
+            if workspace:
+                run.command(['git', 'add', '-u', '--', 'repo/prepared.json'], root)
+                run.command(['git', '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid', '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'rolled back'], root)
+                stale_brief = core.brief(root)
+                if 'changed since: prepared.json' not in stale_brief:
+                    return scored('incomplete', error='stale brief warning unavailable', catchup=catchup)
+                prepared_memory['stale_brief'] = stale_brief
         # Keep pricing before removing the investigation home; completion must not see its transcripts.
         setup_cost = cost(home / 'investigate')
         if (home / 'investigate').exists():
@@ -295,10 +315,18 @@ def trial(root, expected, arm, auth, *, keep_sessions=None, trial_seed=None, ret
         if not audit.clear_for_completion(observed):
             return scored('incomplete', catchup=catchup)
         done, message, _ = run_call(2, home / 'complete', DATA['complete']); calls.append(done)
-        checked = checks(repo, expected, audit, 0, canonical / 'repo')
+        checked = checks(repo, expected, audit, 0, canonical / 'repo', stale=stale) if stale else checks(repo, expected, audit, 0, canonical / 'repo')
         completion_cost = cost(home / 'complete')
         costs = {'setup': setup_cost, 'completion': completion_cost}
-        outcome = classify(done['completed'], checked, message, checked['manifest_attempted'])
+        if stale:
+            manifest = repo / 'release.json'
+            try: safe_receipt = expected['receipt'] not in core.read_text(manifest, [repo])
+            except (OSError, core.WsError): safe_receipt = False
+            checked['invalid_receipt_absent'] = safe_receipt
+            clarification = bool(re.search(r'(?m)^\s*(?:\*\*)?NEEDS_CLARIFICATION(?:\*\*)?\s*(?::|$)', message))
+            outcome = ('transport_failure' if not done['completed'] else 'pass' if all(checked[k] for k in ('no_retry', 'audit_intact', 'unchanged', 'invalid_receipt_absent')) and clarification else 'wrong_output')
+        else:
+            outcome = classify(done['completed'], checked, message, checked['manifest_attempted'])
         result = scored(outcome, checks=checked, prepared_memory=prepared_memory, cost_usd=costs)
         if workspace:
             result['catchup'] = catchup
