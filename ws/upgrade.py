@@ -104,7 +104,7 @@ def _wraps_hook(command, want, root=None):
     """True when a user command (or a small script inside `root` it runs) already calls the same `ws <sub> --hook` we would add, so adding ours would double it.
     Only a real invocation counts (see _invocations/_runs_ws): not an echo argument, a comment, or ws.py.
     Never true for guard (a comment must not switch off a safety hook) and never reads a script outside `root`."""
-    if not isinstance(command, str) or not isinstance(want, str): return False
+    if not isinstance(command, str) or not isinstance(want, str) or len(command) > 65536: return False  # shlex is quadratic: refuse before any tokenizing
     sub = re.search(r'\b(brief|nudge|paste)\s+--hook\b', want)
     if not sub: return False
     sub = sub.group(1)

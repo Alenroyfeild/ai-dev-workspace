@@ -26,6 +26,12 @@ class WrapsHookStrictTests(unittest.TestCase):
         self.assertFalse(upgrade._wraps_hook('ws nudge --hook ' + 'a' * (2 * 1024 * 1024), NUDGE))
         self.assertLess(time.monotonic() - start, 1)
 
+    def test_huge_command_with_root_is_refused_quickly(self):
+        start = time.monotonic()
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertFalse(upgrade._wraps_hook('sh s.sh ' + 'a' * (2 * 1024 * 1024), NUDGE, tmp))
+        self.assertLess(time.monotonic() - start, 1)
+
     def test_scripts_follow_the_same_rules(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
