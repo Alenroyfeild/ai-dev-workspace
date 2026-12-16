@@ -110,6 +110,7 @@ def hooks(old, new, allow_new=(), remove=(), root=None):
                     found[event] = found.get(event, 0) + 1
                     want = desired[event][0]; changed |= group != want; groups[index] = want
         additions = set(desired) - set(found)
+        # All-or-nothing per event: fine while each event has at most one wrappable (brief|nudge|paste) hook; split per hook if that changes.
         for event in list(additions):  # a user's own wrapper that already runs this ws hook stays the only one (our guard is never matched)
             have = data.get('hooks', {}).get(event)
             if not isinstance(have, list): continue
