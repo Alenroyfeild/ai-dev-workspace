@@ -227,10 +227,10 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
             raise core.WsError(core.conflict_hint(task_id))
         sha = expected_sha if expected_sha is not None else after['sha']
         if code == 0:
-            detail = core.redact(core.strip_private(shlex.join(command)))[:160]
+            detail = " ".join(core.redact(core.strip_private(shlex.join(command))).splitlines())[:160]
             head = core._task_git(root, task_id, 'rev-parse', 'HEAD').strip()
             stamp = core.now().replace('+00:00', 'Z')
-            line = f'{CHECK_LINE}{detail} at {head[:7] or "no repo"} on {stamp}'
+            line = f'{CHECK_LINE}{detail} at {head[:7] or "no-git"} on {stamp}'
             if log_ref: line += f' (full output: {log_ref})'
             lines = [*after['sections']['Evidence'].splitlines(), line]
             ours = [n for n, i in enumerate(lines) if i.startswith(CHECK_LINE)]

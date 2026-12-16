@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from test_ws import Base
-from testutil import run_ws
+from testutil import run_ws, seeded_repo
 from ws import core
 
 
@@ -40,12 +40,27 @@ class CheckFuseTests(Base):
         saved = core.task_read(self.root, 'T-1', ['Evidence', 'Failures'])
         line = saved['sections']['Evidence']
         self.assertIn('Check passed (exit 0)', line)
-        self.assertIn('-c pass', line)
+        self.assertIn('-c pass at no-git', line)
         self.assertRegex(line, r'on \d{4}-\d\d-\d\dT[\d:]+Z')
         self.assertNotIn('exit code', saved['sections']['Failures'])
         run_ws('--workspace-root', self.root, 'check', '--task', 'T-1', '--', sys.executable, '-c', 'pass')
         again = core.task_read(self.root, 'T-1', ['Evidence'])['sections']['Evidence']
         self.assertEqual(len(again.splitlines()), 2)  # earlier evidence is kept
+
+    def test_evidence_cli_shows_task_repo_head_on_one_line(self):
+        repo = self.root / 'repo'
+        seeded_repo(repo, 'main', {'example.txt': 'fixture'})
+        head = subprocess.check_output(['git', 'rev-parse', '--short=7', 'HEAD'], cwd=repo, text=True).strip()
+        core.task_new(self.root, 'GIT-1', 'Fixture with a repo', repo='repo')
+        core.claim(self.root, 'GIT-1', 'synthetic')
+        core.checkpoint(self.root, 'GIT-1', 'in_progress', 'Run the focused check.')
+        result = run_ws('--workspace-root', self.root, 'check', '--task', 'GIT-1', '--',
+                        sys.executable, '-c', 'pass', 'first\nsecond')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        evidence = run_ws('--workspace-root', self.root, 'task', 'show', 'GIT-1', '--section', 'Evidence')
+        self.assertEqual(evidence.returncode, 0, evidence.stderr)
+        line, = json.loads(evidence.stdout)['sections']['Evidence'].splitlines()
+        self.assertRegex(line, rf'first second.* at {head} on \d{{4}}-\d\d-\d\dT[\d:]+Z')
 
     def test_evidence_keeps_foreign_lines_and_caps_check_lines(self):
         path = core.existing_task_path(self.root, 'T-1')
