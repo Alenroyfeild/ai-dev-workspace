@@ -222,3 +222,14 @@ class StaleHookTests(Base):
         outside = repo.parent / 'outside.sh'; outside.write_text('exec python3 /kit/bin/ws nudge --hook\n')
         commands = self.refreshed_hooks(repo, 'Stop', 'sh ' + str(outside))
         self.assertEqual(len(commands), 2); self.assertTrue(any('nudge --hook' in c and 'outside.sh' not in c for c in commands))
+
+    def test_commented_out_nudge_in_script_is_not_a_wrapper_and_relative_script_resolves_in_repo(self):
+        repo, root = self.started()
+        (repo / 'off.sh').write_text('#!/bin/sh\n  # ws nudge --hook\n')
+        commands = self.refreshed_hooks(repo, 'Stop', 'sh off.sh')
+        self.assertEqual(len(commands), 2)
+        (repo / 'on.sh').write_text('exec python3 /k/bin/ws nudge --hook\n')
+        other = os.getcwd(); os.chdir(repo.parent)  # cwd is not the repo: the relative path must still resolve against it
+        try: commands = self.refreshed_hooks(repo, 'Stop', 'sh on.sh')
+        finally: os.chdir(other)
+        self.assertEqual(commands, ['sh on.sh'])

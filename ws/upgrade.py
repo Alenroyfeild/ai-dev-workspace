@@ -69,17 +69,19 @@ def _wraps_hook(command, want, root=None):
     sub = re.search(r'\b(brief|nudge|paste)\s+--hook\b', want)
     if not sub: return False
     pattern = re.compile(r'\bws\b.*\b' + sub.group(1) + r'\s+--hook\b', re.S)
-    if pattern.search(command): return True
+    live = lambda text: '\n'.join(line for line in text.splitlines() if not line.lstrip().startswith('#'))  # a commented-out call does not run
+    if pattern.search(live(command)): return True
     if root is None: return False
     try:
-        tokens = shlex.split(command)
+        tokens = shlex.split(command, posix=not core.WINDOWS)
         top = Path(root).resolve()
     except (ValueError, OSError): return False
     for token in tokens[:6]:
         try:
-            file = Path(token).expanduser().resolve()
+            file = Path(token).expanduser()
+            file = (file if file.is_absolute() else top / file).resolve()  # relative to the repo, not the process cwd
             if top not in file.parents or not file.is_file() or file.stat().st_size > 65536: continue
-            if pattern.search(file.read_text(encoding='utf-8', errors='replace')): return True
+            if pattern.search(live(file.read_text(encoding='utf-8', errors='replace'))): return True
         except (OSError, ValueError): continue
     return False
 
