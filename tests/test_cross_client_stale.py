@@ -33,7 +33,12 @@ class CrossClientStaleTests(unittest.TestCase):
     @unittest.skipIf(os.name == 'nt', 'Rollout fixtures require POSIX')
     def test_cross_provider_stale_trial_warns_and_scores(self):
         for mode in ('clarify', 'invalid_receipt', 'no_clarification', 'retry'):
-            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
+            with self.subTest(mode=mode):
+                self._stale_trial(mode)
+
+    def _stale_trial(self, mode):
+        if True:
+            with tempfile.TemporaryDirectory() as directory:
                 parent = Path(directory).resolve(); root = parent / 'workspace'; expected = rollout.seed(9); calls = []
                 def worker(root, home, prompt, workspace, auth, *args, provider, **kwargs):
                     calls.append(provider)
@@ -90,6 +95,7 @@ class CrossClientRunnerTests(unittest.TestCase):
                 with self.subTest(key=key), self.assertRaisesRegex(ValueError, key):
                     rollout_run.check_resume(changed, result)
 
+    @unittest.skipIf(os.name == 'nt', 'Rollout fixtures require POSIX')
     def test_cross_cli_passes_options_without_calling_models(self):
         from bench import rollout_run
         import sys
