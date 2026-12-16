@@ -86,7 +86,7 @@ def _wraps_hook(command, want, root=None):
     return False
 
 
-def hooks(old, new, allow_new=(), remove=()):
+def hooks(old, new, allow_new=(), remove=(), root=None):
     """Replace only our hook commands (recognized by `ws brief|nudge --hook`); keep every other setting."""
     try:
         data, desired = json.loads(old.lstrip('\ufeff')), json.loads(new)['hooks']
@@ -110,6 +110,12 @@ def hooks(old, new, allow_new=(), remove=()):
                     found[event] = found.get(event, 0) + 1
                     want = desired[event][0]; changed |= group != want; groups[index] = want
         additions = set(desired) - set(found)
+        for event in list(additions):  # a user's own wrapper that already runs this ws hook stays the only one (our guard is never matched)
+            have = data.get('hooks', {}).get(event)
+            if not isinstance(have, list): continue
+            commands = [h.get('command') for g in have if isinstance(g, dict) for h in (g.get('hooks') if isinstance(g.get('hooks'), list) else [g]) if isinstance(h, dict)]
+            wanted = [h.get('command', '') for e in desired[event] for h in (e.get('hooks') if isinstance(e.get('hooks'), list) else [e]) if isinstance(h, dict)]
+            if wanted and all(any(_wraps_hook(c, w, root) for c in commands) for w in wanted): additions.discard(event)
         if additions - {'UserPromptSubmit', 'beforeSubmitPrompt', 'BeforeAgent', *allow_new} or any(n != 1 for n in found.values()):
             return None  # Missing lifecycle hooks or duplicate handlers need review.
         for event in additions:

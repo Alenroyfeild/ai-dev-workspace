@@ -1033,7 +1033,7 @@ def connect(root, client, write=False, skills=False, verify=False):
         with lock(root):
             merged = hooks(path.read_text(encoding='utf-8'), candidate,
                            allow_new=('PreToolUse',) if client == 'antigravity' else (),
-                           remove=('PreToolUse',) if client == 'antigravity' and 'PreToolUse' not in generated['hooks'] else ()) if path.exists() else candidate
+                           remove=('PreToolUse',) if client == 'antigravity' and 'PreToolUse' not in generated['hooks'] else (), root=root) if path.exists() else candidate
             collisions = []
             if merged is not None: atomic_write(path, merged)
             else: write_preserving(path, candidate.encode(), collisions)

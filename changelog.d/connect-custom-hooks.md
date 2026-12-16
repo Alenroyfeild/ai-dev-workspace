@@ -1,0 +1,1 @@
+Fixed: ws connect (Codex, Cursor, VS Code, Antigravity) no longer adds a second ws nudge, brief or paste reminder when your own hook is a wrapper (a command, or a script inside the repo) that already runs it; ws still adds its guard hook regardless.
