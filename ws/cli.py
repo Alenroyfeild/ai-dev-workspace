@@ -620,7 +620,7 @@ def _main(argv=None):
             out(demo.run()); return 0
         if a.cmd == 'start':
             from . import repo
-            if a.workspace_root: raise core.WsError('Run ws start inside the code repo; no --workspace-root is needed.')
+            if a.workspace_root: raise core.WsError('ws start does not take --workspace-root; run it again without the flag, inside the code repo.')
             try: result = repo.start(a.yes, a.dry_run, a.workspace, a.undo, a.memory_dir, a.no_import, delete_memory=a.delete_memory, assistants=a.assistants, diff=a.diff)
             except core.WsError: raise  # already says what to do; the prefix below is for unexpected file errors
             except (OSError, ValueError) as exc: raise core.WsError('Repo setup stopped; review local files before retrying: ' + str(exc))
