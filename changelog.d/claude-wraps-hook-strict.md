@@ -1,0 +1,1 @@
+Fixed: `ws start`, `ws connect` and `ws upgrade` only treat a user hook as already running our `ws brief|nudge|paste --hook` when it really invokes `ws` (or `python3 -m ws`, `ws-python -m ws`, `python3 <path>/bin/ws`) at a command position; an echoed string, `ws.py`, a trailing comment or a quoted mention no longer silently drops our reminder.
