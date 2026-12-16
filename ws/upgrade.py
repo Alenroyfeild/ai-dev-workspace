@@ -62,15 +62,54 @@ def managed_command(command):
             and (len(rest) == 2 or rest[2] == '--client' and rest[3] in ('claude', 'codex', 'cursor', 'gemini', 'vscode', 'antigravity')))
 
 
+_SEGMENT_BREAKS = frozenset({';', '&', '&&', '|', '||', '|&', '(', ')', ';;'})
+_PY = re.compile(r'python(?:\d+(?:\.\d+)?)?(?:\.exe)?')
+
+
+def _invocations(text):
+    """Yield (program-args) token lists for every command-position segment of `text`: split on ; & && || |, comments dropped,
+    quoted text stays one token (so `echo "ws nudge --hook"` is an echo argument), leading exec/env/command/VAR=x removed.
+    Known limit: a call after `then`/`do`/`else` is not at a command position here, so it is not counted (we add ours; a double reminder is the safe error)."""
+    for line in text.splitlines():
+        try:
+            lex = shlex.shlex(line, posix=not core.WINDOWS, punctuation_chars=';&|()')
+            lex.whitespace_split, lex.commenters = True, '#'
+            tokens = list(lex)
+        except ValueError: continue
+        if core.WINDOWS: tokens = [t[1:-1] if len(t) > 1 and t[0] == t[-1] == '"' else t for t in tokens]
+        segment = []
+        for token in [*tokens, ';']:
+            if token not in _SEGMENT_BREAKS: segment.append(token); continue
+            while segment and (segment[0] in ('exec', 'env', 'command') or re.fullmatch(r'[A-Za-z_]\w*=.*', segment[0])): segment.pop(0)
+            if segment: yield segment
+            segment = []
+
+
+def _runs_ws(segment, sub):
+    """True when the command-position `segment` is `ws <sub> --hook` (ws, <path>/ws, ws-python -m ws, python[3] -m ws, python[3] <path>/bin/ws)."""
+    path = PureWindowsPath if core.WINDOWS else PurePath
+    head, rest = segment[0], segment[1:]
+    if path(head).name.lower() in ('ws', 'ws.exe'): pass  # py -3 / pythonw launchers are a known limit
+    elif path(head).name == 'ws-python' or _PY.fullmatch(path(head).name):
+        if rest[:2] == ['-m', 'ws']: rest = rest[2:]
+        elif path(head).name != 'ws-python' and rest and path(rest[0]).name.lower() in ('ws', 'ws.exe') and path(rest[0]).parent.name == 'bin': rest = rest[1:]
+        else: return False
+    else: return False
+    if rest[:1] == ['--workspace-root']: rest = rest[2:]
+    elif rest[:1] and rest[0].startswith('--workspace-root='): rest = rest[1:]
+    return rest[:2] == [sub, '--hook']
+
+
 def _wraps_hook(command, want, root=None):
     """True when a user command (or a small script inside `root` it runs) already calls the same `ws <sub> --hook` we would add, so adding ours would double it.
+    Only a real invocation counts (see _invocations/_runs_ws): not an echo argument, a comment, or ws.py.
     Never true for guard (a comment must not switch off a safety hook) and never reads a script outside `root`."""
-    if not isinstance(command, str) or not isinstance(want, str): return False
+    if not isinstance(command, str) or not isinstance(want, str) or len(command) > 65536: return False  # shlex is quadratic: refuse before any tokenizing
     sub = re.search(r'\b(brief|nudge|paste)\s+--hook\b', want)
     if not sub: return False
-    pattern = re.compile(r'\bws\b.*\b' + sub.group(1) + r'\s+--hook\b', re.S)
-    live = lambda text: '\n'.join(line for line in text.splitlines() if not line.lstrip().startswith('#'))  # a commented-out call does not run
-    if pattern.search(live(command)): return True
+    sub = sub.group(1)
+    live = lambda text: len(text) <= 65536 and any(_runs_ws(seg, sub) for seg in _invocations(text))
+    if live(command): return True
     if root is None: return False
     try:
         tokens = shlex.split(command, posix=not core.WINDOWS)
@@ -81,7 +120,7 @@ def _wraps_hook(command, want, root=None):
             file = Path(token).expanduser()
             file = (file if file.is_absolute() else top / file).resolve()  # relative to the repo, not the process cwd
             if top not in file.parents or not file.is_file() or file.stat().st_size > 65536: continue
-            if pattern.search(live(file.read_text(encoding='utf-8', errors='replace'))): return True
+            if live(file.read_text(encoding='utf-8', errors='replace')): return True
         except (OSError, ValueError): continue
     return False
 
