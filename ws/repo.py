@@ -650,7 +650,7 @@ def render(repo, root, clients, prior, plugin=False):
             if not isinstance(hooks.get(event, []), list): raise core.WsError('Invalid local hook event: ' + name)
             have = [h.get('command', '') for g in hooks.get(event, []) if isinstance(g, dict) for h in (g.get('hooks') if isinstance(g.get('hooks'), list) else [g]) if isinstance(h, dict)]
             # A user's own wrapper that already runs this ws hook stays the only one; adding ours would remind twice.
-            entries = [e for e in entries if not any(upgrade._wraps_hook(c, h.get('command', '')) for c in have if isinstance(c, str) for h in (e.get('hooks') if isinstance(e.get('hooks'), list) else [e]) if isinstance(h, dict))]
+            entries = [e for e in entries if not any(upgrade._wraps_hook(c, h.get('command', ''), repo) for c in have if isinstance(c, str) for h in (e.get('hooks') if isinstance(e.get('hooks'), list) else [e]) if isinstance(h, dict))]
             if entries: hooks[event] = hooks.get(event, []) + entries
         desired[name] = (json.dumps(data, indent=2) + '\n').encode()
     for client in clients:

@@ -62,19 +62,25 @@ def managed_command(command):
             and (len(rest) == 2 or rest[2] == '--client' and rest[3] in ('claude', 'codex', 'cursor', 'gemini', 'vscode', 'antigravity')))
 
 
-def _wraps_hook(command, want):
-    """True when a user command (or the small script it runs) already calls the same `ws <sub> --hook` we would add, so adding ours would double it."""
-    sub = re.search(r'\b(brief|nudge|paste|guard)\s+--hook\b', want)
+def _wraps_hook(command, want, root=None):
+    """True when a user command (or a small script inside `root` it runs) already calls the same `ws <sub> --hook` we would add, so adding ours would double it.
+    Never true for guard (a comment must not switch off a safety hook) and never reads a script outside `root`."""
+    if not isinstance(command, str) or not isinstance(want, str): return False
+    sub = re.search(r'\b(brief|nudge|paste)\s+--hook\b', want)
     if not sub: return False
     pattern = re.compile(r'\bws\b.*\b' + sub.group(1) + r'\s+--hook\b', re.S)
     if pattern.search(command): return True
-    try: tokens = shlex.split(command)
-    except ValueError: return False
+    if root is None: return False
+    try:
+        tokens = shlex.split(command)
+        top = Path(root).resolve()
+    except (ValueError, OSError): return False
     for token in tokens[:6]:
         try:
-            file = Path(token).expanduser()
-            if file.is_file() and file.stat().st_size <= 65536 and pattern.search(file.read_text(encoding='utf-8', errors='replace')): return True
-        except OSError: continue
+            file = Path(token).expanduser().resolve()
+            if top not in file.parents or not file.is_file() or file.stat().st_size > 65536: continue
+            if pattern.search(file.read_text(encoding='utf-8', errors='replace')): return True
+        except (OSError, ValueError): continue
     return False
 
 
