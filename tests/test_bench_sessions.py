@@ -48,7 +48,7 @@ class SessionRetentionTests(unittest.TestCase):
     def test_trial_snapshots_each_call_before_home_cleanup(self):
         with tempfile.TemporaryDirectory() as d:
             base = Path(d); calls = []
-            def fake_session(root, home, prompt, workspace, auth, *args):
+            def fake_session(root, home, prompt, workspace, auth, *args, **kwargs):
                 index = len(calls); calls.append(home)
                 path = home / '.codex/sessions/rollout.jsonl'; path.parent.mkdir(parents=True, exist_ok=True)
                 with path.open('a') as f: f.write(json.dumps({'call': index}) + '\n')
@@ -190,7 +190,7 @@ class DriverRetentionTests(unittest.TestCase):
     def test_failed_call_still_captures_logs_before_cleanup(self):
         with tempfile.TemporaryDirectory() as d:
             base = Path(d)
-            def fake_session(root, home, prompt, workspace, auth, *args):
+            def fake_session(root, home, prompt, workspace, auth, *args, **kwargs):
                 path = home / '.codex/sessions/failed.jsonl'; path.parent.mkdir(parents=True)
                 path.write_text('{"type":"session_meta"}\n')
                 return {'completed': False}, '', None
@@ -295,7 +295,7 @@ class DriverRetentionTests(unittest.TestCase):
             result = rollout_run.candidate_trial(kit, base / 'trial', {}, base / 'no-auth', benchmark,
                                                   keep_sessions=base / 'saved', trial_seed=71)
             self.assertEqual(result['arm'], 'verbatim')
-            self.assertEqual(result['options'], {'keep_sessions': str(base / 'saved'), 'trial_seed': 71, 'retention_arm': 'verbatim'})
+            self.assertEqual(result['options'], {'keep_sessions': str(base / 'saved'), 'trial_seed': 71, 'retention_arm': 'verbatim', 'provider': 'codex', 'pickup_provider': 'codex'})
 
     @unittest.skipIf(__import__('os').name == 'nt', 'Direct executable entrypoint is POSIX')
     def test_inspector_executable_runs_offline(self):
