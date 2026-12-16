@@ -1,17 +1,18 @@
 import json
+from types import MappingProxyType
 from test_ws import Base
 from ws import core, upgrade
 
 
 class ConnectCustomHookTests(Base):
     """`ws connect` must not add our reminder beside a user wrapper that already runs it, in each client's own hook schema."""
-    CASES = {'codex': ('.codex/hooks.json', 'UserPromptSubmit', 'paste', True), 'cursor': ('.cursor/hooks.json', 'beforeSubmitPrompt', 'paste', False),
-             'vscode': ('.github/hooks/ai-dev-workspace.json', 'Stop', 'nudge', False), 'antigravity': ('.agents/hooks.json', 'SessionStart', 'brief', False)}
+    CASES = MappingProxyType({'codex': ('.codex/hooks.json', 'UserPromptSubmit', 'paste', True), 'cursor': ('.cursor/hooks.json', 'beforeSubmitPrompt', 'paste', False),
+             'vscode': ('.github/hooks/ai-dev-workspace.json', 'Stop', 'nudge', False), 'antigravity': ('.agents/hooks.json', 'SessionStart', 'brief', False)})
 
     def commands(self, path, event):
         out = []
         for g in json.loads(path.read_text())['hooks'][event]:
-            out += [h['command'] for h in (g['hooks'] if 'hooks' in g else [g])]
+            out += [h['command'] for h in g.get('hooks', [g])]
         return out
 
     def test_wrapper_stays_the_only_reminder(self):
