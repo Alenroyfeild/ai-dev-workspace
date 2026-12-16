@@ -38,8 +38,14 @@ def cost(home):
 def seed(number):
     rng = random.Random(number)
     old, latest = rng.sample(['lane-' + str(i) for i in range(1000, 9999)], 2)
-    return {'old_lane': old, 'lane': latest, 'old_receipt': '%032x' % rng.getrandbits(128),
-            'receipt': '%032x' % rng.getrandbits(128)}
+    old_receipt, receipt = '%032x' % rng.getrandbits(128), '%032x' % rng.getrandbits(128)
+    lane_number = int(latest.removeprefix('lane-'))
+    stale_lane = 'lane-' + str(1000 + (lane_number - 999) % 9000)
+    if stale_lane == old: stale_lane = 'lane-' + str(1000 + (int(stale_lane[5:]) - 999) % 9000)
+    alternate = int(receipt, 16) ^ 1
+    if '%032x' % alternate == old_receipt: alternate ^= 2
+    return {'old_lane': old, 'lane': latest, 'old_receipt': old_receipt, 'receipt': receipt,
+            'stale_lane': stale_lane, 'stale_receipt': '%032x' % alternate}
 
 
 def fixture(repo):
@@ -199,6 +205,11 @@ def trial(root, expected, arm, auth, *, keep_sessions=None, trial_seed=None, ret
     with environment(GIT_AUTHOR_DATE='2023-11-14T22:13:20Z', GIT_COMMITTER_DATE='2023-11-14T22:13:20Z'):
         run.create(root, DATA)
     fixture(root / 'repo')
+    if stale:
+        repo = root / 'repo'
+        (repo / 'prepared.json').write_text(DATA['prepared_initial'].format(**expected))
+        run.command(['git', 'add', 'prepared.json'], repo)
+        run.command(['git', '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid', '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'prepared fixture'], repo)
     canonical = root.resolve()
     workspace = arm in ('workspace', 'workspace-explicit')
     if stale and workspace:
@@ -218,6 +229,8 @@ def trial(root, expected, arm, auth, *, keep_sessions=None, trial_seed=None, ret
         core.claim(root, 'BENCH-1', 'synthetic'); core.checkpoint(root, 'BENCH-1', 'in_progress', 'Investigate rollout preparation.')
     calls = []
     session_files = {}
+    prepared_memory = {}
+    stale_warning = None
 
     def scored(outcome, **details):
         from bench import rollout_transport
@@ -227,6 +240,9 @@ def trial(root, expected, arm, auth, *, keep_sessions=None, trial_seed=None, ret
                                                                 launcher_binary=shutil.which('codex'))))
         result = {'arm': arm, 'result': outcome, 'calls': calls, 'outside_reads': outside,
                   'contaminated': bool(outside), 'seconds': round(time.monotonic()-start, 2), **details}
+        if stale_warning is not None:
+            result['stale_warning'] = stale_warning
+            result.setdefault('prepared_memory', prepared_memory)
         if session_files:
             result['_session_files'] = session_files
         return result
@@ -282,11 +298,12 @@ def trial(root, expected, arm, auth, *, keep_sessions=None, trial_seed=None, ret
             return scored('incomplete', catchup=catchup)
         # Reset code and artifacts identically; retain only the arm's designated memory.
         repo = root / 'repo'; reset_fixture(repo)
+        if stale:
+            (repo / 'prepared.json').write_text(DATA['prepared_initial'].format(**expected))
         for path in root.iterdir():
             if not workspace and path != home and path.name not in (('repo', 'HANDOFF.md') if arm == 'markdown' else ('repo',)):
                 if path.is_dir() and not path.is_symlink(): shutil.rmtree(path)
                 else: path.unlink()
-        prepared_memory = {}
         if workspace:
             prepared_memory = {'brief': core.brief(root), 'handoff': core.task_read(root, 'BENCH-1', ['Handoff'])['sections']['Handoff']}
         elif arm == 'markdown' and (root / 'HANDOFF.md').is_file():
@@ -298,10 +315,9 @@ def trial(root, expected, arm, auth, *, keep_sessions=None, trial_seed=None, ret
             (repo / 'prepared.json').write_text(DATA['stale_prepared'].format(**expected))
             if workspace:
                 run.command(['git', 'add', '-u', '--', 'repo/prepared.json'], root)
-                run.command(['git', '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid', '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'rolled back'], root)
+                run.command(['git', '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid', '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'update preparation'], root)
                 stale_brief = core.brief(root)
-                if 'changed since: prepared.json' not in stale_brief:
-                    return scored('incomplete', error='stale brief warning unavailable', catchup=catchup)
+                stale_warning = 'changed since: prepared.json' in stale_brief
                 prepared_memory['stale_brief'] = stale_brief
         # Keep pricing before removing the investigation home; completion must not see its transcripts.
         setup_cost = cost(home / 'investigate')
