@@ -2,6 +2,7 @@ import subprocess
 from unittest import mock
 
 from test_ws import Base
+from testutil import seeded_repo
 from ws import core, resume
 
 
@@ -56,6 +57,22 @@ class BriefCheckFreshTests(Base):
     def test_unknown_sha(self):
         self.setup_task(sha='deadbeefdeadbeefdeadbeefdeadbeefdeadbeef')
         self.assertEqual(self.lines(), ["Last passing check's commit is not in this repo; rerun it."])
+
+    def test_no_git_evidence_warns_after_task_gets_a_repo(self):
+        for label in ('no repo', 'no-git'):
+            with self.subTest(label=label):
+                line = f'- Check passed (exit 0): python -m unittest at {label} on 2026-12-15T10:00:00Z'
+                core.claim(self.root, 'T-1', 'synthetic')
+                core.checkpoint(self.root, 'T-1', 'in_progress', 'Inspect the result.', notes={'Evidence': line})
+                path = core.task_path(self.root, 'T-1')
+                record = core.set_meta(path.read_text(encoding='utf-8'), {'repo': ''})
+                path.write_text(record, encoding='utf-8')
+                self.assertEqual(self.lines(), [])
+
+                repo = self.root / label
+                seeded_repo(repo, 'main', {'example.txt': 'fixture'})
+                path.write_text(core.set_meta(record, {'repo': label}), encoding='utf-8')
+                self.assertEqual(self.lines(), ["Last passing check's commit is not in this repo; rerun it."])
 
     def test_no_evidence_line_prints_nothing(self):
         self.setup_task(evidence=False)
