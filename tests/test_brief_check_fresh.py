@@ -39,6 +39,12 @@ class BriefCheckFreshTests(Base):
         self.commit(repo, 'b.py', 'v1\n'); self.commit(repo, 'a.py', 'v2\n')
         self.assertEqual(self.lines(), [f'Last passing check: python -m unittest at {short}, 2 commits and 2 files changed since; rerun before relying on it.'])
 
+    def test_one_commit_one_file_is_singular(self):
+        repo = self.setup_task()
+        short = self.git(repo, 'rev-parse', '--short', 'HEAD')
+        self.commit(repo, 'a.py', 'v2\n')
+        self.assertEqual(self.lines(), [f'Last passing check: python -m unittest at {short}, 1 commit and 1 file changed since; rerun before relying on it.'])
+
     def test_dirty_tree_is_not_current(self):
         repo = self.setup_task()
         (repo / 'a.py').write_text('edited\n')
