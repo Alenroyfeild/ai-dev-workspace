@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest import mock
 
 from test_ws import Base
+from testutil import seeded_repo
 from ws import core, scope
 
 
@@ -62,6 +63,15 @@ class ValidateLinkTests(Base):
     def test_real_broken_links_still_fail(self):
         notes(self.root, **{'Guide.md': '[[missing]] ![[missing.png]]'})
         self.assertEqual(len(core.validate(self.root)['errors']), 2)
+
+    def test_missing_non_markdown_link_suggests_code_formatting(self):
+        notes(self.root, **{'script.py': 'pass', 'Guide.md': '[[script.py]] [[missing.py]] [[missing.md]] [[Note]]'})
+        errors = core.validate(self.root)['errors']
+        self.assertEqual(len(errors), 3, errors)
+        self.assertIn('broken link [[missing.py]]', errors[0])
+        self.assertIn('backticks', errors[0])
+        self.assertNotIn('backticks', errors[1])
+        self.assertNotIn('backticks', errors[2])
 
     def test_relative_wikilinks_resolve_from_the_linking_note(self):
         notes(self.root, **{
@@ -170,3 +180,30 @@ class ScopeMissingTests(Base):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class FoundOnBranchTests(Base):
+    def test_diagnosis_branch_does_not_bind_the_task(self):
+        repo = self.root / 'source'
+        seeded_repo(repo, 'fixture', {'example.txt': 'fixture'})
+        core.task_new(self.root, 'BOUND', 'Bound task', branch='fixture', repo='source')
+        core.claim(self.root, 'BOUND', 'fixture')
+        core.task_new(self.root, 'DIAG', 'Diagnosis', repo='source')
+        path = core.task_path(self.root, 'DIAG')
+        path.write_text(core.set_meta(path.read_text(encoding='utf-8'), {'found_on_branch': 'fixture'}), encoding='utf-8')
+        self.assertTrue(core.validate(self.root)['valid'])
+        record = core.task_read(self.root, 'DIAG', ['Objective'])
+        self.assertEqual(record['meta']['found_on_branch'], 'fixture')
+        self.assertEqual(record['meta']['branch'], '')
+        self.assertEqual(core.session_task(self.root, str(repo)), 'BOUND')
+
+    def test_found_on_branch_refuses_non_string_frontmatter(self):
+        path = core.task_path(self.root, 'T-1')
+        record = path.read_text(encoding='utf-8')
+        for value in ('[one, two]', '{branch: main}', '42', 'true', 'null', '"42"', 'a branch name'):
+            with self.subTest(value=value):
+                path.write_text(core.set_meta(record, {'found_on_branch': value}), encoding='utf-8')
+                report = core.validate(self.root)
+                self.assertEqual(report['valid'], value in ('"42"', 'a branch name'), report)
+                if not report['valid']:
+                    self.assertIn('T-1.md: found_on_branch must be a string', report['errors'])

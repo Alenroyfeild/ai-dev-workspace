@@ -4041,6 +4041,14 @@ def run_report(root, task_id=None):
 FENCE_RE = re.compile(r'^[ \t]*(`{3,}|~{3,}).*?(?:^[ \t]*\1[`~]*[ \t]*$|\Z)', re.M | re.S)
 
 
+# Frontmatter is flat text. Detect explicit non-string values without changing
+# how existing metadata is parsed or requiring a branch to exist.
+_NON_STRING_BRANCH = re.compile(
+    r'^(?:[\[{]|-(?:\s|$))|^(?:true|false|null|~|[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)$',
+    re.I,
+)
+
+
 def validate(root):
     errors, warnings, texts = [], [], {}
     v = vault(root)
@@ -4072,15 +4080,21 @@ def validate(root):
             warnings.append(f'{path.name}: task record is {kb:.0f} KB, over the {budget_kb:g} KB budget (workspace.json task_record_max_kb); agents re-read it every session. Run `ws task split-log {path.stem} --dry-run` to preview, then `ws task split-log {path.stem}`.')
         if meta.get('id') != path.stem:
             errors.append(f'{path.name}: id must equal the file name')
-        if meta.get('status') not in STATUSES:
-            alias = aliases.get(meta.get('status', '').strip().lower())
-            hint = f'; use {alias} (`ws task fix-status` previews the rename)' if alias else ''
-            errors.append(f'{path.name}: status must be one of {", ".join(STATUSES)}{hint}')
+        raw_status = meta.get('status', '')
+        status = raw_status
+        if raw_status not in STATUSES:
+            status = aliases.get(raw_status.strip().lower(), '')
+            if status in STATUSES:
+                warnings.append(f'{path.name}: use {status} (`ws task fix-status` previews the rename)')
+            else:
+                errors.append(f'{path.name}: status must be one of {", ".join(STATUSES)}')
+        if _NON_STRING_BRANCH.search(meta.get('found_on_branch', '')):
+            errors.append(f'{path.name}: found_on_branch must be a string')
         for name in REQUIRED:
             if not re.search(rf'^## {re.escape(name)}\s*$', text, re.M):
                 errors.append(f'{path.name}: missing section {name}')
         # A task ws start just created has no next step until the first checkpoint; the brief already asks for one.
-        if meta.get('status') not in ('done', 'backlog') and meta.get('checkpoint_at') and not section(text, 'Next action'):
+        if status not in ('done', 'backlog') and meta.get('checkpoint_at') and not section(text, 'Next action'):
             errors.append(f'{path.name}: empty Next action')
         keys = re.findall(r'^([A-Za-z_][\w-]*):', text.split('\n---', 1)[0][4:], re.M) if text.startswith('---\n') else []
         for key in sorted({k for k in keys if keys.count(k) > 1}):
@@ -4122,7 +4136,9 @@ def validate(root):
                 if elsewhere:  # Obsidian resolves by name, so the note opens there; only the relative path is wrong
                     warnings.append(f'{path.relative_to(root)}: link [[{target}]] fails at its relative path but resolves to {elsewhere[0]}' + (f' (+{len(elsewhere) - 1} more)' if len(elsewhere) > 1 else ''))
                 else:
-                    errors.append(f'{path.relative_to(root)}: broken link [[{target}]]')
+                    extension = posixpath.splitext(link)[1].casefold()
+                    hint = '; use backticks for a filename reference' if not escaped and extension not in ('', '.', '.md', '.markdown') else ''
+                    errors.append(f'{path.relative_to(root)}: broken link [[{target}]]{hint}')
     return {'valid': not errors, 'errors': errors, 'warnings': warnings}
 
 

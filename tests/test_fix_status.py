@@ -32,9 +32,23 @@ class FixStatusTests(_Base):
 
     def test_validate_names_the_standard_status(self):
         self.task('A', 'complete'); self.task('B', 'weird')
-        errors = '\n'.join(core.validate(self.root)['errors'])
-        self.assertIn('use done (`ws task fix-status` previews the rename)', errors)
+        report = core.validate(self.root)
+        errors = '\n'.join(report['errors'])
+        self.assertIn('use done (`ws task fix-status` previews the rename)', '\n'.join(report['warnings']))
         self.assertRegex(errors, r'B\.md: status must be one of [^\n]*done\n|B\.md: status must be one of [^\n]*done$')
+
+    def test_validate_accepts_aliases_without_rewriting_tasks(self):
+        for i, (spelling, canonical) in enumerate((('in-progress', 'in_progress'), ('done', 'done'),
+                                                    ('In Review', 'review'))):
+            with self.subTest(spelling=spelling):
+                path = self.task(f'ALIAS-{i}', spelling)
+                before = path.read_bytes()
+                self.assertTrue(core.validate(self.root)['valid'])
+                self.assertEqual(path.read_bytes(), before)
+                preview = core.task_fix_status(self.root)
+                expected = [] if spelling == canonical else [{'task': path.stem, 'from': spelling, 'to': canonical}]
+                self.assertEqual(preview['renames'], expected)
+                core.task_fix_status(self.root, apply=True)
 
     def test_preview_changes_nothing_and_apply_renames_with_old_status(self):
         paths = {s: self.task(f'T-{i}', s) for i, s in enumerate(['in-progress', 'Complete', 'queued', 'waiting', 'diagnosed', 'mystery'])}
@@ -112,8 +126,9 @@ class StatusAliasConfigTests(_Base):
         self.assertEqual(merged['wip'], 'review')  # user wins over the built-in wip -> in_progress
         self.assertEqual(merged['complete'], 'done')  # built-ins stay
         self.task('A', 'shipped')
-        errors = '\n'.join(core.validate(self.root)['errors'])
-        self.assertIn('use done (`ws task fix-status` previews the rename)', errors)
+        report = core.validate(self.root)
+        self.assertTrue(report['valid'])
+        self.assertIn('use done (`ws task fix-status` previews the rename)', '\n'.join(report['warnings']))
         core.task_new(self.root, 'B', 'B')
         core.checkpoint(self.root, 'B', 'shipped')
         self.assertEqual(core.parse_meta(core.task_path(self.root, 'B').read_text())['status'], 'done')
