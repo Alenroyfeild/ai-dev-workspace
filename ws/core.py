@@ -2682,9 +2682,9 @@ def _check_freshness(root, task_id, evidence):
         command, sha = found[-1].groups()
         head = _task_git(root, task_id, 'rev-parse', 'HEAD').strip()
         if not head: return ''  # no repo or git failed: nothing reliable to compare
-        short = sha[:7]
         known = sha != 'no repo' and _task_git(root, task_id, 'rev-parse', '--verify', '--quiet', sha + '^{commit}').strip()
         if not known: return "Last passing check's commit is not in this repo; rerun it."
+        short = _task_git(root, task_id, 'rev-parse', '--short', known).strip() or sha[:7]
         count = _task_git(root, task_id, 'rev-list', '--count', f'{known}..{head}').strip()
         if not count.isdigit(): return ''
         status = _task_git(root, task_id, 'status', '--porcelain', '--untracked-files=normal')
@@ -2693,7 +2693,7 @@ def _check_freshness(root, task_id, evidence):
         label = _clean_command(command)
         if int(count) == 0 and not files and not status.strip():
             return f'Last passing check: {label} at {short}, still current.'
-        return (f'Last passing check: {label} at {short}, {count} commits and {len(files)} files changed since; '
+        return (f'Last passing check: {label} at {short}, {count} commit{"" if int(count) == 1 else "s"} and {len(files)} file{"" if len(files) == 1 else "s"} changed since; '
                 'rerun before relying on it.')
     except (WsError, OSError, ValueError, subprocess.SubprocessError):
         return ''
