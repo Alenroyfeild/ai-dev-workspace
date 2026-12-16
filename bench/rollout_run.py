@@ -246,8 +246,13 @@ def summarize(result):
                                     is_pass(left), is_pass(right)))
                 a, b = left.get('seconds'), right.get('seconds')
                 if type(a) in (int, float) and type(b) in (int, float): time_differences.append(a - b)
+        workspace_rows = [row for (_, arm), row in rows.items() if arm == 'workspace-explicit']
+        warnings = [row['stale_warning'] for row in workspace_rows if type(row.get('stale_warning')) is bool]
         summary['cross'] = {'paired_blocks': len(cross_pairs), **paired_bootstrap(cross_pairs),
-                            'mean_seconds_difference': sum(time_differences) / len(time_differences) if cross_pairs and len(time_differences) == len(cross_pairs) else None}
+                            'mean_seconds_difference': sum(time_differences) / len(time_differences) if cross_pairs and len(time_differences) == len(cross_pairs) else None,
+                            'stale_warning_rate': sum(warnings) / len(warnings) if warnings else None,
+                            'stale_warning_observed': len(warnings),
+                            'stale_warning_unavailable': len(workspace_rows) - len(warnings)}
     return summary
 
 
@@ -273,6 +278,7 @@ def publish_sessions(retained, session_files):
 
 
 FIXTURE_VERSION = 'bench-home-v1'
+STALE_FIXTURE_VERSION = 'cross-stale-v2'
 RESUME_KEYS = ('fixture_version', 'provider', 'model', 'pickup_provider', 'pickup_model', 'cross', 'stale', 'effort', 'seed', 'n', 'kit', 'kit_dirty', 'verbatim_kit', 'verbatim_kit_dirty', 'arm_order', 'runs')
 
 
@@ -334,7 +340,7 @@ def run_trials(benchmark, args, auth):
     pickup = getattr(args, 'pickup_provider', None) or provider
     cross, stale = bool(getattr(args, 'cross', False)), bool(getattr(args, 'stale', False))
     claude = provider == 'claude'
-    result = {'pickup_provider': pickup, 'pickup_model': 'sonnet' if pickup == 'claude' else 'gpt-6-luna', 'cross': cross, 'stale': stale, 'fixture_version': FIXTURE_VERSION, 'model': 'sonnet' if claude else 'gpt-6-luna', 'effort': 'default' if claude else 'high', 'provider': 'claude' if claude else 'codex', 'seed': base_seed, 'n': n,
+    result = {'pickup_provider': pickup, 'pickup_model': 'sonnet' if pickup == 'claude' else 'gpt-6-luna', 'cross': cross, 'stale': stale, 'fixture_version': STALE_FIXTURE_VERSION if stale else FIXTURE_VERSION, 'model': 'sonnet' if claude else 'gpt-6-luna', 'effort': 'default' if claude else 'high', 'provider': 'claude' if claude else 'codex', 'seed': base_seed, 'n': n,
               'kit': benchmark.run.command(['git', 'rev-parse', 'HEAD'], benchmark.run.KIT).stdout.strip(), 'runs': [],
               'resumed_attempts': [], 'resumes': [], 'host': host_start()}
     candidate = getattr(args, 'verbatim_kit', None)
