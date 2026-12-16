@@ -237,7 +237,7 @@ def upgrade(root, dry_run=False, expected=None):
                     if relative in private:
                         merged = candidate if core.hashlib.sha256(before).hexdigest() == private[relative] else None
                     else:
-                        merged = routing(before.decode(), candidate) if relative == 'routing.json' else hooks(before.decode(), candidate) if relative.endswith('.json') else markdown(before.decode(), candidate)
+                        merged = routing(before.decode(), candidate) if relative == 'routing.json' else hooks(before.decode(), candidate, root=root) if relative.endswith('.json') else markdown(before.decode(), candidate)
                         if relative == 'AGENTS.md': merged = packs.merge_rules(before.decode(), merged, cfg)
                 except UnicodeError: merged = None
                 if merged is None:

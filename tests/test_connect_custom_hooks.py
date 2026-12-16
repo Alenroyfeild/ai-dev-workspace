@@ -45,3 +45,14 @@ class ConnectCustomHookTests(Base):
                                                   (h['command'] for g in json.loads(merged)['hooks']['PreToolUse'] for h in g['hooks'])), merged)
         old = json.dumps({'hooks': {}})
         self.assertIn('guard --hook', upgrade.hooks(old, json.dumps(want), allow_new=('PreToolUse',), root=str(self.root)))
+
+    def test_upgrade_keeps_the_wrapper_the_only_reminder(self):
+        (self.root / 'wrap.sh').write_text('#!/bin/sh\nexec python3 /k/bin/ws paste --hook --client codex\n')
+        core.connect(self.root, 'codex')
+        path = self.root / '.codex/hooks.json'; data = json.loads(path.read_text())
+        data['hooks']['UserPromptSubmit'] = [{'hooks': [{'type': 'command', 'command': 'sh wrap.sh'}]}]
+        path.write_text(json.dumps(data, indent=2) + '\n')
+        for dry in (True, False):
+            upgrade.upgrade(self.root, dry_run=dry)
+            self.assertEqual(self.commands(path, 'UserPromptSubmit'), ['sh wrap.sh'])
+            self.assertEqual(list(self.root.glob('.codex/*.ws-new*')), [])
