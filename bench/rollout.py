@@ -205,11 +205,6 @@ def trial(root, expected, arm, auth, *, keep_sessions=None, trial_seed=None, ret
     with environment(GIT_AUTHOR_DATE='2023-11-14T22:13:20Z', GIT_COMMITTER_DATE='2023-11-14T22:13:20Z'):
         run.create(root, DATA)
     fixture(root / 'repo')
-    if stale:
-        repo = root / 'repo'
-        (repo / 'prepared.json').write_text(DATA['prepared_initial'].format(**expected))
-        run.command(['git', 'add', 'prepared.json'], repo)
-        run.command(['git', '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid', '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'prepared fixture'], repo)
     canonical = root.resolve()
     workspace = arm in ('workspace', 'workspace-explicit')
     if stale and workspace:
@@ -298,8 +293,6 @@ def trial(root, expected, arm, auth, *, keep_sessions=None, trial_seed=None, ret
             return scored('incomplete', catchup=catchup)
         # Reset code and artifacts identically; retain only the arm's designated memory.
         repo = root / 'repo'; reset_fixture(repo)
-        if stale:
-            (repo / 'prepared.json').write_text(DATA['prepared_initial'].format(**expected))
         for path in root.iterdir():
             if not workspace and path != home and path.name not in (('repo', 'HANDOFF.md') if arm == 'markdown' else ('repo',)):
                 if path.is_dir() and not path.is_symlink(): shutil.rmtree(path)

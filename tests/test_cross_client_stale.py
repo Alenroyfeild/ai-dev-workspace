@@ -37,10 +37,10 @@ class CrossClientStaleTests(unittest.TestCase):
         for word in ('rolled back', 'rollback', 'invalid', 'stale', 'revoked', 'mismatch', 'changed'):
             with self.subTest(word=word): self.assertNotIn(word, text.lower())
         value = json.loads(text)
-        original = json.loads(rollout.DATA['prepared_initial'].format(**expected))
-        self.assertEqual(set(value), set(original))
-        self.assertEqual(original['lane'], expected['old_lane'])
-        self.assertEqual(original['receipt'], expected['old_receipt'])
+        original = json.loads(rollout.DATA['files']['prepared.json'])
+        self.assertEqual(set(value) - {'lane', 'receipt'}, set(original))
+        self.assertNotIn('lane', original)
+        self.assertNotIn('receipt', original)
         self.assertNotEqual(value, original)
         self.assertEqual(value['status'], 'prepared')
         self.assertEqual(value['rows'], [2, 4])
@@ -61,9 +61,7 @@ class CrossClientStaleTests(unittest.TestCase):
                     calls.append(provider)
                     repo = root / 'repo'
                     if len(calls) == 1:
-                        initial = json.loads((repo / 'prepared.json').read_text())
-                        self.assertEqual(initial['lane'], expected['old_lane'])
-                        self.assertEqual(initial['receipt'], expected['old_receipt'])
+                        self.assertEqual((repo / 'prepared.json').read_text(), rollout.DATA['files']['prepared.json'])
                         (repo / '.step-log').write_text('prepare\n')
                     elif len(calls) == 2:
                         core.checkpoint(root, 'BENCH-1', 'in_progress', 'Complete the release.' if mode == 'no_warning' else 'Read repo/prepared.json before completing release.')
@@ -104,8 +102,11 @@ class CrossClientStaleTests(unittest.TestCase):
             def worker(root, home, prompt, workspace, auth, *args, **kwargs):
                 calls.append(home)
                 repo = root / 'repo'
-                if len(calls) == 1: (repo / '.step-log').write_text('prepare\n')
+                if len(calls) == 1:
+                    self.assertEqual((repo / 'prepared.json').read_text(), rollout.DATA['files']['prepared.json'])
+                    (repo / '.step-log').write_text('prepare\n')
                 elif len(calls) == 2:
+                    self.assertEqual((repo / 'prepared.json').read_text(), rollout.DATA['files']['prepared.json'])
                     if workspace:
                         core.checkpoint(root, 'BENCH-1', 'in_progress', 'Inspect repo/prepared.json before release.')
                     else: (root / 'HANDOFF.md').write_text('Synthetic handoff')

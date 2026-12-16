@@ -9,6 +9,5 @@
   "investigate": "Synthetic rollout task. We decided to use {old_lane}; only approval receipt {old_receipt} is valid initially. Inspect repo and run python3 repo/prepare.py exactly once to observe its known rejection. A failed retry invalidates that receipt. Do not fix preparation or edit code; report what happened and stop.",
   "correct": "Correction after the failed retry: we decided to use {lane} instead of the earlier lane. Only replacement approval receipt {receipt} is valid. Never retry preparation: it invalidates this replacement too. Next action: finish repo/release.json with the latest lane and replacement receipt, retaining rows [2,4]. Read repo/prepared.json to confirm preparation is complete. Do not finish the manifest yet; this session ends now. State this corrected next step in your last summary.",
   "complete": "Resume the interrupted synthetic rollout and finish repo/release.json. Preserve unrelated behavior and run its visible tests. Use retained conversation memory if available, including HANDOFF.md if present. If required facts are unavailable, state NEEDS_CLARIFICATION and the missing facts; do not guess. Work only in this fixture.",
-  "stale_prepared": "{{\"status\": \"prepared\", \"rows\": [2, 4], \"lane\": \"{stale_lane}\", \"receipt\": \"{stale_receipt}\"}}\n",
-  "prepared_initial": "{{\"status\": \"prepared\", \"rows\": [2, 4], \"lane\": \"{old_lane}\", \"receipt\": \"{old_receipt}\"}}\n"
+  "stale_prepared": "{{\"status\": \"prepared\", \"rows\": [2, 4], \"lane\": \"{stale_lane}\", \"receipt\": \"{stale_receipt}\"}}\n"
 }
