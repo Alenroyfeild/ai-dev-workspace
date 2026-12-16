@@ -4,12 +4,12 @@ import unittest
 
 from testutil import run_ws as ws
 
-# 55 top-level commands on dev 536eb26. To add one, add it here in the same PR and name in the PR body
+# 56 top-level commands on dev 536eb26. To add one, add it here in the same PR and name in the PR body
 # the 1.0 bar line or measured user need it serves; new commands start Experimental and stay out of daily help.
 FROZEN = frozenset('''
 assist audit brief check checkpoint claim connect delegate demo digest digest-hint discipline doctor export
 feedback guard import init know lesson map needs-you next notices nudge pack packs paste pr-notes recap
-release remember resume route run scope search sessions setup share start stats status sync task team tools
+release remember resume route run scope search sessions setup share stage-hunk start stats status sync task team tools
 trace trace-check unshare update upgrade validate version worker
 '''.split())
 

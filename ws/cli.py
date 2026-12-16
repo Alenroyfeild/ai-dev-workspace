@@ -371,6 +371,8 @@ def _main(argv=None):
     s = sub.add_parser('trace-check', help='run fast behavior checks on one saved session transcript; read-only, prints no command text')
     s.add_argument('transcript'); s.add_argument('--client', choices=('claude', 'codex')); s.add_argument('--protect', action='append', help='glob of paths agents must not edit (repeatable)')
     s.add_argument('--text', action='store_true', help='show a human-readable summary'); s.add_argument('--json', action='store_true', help='print JSON even in a terminal')
+    s = sub.add_parser('stage-hunk', help='experimental: stage the one hunk of a tracked file that contains --match; the working tree is untouched')
+    s.add_argument('file'); s.add_argument('--match', required=True, help='text found in an added or removed line of exactly one hunk'); s.add_argument('--repo', help='git repository (default: current folder)')
     s = sub.add_parser('needs-you', help='list what is waiting on you: reviews, blockers, conflicts, worker runs; read-only')
     s.add_argument('--text', action='store_true', help='show a human-readable list'); s.add_argument('--json', action='store_true', help='print JSON even in a terminal')
     s = sub.add_parser('route', help='resolve an explicit role binding; PATH availability only'); s.add_argument('role', nargs='?', default='lead'); s.add_argument('--text', action='store_true', help='show a human-readable summary')
@@ -707,6 +709,10 @@ def _main(argv=None):
             report = trace_checks.check_file(a.transcript, a.client, a.protect)
             out(trace_checks.text(report) if not a.json and (a.text or human()) else report)
             return 0 if report['passed'] else 1
+        if a.cmd == 'stage-hunk':  # git only: no workspace needed
+            from . import stage_hunk
+            out(f'Staged hunk: {stage_hunk.stage_hunk(a.repo, a.file, a.match)}')
+            return 0
         if a.cmd == 'audit':
             from . import audit
             report = audit.audit(a.repo)
