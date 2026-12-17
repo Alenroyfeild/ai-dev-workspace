@@ -138,7 +138,8 @@ def _render(root, task_id, goal=None):
     for label, value in handoff.items():
         add(label, value, quoted=True)
     add('Follow-up after done (unverified)', section('Follow-up after done'), quoted=True)
-    add('Stale memory warnings', core._memory_check(root, task['id'], meta, next_action, section('Handoff')), quoted=True)
+    saved_context = next_action + '\n' + handoff['Saved handoff and constraints']
+    add('Stale memory warnings', core._memory_check(root, task['id'], meta, saved_context, handoff['Saved handoff and constraints']), quoted=True)
     add('Repository state', _repo_state(root, task['id'], visible_meta.get('repo', '')), quoted=True)
     return '\n\n'.join(parts) + '\n'
 
