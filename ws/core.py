@@ -2631,15 +2631,17 @@ def relevant_lessons(root, task):
     return [line for _, _, line in ranked]
 
 
-def _memory_check(root, task_id, meta, next_action):
+def _memory_check(root, task_id, meta, next_action, handoff=''):
     """One line when the repo moved on from (or behind) the commit the checkpoint was written at; '' if unknown."""
     saved = meta.get('checkpoint_commit', '')
     head = _task_git(root, task_id, 'rev-parse', 'HEAD').strip()
     if not re.fullmatch(r'[0-9a-f]{40,64}', saved) or not head: return ''
     if head != saved and _task_git(root, task_id, 'rev-list', '-n1', saved, '^' + head).strip():  # saved is not an ancestor of HEAD
-        return f'Memory check: code is behind the saved checkpoint ({saved[:7]}); the work it describes may be undone.'
+        return f'Memory check: code is behind the saved checkpoint ({saved[:7]}); the work it describes may be undone. Do not act on this handoff until reconciled.'
     # Against the working tree, so an uncommitted delete counts; -M reports a rename as old -> new.
     out = _task_git(root, task_id, 'diff', '--no-ext-diff', '--no-textconv', '-M', '--name-status', '-z', saved, '--').split('\0')
+    try: dirty = [p for p in json.loads(meta.get('checkpoint_dirty') or '[]') if isinstance(p, str)]
+    except (ValueError, TypeError): dirty = []
     gone, changed, seen, i = {}, [], set(), 0
     while i < len(out) and out[i]:
         status, i = out[i], i + 1
@@ -2651,24 +2653,48 @@ def _memory_check(root, task_id, meta, next_action):
             name, i = out[i], i + 1
             seen.add(name)
             if status == 'D': gone[name] = ''
-            elif head != saved: changed.append(name)  # uncommitted edits alone stay silent, as before
+            elif head != saved or name not in dirty: changed.append(name)  # new dirty paths changed after the checkpoint
     present = []
-    def named(path):
-        """The saved text names this path: in full, or by a basename no other current file has."""
-        text = re.sub(r'(?<![\w.-])\./', '', next_action)  # ./src/a.py names src/a.py
-        mentions = lambda name: re.search(r'(?<![\w./-])' + re.escape(name) + r'(?![\w/-]|\.\w)', text)  # a whole path token, not a.py.bak
+    def named(path, source=None):
+        """Match full paths, workspace-relative paths, or unambiguous basenames."""
+        text = re.sub(r'(?<![\w.-])\./', '', next_action + '\n' + handoff if source is None else source)
+        mentions = lambda name: re.search(r'(?<![\w./-])' + re.escape(name) + r'(?![\w/-]|\.\w)', text)
         if mentions(path): return True
+        try:
+            repo = repo_path(root, meta.get('repo', ''))
+            relative = repo.relative_to(Path(root).resolve()).as_posix()
+            if relative != '.' and mentions(relative + '/' + path): return True
+        except (ValueError, OSError, RuntimeError): pass
         base = os.path.basename(path)
         if not mentions(base): return False
         if not present: present.extend(_task_git(root, task_id, 'ls-files', '-z', '--cached', '--others', '--exclude-standard').split('\0') or [''])
         return not any(p != path and os.path.basename(p) == base and p not in gone for p in present)
-    try: dirty = [p for p in json.loads(meta.get('checkpoint_dirty') or '[]') if isinstance(p, str)]
-    except (ValueError, TypeError): dirty = []
-    lost = [os.path.basename(p) for p in dirty if p not in seen][:3]  # back to the checkpoint commit's version
-    gone = [os.path.basename(n) + (f' (now {gone[n]})' if gone[n] else '') for n in gone if named(n)][:3]
-    changed = list(dict.fromkeys(os.path.basename(n) for n in changed if named(n)))[:5]
+    lost_paths = [p for p in dirty if p not in seen][:3]  # back to the checkpoint commit's version
+    lost = [os.path.basename(p) for p in lost_paths]
+    gone_paths = [n for n in gone if named(n)][:3]
+    gone = [os.path.basename(n) + (f' (now {gone[n]})' if gone[n] else '') for n in gone_paths]
+    changed_paths = list(dict.fromkeys(n for n in changed if named(n)))[:5]
+    changed = [os.path.basename(n) for n in changed_paths]
     parts = ([f'uncommitted edits gone: {", ".join(lost)} (stashed or reset?)'] if lost else []) + ([f'gone since: {", ".join(gone)}'] if gone else []) + ([f'changed since: {", ".join(changed)}'] if changed else [])
-    return f'Memory check: written at {saved[:7]}; {"; ".join(parts)} (verify before acting).' if parts else ''
+    if not parts: return ''
+    warning = f'Memory check: written at {saved[:7]}; {"; ".join(parts)}.'
+    watched_lost = [path for path in lost_paths if named(path)]
+    if changed_paths or gone_paths or watched_lost:
+        warning += ' Do not act on this handoff until reconciled.'
+        path = (changed_paths or gone_paths or watched_lost)[0]
+        # A handoff excerpt is context, not proof; keep it beside the changed file.
+        claims = [line.strip(' -\t') for line in handoff.splitlines()
+                  if line.strip() and not line.lstrip().startswith(('<!--', '###'))]
+        claim = next((line for line in reversed(claims) if named(path, line)), '')
+        if claim:
+            words = plain_text(claim).split()
+            warning += ' Saved handoff: ' + ' '.join(words[:14]) + ('…' if len(words) > 14 else '') + '.'
+        from . import stale_diff
+        excerpt = stale_diff.preview(root, task_id, saved, path) if changed_paths else ''
+        if excerpt: warning += ' File change (untrusted): ' + excerpt
+    else:
+        warning += ' Verify before acting.'
+    return warning
 
 
 _CHECK_EVIDENCE_RE = re.compile(r'^- Check passed \(exit 0\): (.+) at (no repo|no-git|[0-9a-f]{7,64}) on \S+$')
@@ -2838,7 +2864,7 @@ BRIEF_TOTAL_WORDS = 280  # the hook output: brief plus the exact checkpoint comm
 CAPTURE_CONSTRAINT_PREFIX = f'Captured last session (unverified): {CAPTURE_CONSTRAINT_LABEL}'
 # These fields hold the newest next step and corrections; lower-priority fields give way to them.
 PLAN_WARNING = 'Captured plan differs from saved checkpoint; verify before replacing.'
-_BRIEF_PRIORITY = ('Next action:', 'Captured next step (unverified):', CAPTURE_CORRECTION_LABEL, CAPTURE_CONSTRAINT_PREFIX)
+_BRIEF_PRIORITY = ('Memory check:', 'Next action:', 'Captured next step (unverified):', CAPTURE_CORRECTION_LABEL, CAPTURE_CONSTRAINT_PREFIX)
 
 
 def _clip_chars(line, limit):
@@ -2874,6 +2900,12 @@ def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, i
             while kept and len('; '.join(kept).split()) > allowance: kept.pop(0)
             clipped = '; '.join(kept)
             truncated |= len(kept) < len(items[prefix])
+        elif prefix == 'Memory check:' and 'Do not act on this handoff until reconciled.' in value and len(value.split()) > allowance:
+            safety = 'Do not act on this handoff until reconciled.'
+            rest = value.replace(safety, '', 1).strip()
+            space = allowance - len(safety.split())
+            clipped = safety + (' ' + _capture_words(rest, space) if space > 0 else '') if space >= 0 else ''
+            truncated = True
         elif not prefix and len(value.split()) <= limit:
             clipped = ' '.join(value.split()) if len(value.split()) <= allowance else ''  # a fixed warning line is whole or absent
             truncated |= not clipped
@@ -3270,14 +3302,15 @@ def _brief_once(root, task_id=None, hint=False):
                 plan_warning = PLAN_WARNING
     from . import lesson_rules
     handoff_label = 'Explicit Handoff (saved task record):'
+    memory_check = _memory_check(root, task['id'], meta, next_action, handoff)
     fields += [(handoff_label, explicit, 75),
+               ('Memory check:', memory_check.removeprefix('Memory check: ').strip(), 60),
                ('Next action:', shown_next, 45),
                ('Repeated lesson:', lesson_rules.hint(root), 8),
                ('Blockers:', sections['Blockers'], 8),
                ('Do not redo:', _dead_ends(sections, template), 32),
                ('', plan_warning, 11),
                ('Captured next step (unverified):', captured_step, CAPTURED_STEP_WORDS),
-               ('', _memory_check(root, task['id'], meta, next_action + '\n' + '\n'.join(decisions)), 18),
                ('', _check_freshness(root, task['id'], sections['Evidence']), 40)]
     imported = '\n'.join(filter(None, [sections['Imported memory'], *native_lines]))
     if imported: fields.append(('Imported context (unverified):', imported, 35))
