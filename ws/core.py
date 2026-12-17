@@ -2632,7 +2632,8 @@ def relevant_lessons(root, task):
 
 
 def _memory_check(root, task_id, meta, next_action):
-    """One line when the repo moved on from (or behind) the commit the checkpoint was written at; '' if unknown."""
+    """One line when the repo moved on from (or behind) the commit the checkpoint was written at; '' if unknown.
+    `next_action` is the text scanned for file names: the next action, the saved Handoff, and the latest captured block."""
     saved = meta.get('checkpoint_commit', '')
     head = _task_git(root, task_id, 'rev-parse', 'HEAD').strip()
     if not re.fullmatch(r'[0-9a-f]{40,64}', saved) or not head: return ''
@@ -3277,7 +3278,7 @@ def _brief_once(root, task_id=None, hint=False):
                ('Do not redo:', _dead_ends(sections, template), 32),
                ('', plan_warning, 11),
                ('Captured next step (unverified):', captured_step, CAPTURED_STEP_WORDS),
-               ('', _memory_check(root, task['id'], meta, next_action + '\n' + '\n'.join(decisions)), 18),
+               ('', _memory_check(root, task['id'], meta, '\n'.join([next_action, explicit, captured[-1] if captured else ''])), 18),
                ('', _check_freshness(root, task['id'], sections['Evidence']), 40)]
     imported = '\n'.join(filter(None, [sections['Imported memory'], *native_lines]))
     if imported: fields.append(('Imported context (unverified):', imported, 35))

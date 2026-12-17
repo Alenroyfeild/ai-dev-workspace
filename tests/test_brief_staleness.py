@@ -128,3 +128,26 @@ class BriefStalenessTests(Base):
         self.assertNotIn('Memory check', core.brief(self.root))
         self.git(repo, 'commit', '-qam', 'finish export')
         self.assertNotIn('gone', core.brief(self.root))
+
+    def test_file_named_only_in_handoff_body_is_checked(self):
+        repo = self.repo('Finish the output.')
+        self.commit(repo, 'prepared.json', 'v1\n')
+        core.checkpoint(self.root, 'ST-1', 'in_progress', 'Finish the output.', notes={'Handoff': 'prepared.json confirms preparation is complete.'})
+        self.commit(repo, 'prepared.json', 'v2\n')
+        self.assertIn('changed since: prepared.json', core.brief(self.root))
+
+    def test_file_named_only_in_captured_block_is_checked(self):
+        repo = self.repo('Finish the output.')
+        self.commit(repo, 'prepared.json', 'v1\n')
+        block = ('<!-- ws:captured:abc -->\n### Captured 2026-12-17 (unverified transcript)\nUser constraints:\n- keep going\n'
+                 'Last assistant summary / next step: Rely on prepared.json.\n<!-- /ws:captured -->')
+        core.checkpoint(self.root, 'ST-1', 'in_progress', 'Finish the output.', notes={'Handoff': block})
+        self.commit(repo, 'prepared.json', 'v2\n')
+        self.assertIn('changed since: prepared.json', core.brief(self.root))
+
+    def test_file_named_nowhere_stays_silent(self):
+        repo = self.repo('Finish the output.')
+        self.commit(repo, 'prepared.json', 'v1\n')
+        core.checkpoint(self.root, 'ST-1', 'in_progress', 'Finish the output.', notes={'Handoff': 'All preparation is complete.'})
+        self.commit(repo, 'prepared.json', 'v2\n')
+        self.assertNotIn('Memory check', core.brief(self.root))
