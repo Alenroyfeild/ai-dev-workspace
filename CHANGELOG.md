@@ -2,36 +2,23 @@
 
 ## 0.4.0 (Unreleased)
 
-<!-- summary: write 2-3 sentences -->
+This release makes saved checks, handoffs and task suggestions easier to review across sessions. It adds safer client setup and clearer documentation while keeping suggestions read-only and user decisions explicit.
 
 ### New
 
-- `docs/AGENT-TEAM.md` has a short section on Claude Code's optional, experimental advisor model; the kit does not configure it.
-- bench result JSON now records a `host` block (CPU count, RAM, load before and after, running Codex processes) and warns when the host is overloaded.
-- `ws check` records an Evidence line (command, exit 0, short commit, UTC time) when the check passes, so the next session can see what passed.
-- the brief and `ws resume` now say whether the last passing `ws check` is still current: commits and files changed since, `still current`, or that its commit is gone; rerun before relying on it.
-- `ws check --tail N` prints only the last N lines of a long check and writes the full redacted output to `Tasks/logs/<ID>.check-<stamp>.txt` (newest 5 kept), so test output stays short in the context.
-- docs/CLIENT-PARITY.md lists every mechanism the kit installs for Claude Code and Codex, with its form or a recorded gap; a test fails when the table and the code disagree.
-- With the guards pack on, ws start also writes .codex/rules/ai-dev-workspace.rules, so Codex itself forbids git reset --hard, git clean -f, force push, remote branch deletion and rm -r or find -delete on home or root.
-- `docs/COMMANDS.md` now documents 32 more options, such as `ws status --json`, `ws release --worker`, `ws team link --verify-with` and `ws run log --effort`; four hook and scheduler options stay unlisted because they are internal.
-- ws doctor lists user-level allow rules that apply to every project (Codex always-allow lines and Claude permissions for git push, git clone, every git or shell command, or a one-off command), so a one-project approval does not silently stay global.
-- the managed `AGENTS.md` rules block now ends with a pointer to a plain-words page, `docs/AGENT-RULES.md`, that spells out each shorthand line.
-- the digest pack now hints when Claude re-reads an unchanged file (same offset and limit) in one session, to save context.
-- `status_aliases` in workspace.json maps your vault's own status words to standard ones; `ws validate`, `ws stats`, `ws checkpoint` and `ws task fix-status` use it (the old value is kept as `old_status`), and a bad value is named in `ws validate`.
-- Offline-tested cross-client rollout harness with stale-state scoring.
-- experimental `ws stage-hunk <file> --match <text>` stages the one matching hunk of a tracked file without touching the working tree.
-- docs/ADVANCED.md has an opt-in "Claude Code cost settings" section with a copyable settings snippet (subagent model, auto-compact window, bash output cap, opusplan) and compact-instruction, `/usage` and single-agent guidance, each linked to the official docs. `ws` does not write these settings.
-- `ws checkpoint --status done` now also warns when the newest passing check no longer matches the repo (new commits or edits since), next to the existing unmet-criteria warning; the save is never blocked.
-- the guards pack now also denies edits that remove or weaken the ws `BeforeTool` guard in `.gemini/settings.json`, like the Claude and Codex hook files.
-- the guards pack now also guards Gemini CLI. `ws connect gemini` and `ws start` write a `BeforeTool` hook in `.gemini/settings.json` (only while the pack is on; turning the pack off removes it) that denies the same risky shell commands and secret writes as the other assistants, and allows tools it does not know.
-- the iOS pack now tells agents how to bind Swift code intelligence to an Xcode project (`xcode-build-server config`, `buildServer.json` in `.gitignore`) and how to use Xcode's documented `xcrun mcpbridge` and `xcrun agent skills export`.
-- `ws lesson suggest [--json]`, a read-only command that lists lesson candidates from dead ends repeated across tasks, near-duplicate lessons and lessons with stale paths; it saves nothing.
-- a read-only `ws.lesson_suggest` module that proposes lessons from dead ends repeated across tasks, flags near-duplicate lessons, and lists lessons whose paths match nothing in the workspace or linked repo; it saves nothing (CLI wiring follows).
-- `docs/ADVANCED.md` has a short "Long output" section: `ws check --tail N`, `ws digest <file> --focus`, the opt-in digest pack, and a note that no `ws` hook trims tool output.
-- [Long runs with ralph-loop](docs/LONG-RUNS.md) shows how to pair Anthropic's `ralph-loop` plugin with `ws resume` and `ws checkpoint`.
-- docs/OTHER-CLIENTS.md tables what the kit installs for Grok Build, Copilot (VS Code), Gemini CLI and Antigravity, and records Kiro, Devin and Copilot CLI as not wired.
-- `docs/CLIENT-PARITY.md` notes that hook errors fail open in both clients, Codex skips new or changed hooks until trusted, Codex has three more unused events, and the Claude plugin ships no guard, `async` or `args` today.
-- an `evals/` suite for `claude plugin eval` that measures whether the handoff, pickup, lesson and thinkbeforeact skills trigger on realistic prompts and stay quiet on near misses, with a held-out split tagged `held-out`; `tests/test_skill_evals.py` checks it parses and names only existing skills.
+- `ws check` saves passing evidence, reports whether it is still current in briefs and `ws resume`, and supports `--tail N` with full redacted output retained in bounded task logs.
+- `ws lesson suggest [--json]` lists repeated dead ends, near-duplicate lessons and lessons with stale paths; it is read-only and also available through the `ws.lesson_suggest` module.
+- With the guards pack enabled, Codex and Gemini receive client-native safeguards for risky shell commands, secret writes and edits that weaken their guard configuration.
+- `status_aliases` in `workspace.json` maps vault-specific statuses for `ws validate`, `ws stats`, `ws checkpoint` and `ws task fix-status`, retaining the original as `old_status`.
+- experimental `ws stage-hunk <file> --match <text>` stages the one matching tracked-file hunk without touching the working tree.
+- The iOS pack documents Xcode code-intelligence setup and Xcode's `xcrun mcpbridge` and `xcrun agent skills export`; [Long runs with ralph-loop](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/LONG-RUNS.md) explains pairing that plugin with `ws resume` and `ws checkpoint`.
+- `docs/ADVANCED.md` covers opt-in Claude Code cost settings and long output; `ws` does not write those settings or trim tool output.
+- `docs/CLIENT-PARITY.md` documents Claude Code and Codex mechanisms, hook behavior, trust and coverage gaps; `docs/OTHER-CLIENTS.md` records fixture-tested setup and gaps for other clients.
+- `docs/AGENT-TEAM.md` describes Claude Code's optional experimental advisor model; the kit does not configure it. An offline rollout harness scores stale state, and bench JSON records host load information.
+- The eval suite measures whether handoff, pickup, lesson and thinkbeforeact skills trigger on realistic prompts and stay quiet on near misses.
+- `docs/COMMANDS.md` documents more options, while retaining the internal hook and scheduler options as unlisted.
+- `ws doctor` lists user-level allow rules, and the managed `AGENTS.md` rules block points to a plain-words explanation in `docs/AGENT-RULES.md`.
+- The digest pack hints when Claude re-reads an unchanged file in one session.
 
 ### Improved
 
@@ -68,6 +55,7 @@
 - `ws task fix-status` now maps `investigating` to in_progress and `superseded` to done, and for any other unknown status its `next` names the words and says to map each in workspace.json `status_aliases`.
 - `ws resume` on a done task prints only the done checkpoint command, not a contradicting "exact command unavailable" or "no next action saved yet" line.
 - `ws status` says a repo declared in `workspace.json` but never wired is "not started" and to run `ws start` there, instead of "blocked_by: .ws-start.json".
+- `ws doctor` strips terminal control codes before redacting allow rules.
 - `ws upgrade` prints readable `Pending review:` and `Backups:` lines (none when empty) instead of a JSON block; the JSON stays behind `--json`.
 - Keep passing check evidence on one line and show no-git when the task has no repository HEAD.
 - Redact escaped JSON credentials and sanitize MCP doctor, update, and feedback error output.
