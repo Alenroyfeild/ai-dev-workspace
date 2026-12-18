@@ -1,7 +1,9 @@
 import json
+import shutil
 import sys
 import time
 from pathlib import Path
+from unittest import mock
 
 from test_ws import Base
 from testutil import run_ws, seeded_repo
@@ -54,7 +56,9 @@ class OutputSites(Helpers):
         provider = data['_ws_managed']['providers']['claude']
         provider['headless'] = provider['headless'] + ['--api-key', PLAIN, f'--token={PLAIN}', f'--x=api_key={CANARY}']
         path.write_text(json.dumps(data))
-        result = self.ws('doctor', '--json')
+        real_which = shutil.which  # claude counts as installed, so routes pick it whatever is on PATH
+        with mock.patch.object(core.shutil, 'which', side_effect=lambda name, *a, **k: '/fixture/claude' if name == 'claude' else real_which(name, *a, **k)):
+            result = self.ws('doctor', '--json')
         self.assertClean(result, CANARY, PLAIN)
         report = json.loads(result.stdout)
         self.assertIn('delegate_selftests', report)
