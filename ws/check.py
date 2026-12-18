@@ -100,12 +100,18 @@ class _Redactor:
         shown = core.redact(core.strip_private(text))
         if not self.carry and not _LONE_CR_RE.search(text): return shown
         flat = _LONE_CR_RE.sub('', shown)
-        older, window = self.carry[:-SEAM_WINDOW], self.carry[-SEAM_WINDOW:]
-        if _LONG_START_RE.search(older): older, window = '', self.carry  # a start far back is possible: search all of it
+        # the window reaches SEAM_WINDOW characters back from the last non-space one, so a keyword or prefix followed
+        # by a long run of spaces before the CR is inside it
+        start = max(0, min(len(self.carry) - SEAM_WINDOW, len(self.carry.rstrip()) - SEAM_WINDOW))
+        older, window = self.carry[:start], self.carry[start:]
+        if _LONG_START_RE.search(older) or _URL_USER_RE.search(self.carry):
+            older, window = '', self.carry  # a start far back is possible: search all of it
         # a segment ending in the only CR joins the carry at one seam; any other lone CR in it needs the whole text searched
         seam_only = self.carry and not _LONE_CR_RE.search(text[:-1]) and not _LONG_START_RE.search(window)
         tail = flat[:SEAM_AFTER] if seam_only else flat
-        found = core.redact(window + tail) != window + tail  # carry and flat are redacted already, so this only hides more
+        found = core.redact(window + tail) != window + tail
+        # the first half was itself redacted and touches the seam: what continues it after the CR is part of that secret
+        found = found or (self.carry.endswith('[REDACTED]') and _SECRET_CHAR_RE.match(flat) is not None)  # carry and flat are redacted already, so this only hides more
         if found:
             shown = '[REDACTED]' + text[len(text.rstrip('\r\n')):] if self.carry else core.redact(flat)
         self.carry = (older + window + flat)[-CARRY_CAP:] if text.endswith('\r') else ''
@@ -119,6 +125,8 @@ _LONE_CR_RE = re.compile(r'\r(?!\n)')
 SEAM_WINDOW = 640
 SEAM_AFTER = 128  # characters after the seam that complete a match: the longest minimum length is under 64
 _LONG_START_RE = re.compile(r'eyJ|=\s*(?:["\']|\Z)')
+_URL_USER_RE = re.compile(r'://\S*\Z')  # a URL still open at the seam: its user part can be any length
+_SECRET_CHAR_RE = re.compile(r'[A-Za-z0-9_\-.~+/=]')
 CARRY_CAP = 8192  # longest stretch of earlier CR-ended segments searched for a secret that continues after the CR
 _SEGMENT_RE = re.compile(rb'[^\r\n]*(?:\r\n|\n|\r)')  # a line, ended by LF, CRLF or a lone CR (a progress bar rewriting itself)
 

@@ -66,6 +66,30 @@ class CheckFollowupTests(Base):
             self.assertNotIn('B' * 10, out)
             self.assertIn('[REDACTED]', out)
 
+    def _split(self, *segments):
+        from ws import check
+        redactor = check._Redactor()
+        return ''.join(redactor.feed(i) for i in segments) + redactor.finish()
+
+    def test_cr_split_secret_after_long_space_run_stays_hidden(self):
+        gap = ' ' * 700
+        for head in ('password:', 'api_key:', 'Bearer', 'authorization: bearer'):
+            with self.subTest(head=head):
+                out = self._split(head + gap + '\r', 'Zq8' + 'K' * 30 + '\n')
+                self.assertNotIn('K' * 10, out)
+
+    def test_cr_split_url_user_and_env_name_stay_hidden(self):
+        out = self._split('https://' + 'u' * 700 + '\r', ':' + 'P' * 12 + '@host\n')
+        self.assertNotIn('P' * 8, out)
+        out = self._split('https://user:' * 1 + 'u' * 700 + '\r', ':' + 'P' * 12 + '@host\n')
+        self.assertNotIn('P' * 8, out)
+        out = self._split('MY_TOKEN' + ' ' * 700 + '\r', '= ' + 'V' * 30 + '\n')
+        self.assertNotIn('V' * 10, out)
+
+    def test_cr_after_redacted_first_half_hides_the_rest(self):
+        out = self._split('x' * 30 + '\r', 'sk-ant-api03-' + 'a' * 10 + '\r', 'b' * 30 + '\n')
+        self.assertNotIn('b' * 8, out)
+
     def test_cr_lines_without_secret_are_unchanged(self):
         from ws import check
         for segments in (['10%\r', '20%\r', '30%\n'], ['10%\r20%\r30%\n'], ['abc\r', 'def\n'], ['abc\rdef\n']):
