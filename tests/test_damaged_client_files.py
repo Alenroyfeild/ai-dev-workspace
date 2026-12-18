@@ -171,6 +171,7 @@ class WrongTypeHooksTests(ClientFilesCase):
                 with self.subTest(assistant=assistant, kind=kind):
                     self.setUp()
                     path = self.damage(assistant, kind)
+                    raw = path.read_bytes()
                     before = self.snapshot()
                     result = self.ws('start', '--yes', '--assistants', assistant)
                     text = result.stdout + result.stderr
@@ -179,6 +180,7 @@ class WrongTypeHooksTests(ClientFilesCase):
                     self.assertNotIn('Already set up', text)
                     self.assertIn(HOOK_FILES[assistant], text)
                     self.assertNotIn('Traceback', text)
+                    self.assertEqual(path.read_bytes(), raw)
                     self.assertEqual(self.snapshot(), before)
 
     def test_undo_keeps_wrong_type_hooks_file_byte_identical(self):
