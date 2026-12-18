@@ -18,7 +18,7 @@
     "stop": [
       {
         "type": "command",
-        "command": "sh \"${CURSOR_PLUGIN_ROOT:-.}/bin/ws-python\" \"${CURSOR_PLUGIN_ROOT:-.}/bin/ws-plugin\" --client cursor",
+        "command": "sh -c 'set -f; IFS=; exec sh ${CURSOR_PLUGIN_ROOT:-.}/bin/ws-python ${CURSOR_PLUGIN_ROOT:-.}/bin/ws-plugin --client cursor'",
         "timeout": 15
       }
     ],

@@ -12,8 +12,13 @@ from ws import core, guards, repo as repo_setup
 KIT = Path(__file__).resolve().parents[1]
 LAUNCH = 'sh ./bin/ws-python ./bin/ws-plugin --client cursor'
 # stop and subagentStop plugin hooks run from the workspace root, not the plugin folder, so they name the plugin root.
-ROOTED = 'sh "${CURSOR_PLUGIN_ROOT:-.}/bin/ws-python" "${CURSOR_PLUGIN_ROOT:-.}/bin/ws-plugin" --client cursor'
+# One single-quoted word for sh: no inner double quotes and nothing the outer shell (sh or PowerShell) expands; empty IFS keeps a root with spaces whole.
+ROOTED = "sh -c 'set -f; IFS=; exec sh ${CURSOR_PLUGIN_ROOT:-.}/bin/ws-python ${CURSOR_PLUGIN_ROOT:-.}/bin/ws-plugin --client cursor'"
 FROM_WORKSPACE = ('stop', 'subagentStop')
+
+
+def stop_command():
+    return load('hooks/cursor-hooks.json')['hooks']['stop'][0]['command']
 
 
 def load(path):
@@ -63,6 +68,47 @@ class CursorPluginTests(Base):
                 result = subprocess.run(['sh', '-c', entries[0]['command']], cwd=workspace, env=env, input=payload, capture_output=True, text=True, timeout=60)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(json.loads(result.stdout or '{}'), {}, result.stdout)
+
+    def _stub_plugin(self, parent):
+        # A plugin copy whose launcher only reports which file it was given and with which arguments.
+        bin_dir = Path(parent) / 'bin'; bin_dir.mkdir(parents=True)
+        (bin_dir / 'ws-python').write_text('#!/bin/sh\nprintf "%s\\n" "$0" "$@"\n')
+        (bin_dir / 'ws-plugin').write_text('')
+        return bin_dir.parent
+
+    def _rooted_args(self, root):
+        return [str(root / 'bin/ws-python'), str(root / 'bin/ws-plugin'), '--client', 'cursor']
+
+    @unittest.skipIf(os.name == 'nt' or not shutil.which('sh'), 'runs the hook command through POSIX sh')
+    def test_stop_hook_keeps_a_plugin_root_with_spaces_quotes_and_globs_whole(self):
+        for name in ('with space', "it's [a-z]* here", 'plain'):
+            with self.subTest(name), tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as workspace:
+                root = self._stub_plugin(Path(tmp) / name)
+                env = dict(os.environ, CURSOR_PLUGIN_ROOT=str(root))
+                result = subprocess.run(['sh', '-c', stop_command()], cwd=workspace, env=env, capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.splitlines(), self._rooted_args(root))
+
+    @unittest.skipIf(os.name == 'nt' or not shutil.which('sh'), 'runs the hook command through POSIX sh')
+    def test_stop_hook_falls_back_to_the_plugin_folder_when_the_root_is_unset(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = self._stub_plugin(Path(tmp) / 'with space')
+            for value in (None, ''):
+                env = {k: v for k, v in os.environ.items() if k != 'CURSOR_PLUGIN_ROOT'}
+                if value is not None: env['CURSOR_PLUGIN_ROOT'] = value
+                result = subprocess.run(['sh', '-c', stop_command()], cwd=root, env=env, capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout.splitlines(), ['./bin/ws-python', './bin/ws-plugin', '--client', 'cursor'])
+
+    @unittest.skipUnless(os.name == 'nt' and shutil.which('powershell') and shutil.which('sh'), 'Windows CI only: needs PowerShell and Git sh')
+    def test_stop_hook_command_survives_powershell(self):
+        with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory() as workspace:
+            root = self._stub_plugin(Path(tmp) / 'First Last')
+            env = dict(os.environ, CURSOR_PLUGIN_ROOT=str(root))
+            result = subprocess.run(['powershell', '-NoProfile', '-NonInteractive', '-Command', stop_command()], cwd=workspace, env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            lines = [line.replace('\\', '/').lower() for line in result.stdout.splitlines()]  # MSYS sh may echo either slash
+            self.assertEqual(lines, [a.replace('\\', '/').lower() for a in self._rooted_args(root)], result.stderr)
 
     def test_shipped_rule_is_the_generator_output(self):
         # So the plugin rule cannot drift from the text ws start writes into .cursor/rules.

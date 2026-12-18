@@ -1,0 +1,1 @@
+Fixed: The Cursor plugin stop hook no longer relies on double-quoted `${CURSOR_PLUGIN_ROOT:-.}` expansion in the outer shell, which PowerShell on Windows does not perform; it is one single-quoted `sh -c` word that `sh` expands itself, and a plugin folder with spaces still works.
