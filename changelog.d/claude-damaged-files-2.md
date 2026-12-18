@@ -1,0 +1,1 @@
+Fixed: a ws hook file whose `hooks` is text, or whose event is not a list, is now treated like any other damaged file: `ws start` stops with "Partial setup" (exit 2) and names it, `ws start --undo` keeps it byte-identical, and `ws doctor` reports it as "Hooks not wired" (new `unwired_hooks` field) instead of "Already set up" and OK.

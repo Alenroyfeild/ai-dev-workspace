@@ -1,4 +1,5 @@
 """Damaged assistant configuration files produce bounded, file-specific errors."""
+import json
 import os
 import subprocess
 import sys
@@ -17,7 +18,7 @@ NESTED_JSON = '[' * 100000 + '0' + ']' * 100000
 CAN_TEST_CHMOD = os.name != 'nt' and hasattr(os, 'geteuid') and os.geteuid() != 0
 
 
-class DamagedClientFilesTests(unittest.TestCase):
+class ClientFilesCase(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
@@ -47,6 +48,8 @@ class DamagedClientFilesTests(unittest.TestCase):
                 if path.is_file(): found[(base.name, path.relative_to(base).as_posix())] = path.read_bytes()
         return found
 
+
+class DamagedClientFilesTests(ClientFilesCase):
     def test_start_with_deep_client_json_is_actionable_exit_two_and_read_only(self):
         path = self.repo / '.mcp.json'
         path.write_text(NESTED_JSON, encoding='utf-8')
@@ -141,6 +144,97 @@ class DamagedClientFilesTests(unittest.TestCase):
         self.assertIsNone(guards._guard_entries(NESTED_JSON))
         self.assertEqual(guards._config_reason('{}', NESTED_JSON), '')
         self.assertEqual(guards._config_reason(NESTED_JSON, NESTED_JSON), '')
+
+
+HOOK_FILES = {'claude': '.claude/settings.local.json', 'codex': '.codex/hooks.json', 'cursor': '.cursor/hooks.json',
+              'vscode': '.github/hooks/ws.json', 'gemini': '.gemini/settings.json', 'antigravity': '.agents/hooks.json'}
+
+
+class WrongTypeHooksTests(ClientFilesCase):
+    """`hooks` that is text, or an event that is not a list, is a damaged file: refused, never "Already set up"."""
+    def damage(self, assistant, kind):
+        started = self.ws('start', '--yes', '--assistants', assistant)
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        path = self.repo / HOOK_FILES[assistant]
+        self.assertTrue(path.is_file(), assistant + ' wrote no hook file')
+        data = json.loads(path.read_text(encoding='utf-8'))
+        if kind == 'text': data['hooks'] = 'text'
+        else:
+            event = next(iter(data['hooks']))
+            data['hooks'][event] = {'command': 'user'}
+        path.write_bytes((json.dumps(data) + '\n').encode())  # compact: a reformat shows as a byte change
+        return path
+
+    def test_start_refuses_wrong_type_hooks_and_changes_nothing(self):
+        for assistant in HOOK_FILES:
+            for kind in ('text', 'event'):
+                with self.subTest(assistant=assistant, kind=kind):
+                    self.setUp()
+                    path = self.damage(assistant, kind)
+                    before = self.snapshot()
+                    result = self.ws('start', '--yes', '--assistants', assistant)
+                    text = result.stdout + result.stderr
+                    self.assertEqual(result.returncode, 2, text)
+                    self.assertIn('Partial setup', text)
+                    self.assertNotIn('Already set up', text)
+                    self.assertIn(HOOK_FILES[assistant], text)
+                    self.assertNotIn('Traceback', text)
+                    self.assertEqual(self.snapshot(), before)
+
+    def test_undo_keeps_wrong_type_hooks_file_byte_identical(self):
+        for assistant in HOOK_FILES:
+            for kind in ('text', 'event'):
+                with self.subTest(assistant=assistant, kind=kind):
+                    self.setUp()
+                    path = self.damage(assistant, kind)
+                    raw = path.read_bytes()
+                    result = self.ws('start', '--undo', '--yes')
+                    text = result.stdout + result.stderr
+                    self.assertNotIn('Traceback', text)
+                    self.assertIn(HOOK_FILES[assistant], text)
+                    self.assertEqual(path.read_bytes(), raw)
+
+    def test_doctor_reports_wrong_type_hooks_file_as_not_wired(self):
+        for assistant in HOOK_FILES:
+            for kind in ('text', 'event'):
+                with self.subTest(assistant=assistant, kind=kind):
+                    self.setUp()
+                    self.damage(assistant, kind)
+                    for flag in ('--text', '--json'):
+                        result = self.ws('--workspace-root', str(self.home / '.ai-dev-workspace' / self.repo.name), 'doctor', flag)
+                        text = result.stdout + result.stderr
+                        self.assertNotIn('Traceback', text)
+                        self.assertNotIn('OK:', text.split('\n')[0] if flag == '--text' else '')
+                        self.assertIn(HOOK_FILES[assistant], text)
+                        if flag == '--json':
+                            self.assertEqual([i['file'] for i in json.loads(result.stdout)['unwired_hooks']], [HOOK_FILES[assistant]])
+
+
+class ByteOrderMarkUndoTests(ClientFilesCase):
+    """Why undo deletes a BOM-prefixed hook file: without the BOM it is exactly what ws wrote, so removing it is the normal undo."""
+    BOM = b'\xef\xbb\xbf'
+
+    def test_bom_on_untouched_ws_file_is_removed_like_the_plain_file(self):
+        self.assertEqual(self.ws('start', '--yes', '--assistants', 'claude').returncode, 0)
+        path = self.repo / '.claude' / 'settings.local.json'
+        plain = path.read_bytes()
+        path.write_bytes(self.BOM + plain)
+        result = self.ws('start', '--undo', '--yes')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertFalse(path.exists())
+
+    def test_bom_with_a_user_key_keeps_the_user_text(self):
+        self.assertEqual(self.ws('start', '--yes', '--assistants', 'claude').returncode, 0)
+        path = self.repo / '.claude' / 'settings.local.json'
+        data = json.loads(path.read_text(encoding='utf-8'))
+        data['permissions'] = {'allow': ['Bash(ls)']}
+        data['hooks']['Stop'] = [{'hooks': [{'type': 'command', 'command': 'echo mine'}]}]
+        path.write_bytes(self.BOM + json.dumps(data).encode())
+        result = self.ws('start', '--undo', '--yes')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        kept = json.loads(path.read_text(encoding='utf-8-sig'))
+        self.assertEqual(kept['permissions'], {'allow': ['Bash(ls)']})
+        self.assertEqual(kept['hooks'], {'Stop': [{'hooks': [{'type': 'command', 'command': 'echo mine'}]}]})
 
 
 if __name__ == '__main__':
