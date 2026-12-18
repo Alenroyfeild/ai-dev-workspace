@@ -58,6 +58,16 @@ class BomReadTests(Base):
         self.assertIn(b'My own note.', raw, 'the rewrite lost user text outside the managed block')
         self.assertEqual(raw.count(b'<!-- ws:codebase-map:start -->'), 1, 'the managed block was duplicated')
 
+    def test_connect_gemini_keeps_the_bom_of_a_user_settings_file(self):
+        path = self.root / '.gemini/settings.json'
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(BOM + b'{"theme": "dark"}\n')
+        result = core._connect_gemini(self.root)
+        raw = path.read_bytes()
+        self.assertTrue(result['connected'], 'a BOM settings file should be merged, not refused')
+        self.assertTrue(raw.startswith(BOM), 'the merge rewrote the file without the BOM the user saved it with')
+        self.assertEqual(json.loads(raw.decode('utf-8-sig'))['theme'], 'dark', 'the merge lost a user key')
+
 
 class BomUndoTests(test_undo_clean.UndoCleanTests):
     def test_undo_restores_a_user_config_toml_with_a_bom_byte_equal(self):

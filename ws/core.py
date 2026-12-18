@@ -1069,7 +1069,8 @@ def _connect_gemini(root):
         for event, groups in memory_hooks(root, 'gemini')['hooks'].items():
             kept = [g for g in hooks.get(event, []) if not any(isinstance(h.get('command'), str) and managed_command(h['command']) for h in g.get('hooks', []))]
             hooks[event] = kept + groups
-        atomic_write(path, json.dumps(data, indent=2) + '\n')
+        bom = '\ufeff' if path.exists() and path.read_bytes().startswith(b'\xef\xbb\xbf') else ''  # keep the user's BOM
+        atomic_write(path, bom + json.dumps(data, indent=2) + '\n')
     return {'client': 'gemini', 'connected': True, 'path': str(path), 'hooks': {'path': str(path), 'collisions': []}}
 
 
