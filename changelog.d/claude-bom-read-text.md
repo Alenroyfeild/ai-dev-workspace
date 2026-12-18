@@ -1,0 +1,1 @@
+Fixed: a UTF-8 BOM at the start of a file ws reads (routing.json, a Codex config.toml, notes) no longer makes `ws upgrade` forget the routing preset or hides a line-1 `[mcp_servers...]` table; the user's file is never rewritten just to drop it.
