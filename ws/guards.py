@@ -279,12 +279,12 @@ def _is_root(path):
 
 
 _WIPE_CWD = re.compile(r'(?:\./)*(?:\*|\.\*?|\.\./?)(?:/\*?)?')  # *, ., .*, .., ./* : everything in the current folder
-_HOOK_FILE = re.compile(r'(?i)(?:^|[\\/])(?:\.claude[\\/]settings[\w.-]*\.json|\.codex[\\/]hooks\.json|\.agents[\\/]hooks\.json)$')
+_HOOK_FILE = re.compile(r'(?i)(?:^|[\\/])(?:\.claude[\\/]settings[\w.-]*\.json|\.codex[\\/]hooks\.json|\.agents[\\/]hooks\.json|\.gemini[\\/]settings\.json)$')
 _NO_DISABLE = 'Ask the user to remove the guards pack themselves.'
 
 
 _REDIR = re.compile(r'(?:\d+|&)?>{1,2}[|&]?(.*)', re.S)  # one word of a redirect: >f, >>f, 2>f, &>f, >|f, or a bare operator (the target is the next word)
-_GUARD_TOOLS = ('Bash', 'PowerShell', 'Write', 'Edit', 'MultiEdit', 'Monitor', 'NotebookEdit')  # what the guards pack's matcher covers
+_GUARD_TOOLS = ('Bash', 'PowerShell', 'Write', 'Edit', 'MultiEdit', 'Monitor', 'NotebookEdit', 'run_shell_command', 'write_file', 'replace')  # what the guards pack's matcher covers
 
 
 def _guard_marks(text):
@@ -826,9 +826,9 @@ def _guard_entries(text):
     try: data = core.json_loads(text)
     except ValueError: return None
     if not isinstance(data, dict): return None
-    groups = data['hooks'].get('PreToolUse') if isinstance(data.get('hooks'), dict) and data['hooks'].get('enabled') is not False else None
+    hooks = data['hooks'] if isinstance(data.get('hooks'), dict) and data['hooks'].get('enabled') is not False else {}
     found = {}
-    for group in groups if isinstance(groups, list) else []:
+    for group in [g for event in ('PreToolUse', 'BeforeTool') for g in (hooks.get(event) if isinstance(hooks.get(event), list) else [])]:
         if not isinstance(group, dict) or not isinstance(group.get('hooks'), list): continue
         matcher = group.get('matcher')
         for entry in group['hooks']:

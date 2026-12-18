@@ -50,3 +50,35 @@ class GeminiGuardTests(Base):
         self.assertIn('SessionStart', json.loads(target.read_text())['hooks'])
         data = json.loads(target.read_text()); data['hooks']['BeforeTool'] = []; target.write_text(json.dumps(data))
         core.connect(self.root, 'gemini'); self.assertNotIn('BeforeTool', json.loads(target.read_text())['hooks'])
+
+
+class GeminiHookFileProtectionTests(Base):
+    GUARD = {'matcher': 'run_shell_command|write_file|replace', 'hooks': [{'type': 'command', 'command': 'ws guard --hook'}]}
+
+    def setUp(self):
+        super().setUp()
+        (self.root / '.gemini').mkdir(exist_ok=True)
+        self.path = self.root / '.gemini/settings.json'
+        self.before = json.dumps({'mcpServers': {}, 'hooks': {'BeforeTool': [self.GUARD]}}, indent=2)
+        self.path.write_text(self.before)
+
+    def write(self, data):
+        return call('write_file', {'file_path': '.gemini/settings.json', 'content': json.dumps(data)}, str(self.root))['decision']
+
+    def test_dropping_or_narrowing_the_guard_is_denied(self):
+        self.assertEqual(self.write({'hooks': {}}), 'deny')
+        self.assertEqual(self.write({'hooks': {'BeforeTool': []}}), 'deny')
+        narrow = {'matcher': 'write_file', 'hooks': self.GUARD['hooks']}
+        self.assertEqual(self.write({'hooks': {'BeforeTool': [narrow]}}), 'deny')
+        edit = {'file_path': '.gemini/settings.json', 'old_string': 'ws guard --hook', 'new_string': 'true'}
+        self.assertEqual(call('replace', edit, str(self.root))['decision'], 'deny')
+
+    def test_keeping_the_guard_or_unrelated_edits_is_allowed(self):
+        self.assertEqual(self.write({'mcpServers': {'x': {}}, 'hooks': {'BeforeTool': [self.GUARD]}}), 'allow')
+        edit = {'file_path': '.gemini/settings.json', 'old_string': '"mcpServers": {}', 'new_string': '"mcpServers": {"a": {}}'}
+        self.assertEqual(call('replace', edit, str(self.root))['decision'], 'allow')
+
+    def test_claude_behaviour_unchanged(self):
+        (self.root / '.claude').mkdir(exist_ok=True)
+        (self.root / '.claude/settings.json').write_text(json.dumps({'hooks': {'PreToolUse': [{'matcher': 'Bash', 'hooks': [{'type': 'command', 'command': 'ws guard --hook'}]}]}}))
+        self.assertTrue(guards.reason('Write', {'file_path': '.claude/settings.json', 'content': '{}'}, str(self.root)))
