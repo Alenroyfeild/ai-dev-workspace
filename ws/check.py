@@ -76,7 +76,11 @@ class _Redactor:
     def __init__(self):
         self.pending = ''
         self.dropping = False
-        self.carry = ''  # redacted tail of earlier segments of a line a lone CR rewrote, so a secret split by CR is still found
+        self.carry = ''  # Redacted context across lone CRs, with those CRs removed.
+        self.line_tail = ''  # Redacted context across LF/CRLF, with whitespace preserved.
+        self.continuing = False
+        self.quoted_field = False
+        self.env_quote = ''
 
     def feed(self, line):
         if self.dropping: return ''
@@ -94,28 +98,62 @@ class _Redactor:
         return self._redact(text)
 
     def _redact(self, text):
-        """A lone CR is outside every secret's characters, so also detect on text without it. Whatever the normal pass
-        hides stays hidden: the CR-free check runs on already-redacted text and can only hide more. A secret found
-        only that way hides the whole line (CRs dropped), or the segment when its first half was already shown."""
-        shown = core.redact(core.strip_private(text))
-        if not self.carry and not _LONE_CR_RE.search(text): return shown
+        """Keep whole-text redaction, then check the CR seams on the remaining text."""
+        safe = core.strip_private(text)
+        shown = core.redact(safe)
+        # An unfinished .env quote might close in the next progress frame. The
+        # first frame is about to be written, so hide it before reading further.
+        body = safe.rstrip('\r\n')
+        ending = safe[len(body):]
+        quote = self.env_quote
+        self.env_quote = ''
+        if ending == '\r':
+            prefix = self.line_tail or (self.carry + '\r' if self.carry else '')
+            opened = _OPEN_ENV_RE.search(prefix + body)
+            if quote and quote not in body:
+                self.env_quote = quote
+            elif opened:
+                self.env_quote = opened[1] or opened[2]
         flat = _LONE_CR_RE.sub('', shown)
-        # the window reaches SEAM_WINDOW characters back from the last non-space one, so a keyword or prefix followed
-        # by a long run of spaces before the CR is inside it
-        start = max(0, min(len(self.carry) - SEAM_WINDOW, len(self.carry.rstrip()) - SEAM_WINDOW))
-        older, window = self.carry[:start], self.carry[start:]
-        if _LONG_START_RE.search(older) or _URL_USER_RE.search(self.carry):
-            older, window = '', self.carry  # a start far back is possible: search all of it
-        # a segment ending in the only CR joins the carry at one seam; any other lone CR in it needs the whole text searched
-        seam_only = self.carry and not _LONE_CR_RE.search(text[:-1]) and not _LONG_START_RE.search(window)
-        tail = flat[:SEAM_AFTER] if seam_only else flat
-        found = core.redact(window + tail) != window + tail
-        # the first half was itself redacted and touches the seam: what continues it after the CR is part of that secret
-        found = found or (self.carry.endswith('[REDACTED]') and _SECRET_CHAR_RE.match(flat) is not None)  # carry and flat are redacted already, so this only hides more
-        if found:
-            shown = '[REDACTED]' + text[len(text.rstrip('\r\n')):] if self.carry else core.redact(flat)
-        self.carry = (older + window + flat)[-CARRY_CAP:] if text.endswith('\r') else ''
-        return shown
+        if quote or self.env_quote or (flat != shown and core.redact(flat) != flat):
+            shown = '[REDACTED]' + ending
+        return ''.join(self._redact_segment(frame) for frame in _CR_FRAME_RE.split(shown) if frame)
+
+    def _redact_segment(self, shown):
+        body = shown.rstrip('\r\n')
+        ending = shown[len(body):]
+        # Preserve enough context before a long whitespace run to recognize a
+        # credential label and its opening quote.
+        start = max(0, len(self.carry.rstrip()) - SEAM_WINDOW)
+        window = self.carry[start:]
+        if _LONG_START_RE.search(self.carry[:start]) or _URL_USER_RE.search(self.carry):
+            window = self.carry
+        tail = body if _LONG_START_RE.search(window) else body[:SEAM_AFTER]
+        cr_joined = window + tail
+        found = bool(window and core.redact(cr_joined) != cr_joined)
+        # An opening quote followed by padding is still waiting for its value.
+        found |= self.quoted_field and _SECRET_CHAR_RE.match(body.lstrip()) is not None
+        # Track the rendered end, so a run remains hidden through multiple CR rewrites.
+        found |= self.continuing and _SECRET_CHAR_RE.match(body) is not None
+        # Whole-text redaction also recognizes headers whose whitespace crosses
+        # LF or CRLF. Keep that separator in the detection context.
+        if self.line_tail:
+            neighbors = self.line_tail + window + body
+            found |= core.redact(neighbors) != neighbors
+        result = '[REDACTED]' if found else body
+        self.continuing = ending == '\r' and result.endswith('[REDACTED]')
+        self.quoted_field = ending == '\r' and (
+            (self.quoted_field and not body.strip())
+            or bool(_OPEN_FIELD_QUOTE_RE.search(body.rstrip()) or _OPEN_FIELD_QUOTE_RE.search(cr_joined.rstrip()))
+        )
+        if ending.endswith('\n') and not found:
+            context = (self.line_tail + window + body).rstrip()
+            prefix = _LINE_FIELD_RE.search(context[-SEAM_WINDOW:])
+            self.line_tail = prefix[0] + '\n' if prefix else ''
+        elif ending != '\r' or found:
+            self.line_tail = ''
+        self.carry = (self.carry + body)[-CARRY_CAP:] if ending == '\r' else ''
+        return result + ending
 
 
 _LONE_CR_RE = re.compile(r'\r(?!\n)')
@@ -126,6 +164,19 @@ SEAM_WINDOW = 640
 SEAM_AFTER = 128  # characters after the seam that complete a match: the longest minimum length is under 64
 _LONG_START_RE = re.compile(r'eyJ|=\s*(?:["\']|\Z)')
 _URL_USER_RE = re.compile(r'://\S*\Z')  # a URL still open at the seam: its user part can be any length
+_CR_FRAME_RE = re.compile(r'(?<=\r)(?!\n)')
+_OPEN_FIELD_QUOTE_RE = re.compile(
+    r'''\b(?:api[_-]?key|token|secret|password)(?:\\*["'])?\s*[:=]\s*\\*["']$''', re.I,
+)
+_OPEN_ENV_RE = re.compile(
+    r'''(?<![A-Za-z0-9_])[A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD)\s*=\s*(?:(["])[^"\n]*|(['])[^'\n]*)$''',
+)
+# Only a credential field or scheme that is still waiting for a value can
+# bridge a hard newline. Avoid rescanning unrelated prior output.
+_LINE_FIELD_RE = re.compile(
+    r'''\bBearer$|(?:\b(?:authorization|api[_-]?key|token|secret|password)|(?-i:(?<![A-Z0-9_])[A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD)))'''
+    r'''(?:\\*["'])?(?:\s*[:=]\s*(?:\\*["'])?(?:\s*(?:basic|bearer|digest|token))?)?$''', re.I,
+)
 _SECRET_CHAR_RE = re.compile(r'[A-Za-z0-9_\-.~+/=]')
 CARRY_CAP = 8192  # longest stretch of earlier CR-ended segments searched for a secret that continues after the CR
 _SEGMENT_RE = re.compile(rb'[^\r\n]*(?:\r\n|\n|\r)')  # a line, ended by LF, CRLF or a lone CR (a progress bar rewriting itself)
