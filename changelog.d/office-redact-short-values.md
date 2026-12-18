@@ -1,0 +1,1 @@
+Fixed: `redact` now hides short keyword values such as `password: lessonpw99` and `token=Zx81qq` (6 to 11 characters, at least one digit) after `api_key`, `token`, `secret` and `password`; before, only values of 12 or more characters were hidden. Words, type hints, placeholders and calls such as `password: required` or `token=get_token2(x)` are left as they were.

@@ -165,7 +165,9 @@ SECRET_RE = re.compile(
     r'|(?<!claim_)(?i:(?:api[_-]?key|token|secret|password)(?:\\*["\'])?\s*[:=]\s*(?:\\*["\'])?)[A-Za-z0-9/+_.-]{12,}'
     r'|(?i:authorization(?:\\*["\'])?\s*[:=]\s*(?:\\*["\'])?(?:basic|bearer|digest|token)\s+)[^\s"\']{8,}'
     # .env-style names ending in KEY/TOKEN/SECRET/PASSWORD; upper case only, so prose is left alone.
-    r'|(?<![A-Za-z0-9_])[A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD)\s*=\s*(?:"[^"\n]*"|\'[^\'\n]*\'|[^\s"\']+)', re.S)
+    r'|(?<![A-Za-z0-9_])[A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD)\s*=\s*(?:"[^"\n]*"|\'[^\'\n]*\'|[^\s"\']+)'
+    # 6-11 characters: only with a digit and not followed by `(`/`[`, so words, type hints and calls stay readable.
+    r'|(?<!claim_)(?i:(?:api[_-]?key|token|secret|password)(?:\\*["\'])?\s*[:=]\s*(?:\\*["\'])?)(?=[A-Za-z0-9/+_.-]*\d)[A-Za-z0-9/+_.-]{6,11}(?![A-Za-z0-9/+_.(\[-])', re.S)
 PRIVATE_KEY_BEGIN_RE = re.compile(r'-----BEGIN ([^-]*PRIVATE KEY(?: BLOCK)?)-----')
 URL_CREDENTIALS_RE = re.compile(r'(?<=[A-Za-z0-9+.-])(://)[^\s/@:]+:[^\s/@]+@')  # anchored on `://`: no rescan of a long scheme-like run
 PRIVATE_TAG_RE = re.compile(r'<\s{0,64}(?:(/)\s{0,64}private\b[^>]{0,256}>|private\b)', re.I)  # opener prefix fails closed for long attributes; group 1 = complete closer
