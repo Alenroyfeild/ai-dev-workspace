@@ -16,7 +16,7 @@ ws pack remove guards
 ws start --undo
 ```
 ## Guidance
-Stable: The opt-in `guards` pack adds PreToolUse hooks to Claude Code and Codex that intercept risky tool calls before execution.
+Stable: The opt-in `guards` pack adds PreToolUse hooks to Claude Code and Codex (and a BeforeTool hook to Gemini CLI) that intercept risky tool calls before execution.
 It denies dangerous patterns like `rm -rf ~`, `git reset --hard`, force pushing, `git clean -f`, API secrets in files or commands, and newly skipped tests.
 Limits:
 Guards are a safety net for common mistakes, not an unbypassable security boundary.
