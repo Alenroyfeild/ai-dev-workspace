@@ -1,1 +1,0 @@
-Added: With the guards pack on, ws start also writes .codex/rules/ai-dev-workspace.rules, so Codex itself forbids git reset --hard, git clean -f, force push, remote branch deletion and rm -r or find -delete on home or root.

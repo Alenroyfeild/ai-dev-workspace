@@ -1,1 +1,0 @@
-Added: docs/ADVANCED.md has an opt-in "Claude Code cost settings" section with a copyable settings snippet (subagent model, auto-compact window, bash output cap, opusplan) and compact-instruction, `/usage` and single-agent guidance, each linked to the official docs. `ws` does not write these settings.

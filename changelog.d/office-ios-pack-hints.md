@@ -1,1 +1,0 @@
-Added: the iOS pack now tells agents how to bind Swift code intelligence to an Xcode project (`xcode-build-server config`, `buildServer.json` in `.gitignore`) and how to use Xcode's documented `xcrun mcpbridge` and `xcrun agent skills export`.

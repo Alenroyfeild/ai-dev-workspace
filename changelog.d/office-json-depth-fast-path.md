@@ -1,1 +1,0 @@
-Changed: `json_loads` skips its pure-Python nesting-depth scan when the text has no more `[` and `{` characters than the depth limit (an exact bound, counted at C speed), which speeds up large hook payloads with few brackets; results and errors are unchanged.

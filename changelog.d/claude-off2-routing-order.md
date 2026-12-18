@@ -1,1 +1,0 @@
-Fixed: `ws upgrade` no longer re-indents and reorders the managed `routing.json` block, so a `kit_version`-only change is a two-line diff, and the dry-run summary names the changed keys when only a few differ.

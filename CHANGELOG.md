@@ -1,5 +1,87 @@
 # Changelog
 
+## 0.4.0 (Unreleased)
+
+<!-- summary: write 2-3 sentences -->
+
+### New
+
+- `docs/AGENT-TEAM.md` has a short section on Claude Code's optional, experimental advisor model; the kit does not configure it.
+- bench result JSON now records a `host` block (CPU count, RAM, load before and after, running Codex processes) and warns when the host is overloaded.
+- `ws check` records an Evidence line (command, exit 0, short commit, UTC time) when the check passes, so the next session can see what passed.
+- the brief and `ws resume` now say whether the last passing `ws check` is still current: commits and files changed since, `still current`, or that its commit is gone; rerun before relying on it.
+- `ws check --tail N` prints only the last N lines of a long check and writes the full redacted output to `Tasks/logs/<ID>.check-<stamp>.txt` (newest 5 kept), so test output stays short in the context.
+- docs/CLIENT-PARITY.md lists every mechanism the kit installs for Claude Code and Codex, with its form or a recorded gap; a test fails when the table and the code disagree.
+- With the guards pack on, ws start also writes .codex/rules/ai-dev-workspace.rules, so Codex itself forbids git reset --hard, git clean -f, force push, remote branch deletion and rm -r or find -delete on home or root.
+- `docs/COMMANDS.md` now documents 32 more options, such as `ws status --json`, `ws release --worker`, `ws team link --verify-with` and `ws run log --effort`; four hook and scheduler options stay unlisted because they are internal.
+- ws doctor lists user-level allow rules that apply to every project (Codex always-allow lines and Claude permissions for git push, git clone, every git or shell command, or a one-off command), so a one-project approval does not silently stay global.
+- the managed `AGENTS.md` rules block now ends with a pointer to a plain-words page, `docs/AGENT-RULES.md`, that spells out each shorthand line.
+- the digest pack now hints when Claude re-reads an unchanged file (same offset and limit) in one session, to save context.
+- `status_aliases` in workspace.json maps your vault's own status words to standard ones; `ws validate`, `ws stats`, `ws checkpoint` and `ws task fix-status` use it (the old value is kept as `old_status`), and a bad value is named in `ws validate`.
+- Offline-tested cross-client rollout harness with stale-state scoring.
+- experimental `ws stage-hunk <file> --match <text>` stages the one matching hunk of a tracked file without touching the working tree.
+- docs/ADVANCED.md has an opt-in "Claude Code cost settings" section with a copyable settings snippet (subagent model, auto-compact window, bash output cap, opusplan) and compact-instruction, `/usage` and single-agent guidance, each linked to the official docs. `ws` does not write these settings.
+- `ws checkpoint --status done` now also warns when the newest passing check no longer matches the repo (new commits or edits since), next to the existing unmet-criteria warning; the save is never blocked.
+- the guards pack now also denies edits that remove or weaken the ws `BeforeTool` guard in `.gemini/settings.json`, like the Claude and Codex hook files.
+- the guards pack now also guards Gemini CLI. `ws connect gemini` and `ws start` write a `BeforeTool` hook in `.gemini/settings.json` (only while the pack is on; turning the pack off removes it) that denies the same risky shell commands and secret writes as the other assistants, and allows tools it does not know.
+- the iOS pack now tells agents how to bind Swift code intelligence to an Xcode project (`xcode-build-server config`, `buildServer.json` in `.gitignore`) and how to use Xcode's documented `xcrun mcpbridge` and `xcrun agent skills export`.
+- `ws lesson suggest [--json]`, a read-only command that lists lesson candidates from dead ends repeated across tasks, near-duplicate lessons and lessons with stale paths; it saves nothing.
+- a read-only `ws.lesson_suggest` module that proposes lessons from dead ends repeated across tasks, flags near-duplicate lessons, and lists lessons whose paths match nothing in the workspace or linked repo; it saves nothing (CLI wiring follows).
+- `docs/ADVANCED.md` has a short "Long output" section: `ws check --tail N`, `ws digest <file> --focus`, the opt-in digest pack, and a note that no `ws` hook trims tool output.
+- [Long runs with ralph-loop](docs/LONG-RUNS.md) shows how to pair Anthropic's `ralph-loop` plugin with `ws resume` and `ws checkpoint`.
+- docs/OTHER-CLIENTS.md tables what the kit installs for Grok Build, Copilot (VS Code), Gemini CLI and Antigravity, and records Kiro, Devin and Copilot CLI as not wired.
+- `docs/CLIENT-PARITY.md` notes that hook errors fail open in both clients, Codex skips new or changed hooks until trusted, Codex has three more unused events, and the Claude plugin ships no guard, `async` or `args` today.
+- an `evals/` suite for `claude plugin eval` that measures whether the handoff, pickup, lesson and thinkbeforeact skills trigger on realistic prompts and stay quiet on near misses, with a held-out split tagged `held-out`; `tests/test_skill_evals.py` checks it parses and names only existing skills.
+
+### Improved
+
+- client docs note the Cursor to Grok Build rename and Codex hook trust, tool coverage and unused events.
+- guards count denials in a row per session; on the third, the denial message tells the assistant to stop trying variants, say what it was doing and ask the user (any allowed call resets the count, and what is denied is unchanged).
+- the read-only `ws-explorer` agent now runs on Haiku instead of Sonnet; on a small 5-question search bench of this repository (5/5 for each model) Haiku matched Sonnet at about 1/13 of the cost.
+- more MCP and recall errors now name their fix (recall detail IDs, private or hidden notes, oversize text, call and item limits, the resume size limit), and a truncated recall detail says how to narrow with a `more` hint.
+- `ws validate` now warns, instead of failing, on a relative `[[../X]]` link whose path is wrong but whose note exists elsewhere in the vault, and names where it resolves; truly missing targets still fail.
+- the brief shows how long a claim made elsewhere has been idle (for example "idle 3d") once it is a day old, so you can tell a stale claim from a live one; age still never releases a claim.
+- contributors: CI fails a pull request whose commits carry a `Co-Authored-By` trailer; check locally with `scripts/commit-trailers`.
+- `ws brief` Memory check now says "Re-read <file> before acting; if it contradicts this handoff, stop and ask", shows the saved claim beside a value-free summary of what changed, ranks higher in the brief, accepts workspace-relative paths, and skips non-matching files faster.
+- MCP tool errors now name the fix (bad status, unknown note section, private text, short lesson, a task claimed by someone else, missing or unknown arguments), and every shortened result says how to narrow it.
+- docs/OVERVIEW.md now gives the stale-memory sentence for a deleted or renamed file, and docs/COMMANDS.md lists `--client` for `ws guard --hook`.
+- the docs now list Gemini CLI as a guards-pack client (`BeforeTool` hook in `.gemini/settings.json`, matcher `run_shell_command|write_file|replace`) and say the guard protects `.gemini/settings.json` like the other hook files.
+- `json_loads` skips its pure-Python nesting-depth scan when the text has no more `[` and `{` characters than the depth limit (an exact bound, counted at C speed), which speeds up large hook payloads with few brackets; results and errors are unchanged.
+- the README now opens with the problem it solves, a one-line list of supported clients, both headline results (handoff vs plain Markdown, decisions across sessions) and an honest caption for the offline demo animation; install alternatives and the privacy notes moved to their own lines.
+- when watched files are both gone and changed, the stale-memory warning now says "Check what replaced <gone>" after "Re-read <changed>", instead of naming only the changed file.
+- ws doctor --json, validate, lesson search and list, status, task list, task find, next, audit and check now hide secrets and <private> text and cap long values in the task titles, claims, link targets, lesson lines, update notes and routing arguments they print. ws check shows child output line by line; a partial line appears when it ends (a carriage return counts) or the command exits. JSON output keeps full values, with secrets hidden.
+- `ws brief` Memory check now watches files named anywhere in the saved Handoff and the latest captured lines, not only the next action and decision clauses.
+- ws start refusing --workspace-root now says the flag is the problem and to rerun without it, instead of telling you to run it inside the repo.
+
+### Fixed
+
+- the brief's last-passing-check line now says "1 commit" and "1 file" in the singular and shows git's own short sha, which stays unambiguous in large repos.
+- a UTF-8 BOM at the start of a file ws reads (routing.json, a Codex config.toml, notes) no longer makes `ws upgrade` forget the routing preset or hides a line-1 `[mcp_servers...]` table; the user's file is never rewritten just to drop it.
+- The Cursor plugin stop hook finds bin/ws-python through CURSOR_PLUGIN_ROOT, because stop hooks run from the workspace root, not the plugin folder.
+- a ws hook file whose `hooks` is text, or whose event is not a list, is now treated like any other damaged file: `ws start` stops with "Partial setup" (exit 2) and names it, `ws start --undo` keeps it byte-identical, and `ws doctor` reports it as "Hooks not wired" (new `unwired_hooks` field) instead of "Already set up" and OK.
+- parallel hook processes no longer lose updates in the per-session discipline state file (read counts, repeated-failure counts, denial streak); each update now holds a small lock on a sibling `.lock` file and is skipped if the lock cannot be taken in time.
+- `docs/COMMANDS.md` now documents `ws start --diff` and `--assistants` and `ws check --expected-sha`, `--worker`, `--token` and `--note`. A test fails when a `ws` option is missing from the reference, unless it is listed as a known gap with a reason.
+- `ws doctor` now shows the short SQLite error when the Codex goals file is unreadable, and says "CLI not on PATH" instead of "unavailable" for routes whose assistant CLI is not installed on PATH.
+- `ws upgrade` no longer re-indents and reorders the managed `routing.json` block, so a `kit_version`-only change is a two-line diff, and the dry-run summary names the changed keys when only a few differ.
+- `core.redact` now hides provider tokens (GitHub, OpenAI/Anthropic, Slack, AWS, GitLab, Google, npm, Hugging Face, Stripe) glued straight after letters, digits or `_`, so they no longer leak into task records, Evidence lines and check logs.
+- `ws start`, `ws connect` and `ws upgrade` only treat a user hook as already running our `ws brief|nudge|paste --hook` when it really invokes `ws` (or `python3 -m ws`, `ws-python -m ws`, `python3 <path>/bin/ws`) at a command position; an echoed string, `ws.py`, a trailing comment or a quoted mention no longer silently drops our reminder.
+- `ws task fix-status` now maps `investigating` to in_progress and `superseded` to done, and for any other unknown status its `next` names the words and says to map each in workspace.json `status_aliases`.
+- `ws resume` on a done task prints only the done checkpoint command, not a contradicting "exact command unavailable" or "no next action saved yet" line.
+- `ws status` says a repo declared in `workspace.json` but never wired is "not started" and to run `ws start` there, instead of "blocked_by: .ws-start.json".
+- `ws upgrade` prints readable `Pending review:` and `Backups:` lines (none when empty) instead of a JSON block; the JSON stays behind `--json`.
+- Keep passing check evidence on one line and show no-git when the task has no repository HEAD.
+- Redact escaped JSON credentials and sanitize MCP doctor, update, and feedback error output.
+- The stale benchmark scores pickups without a warning and uses a quiet contradictory fixture.
+- Accept known status aliases during validation, support diagnosis branch metadata, and suggest backticks for missing file links.
+- ws connect (Codex, Cursor, VS Code, Antigravity) no longer adds a second ws nudge, brief or paste reminder when your own hook is a wrapper (a command, or a script inside the repo) that already runs it; ws still adds its guard hook regardless.
+- ws start and ws start --undo no longer end in a RecursionError traceback when a client JSON file is nested too deeply; they name the file, exit 2 and change nothing. ws doctor names the file that is unreadable (for example .codex/config.toml) instead of workspace.json.
+- `ws check` now hides a secret that a lone carriage return splits, in plain and `--tail` output, instead of printing the part after the CR.
+- The Cursor plugin stop hook no longer relies on double-quoted `${CURSOR_PLUGIN_ROOT:-.}` expansion in the outer shell, which PowerShell on Windows does not perform; it is one single-quoted `sh -c` word that `sh` expands itself, and a plugin folder with spaces still works.
+- stale-memory warnings no longer print a secret-shaped JSON key name (for example `sk_ant_api03_...`); it is shown as `[REDACTED]`.
+- `ws start` now keeps the leading UTF-8 BOM of a JSON client file it merges into (hooks and MCP settings), so the file is not changed for editors that expect it while the workspace is started.
+- `ws task show` no longer prints a leading byte-order mark from a task file, and the task sha (`ws task sha`, `--expected-sha`) ignores it so the shown value is still accepted.
+- ws start no longer adds a second ws nudge reminder when your Stop or PreCompact hook is your own wrapper (a command, or a script inside the repo) that runs ws nudge, brief or paste --hook; ws still adds its guard hook regardless, and ws doctor does not check wrappers.
+
 ## 0.3.0 (2026-12-12)
 
 This release makes long-lived task memory easier to hand off and keep healthy. New commands show what is waiting on you (`ws needs-you`), report memory health (`ws stats`), check a saved session (`ws trace-check`), run a command and save its result in one step (`ws check`) and export a standalone handoff (`ws export --handoff`). Session briefs now keep whole sentences and show standing rules in full, and a start-here page (`ws task show <ID> --start-here`) summarizes a task from saved memory. `ws` also starts on Python 3.15 and runs there, which fixes the 0.2.0 failure on Homebrew's default `python3`.

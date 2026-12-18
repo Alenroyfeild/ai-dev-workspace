@@ -1,1 +1,0 @@
-Added: `docs/COMMANDS.md` now documents 32 more options, such as `ws status --json`, `ws release --worker`, `ws team link --verify-with` and `ws run log --effort`; four hook and scheduler options stay unlisted because they are internal.
