@@ -2,6 +2,7 @@
 import fnmatch
 import json
 import re
+import subprocess
 from pathlib import Path
 from . import core
 
@@ -149,7 +150,7 @@ def _files(root):
         try: core.inside(path, roots)
         except core.WsError: continue
         try: out = core.git_read(path, 'ls-files', '-z', '--cached', '--others', '--exclude-standard')
-        except Exception: continue
+        except (OSError, subprocess.SubprocessError, ValueError): continue
         files.update(f for f in out.split('\0') if f)
     return sorted(files) or None
 

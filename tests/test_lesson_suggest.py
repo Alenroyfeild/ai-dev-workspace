@@ -1,5 +1,4 @@
 import json
-import subprocess
 from unittest import mock
 from test_ws import Base
 from ws import core, lesson_suggest
