@@ -48,6 +48,27 @@ class StartTests(unittest.TestCase):
         self.assertFalse((self.repo / '.codex/hooks.json').exists())
         self.assertFalse((self.repo / '.claude/settings.local.json').exists())
 
+    def test_guards_removal_is_applied_when_start_names_the_assistants(self):
+        files = {'claude': '.claude/settings.local.json', 'codex': '.codex/hooks.json', 'antigravity': '.agents/hooks.json'}
+        for client, name in files.items():
+            with self.subTest(client):
+                self.start_ok('--undo') if (self.repo / '.ws-start.json').exists() else None
+                self.start_ok('--yes', '--assistants', client)
+                root = core.find_root(self.repo)
+                core.pack_add(root, 'guards')
+                self.start_ok('--yes', '--assistants', client)
+                target = self.repo / name; data = json.loads(target.read_text())
+                self.assertIn('guard', target.read_text())
+                data['hooks'].setdefault('PreToolUse', []).append({'hooks': [{'type': 'command', 'command': 'user-hook'}]})
+                target.write_text(json.dumps(data, indent=2))
+                from ws import packs
+                packs.remove(root, 'guards')
+                self.start_ok('--yes', '--assistants', client)
+                self.assertNotIn('guard', target.read_text()); self.assertIn('user-hook', target.read_text())
+                settled = target.read_bytes()
+                _, _, err = self.start_ok('--yes', '--assistants', client)
+                self.assertNotIn('Refresh repo setup', err); self.assertEqual(target.read_bytes(), settled)  # up to date the second time
+
     def test_default_start_keeps_claude_and_codex_wiring(self):
         code, _, preview = self.start('--yes')
         self.assertEqual(code, 0, preview)
