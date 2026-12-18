@@ -490,7 +490,7 @@ MAX_READ_BYTES = 50 * 1024 * 1024
 
 def read_lenient(path):
     """Display read: a stray non-UTF-8 byte becomes U+FFFD instead of crashing the command."""
-    return Path(path).read_text(encoding='utf-8', errors='replace')
+    return Path(path).read_text(encoding='utf-8-sig', errors='replace')
 
 
 def read_exact(path):
@@ -1965,7 +1965,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
             raise WsError(f'{task_id} is claimed by {meta["claimed_by"]}; pass its worker and token.')
         if expected_sha is not None and not str(expected_sha).strip():
             raise WsError(f'expected_sha is empty, so the stale-write check cannot run. Pass the current value from `ws task sha {task_id}`, or omit it to save without the check.')
-        if expected_sha and expected_sha != digest_text(text):
+        if expected_sha and expected_sha != digest_text(text.removeprefix('\ufeff')):  # same text as `ws task sha` shows
             raise WsError(f'Task changed since you read it; get the current sha with `ws task sha {task_id}` (and re-read what changed) before checkpointing.')
         values = {'status': status, 'updated': now(), 'checkpoint_at': now(), 'checkpoint_count': int(meta.get('checkpoint_count', 0)) + 1}
         nonce = uuid.uuid4().hex if status == 'done' else ''
