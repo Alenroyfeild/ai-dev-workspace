@@ -279,7 +279,7 @@ class PluginLauncherTests(unittest.TestCase):
             self.assertTrue(entries[0]['hooks'][0]['command'].startswith('sh "${PLUGIN_ROOT}/bin/ws-python" '), entries)
         cursor = json.loads((KIT / 'hooks/cursor-hooks.json').read_text())['hooks']
         for event, entries in cursor.items():  # stop runs from the workspace root, so it names the plugin root
-            self.assertTrue(entries[0]['command'].startswith('sh "${CURSOR_PLUGIN_ROOT:-.}/bin/ws-python" ' if event == 'stop' else 'sh ./bin/ws-python '), entries)
+            self.assertTrue(entries[0]['command'].startswith("sh -c 'set -f; IFS=; exec sh ${CURSOR_PLUGIN_ROOT:-.}/bin/ws-python " if event == 'stop' else 'sh ./bin/ws-python '), entries)
 
     @unittest.skipIf(os.name == 'nt', 'needs POSIX fake interpreters; the Windows path is CI/manual only')
     def test_launcher_picks_the_first_working_python(self):
