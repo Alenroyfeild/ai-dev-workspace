@@ -1,0 +1,1 @@
+Added: an `evals/` suite for `claude plugin eval` that measures whether the handoff, pickup, lesson and thinkbeforeact skills trigger on realistic prompts and stay quiet on near misses, with a held-out split tagged `held-out`; `tests/test_skill_evals.py` checks it parses and names only existing skills.
