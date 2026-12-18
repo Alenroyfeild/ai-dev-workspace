@@ -391,7 +391,8 @@ def json_loads(text):
     Input nested deeper than MAX_JSON_DEPTH raises JsonTooDeep (a ValueError) instead of a RecursionError."""
     if isinstance(text, (bytes, bytearray)): text = bytes(text).decode('utf-8-sig')
     text = text.lstrip('\ufeff')
-    _check_json_depth(text)
+    # Raises only at depth > MAX_JSON_DEPTH; depth <= bracket count, so a count <= the limit cannot raise: skip the scan.
+    if text.count('[') + text.count('{') > MAX_JSON_DEPTH: _check_json_depth(text)
     try: return json.loads(text)
     except RecursionError: raise JsonTooDeep('nested too deeply') from None
 
