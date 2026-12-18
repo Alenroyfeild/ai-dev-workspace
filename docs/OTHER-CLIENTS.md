@@ -37,7 +37,7 @@ Recorded facts about Grok Build (checked 2026-12-18):
 | Capture | `Stop` and `PreCompact`, only for the version-1 `copilot-agent` JSONL transcript; unknown formats do nothing | `ws/transcripts.py` `records`; [Setup](SETUP.md) "VS Code Local hooks" |
 | Status | fixture-tested, Local harness only; Agent Host Copilot is rules plus MCP only | [Setup](SETUP.md) |
 
-Copilot CLI: not wired. Nothing in `ws/`, `hooks/` or the docs installs rules, hooks or MCP config for it.
+Copilot CLI: not wired. Nothing in `ws/`, `hooks/` or the docs installs rules, hooks or MCP config for it. [GitHub's hooks documentation](https://docs.github.com/en/copilot/concepts/customizations/hooks) says Copilot CLI and cloud agents also read `.github/hooks/*.json`, so Copilot CLI may read the VS Code hook file written by `ws start`; this is untested.
 
 ## Gemini CLI
 
@@ -57,7 +57,7 @@ The client does offer the hook. Gemini CLI documents a `BeforeTool` event that f
 
 | Item | What ws does | Source |
 |---|---|---|
-| Rule file | Reads the existing `AGENTS.md` and `GEMINI.md`; ws writes no rule file of its own | `core.py` `connect`; [Setup](SETUP.md) "Antigravity" |
+| Rule file | `ws connect` writes no rule file; `ws start` writes a managed block in `GEMINI.md` and keeps the file if it is tracked | `core.py` `connect`; `ws/repo.py` `render`; [Setup](SETUP.md) "Antigravity" |
 | Hook file and events | `.agents/hooks.json`, flat entries, timeout 10: `SessionStart`; `PreToolUse` when the `guards` pack is on | `core.py` `memory_hooks`, `connect`, `core.py` `pack_hooks` |
 | Prompt-size guard | Not wired: no prompt event for `antigravity` | `core.py` `memory_hooks` |
 | Command guard | `PreToolUse` (guards pack); maps Antigravity tool arguments to the common form, answers `{"decision": "allow"}` or `{"decision": "deny", "reason": ...}` | `guards.py` `hook` |
