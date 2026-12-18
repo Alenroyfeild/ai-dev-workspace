@@ -33,7 +33,7 @@ def _placeholder(value, following=''):
 def secret_values(text):
     """Real-looking secrets in text. Stricter than redact (which may over-redact): $VAR and placeholders do not count."""
     found = set(TOKENS.findall(text)) | set(re.findall(r'-----BEGIN [^-]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [^-]*PRIVATE KEY(?: BLOCK)?-----|\Z)', text, re.S))
-    for match in list(core.SECRET_RE.finditer(text)) + list(core.URL_CREDENTIALS_RE.finditer(text)):
+    for match in list(core.SECRET_RE.finditer(text)) + list(core.SHORT_SECRET_RE.finditer(text)) + list(core.URL_CREDENTIALS_RE.finditer(text)):
         hit = match[0].rsplit(':', 1)[-1].rstrip('@') if match.re is core.URL_CREDENTIALS_RE else match[0]
         hit = hit.strip()
         if not re.match(r'(?i)bearer\b', hit): hit = re.split(r'\s*[:=]\s*', hit, maxsplit=1)[-1]  # the first : or = only; base64 padding keeps its =
