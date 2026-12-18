@@ -2000,7 +2000,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
         refresh_native(root, locked=True)
     result = {'task': task_id, 'status': status, 'sha': digest_text(text)}
     if nonce: result['closing_nonce'] = nonce
-    if status == 'done' and (warning := _unmet_criteria_warning(task_id, text)): result['warning'] = warning
+    if status == 'done' and (warning := ' '.join(w for w in (_unmet_criteria_warning(task_id, text), _stale_check_warning(root, task_id, text)) if w)): result['warning'] = warning
     from . import team_auto
     update = team_auto.maybe_pull(root)
     if update is not None: result['team_update'] = update
@@ -2015,6 +2015,12 @@ def _unmet_criteria_warning(task_id, text):
     shown = '; '.join(f'{n}. {item}' for n, item in unmet[:3]) + (f'; and {len(unmet) - 3} more' if len(unmet) > 3 else '')
     return (f'Done with unmet acceptance criteria ({len(items) - len(unmet)}/{len(items)} met): {shown}. '
             f'Record them with ws task criteria {task_id} pass|fail N --evidence "<proof>".')
+
+
+def _stale_check_warning(root, task_id, text):
+    """Warning (never a refusal) when done is saved and the newest passing check no longer matches the tree; '' when current or unknown."""
+    line = _check_freshness(root, task_id, section(text, 'Evidence'), ignore_workspace=True)
+    return '' if not line or line.endswith('still current.') else line
 
 
 NEW_TASK_STEP = '`ws task list` to see task IDs, or `ws task new <id> "<title>"` to create one'
@@ -2802,7 +2808,7 @@ def _memory_check(root, task_id, meta, next_action, handoff=''):
 _CHECK_EVIDENCE_RE = re.compile(r'^- Check passed \(exit 0\): (.+) at (no repo|no-git|[0-9a-f]{7,64}) on \S+$')
 
 
-def _check_freshness(root, task_id, evidence):
+def _check_freshness(root, task_id, evidence, ignore_workspace=False):
     """One line saying whether the newest passing `ws check` still holds; '' when there is no such line or git cannot say."""
     try:
         found = [m for m in map(_CHECK_EVIDENCE_RE.match, (l.strip() for l in evidence.splitlines())) if m]
@@ -2818,8 +2824,14 @@ def _check_freshness(root, task_id, evidence):
         status = _task_git(root, task_id, 'status', '--porcelain', '--untracked-files=normal')
         files = {l for l in _task_git(root, task_id, 'diff', '--no-ext-diff', '--name-only', known, '--').splitlines() if l}
         files |= {l[3:] for l in status.splitlines() if len(l) > 3}
+        if ignore_workspace:  # the task file and native files saved by the checkpoint itself are not code changes
+            top = Path(_task_git(root, task_id, 'rev-parse', '--show-toplevel').strip())
+            own = [(root / n).resolve() for n in NATIVE_FILES]
+            mine = lambda n: (top / n).resolve() in own or vault(root).resolve() in (top / n).resolve().parents
+            files = {n for n in files if not mine(n)}
+            status = '\n'.join(l for l in status.splitlines() if len(l) > 3 and not mine(l[3:]))
         label = _clean_command(command)
-        if int(count) == 0 and not files and not status.strip():
+        if (ignore_workspace or int(count) == 0) and not files and not status.strip():
             return f'Last passing check: {label} at {short}, still current.'
         return (f'Last passing check: {label} at {short}, {count} commit{"" if int(count) == 1 else "s"} and {len(files)} file{"" if len(files) == 1 else "s"} changed since; '
                 'rerun before relying on it.')
