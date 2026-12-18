@@ -443,7 +443,7 @@ def read_text(path, roots=None, errors='replace', preserve_newlines=False):
             if not stat.S_ISREG(os.fstat(source.fileno()).st_mode): raise WsError('Non-regular file refused; run ws doctor.')
             data = source.read(MAX_READ_BYTES + 1)
         if len(data) > MAX_READ_BYTES: raise WsError('Read exceeds 50 MB; run ws digest on a smaller file.')
-        text = data.decode('utf-8', errors=errors)
+        text = data.decode('utf-8', errors=errors).removeprefix('\ufeff')  # Windows editors add a BOM; it is not content.
         return text if preserve_newlines else text.replace('\r\n', '\n')  # Default reads recognize Windows frontmatter.
     except (OSError, RuntimeError):
         raise WsError('File cannot be read safely; check the path, then run ws doctor.')
@@ -678,9 +678,10 @@ def codebase_map(root, repo=None, allow_external=False):
     rendered = redact('\n'.join(section) + '\n')
     path = inside(vault(root) / 'Project' / 'Codebase map.md', [root])
     existing = read_text(path, [root]) if path.exists() else '# Codebase map\n'
+    bom = '\ufeff' if path.exists() and path.read_bytes().startswith(b'\xef\xbb\xbf') else ''  # keep the user's BOM when rewriting
     pattern = r'<!-- ws:codebase-map:start -->.*?<!-- ws:codebase-map:end -->\n?'
     text = re.sub(pattern, lambda _: rendered, existing, flags=re.S) if re.search(pattern, existing, re.S) else existing.rstrip() + '\n\n' + rendered
-    with lock(root): atomic_write(path, text)
+    with lock(root): atomic_write(path, bom + text)
     return {'repo': str(repo), 'path': path.relative_to(root).as_posix(), 'words': len(rendered.split())}
 
 
@@ -892,7 +893,7 @@ def client_connected(root, client, global_only=False):
         if not global_only and str(project / '.codex/config.toml') in repo.codex_pending(root, check_global=False): return client_connected(root, client, global_only=True)
         paths = (Path.home() / '.codex/config.toml',) if global_only else (project / '.codex/config.toml', Path.home() / '.codex/config.toml')
         for path in paths:
-            text = path.read_text(encoding='utf-8') if path.is_file() else ''
+            text = path.read_text(encoding='utf-8-sig') if path.is_file() else ''  # a BOM must not hide a line-1 table
             scan_text = toml_mask_multiline_strings(text)
             mcp_key = r'(?:mcp_servers|"mcp_servers"|\'mcp_servers\')'
             server_key = r'(?:ai-dev-workspace|"ai-dev-workspace"|\'ai-dev-workspace\')'
@@ -1084,10 +1085,10 @@ def _connect_config(root, client, write=False):
         if not write or result['connected']:
             return result
         path = Path.home() / '.codex/config.toml'
-        original = path.read_text(encoding='utf-8') if path.exists() else ''
-        top_level = toml_top_level_text(original)
+        original = path.read_text(encoding='utf-8') if path.exists() else ''  # kept as is: it is written back below
+        top_level = toml_top_level_text(original.removeprefix('\ufeff'))
         root_map = re.search(r'^[ \t]*(?:"mcp_servers"|\'mcp_servers\'|mcp_servers)[ \t]*=', top_level, re.M)
-        if root_map or _toml_has_workspace_entry(original):
+        if root_map or _toml_has_workspace_entry(original.removeprefix('\ufeff')):
             raise WsError('Codex already has a different workspace entry; review the printed block manually.')
         path.parent.mkdir(parents=True, exist_ok=True)
         if path.exists():
