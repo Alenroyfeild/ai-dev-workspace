@@ -1,1 +1,0 @@
-Fixed: `ws start --assistants ...` now records the hook packs it applied, so after `ws pack remove guards` (or discipline, digest) the next start removes the ws-owned hook entry instead of reporting nothing to do; user hook entries stay untouched.
