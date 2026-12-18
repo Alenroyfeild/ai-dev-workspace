@@ -236,25 +236,30 @@ def _diagnostic_tail(text, limit=400):
     return redact(strip_terminal(text or '')).strip()[-limit:]
 
 
-def shown(text, limit):
+def shown(text, limit=None):
     """Text from a note, task or config that is about to be printed: controls removed, secrets and <private> spans hidden,
-    then cut to `limit` characters (the start is kept; a cut ends in `...`)."""
+    then cut to `limit` characters (the start is kept; a cut ends in `...`). No limit: nothing is cut (JSON output)."""
     if not isinstance(text, str): return text
     text = strip_private(redact(strip_terminal(text)))
-    return text if len(text) <= limit else text[:limit] + '...'
+    return text if limit is None or len(text) <= limit else text[:limit] + '...'
 
 
-SECRET_FLAG_RE = re.compile(r'(?i)(?:key|token|secret|passw|auth|credential)')
+SECRET_FLAG_RE = re.compile(r'(?i)key|token|secret|passw|auth|credential')
 
 
 def shown_argv(args, limit=200):
-    """`shown` for each argument of a command line; the value after a secret-looking flag (`--api-key VALUE`) is hidden too."""
+    """`shown` for each argument of a command line. Secret-named flags (a flag whose name holds key, token, secret, passw,
+    auth or credential) hide their value: `--flag=VALUE` prints `--flag=[REDACTED]` whatever the length, and in `--flag VALUE`
+    the next argument is hidden unless it starts with `-` (that is another flag, not a value)."""
     out, hide = [], False
     for arg in args:
-        if not isinstance(arg, str): out.append(arg); hide = False; continue
-        if hide and not arg.startswith('-'): out.append('[REDACTED]')
+        flag = isinstance(arg, str) and arg.startswith('-')
+        name, equals, _ = arg.partition('=') if flag else ('', '', '')
+        secret = flag and bool(SECRET_FLAG_RE.search(name))
+        if hide and isinstance(arg, str) and not flag: out.append('[REDACTED]')
+        elif secret and equals: out.append(f'{name}=[REDACTED]')
         else: out.append(shown(arg, limit))
-        hide = arg.startswith('-') and '=' not in arg and bool(SECRET_FLAG_RE.search(arg))
+        hide = secret and not equals
     return out
 
 
@@ -266,10 +271,11 @@ def shown_tree(value, limit=500):
     return value
 
 
-def shown_task(task):
-    """A task_list row ready to print: title, claim text and next action cleaned and capped; other keys unchanged."""
-    return {**task, 'title': shown(task['title'], 200), 'claimed_by': shown(task['claimed_by'], 80),
-            'claim': shown(task['claim'], 200), 'next': shown(task['next'], 200)}
+def shown_task(task, capped=True):
+    """A task_list row ready to print: title, claim text and next action cleaned (capped for text display, whole for JSON)."""
+    cap = (lambda n: n) if capped else (lambda n: None)
+    return {**task, 'title': shown(task['title'], cap(200)), 'claimed_by': shown(task['claimed_by'], cap(80)),
+            'claim': shown(task['claim'], cap(200)), 'next': shown(task['next'], cap(200))}
 
 
 def printable_tree(value):
@@ -1553,7 +1559,7 @@ def task_next(root):
         if any(tasks.get(d, {}).get('status') != 'done' for d in t['depends_on']):
             waiting += 1; continue
         unblocks = sorted(o['id'] for o in tasks.values() if t['id'] in o['depends_on'] and o['status'] != 'done')
-        ready.append({'id': t['id'], 'status': t['status'], 'title': shown(t['title'], 200), 'unblocks': unblocks})
+        ready.append({'id': t['id'], 'status': t['status'], 'title': t['title'], 'unblocks': unblocks})
     ready.sort(key=lambda r: (rank[r['status']], r['id']))
     return {'ready': ready, 'waiting': waiting}
 
@@ -4321,9 +4327,9 @@ def status(root):
     for t in tasks:
         counts[t['status']] = counts.get(t['status'], 0) + 1
     report = {'workspace': config(root)['name'], 'packs': config(root).get('packs', []), 'tasks': counts,
-              'active_claims': [f"{t['id']} by {shown(t['claimed_by'], 80)}" for t in tasks if t['claimed_by']],
+              'active_claims': [f"{t['id']} by {shown(t['claimed_by'])}" for t in tasks if t['claimed_by']],
               'conflicted': [conflict_hint(t['id']) for t in tasks if t['status'] == 'conflicted'],
-              'blocked': [f"{t['id']}: {shown(t['next'], 200)}" for t in tasks if t['status'] == 'blocked'],
+              'blocked': [f"{t['id']}: {shown(t['next'])}" for t in tasks if t['status'] == 'blocked'],
               'open_feedback': len(feedback_list(root)), 'lessons': len(lesson_search(root, '')),
               'runs': run_report(root), 'repo_wiring': repo.wiring_status(root)}
     from . import native

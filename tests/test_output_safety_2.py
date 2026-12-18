@@ -23,7 +23,7 @@ class ShownHelperTests(Base):
         self.assertEqual(core.shown('token: ok', 100), 'token: ok')
 
 
-class OutputSites(Base):
+class Helpers(Base):
     def ws(self, *args, **kw):
         return run_ws('--workspace-root', self.root, *args, **kw)
 
@@ -40,6 +40,8 @@ class OutputSites(Base):
         for c in canaries or (CANARY,):
             self.assertNotIn(c, everything, f'secret printed by: {" ".join(result.args)}')
 
+
+class OutputSites(Helpers):
     # 2. doctor --json
     def test_doctor_json_redacts_selftests_cache_and_headless(self):
         (self.root / '.ws').mkdir(exist_ok=True)
@@ -133,3 +135,77 @@ class OutputSites(Base):
         result = self.ws('check', '--task', 'T-1', '--', sys.executable, '-c', 'print("a" * 100)\n' * 1 + 'for _ in range(3000): print("b" * 100)')
         self.assertIn('truncated after 65536 bytes', result.stdout)
         self.assertLess(len(result.stdout.encode()), 65536 + 200)
+
+
+class FixRoundTests(Helpers):
+    def setUp(self):
+        super().setUp()
+        core.claim(self.root, 'T-1', 'synthetic')
+        core.checkpoint(self.root, 'T-1', 'in_progress', 'Run the focused check.')
+
+    def check(self, code):
+        return self.ws('check', '--task', 'T-1', '--', sys.executable, '-c', code)
+
+    def test_secret_split_across_two_writes_without_newline(self):
+        code = ('import sys, time\nsys.stdout.write("api_key="); sys.stdout.flush(); time.sleep(0.4)\n'
+                f'sys.stdout.write("{CANARY}\\n"); sys.stdout.flush()\n')
+        result = self.check(code)
+        self.assertClean(result)
+        self.assertIn('[REDACTED]', result.stdout)
+
+    def test_line_over_8_mib_is_dropped_and_next_line_kept(self):
+        result = self.check('import sys\nsys.stdout.write("x" * (9 << 20) + "\\nnext line ok\\n")')
+        self.assertIn('[ws: line over 8 MiB dropped]', result.stdout)
+        self.assertIn('next line ok', result.stdout)
+        self.assertLess(len(result.stdout), 70000)
+
+    def test_unclosed_private_key_block_is_hidden(self):
+        result = self.check(f'print("before"); print("-----BEGIN PRIVATE KEY-----"); print("{PLAIN}"); print("more {PLAIN}")')
+        self.assertClean(result, PLAIN)
+        self.assertIn('before', result.stdout)
+
+    def test_carriage_return_flushes_a_partial_line_redacted(self):
+        import select, subprocess
+        code = ('import sys, time\nsys.stdout.write("progress 1\\rapi_key=' + CANARY + '\\r"); sys.stdout.flush()\n'
+                'time.sleep(4)\nprint("done")\n')
+        ws = Path(__file__).resolve().parents[1] / 'bin' / 'ws'
+        process = subprocess.Popen([sys.executable, str(ws), '--workspace-root', str(self.root), 'check', '--task', 'T-1', '--',
+                                    sys.executable, '-c', code], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        try:
+            ready, _, _ = select.select([process.stdout], [], [], 2.5)
+            self.assertTrue(ready, 'a \\r progress line must appear before the command exits')
+            first = process.stdout.read1(4096).decode()
+        finally:
+            process.kill(); process.wait(); process.stdout.close()
+        self.assertIn('progress 1', first)
+        self.assertNotIn(CANARY, first)
+
+    def test_shown_argv_rules(self):
+        self.assertEqual(core.shown_argv(['--token=' + PLAIN]), ['--token=[REDACTED]'])
+        self.assertEqual(core.shown_argv(['--password=hunter2']), ['--password=[REDACTED]'])
+        self.assertEqual(core.shown_argv(['--api-key', PLAIN, '--verbose']), ['--api-key', '[REDACTED]', '--verbose'])
+        self.assertEqual(core.shown_argv(['--token', '--verbose', 'plain']), ['--token', '--verbose', 'plain'])
+        self.assertEqual(core.shown_argv(['-p', '--output-format=json', '--model', 'opus']), ['-p', '--output-format=json', '--model', 'opus'])
+
+    def test_json_outputs_are_not_cut_but_redacted(self):
+        title = f'api_key={CANARY} ' + 'w' * 400
+        self.task_file(title=title)
+        path = self.root / 'vault/Tasks/T-1.md'
+        path.write_text(path.read_text().replace('Run the focused check.', 'n' * 300 + f' token: {PLAIN}'))
+        path.write_text(path.read_text().replace('status: in_progress', 'status: blocked'))
+        for args in (('task', 'list'), ('task', 'find', 'wwww'), ('status', '--json')):
+            result = self.ws(*args)
+            self.assertClean(result, CANARY, PLAIN)
+            self.assertIn('n' * 200 if args[0] == 'status' else 'w' * 400, result.stdout, 'JSON must keep the full text: ' + ' '.join(args))
+        self.assertNotIn('...', self.ws('task', 'list').stdout)  # next keeps its older 200-character data limit, with no marker
+        core.task_new(self.root, 'T-2', 'Second', 'x')
+        other = self.root / 'vault/Tasks/T-2.md'
+        other.write_text(other.read_text().replace('# Second', f'# api_key={CANARY} ' + 'v' * 400))
+        result = self.ws('next', '--json')
+        self.assertClean(result)
+        self.assertIn('v' * 400, result.stdout, 'ws next --json must keep the full title')
+        from unittest import mock
+        from ws import cli
+        with mock.patch.object(cli, 'human', return_value=True):
+            for args in (('task', 'list'), ('task', 'find', 'wwww'), ('status', '--text')):
+                self.assertNotIn('w' * 400, self.ws(*args).stdout, 'text display stays capped: ' + ' '.join(args))

@@ -4,6 +4,7 @@ import collections
 import datetime
 import glob
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -12,6 +13,7 @@ from pathlib import Path
 from . import core
 
 MAX_OUTPUT = 64 * 1024
+_BREAK_RE = re.compile(rb'[\r\n]')
 _CHUNK = 8192
 CHECK_LINE = '- Check passed (exit 0): '
 MAX_CHECK_LINES = 10
@@ -91,9 +93,13 @@ class _Redactor:
         return core.redact(core.strip_private(text))
 
 
+_SEGMENT_RE = re.compile(rb'[^\r\n]*(?:\r\n|\n|\r)')  # a line, ended by LF, CRLF or a lone CR (a progress bar rewriting itself)
+
+
 def _stream(command):
-    """Stream child output, redacted line by line, up to MAX_OUTPUT bytes; drain the rest and return its exit code.
-    A line over LINE_CAP is dropped whole (never part of a line redacted); memory stays bounded."""
+    """Stream child output, redacted segment by segment, up to MAX_OUTPUT bytes; drain the rest and return its exit code.
+    A segment ends at a line break or a lone CR; a partial line shows when it ends or the command exits. A line over
+    LINE_CAP is dropped whole (never part of a line redacted); memory stays bounded."""
     try:
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     except OSError as exc:
@@ -114,32 +120,37 @@ def _stream(command):
         state['total'] += len(data)
         if output is None: sys.stdout.write(data.decode('utf-8', 'replace'))
         else: output.write(data)
+
+    def flush():
         (output or sys.stdout).flush()
 
+    fd = process.stdout.fileno()
+    pending, over = b'', False
     try:
-        parts, size, over = [], 0, False
-        while (piece := process.stdout.readline(PIECE)):
-            ended = piece.endswith(b'\n')
-            if over:  # past the line cap: consume and discard until the line ends
-                if ended: over = False
-                continue
-            parts.append(decoder.decode(piece))
-            size += len(piece)
-            if size > LINE_CAP:
-                parts, size, over = [], 0, not ended
+        while (chunk := os.read(fd, PIECE)):
+            if over:  # past the line cap: discard until the line ends
+                found = _BREAK_RE.search(chunk)
+                if not found: continue
+                chunk, over = chunk[found.end():], False
+            pending += chunk
+            if _BREAK_RE.search(chunk):
+                end = max(pending.rfind(b'\n'), pending.rfind(b'\r')) + 1
+                done, pending = pending[:end], pending[end:]
+                for match in _SEGMENT_RE.finditer(done):
+                    write(redactor.feed(decoder.decode(match[0])))
+            if len(pending) > LINE_CAP:
+                pending, over = b'', True
                 write(redactor.feed(LINE_DROPPED + '\n'))
-            elif ended:
-                write(redactor.feed(''.join(parts)))
-                parts, size = [], 0
-        if parts: write(redactor.feed(''.join(parts) + decoder.decode(b'', final=True)))
+            flush()
+        if pending: write(redactor.feed(decoder.decode(pending, final=True)))
         write(redactor.finish())
     finally:
         process.stdout.close()
     if state['truncated']:
         marker = '\n[ws check output truncated after 65536 bytes]\n'
-        if output is None: sys.stdout.write(marker)
-        else: output.write(marker.encode())
-        (output or sys.stdout).flush()
+        if output: output.write(marker.encode())
+        else: sys.stdout.write(marker)
+    flush()
     return process.wait()
 
 
