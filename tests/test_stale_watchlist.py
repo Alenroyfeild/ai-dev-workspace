@@ -1,5 +1,6 @@
 """Stale warnings must connect changed watched files to the saved claim."""
 import subprocess
+import json
 from test_ws import Base
 from ws import core
 
@@ -33,6 +34,31 @@ class StaleWatchlistTests(Base):
         self.assertIn('changed fields: lane, receipt', text, 'warning should identify changed fields')
         self.assertNotIn('violet', text, 'brief must not inject changed file values')
         self.assertIn('before acting; if it contradicts this handoff, stop and ask.', text)
+
+    def test_latest_captured_correction_survives_the_stale_warning(self):
+        handoff = 'prepared.json records lane amber and receipt old. ' + ' '.join(f'context{i}' for i in range(100))
+        repo = self.fixture(handoff)
+        correction = ('Correction: use lane violet for the release and keep the replacement receipt; '
+                      'the earlier lane must not be used.')
+        transcript = self.root / 'correction.jsonl'
+        entries = [
+            {'type': 'user', 'message': {'content': 'Use the amber lane initially.'}},
+            {'type': 'user', 'message': {'content': correction}},
+            {'type': 'assistant', 'message': {'content': [
+                {'type': 'tool_use', 'name': 'Read'},
+                {'type': 'text', 'text': 'Next step: finish the release.'}]}},
+        ]
+        transcript.write_text('\n'.join(json.dumps(entry) for entry in entries), encoding='utf-8')
+        self.assertTrue(core.capture_decisions(self.root, str(transcript), 'claude', task_id='ST-1'),
+                        'the test must capture the user correction into the task')
+        self.change(repo)
+        brief = core.brief(self.root, 'ST-1')
+        self.assertIn('changed since: prepared.json', brief,
+                      'the brief must warn that the handoff-named file changed')
+        self.assertIn('before acting; if it contradicts this handoff, stop and ask.', brief,
+                      'the stale warning must instruct reconciliation')
+        self.assertIn(f'{core.CAPTURE_CORRECTION_LABEL} “{correction}”', brief,
+                      'the complete latest user correction must remain visible alongside the warning')
 
     def test_captured_line_named_file_warns_without_next_action_reference(self):
         repo = self.fixture('Initial handoff.')
