@@ -125,24 +125,28 @@ def _stream(command):
         (output or sys.stdout).flush()
 
     fd = process.stdout.fileno()
-    pending, over = b'', False
+    pending, over = bytearray(), False  # pending: the unfinished last line; it never grows past LINE_CAP
     try:
         while (chunk := os.read(fd, PIECE)):
             if over:  # past the line cap: discard until the line ends
                 found = _BREAK_RE.search(chunk)
                 if not found: continue
                 chunk, over = chunk[found.end():], False
-            pending += chunk
-            if _BREAK_RE.search(chunk):
-                end = max(pending.rfind(b'\n'), pending.rfind(b'\r')) + 1
-                done, pending = pending[:end], pending[end:]
-                for match in _SEGMENT_RE.finditer(done):
-                    write(redactor.feed(decoder.decode(match[0])))
-            if len(pending) > LINE_CAP:
-                pending, over = b'', True
+            has_break = _BREAK_RE.search(chunk)
+            if not has_break and len(pending) + len(chunk) > LINE_CAP:  # over the cap: stop holding bytes, drop to the next break
+                pending.clear(); over = True
                 write(redactor.feed(LINE_DROPPED + '\n'))
+                flush()
+                continue
+            pending += chunk
+            if has_break:
+                end = max(pending.rfind(b'\n'), pending.rfind(b'\r')) + 1
+                done = bytes(pending[:end]); del pending[:end]
+                for match in _SEGMENT_RE.finditer(done):
+                    segment = match[0]
+                    write(redactor.feed(LINE_DROPPED + '\n' if len(segment) > LINE_CAP else decoder.decode(segment)))
             flush()
-        if pending: write(redactor.feed(decoder.decode(pending, final=True)))
+        if pending: write(redactor.feed(decoder.decode(bytes(pending), final=True)))
         write(redactor.finish())
     finally:
         process.stdout.close()

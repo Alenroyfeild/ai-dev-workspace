@@ -159,24 +159,34 @@ class FixRoundTests(Helpers):
         self.assertIn('next line ok', result.stdout)
         self.assertLess(len(result.stdout), 70000)
 
+    def test_long_line_drop_prints_one_marker_for_each_long_line(self):
+        code = ('import sys\nsys.stdout.write("a" * (9 << 20) + "\\nmiddle ok\\n" + "b" * (20 << 20) + "\\r\\nlast ok\\n")')
+        result = self.check(code)
+        self.assertEqual(result.stdout.count('[ws: line over 8 MiB dropped]'), 2)
+        for keep in ('middle ok', 'last ok'):
+            self.assertIn(keep, result.stdout)
+        self.assertNotIn('aaaaaaaa', result.stdout)
+
     def test_unclosed_private_key_block_is_hidden(self):
         result = self.check(f'print("before"); print("-----BEGIN PRIVATE KEY-----"); print("{PLAIN}"); print("more {PLAIN}")')
         self.assertClean(result, PLAIN)
         self.assertIn('before', result.stdout)
 
     def test_carriage_return_flushes_a_partial_line_redacted(self):
-        import select, subprocess
+        import queue, subprocess, threading
         code = ('import sys, time\nsys.stdout.write("progress 1\\rapi_key=' + CANARY + '\\r"); sys.stdout.flush()\n'
                 'time.sleep(4)\nprint("done")\n')
         ws = Path(__file__).resolve().parents[1] / 'bin' / 'ws'
         process = subprocess.Popen([sys.executable, str(ws), '--workspace-root', str(self.root), 'check', '--task', 'T-1', '--',
                                     sys.executable, '-c', code], stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        chunks = queue.Queue()  # select() does not work on pipes on Windows, so a thread reads the first chunk
+        reader = threading.Thread(target=lambda: chunks.put(process.stdout.read1(4096)), daemon=True)
+        reader.start()
         try:
-            ready, _, _ = select.select([process.stdout], [], [], 2.5)
-            self.assertTrue(ready, 'a \\r progress line must appear before the command exits')
-            first = process.stdout.read1(4096).decode()
+            try: first = chunks.get(timeout=2.5).decode()
+            except queue.Empty: self.fail('a \\r progress line must appear before the command exits')
         finally:
-            process.kill(); process.wait(); process.stdout.close()
+            process.kill(); process.wait(); reader.join(5); process.stdout.close()
         self.assertIn('progress 1', first)
         self.assertNotIn(CANARY, first)
 
