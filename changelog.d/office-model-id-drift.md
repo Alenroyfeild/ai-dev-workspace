@@ -1,0 +1,1 @@
+Added: `ws validate` warns (never fails) when `routing.json` `models_checked` is missing or older than this ws's model list date, or a managed model id is not one the kit lists; `ws upgrade` refreshes the date.

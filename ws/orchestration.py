@@ -36,6 +36,33 @@ def routing_template(preset='mixed', assistants=None):
     return json.dumps(data, indent=2) + '\n'
 
 
+# Model ids the kit last checked. Maintainer chore: when KNOWN_MODELS or the template model ids change,
+# bump template/routing.json _ws_managed.models_checked to that day; workspaces older than it get a warning.
+KNOWN_MODELS = {'claude': {'opus', 'sonnet'}, 'codex': {'gpt-6-sol', 'gpt-6-luna', 'gpt-6-astra'}}
+
+
+def routing_model_warnings(root):
+    """Warnings only (never errors): routing.json model date missing or older than the kit's, or a model id the kit does not list. Never reads the clock."""
+    import datetime
+    try: managed = json.loads(core.read_text(Path(root) / 'routing.json', [Path(root)]))['_ws_managed']
+    except (OSError, ValueError, KeyError, TypeError, core.WsError): return []
+    if not isinstance(managed, dict): return []
+    out, checked = [], managed.get('models_checked')
+    kit = json.loads(routing_template())['_ws_managed']['models_checked']
+    try: stale = datetime.date.fromisoformat(checked) < datetime.date.fromisoformat(kit)
+    except (ValueError, TypeError): stale = True
+    if stale:
+        seen = checked if isinstance(checked, str) and checked else 'missing'
+        out.append(f'routing.json: _ws_managed.models_checked is {seen[:40]}, older than this ws\'s model list ({kit}); run `ws upgrade` to refresh the managed model ids, and confirm your model ids')
+    providers = managed.get('providers')
+    for name, known in KNOWN_MODELS.items():
+        models = providers.get(name, {}).get('models') if isinstance(providers, dict) and isinstance(providers.get(name), dict) else None
+        for family, model in (models.items() if isinstance(models, dict) else ()):
+            if isinstance(model, str) and model not in known:
+                out.append(f'routing.json: _ws_managed.providers.{name}.models.{family} is "{model[:60]}", not a model id the kit lists; check it, or ignore this if you pinned it on purpose')
+    return out
+
+
 def codex_model(family, default):
     """Resolve a family from the local catalog without credential reads or refreshes."""
     cache = Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex') / 'models_cache.json'
