@@ -1,1 +1,0 @@
-Added: `ws checkpoint --status done` now also warns when the newest passing check no longer matches the repo (new commits or edits since), next to the existing unmet-criteria warning; the save is never blocked.

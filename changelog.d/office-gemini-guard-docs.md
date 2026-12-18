@@ -1,1 +1,0 @@
-Changed: the docs now list Gemini CLI as a guards-pack client (`BeforeTool` hook in `.gemini/settings.json`, matcher `run_shell_command|write_file|replace`) and say the guard protects `.gemini/settings.json` like the other hook files.

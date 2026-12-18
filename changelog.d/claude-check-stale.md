@@ -1,1 +1,0 @@
-Added: the brief and `ws resume` now say whether the last passing `ws check` is still current: commits and files changed since, `still current`, or that its commit is gone; rerun before relying on it.

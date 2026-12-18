@@ -61,6 +61,17 @@ Commands beyond the core list are Experimental and may change or be removed. Exp
 - Codex plugin and Cursor plugin (Preview), MCP plugin roots discovery (Preview), Codex SessionStart catch-up (Preview).
 - Cursor, Copilot (VS Code), Gemini CLI and Antigravity: fixture-tested (CI); [live reports welcome](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=bug.yml).
 
+## Released in 0.4.0
+
+Labels in the release sections below are as published in that release; the current split between the 1.0 promise and Experimental is in the sections above.
+
+- `ws check` saves passing evidence, the brief and `ws resume` say whether it is still current, and `ws check --tail N` keeps long output short with the full redacted output in task logs.
+- `ws lesson suggest [--json]` lists lesson candidates from repeated dead ends, near-duplicate lessons and stale paths; read-only.
+- The guards pack now guards Codex (`.codex/rules/ai-dev-workspace.rules`) and Gemini CLI (`BeforeTool` hook in `.gemini/settings.json`) as well as Claude Code.
+- `status_aliases` in `workspace.json` maps your vault's status words for `ws validate`, `ws stats`, `ws checkpoint` and `ws task fix-status`; `ws validate` also warns about outdated model ids in `routing.json`.
+- Experimental `ws stage-hunk <file> --match <text>` stages one matching hunk without touching the working tree.
+- Docs: client parity table, other-clients table, Claude Code cost settings, long output, ralph-loop long runs and the agent rules in plain words; `ws doctor` lists user-level allow rules; the README opens with the problem it solves. Full list: [CHANGELOG](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/CHANGELOG.md).
+
 ## Released in 0.3.0
 
 Labels in the release sections below are as published in that release; the current split between the 1.0 promise and Experimental is in the sections above.

@@ -1,1 +1,0 @@
-Fixed: ws start and ws start --undo no longer end in a RecursionError traceback when a client JSON file is nested too deeply; they name the file, exit 2 and change nothing. ws doctor names the file that is unreadable (for example .codex/config.toml) instead of workspace.json.

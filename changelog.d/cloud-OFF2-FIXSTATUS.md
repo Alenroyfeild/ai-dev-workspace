@@ -1,1 +1,0 @@
-Fixed: `ws task fix-status` now maps `investigating` to in_progress and `superseded` to done, and for any other unknown status its `next` names the words and says to map each in workspace.json `status_aliases`.

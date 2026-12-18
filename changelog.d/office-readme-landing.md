@@ -1,1 +1,0 @@
-Changed: the README now opens with the problem it solves, a one-line list of supported clients, both headline results (handoff vs plain Markdown, decisions across sessions) and an honest caption for the offline demo animation; install alternatives and the privacy notes moved to their own lines.

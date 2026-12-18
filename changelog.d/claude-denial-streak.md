@@ -1,1 +1,0 @@
-Changed: guards count denials in a row per session; on the third, the denial message tells the assistant to stop trying variants, say what it was doing and ask the user (any allowed call resets the count, and what is denied is unchanged).

@@ -1,1 +1,0 @@
-Fixed: `ws doctor` now shows the short SQLite error when the Codex goals file is unreadable, and says "CLI not on PATH" instead of "unavailable" for routes whose assistant CLI is not installed on PATH.

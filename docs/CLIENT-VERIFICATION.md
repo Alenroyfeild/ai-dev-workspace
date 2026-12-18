@@ -39,9 +39,10 @@ Other clients (Grok Build, Copilot, Gemini CLI, Antigravity, Kiro, Devin) are ta
 | Codex hook output | SessionStart `additionalContext`; prompt guard `{"decision": "block", "reason": ...}` | SessionStart `hookSpecificOutput.additionalContext` (plain stdout also context); UserPromptSubmit `decision: "block"` or exit 2 (same page) | matches |
 | Codex memories / goals (report only) | Reads `memories_1.sqlite` `stage1_outputs` | Memories are off by default, enabled with `[features] memories = true`; files under `~/.codex/memories/`, "generated state" (https://developers.openai.com/codex/memories). Goals: `/goal`, `features.goals` (https://developers.openai.com/codex/use-cases/follow-goals/). Upstream feature table: `memories` stable and off by default, `goals` stable and on by default (openai/codex `codex-rs/features/src/lib.rs`). The docs do not describe the `memories_1.sqlite` schema we read | unclear for the sqlite reader; not changed |
 
-## 0.3.0 release coverage
+## 0.4.0 release coverage
 
-These labels describe the released integrations, not new live-session evidence. The Claude Code live check below dates from beta.7 and was not repeated for 0.3.0.
+These labels describe the released integrations, not new live-session evidence. The Claude Code live check below dates from beta.7 and was not repeated for 0.4.0.
+The Codex rules file and the Gemini CLI guard hook added in 0.4.0 are fixture-tested only; neither was run in a live session.
 All plugin paths require the CLI and `ws start` in the target repo.
 
 | Integration | Release label and verification limit |
