@@ -1,4 +1,8 @@
 import json
+import os
+import shutil
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -7,6 +11,9 @@ from ws import core, guards, repo as repo_setup
 
 KIT = Path(__file__).resolve().parents[1]
 LAUNCH = 'sh ./bin/ws-python ./bin/ws-plugin --client cursor'
+# stop and subagentStop plugin hooks run from the workspace root, not the plugin folder, so they name the plugin root.
+ROOTED = 'sh "${CURSOR_PLUGIN_ROOT:-.}/bin/ws-python" "${CURSOR_PLUGIN_ROOT:-.}/bin/ws-plugin" --client cursor'
+FROM_WORKSPACE = ('stop', 'subagentStop')
 
 
 def load(path):
@@ -44,7 +51,18 @@ class CursorPluginTests(Base):
         self.assertEqual(data['version'], 1)
         self.assertEqual(set(data['hooks']), set(core.memory_hooks(self.root, 'cursor')['hooks']) | {'beforeSubmitPrompt', 'preToolUse'})
         for event, entries in data['hooks'].items():
-            self.assertEqual(entries[0]['command'], LAUNCH, event)  # Cursor entries are flat, not nested like Claude and Codex
+            self.assertEqual(entries[0]['command'], ROOTED if event in FROM_WORKSPACE else LAUNCH, event)  # Cursor entries are flat, not nested like Claude and Codex
+
+    @unittest.skipIf(os.name == 'nt' or not shutil.which('sh'), 'runs the hook command through POSIX sh')
+    def test_stop_hook_command_runs_from_the_workspace_root(self):
+        payload = json.dumps({'hook_event_name': 'stop', 'workspace_roots': []})
+        for event, entries in load('hooks/cursor-hooks.json')['hooks'].items():
+            if event not in FROM_WORKSPACE: continue
+            with self.subTest(event), tempfile.TemporaryDirectory() as workspace:  # the folder Cursor opened, not the plugin
+                env = dict(os.environ, HOME=workspace, USERPROFILE=workspace, WS_OFFLINE='1', CURSOR_PLUGIN_ROOT=str(KIT))
+                result = subprocess.run(['sh', '-c', entries[0]['command']], cwd=workspace, env=env, input=payload, capture_output=True, text=True, timeout=60)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout or '{}'), {}, result.stdout)
 
     def test_shipped_rule_is_the_generator_output(self):
         # So the plugin rule cannot drift from the text ws start writes into .cursor/rules.
