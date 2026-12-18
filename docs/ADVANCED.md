@@ -13,6 +13,15 @@ See [Experimental features](EXPERIMENTAL.md) for the full list and its limits.
 
 See [Long runs](LONG-RUNS.md) for using workspace checkpoints with the Claude Code Ralph Loop plugin.
 
+## Commands added in 0.4.0
+
+Reference for the 0.4.0 commands and options that are not in the five-command quick start; full syntax is in [CLI commands](COMMANDS.md).
+
+- `ws check` saves an Evidence line when the check passes; the brief and `ws resume` say whether that check is still current. `ws check --tail N` prints only the last N lines and keeps the full redacted output in `Tasks/logs/` (newest 5 kept).
+- `ws lesson suggest [--json]` lists lesson candidates (repeated dead ends, near-duplicate lessons, lessons with stale paths). Read-only; it saves nothing.
+- `ws stage-hunk <file> --match <text>` (experimental) stages the one matching hunk of a tracked file without touching the working tree.
+- `ws validate`, `ws stats`, `ws checkpoint` and `ws task fix-status` honor `status_aliases` in `workspace.json`, which maps your vault's own status words to the standard ones.
+
 ## Commands added in 0.3.0
 
 Reference for the 0.3.0 commands that are not in the five-command quick start; full syntax is in [CLI commands](COMMANDS.md).
