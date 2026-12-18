@@ -4293,6 +4293,8 @@ def validate(root):
                     extension = posixpath.splitext(link)[1].casefold()
                     hint = '; use backticks for a filename reference' if not escaped and extension not in ('', '.', '.md', '.markdown') else ''
                     errors.append(f'{path.relative_to(root)}: broken link [[{shown(target, 120)}]]{hint}')
+    from .orchestration import routing_model_warnings
+    warnings.extend(routing_model_warnings(root))
     return {'valid': not errors, 'errors': errors, 'warnings': warnings}
 
 
