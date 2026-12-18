@@ -391,7 +391,8 @@ def json_loads(text):
     Input nested deeper than MAX_JSON_DEPTH raises JsonTooDeep (a ValueError) instead of a RecursionError."""
     if isinstance(text, (bytes, bytearray)): text = bytes(text).decode('utf-8-sig')
     text = text.lstrip('\ufeff')
-    _check_json_depth(text)
+    # Raises only at depth > MAX_JSON_DEPTH; depth <= bracket count, so a count <= the limit cannot raise: skip the scan.
+    if text.count('[') + text.count('{') > MAX_JSON_DEPTH: _check_json_depth(text)
     try: return json.loads(text)
     except RecursionError: raise JsonTooDeep('nested too deeply') from None
 
@@ -489,7 +490,7 @@ MAX_READ_BYTES = 50 * 1024 * 1024
 
 def read_lenient(path):
     """Display read: a stray non-UTF-8 byte becomes U+FFFD instead of crashing the command."""
-    return Path(path).read_text(encoding='utf-8', errors='replace')
+    return Path(path).read_text(encoding='utf-8-sig', errors='replace')
 
 
 def read_exact(path):
@@ -1964,7 +1965,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
             raise WsError(f'{task_id} is claimed by {meta["claimed_by"]}; pass its worker and token.')
         if expected_sha is not None and not str(expected_sha).strip():
             raise WsError(f'expected_sha is empty, so the stale-write check cannot run. Pass the current value from `ws task sha {task_id}`, or omit it to save without the check.')
-        if expected_sha and expected_sha != digest_text(text):
+        if expected_sha and expected_sha != digest_text(text.removeprefix('\ufeff')):  # same text as `ws task sha` shows
             raise WsError(f'Task changed since you read it; get the current sha with `ws task sha {task_id}` (and re-read what changed) before checkpointing.')
         values = {'status': status, 'updated': now(), 'checkpoint_at': now(), 'checkpoint_count': int(meta.get('checkpoint_count', 0)) + 1}
         nonce = uuid.uuid4().hex if status == 'done' else ''
@@ -1999,7 +2000,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
         refresh_native(root, locked=True)
     result = {'task': task_id, 'status': status, 'sha': digest_text(text)}
     if nonce: result['closing_nonce'] = nonce
-    if status == 'done' and (warning := _unmet_criteria_warning(task_id, text)): result['warning'] = warning
+    if status == 'done' and (warning := ' '.join(w for w in (_unmet_criteria_warning(task_id, text), _stale_check_warning(root, task_id, text)) if w)): result['warning'] = warning
     from . import team_auto
     update = team_auto.maybe_pull(root)
     if update is not None: result['team_update'] = update
@@ -2014,6 +2015,12 @@ def _unmet_criteria_warning(task_id, text):
     shown = '; '.join(f'{n}. {item}' for n, item in unmet[:3]) + (f'; and {len(unmet) - 3} more' if len(unmet) > 3 else '')
     return (f'Done with unmet acceptance criteria ({len(items) - len(unmet)}/{len(items)} met): {shown}. '
             f'Record them with ws task criteria {task_id} pass|fail N --evidence "<proof>".')
+
+
+def _stale_check_warning(root, task_id, text):
+    """Warning (never a refusal) when done is saved and the newest passing check no longer matches the tree; '' when current or unknown."""
+    line = _check_freshness(root, task_id, section(text, 'Evidence'), ignore_workspace=True)
+    return '' if not line or line.endswith('still current.') else line
 
 
 NEW_TASK_STEP = '`ws task list` to see task IDs, or `ws task new <id> "<title>"` to create one'
@@ -2803,7 +2810,7 @@ def _memory_check(root, task_id, meta, next_action, handoff=''):
 _CHECK_EVIDENCE_RE = re.compile(r'^- Check passed \(exit 0\): (.+) at (no repo|no-git|[0-9a-f]{7,64}) on \S+$')
 
 
-def _check_freshness(root, task_id, evidence):
+def _check_freshness(root, task_id, evidence, ignore_workspace=False):
     """One line saying whether the newest passing `ws check` still holds; '' when there is no such line or git cannot say."""
     try:
         found = [m for m in map(_CHECK_EVIDENCE_RE.match, (l.strip() for l in evidence.splitlines())) if m]
@@ -2819,8 +2826,15 @@ def _check_freshness(root, task_id, evidence):
         status = _task_git(root, task_id, 'status', '--porcelain', '--untracked-files=normal')
         files = {l for l in _task_git(root, task_id, 'diff', '--no-ext-diff', '--name-only', known, '--').splitlines() if l}
         files |= {l[3:] for l in status.splitlines() if len(l) > 3}
+        if ignore_workspace:  # the task file and native files saved by the checkpoint itself are not code changes
+            top = Path(_task_git(root, task_id, 'rev-parse', '--show-toplevel').strip())
+            real = lambda p: Path(os.path.realpath(p))  # unlike Path.resolve, never raises on a symlink loop (Python 3.9): a looping file just counts as changed
+            own = [real(root / n) for n in NATIVE_FILES]
+            mine = lambda n: real(top / n) in own or real(vault(root)) in real(top / n).parents
+            files = {n for n in files if not mine(n)}
+            status = '\n'.join(l for l in status.splitlines() if len(l) > 3 and not mine(l[3:]))
         label = _clean_command(command)
-        if int(count) == 0 and not files and not status.strip():
+        if (ignore_workspace or int(count) == 0) and not files and not status.strip():
             return f'Last passing check: {label} at {short}, still current.'
         return (f'Last passing check: {label} at {short}, {count} commit{"" if int(count) == 1 else "s"} and {len(files)} file{"" if len(files) == 1 else "s"} changed since; '
                 'rerun before relying on it.')
