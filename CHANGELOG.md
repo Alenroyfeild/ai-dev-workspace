@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 (Unreleased)
+## 0.4.0 (2026-12-18)
 
 This release makes saved checks, handoffs and lesson suggestions easier to trust across sessions: `ws check` keeps passing evidence and says when it has gone stale, and `ws lesson suggest` proposes lessons without saving anything. Guards now also cover Gemini CLI and Codex rules, `ws validate` warns about outdated model ids, and many redaction, hook and error-message problems are fixed.
 
