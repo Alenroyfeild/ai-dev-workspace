@@ -321,9 +321,37 @@ def find_root(start=None):
     raise WsError('No workspace.json found here or above. In a git repo run `ws start`; otherwise `ws init <dir>`, or set WS_ROOT.')
 
 
+class JsonTooDeep(WsError):
+    """The JSON text nests deeper than any real config; refused before the decoder can exhaust the stack."""
+
+
+MAX_JSON_DEPTH = 200
+
+
+def _check_json_depth(text, limit=MAX_JSON_DEPTH):
+    """Linear scan of bracket nesting that skips strings, so the verdict does not depend on how deep the Python stack is."""
+    depth = 0
+    in_string = escaped = False
+    for ch in text:
+        if in_string:
+            if escaped: escaped = False
+            elif ch == '\\': escaped = True
+            elif ch == '"': in_string = False
+        elif ch == '"': in_string = True
+        elif ch in '[{':
+            depth += 1
+            if depth > limit: raise JsonTooDeep(f'nested too deeply (more than {limit} levels)')
+        elif ch in ']}': depth -= 1
+
+
 def json_loads(text):
-    """json.loads that tolerates a UTF-8 BOM, which Windows PowerShell 5.1 and some editors put at the start of a file."""
-    return json.loads(text.lstrip('\ufeff'))
+    """json.loads that tolerates a UTF-8 BOM, which Windows PowerShell 5.1 and some editors put at the start of a file.
+    Input nested deeper than MAX_JSON_DEPTH raises JsonTooDeep (a ValueError) instead of a RecursionError."""
+    if isinstance(text, (bytes, bytearray)): text = bytes(text).decode('utf-8-sig')
+    text = text.lstrip('\ufeff')
+    _check_json_depth(text)
+    try: return json.loads(text)
+    except RecursionError: raise JsonTooDeep('nested too deeply') from None
 
 
 def stdin_json():

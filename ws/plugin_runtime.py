@@ -34,7 +34,7 @@ def repo_wired(client, repo, event):
     try:
         files = json.loads((repo / '.ws-start.json').read_text(encoding='utf-8-sig')).get('files')
         return bool(relative and isinstance(files, dict) and relative in files
-                    and event in json.loads((repo / relative).read_text(encoding='utf-8-sig')).get('hooks', {}))
+                    and event in core.json_loads((repo / relative).read_text(encoding='utf-8-sig')).get('hooks', {}))
     except (OSError, ValueError, AttributeError, TypeError):
         return False
 
