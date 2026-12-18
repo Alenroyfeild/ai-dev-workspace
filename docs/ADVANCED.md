@@ -21,6 +21,7 @@ Reference for the 0.4.0 commands and options that are not in the five-command qu
 - `ws lesson suggest [--json]` lists lesson candidates (repeated dead ends, near-duplicate lessons, lessons with stale paths). Read-only; it saves nothing.
 - `ws stage-hunk <file> --match <text>` (experimental) stages the one matching hunk of a tracked file without touching the working tree.
 - `ws validate`, `ws stats`, `ws checkpoint` and `ws task fix-status` honor `status_aliases` in `workspace.json`, which maps your vault's own status words to the standard ones.
+- `ws validate` also warns when `routing.json` `_ws_managed.models_checked` is missing or older than this ws's own model list, or a managed model id is not one the kit lists; run `ws upgrade` to refresh it.
 
 ## Commands added in 0.3.0
 
@@ -29,7 +30,6 @@ Reference for the 0.3.0 commands that are not in the five-command quick start; f
 - `ws needs-you` lists what is waiting on you, with the command to act on each. Read-only.
 - `ws stats [--text]` shows local memory health numbers; it prints no memory text.
 - `ws validate` also warns when a task record is over 20 KB (`task_record_max_kb`) and names the standard status for a known spelling.
-- `ws validate` also warns when `routing.json` `_ws_managed.models_checked` is missing or older than this ws's own model list, or a managed model id is not one the kit lists; run `ws upgrade` to refresh it.
 - `ws trace-check <transcript>` checks a saved Claude Code or Codex session and prints no command text.
 - `ws export --handoff --goal "<text>"` writes a standalone handoff that starts with your goal and the changed files.
 - `ws lesson add "<rule>" --always` saves a standing rule shown in every brief (at most 8 rules, 60 words in total).
