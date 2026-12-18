@@ -115,7 +115,7 @@ def audit(path=None):
           'Add AGENTS.md with the build and test commands and repo rules; CLAUDE.md can import it with @AGENTS.md.')
     check('Instruction size', words <= BIG, f'{words:,} words loaded every session',
           f'Trim the instruction files under {BIG:,} words; move rarely needed detail into linked docs.')
-    broken = [f'{n}: {r}' for n, t in texts.items() for r in _refs(t) if not ((repo / n).parent / r).exists() and not (repo / r).exists()]
+    broken = [core.shown(f'{n}: {r}', 120) for n, t in texts.items() for r in _refs(t) if not ((repo / n).parent / r).exists() and not (repo / r).exists()]
     check('References', not broken, ', '.join(broken[:5]) + (f' (+{len(broken) - 5} more)' if len(broken) > 5 else '') or 'all resolve',
           'Fix or remove references to missing files: ' + ', '.join(broken[:3]) + '.')
 

@@ -236,6 +236,42 @@ def _diagnostic_tail(text, limit=400):
     return redact(strip_terminal(text or '')).strip()[-limit:]
 
 
+def shown(text, limit):
+    """Text from a note, task or config that is about to be printed: controls removed, secrets and <private> spans hidden,
+    then cut to `limit` characters (the start is kept; a cut ends in `...`)."""
+    if not isinstance(text, str): return text
+    text = strip_private(redact(strip_terminal(text)))
+    return text if len(text) <= limit else text[:limit] + '...'
+
+
+SECRET_FLAG_RE = re.compile(r'(?i)(?:key|token|secret|passw|auth|credential)')
+
+
+def shown_argv(args, limit=200):
+    """`shown` for each argument of a command line; the value after a secret-looking flag (`--api-key VALUE`) is hidden too."""
+    out, hide = [], False
+    for arg in args:
+        if not isinstance(arg, str): out.append(arg); hide = False; continue
+        if hide and not arg.startswith('-'): out.append('[REDACTED]')
+        else: out.append(shown(arg, limit))
+        hide = arg.startswith('-') and '=' not in arg and bool(SECRET_FLAG_RE.search(arg))
+    return out
+
+
+def shown_tree(value, limit=500):
+    """`shown` for every string inside JSON-shaped data (keys and structure stay)."""
+    if isinstance(value, str): return shown(value, limit)
+    if isinstance(value, dict): return {k: shown_tree(v, limit) for k, v in value.items()}
+    if isinstance(value, (list, tuple)): return [shown_tree(v, limit) for v in value]
+    return value
+
+
+def shown_task(task):
+    """A task_list row ready to print: title, claim text and next action cleaned and capped; other keys unchanged."""
+    return {**task, 'title': shown(task['title'], 200), 'claimed_by': shown(task['claimed_by'], 80),
+            'claim': shown(task['claim'], 200), 'next': shown(task['next'], 200)}
+
+
 def printable_tree(value):
     """`printable` for every string (and key) inside JSON-shaped data; other values and clean text come back unchanged."""
     if isinstance(value, str): return printable(value)
@@ -1517,7 +1553,7 @@ def task_next(root):
         if any(tasks.get(d, {}).get('status') != 'done' for d in t['depends_on']):
             waiting += 1; continue
         unblocks = sorted(o['id'] for o in tasks.values() if t['id'] in o['depends_on'] and o['status'] != 'done')
-        ready.append({'id': t['id'], 'status': t['status'], 'title': t['title'], 'unblocks': unblocks})
+        ready.append({'id': t['id'], 'status': t['status'], 'title': shown(t['title'], 200), 'unblocks': unblocks})
     ready.sort(key=lambda r: (rank[r['status']], r['id']))
     return {'ready': ready, 'waiting': waiting}
 
@@ -2387,6 +2423,10 @@ def lesson_search(root, query):
     lines = [l for l in read_lenient(path).splitlines() if l.startswith('- ')] if path.exists() else []
     # Match the lesson text, not the hidden paths/area metadata comment.
     return [l for l in lines if any(w in LESSON_META_RE.sub('', l.rstrip()).lower() for w in words)] if words else lines
+
+
+def lesson_lines_shown(lines):
+    return [shown(line, 600) for line in lines]
 
 
 def lesson_review(root, days=60):
@@ -4223,11 +4263,11 @@ def validate(root):
             if key not in names:
                 elsewhere = sorted(by_name.get(posixpath.basename(link).casefold(), [])) if relative and not escaped else []  # an escape is always an error
                 if elsewhere:  # Obsidian resolves by name, so the note opens there; only the relative path is wrong
-                    warnings.append(f'{path.relative_to(root)}: link [[{target}]] fails at its relative path but resolves to {elsewhere[0]}' + (f' (+{len(elsewhere) - 1} more)' if len(elsewhere) > 1 else ''))
+                    warnings.append(f'{path.relative_to(root)}: link [[{shown(target, 120)}]] fails at its relative path but resolves to {elsewhere[0]}' + (f' (+{len(elsewhere) - 1} more)' if len(elsewhere) > 1 else ''))
                 else:
                     extension = posixpath.splitext(link)[1].casefold()
                     hint = '; use backticks for a filename reference' if not escaped and extension not in ('', '.', '.md', '.markdown') else ''
-                    errors.append(f'{path.relative_to(root)}: broken link [[{target}]]{hint}')
+                    errors.append(f'{path.relative_to(root)}: broken link [[{shown(target, 120)}]]{hint}')
     return {'valid': not errors, 'errors': errors, 'warnings': warnings}
 
 
@@ -4281,9 +4321,9 @@ def status(root):
     for t in tasks:
         counts[t['status']] = counts.get(t['status'], 0) + 1
     report = {'workspace': config(root)['name'], 'packs': config(root).get('packs', []), 'tasks': counts,
-              'active_claims': [f"{t['id']} by {t['claimed_by']}" for t in tasks if t['claimed_by']],
+              'active_claims': [f"{t['id']} by {shown(t['claimed_by'], 80)}" for t in tasks if t['claimed_by']],
               'conflicted': [conflict_hint(t['id']) for t in tasks if t['status'] == 'conflicted'],
-              'blocked': [f"{t['id']}: {t['next']}" for t in tasks if t['status'] == 'blocked'],
+              'blocked': [f"{t['id']}: {shown(t['next'], 200)}" for t in tasks if t['status'] == 'blocked'],
               'open_feedback': len(feedback_list(root)), 'lessons': len(lesson_search(root, '')),
               'runs': run_report(root), 'repo_wiring': repo.wiring_status(root)}
     from . import native
@@ -4592,7 +4632,7 @@ def doctor(root=None, mcp=False):
         cached = json.loads(cache.read_text(encoding='utf-8')).get('result')
     except (OSError, ValueError, AttributeError, RecursionError):
         cached = None  # an optional update cache must not hide the health checks
-    if isinstance(cached, dict): report['kit'].update(cached)
+    if isinstance(cached, dict): report['kit'].update(shown_tree(cached))
     if root:
         report['workspace'] = str(root)
         cfg = config(root)
@@ -4612,7 +4652,7 @@ def doctor(root=None, mcp=False):
         from . import native
         report['codex_goals'] = native.codex_goals(root)
         selftests = root / '.ws/delegate-selftests.json'
-        report['delegate_selftests'] = json.loads(selftests.read_text(encoding='utf-8')) if selftests.exists() else {}
+        report['delegate_selftests'] = shown_tree(json.loads(selftests.read_text(encoding='utf-8'))) if selftests.exists() else {}
         report['valid'] = validate(root)['valid']
         report['upgrade_due'] = upgrade_due(root)
         report['half_migrated'] = bool(cfg.get('upgrade_pending') or any(p.is_file() for p in root.rglob('*.ws-new*')))
@@ -4636,6 +4676,9 @@ def doctor(root=None, mcp=False):
         try:
             report['routes'] = {role: orchestration.route(root, role)
                                 for role in ('lead', 'planner', 'worker', 'explorer', 'reviewer', 'local')}
+            for binding in report['routes'].values():
+                if isinstance(binding, dict) and isinstance(binding.get('headless'), list):
+                    binding['headless'] = shown_argv(binding['headless'])
         except WsError as exc:  # workspaces created before routing.json: doctor still reports everything else
             report['routes'] = {'error': str(exc)}
         for client, location in (('claude', '.claude/skills'), ('codex', '.agents/skills')):
