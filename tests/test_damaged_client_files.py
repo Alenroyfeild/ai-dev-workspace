@@ -95,6 +95,53 @@ class DamagedClientFilesTests(unittest.TestCase):
         self.assertIn('.codex/config.toml', text)
         self.assertNotIn('workspace.json is unreadable', text)
 
+    def undo_stays_byte_equal(self, body, expect_ok=None):
+        started = self.ws('start', '--yes', '--assistants', 'claude')
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        (self.repo / '.mcp.json').write_text(body, encoding='utf-8')
+        before = self.snapshot()
+        result = self.ws('start', '--undo', '--yes')
+        text = result.stdout + result.stderr
+        self.assertNotIn('Traceback', text)
+        if expect_ok is False:
+            self.assertEqual(result.returncode, 2, text)
+            self.assertIn('nested too deeply', text.lower())
+            self.assertEqual(self.snapshot(), before, 'a refused undo must leave every file byte-identical')
+        return result
+
+    def test_undo_refusal_does_not_depend_on_stack_position(self):
+        for depth in (150, 199):  # at or below the limit the file is read normally
+            with self.subTest(depth=depth):
+                self.setUp()
+                body = '{"a":' + '[' * depth + ']' * depth + '}'
+                result = self.undo_stays_byte_equal(body)
+                self.assertNotIn('nested too deeply', (result.stdout + result.stderr).lower())
+        for body in ('{"a":' + '[' * 989 + ']' * 989 + '}', '{"a":' + '[' * 201 + ']' * 201 + '}', '[' * 1000 + ']' * 1000):
+            with self.subTest(depth=len(body)):
+                self.setUp()
+                self.undo_stays_byte_equal(body, expect_ok=False)
+
+    def test_depth_scan_ignores_brackets_in_strings(self):
+        self.assertEqual(core.json_loads('{"a": "' + '[' * 5000 + '"}'), {'a': '[' * 5000})
+        with self.assertRaises(core.JsonTooDeep):
+            core.json_loads('[' * 201 + ']' * 201)
+
+    def test_doctor_and_audit_after_start_survive_deep_mcp_json(self):
+        started = self.ws('start', '--yes', '--assistants', 'claude')
+        self.assertEqual(started.returncode, 0, started.stdout + started.stderr)
+        (self.repo / '.mcp.json').write_text(NESTED_JSON, encoding='utf-8')
+        for args in (('--workspace-root', str(self.workspace), 'doctor', '--text'), ('audit', '--text')):
+            with self.subTest(args=args[-2:]):
+                result = self.ws(*args)
+                self.assertNotIn('Traceback', result.stderr, result.stderr[-400:])
+                self.assertIn(result.returncode, (0, 2), result.stdout + result.stderr)
+
+    def test_guard_entries_treat_deep_settings_as_not_json(self):
+        from ws import guards
+        self.assertIsNone(guards._guard_entries(NESTED_JSON))
+        self.assertEqual(guards._config_reason('{}', NESTED_JSON), '')
+        self.assertEqual(guards._config_reason(NESTED_JSON, NESTED_JSON), '')
+
 
 if __name__ == '__main__':
     unittest.main()

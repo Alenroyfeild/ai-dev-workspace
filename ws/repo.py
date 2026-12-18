@@ -284,7 +284,7 @@ def claude_plugin_enabled(repo, recorded=''):
     value = None
     user = Path(os.environ.get('CLAUDE_CONFIG_DIR') or recorded or Path.home() / '.claude')  # Claude Code honours CLAUDE_CONFIG_DIR
     for settings in (user / 'settings.json', repo / '.claude/settings.json', repo / '.claude/settings.local.json'):
-        try: plugins = json.loads(settings.read_text(encoding='utf-8-sig')).get('enabledPlugins')  # -sig: PowerShell 5 writes a BOM
+        try: plugins = core.json_loads(settings.read_text(encoding='utf-8-sig')).get('enabledPlugins')  # -sig: PowerShell 5 writes a BOM
         except (OSError, ValueError, AttributeError, RecursionError): continue
         if isinstance(plugins, dict) and isinstance(plugins.get(PLUGIN), bool): value = plugins[PLUGIN]
     return value is True
@@ -460,18 +460,18 @@ def _user_entries(entries):
 
 
 def _too_deep(name):
-    return f'Repo setup stopped; nothing was changed. {name} is nested too deeply to read. Fix or move that file, then run ws start again.'
+    return f'Repo setup stopped; nothing was changed. {name} is nested too deeply to read. Fix or move that file, then run ws start (or ws start --undo) again.'
 
 
 def stripped(name, raw, before=None):
     """The JSON file's data without the hooks and MCP server ws wrote (user keys stay); None if it is not a JSON object.
     `before` is the file as it was before ws: an event or container the user already had stays even when ws's removal empties it."""
-    try: data = json.loads(raw)
-    except RecursionError: raise core.WsError(_too_deep(name)) from None
-    except ValueError: return None
+    try: data = core.json_loads(raw.decode('utf-8-sig') if isinstance(raw, bytes) else raw)
+    except core.JsonTooDeep: raise core.WsError(_too_deep(name)) from None
+    except (ValueError, UnicodeError): return None
     if not isinstance(data, dict): return None
-    try: had = json.loads(before) if before else {}
-    except (ValueError, RecursionError): had = {}
+    try: had = core.json_loads(before.decode('utf-8-sig') if isinstance(before, bytes) else before) if before else {}
+    except (ValueError, UnicodeError): had = {}
     had = had if isinstance(had, dict) else {}
     had_hooks = had.get('hooks') if isinstance(had.get('hooks'), dict) else {}
     hooks = data.get('hooks')
@@ -500,7 +500,7 @@ def _other_kit_here(repo):
     except (OSError, ValueError, core.WsError): return False
     mine = (core.KIT / 'bin/ws').resolve()
     for name in names:
-        try: data = json.loads((repo / name).read_text(encoding='utf-8-sig'))
+        try: data = core.json_loads((repo / name).read_text(encoding='utf-8-sig'))
         except (OSError, ValueError, RecursionError): continue
         for command in _strings(data.get('hooks') if isinstance(data, dict) else None):
             parts = _ws_hook_parts(command)
@@ -516,7 +516,7 @@ def stale_hooks(root):
         try: names = [n for n in load(repo)['files'] if n in HOOK_FILES]
         except (OSError, ValueError, core.WsError): continue
         for name in names:
-            try: data = json.loads((repo / name).read_text(encoding='utf-8-sig'))
+            try: data = core.json_loads((repo / name).read_text(encoding='utf-8-sig'))
             except (OSError, ValueError, RecursionError): continue
             missing = next(filter(None, (_missing_in_hook(c, root) for c in _strings(data.get('hooks') if isinstance(data, dict) else None))), '')
             if missing: found.append({'repo': str(repo), 'file': name, 'missing': missing})
@@ -609,8 +609,8 @@ def branch_task(root, repo, branch):
 
 
 def _json(text, name):
-    try: return json.loads(text)
-    except RecursionError: raise core.WsError(_too_deep(name)) from None
+    try: return core.json_loads(text)
+    except core.JsonTooDeep: raise core.WsError(_too_deep(name)) from None
     except ValueError as exc: raise core.WsError(f'Repo setup stopped; nothing was changed. {name} is not valid JSON ({exc}); JSON comments are not supported. Fix or move that file, then run ws start again.') from None
 
 
