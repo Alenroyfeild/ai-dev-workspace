@@ -261,7 +261,7 @@ If your agent keeps pasting huge test or build logs into its context, use one of
   ws digest build.log --focus 'error|FAILED'
   ```
 
-- Turn on the digest pack. Its hook only adds a line of advice when a tool output is over 40 KB (40,000 bytes): use `ws digest <file>` before you read it again. It never changes or saves the output.
+- Turn on the digest pack. Its hook adds a line of advice when a tool output is over 40 KB (40,000 bytes): use `ws digest <file>` before you read it again. In Claude Code it also adds a line when a `Read` repeats the same file, offset and limit and the file has not changed, whatever the size. It never changes or saves the output.
 
   ```bash
   ws pack add digest
