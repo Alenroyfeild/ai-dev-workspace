@@ -4,6 +4,7 @@ import collections
 import datetime
 import glob
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -12,6 +13,7 @@ from pathlib import Path
 from . import core
 
 MAX_OUTPUT = 64 * 1024
+_BREAK_RE = re.compile(rb'[\r\n]')
 _CHUNK = 8192
 CHECK_LINE = '- Check passed (exit 0): '
 MAX_CHECK_LINES = 10
@@ -20,53 +22,6 @@ KEEP_CHECK_LOGS = 5
 
 class CommandNotStarted(Exception):
     """Popen failed before a child process existed."""
-
-
-def _stream(command):
-    """Stream child output up to MAX_OUTPUT, drain the rest, and return its exit code."""
-    try:
-        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
-    except OSError as exc:
-        raise CommandNotStarted(exc) from exc
-    output = getattr(sys.stdout, 'buffer', None)
-    decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
-    total = 0
-    truncated = False
-    try:
-        chunk = process.stdout.read(_CHUNK)
-        while chunk:
-            upcoming = process.stdout.read(_CHUNK)
-            remaining = MAX_OUTPUT - total
-            if truncated or remaining <= 0:
-                truncated = True
-            else:
-                cut = min(remaining, len(chunk))
-                # Only when the cap is reached here: never end inside a multi-byte UTF-8 character.
-                if remaining < len(chunk) or (remaining == len(chunk) and upcoming):
-                    while cut > 0 and ((chunk[cut] if cut < len(chunk) else upcoming[0]) & 0xC0) == 0x80:
-                        cut -= 1
-                visible = chunk[:cut]
-                if output is None:
-                    sys.stdout.write(decoder.decode(visible))
-                    sys.stdout.flush()
-                else:
-                    output.write(visible)
-                    output.flush()
-                total += len(visible)
-                if cut < len(chunk):
-                    truncated = True
-            chunk = upcoming
-    finally:
-        process.stdout.close()
-    if truncated:
-        marker = b'\n[ws check output truncated after 65536 bytes]\n'
-        if output is None:
-            sys.stdout.write(marker.decode())
-            sys.stdout.flush()
-        else:
-            output.write(marker)
-            output.flush()
-    return process.wait()
 
 
 LOG_CAP = 64 * 1024 * 1024  # log bytes; later output is drained and counted but not written
@@ -136,6 +91,71 @@ class _Redactor:
         if self.dropping or not self.pending: return ''
         text, self.pending = self.pending, ''
         return core.redact(core.strip_private(text))
+
+
+_SEGMENT_RE = re.compile(rb'[^\r\n]*(?:\r\n|\n|\r)')  # a line, ended by LF, CRLF or a lone CR (a progress bar rewriting itself)
+
+
+def _stream(command):
+    """Stream child output, redacted segment by segment, up to MAX_OUTPUT bytes; drain the rest and return its exit code.
+    A segment ends at a line break or a lone CR; a partial line shows when it ends or the command exits. A line over
+    LINE_CAP is dropped whole (never part of a line redacted); memory stays bounded."""
+    try:
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+    except OSError as exc:
+        raise CommandNotStarted(exc) from exc
+    output = getattr(sys.stdout, 'buffer', None)
+    decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
+    redactor = _Redactor()
+    state = {'total': 0, 'truncated': False}
+
+    def write(text):
+        if not text or state['truncated']: return
+        data = text.encode('utf-8')
+        remaining = MAX_OUTPUT - state['total']
+        if len(data) > remaining:
+            cut = remaining
+            while cut > 0 and (data[cut] & 0xC0) == 0x80: cut -= 1  # never end inside a multi-byte character
+            data, state['truncated'] = data[:cut], True
+        state['total'] += len(data)
+        if output is None: sys.stdout.write(data.decode('utf-8', 'replace'))
+        else: output.write(data)
+
+    def flush():
+        (output or sys.stdout).flush()
+
+    fd = process.stdout.fileno()
+    pending, over = bytearray(), False  # pending: the unfinished last line; it never grows past LINE_CAP
+    try:
+        while (chunk := os.read(fd, PIECE)):
+            if over:  # past the line cap: discard until the line ends
+                found = _BREAK_RE.search(chunk)
+                if not found: continue
+                chunk, over = chunk[found.end():], False
+            has_break = _BREAK_RE.search(chunk)
+            if not has_break and len(pending) + len(chunk) > LINE_CAP:  # over the cap: stop holding bytes, drop to the next break
+                pending.clear(); over = True
+                write(redactor.feed(LINE_DROPPED + '\n'))
+                flush()
+                continue
+            pending += chunk
+            if has_break:
+                end = max(pending.rfind(b'\n'), pending.rfind(b'\r')) + 1
+                done = bytes(pending[:end]); del pending[:end]
+                for match in _SEGMENT_RE.finditer(done):
+                    segment = match[0]
+                    write(redactor.feed(LINE_DROPPED + '\n' if len(segment) > LINE_CAP else decoder.decode(segment)))
+            flush()
+        if pending: write(redactor.feed(decoder.decode(bytes(pending), final=True)))
+        write(redactor.finish())
+    finally:
+        process.stdout.close()
+    if state['truncated']:
+        marker = '\n[ws check output truncated after 65536 bytes]\n'
+        if output: output.write(marker.encode())
+        else: sys.stdout.write(marker)
+    flush()
+    return process.wait()
 
 
 def _stream_tail(root, task_id, command, tail):

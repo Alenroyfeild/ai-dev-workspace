@@ -102,7 +102,7 @@ def text_status(report):
     tasks = ', '.join(f'{name} {count}' for name, count in sorted(report['tasks'].items())) or 'none'
     lines.append('Tasks: ' + tasks)
     for label, key in (('Active claims', 'active_claims'), ('Blocked', 'blocked')):
-        lines.append(label + ': ' + ('; '.join(report[key]) or 'none'))
+        lines.append(label + ': ' + ('; '.join(core.shown(item, 200) for item in report[key]) or 'none'))
     lines.extend(f'Conflicted: {hint}' for hint in report.get('conflicted', []))
     lines.extend((f"Open feedback: {report['open_feedback']}", f"Lessons: {report['lessons']}",
                   f"Recent runs: {report['runs']['steps']}"))
@@ -1074,14 +1074,14 @@ def _main(argv=None):
                 result['note'] = 'Created, not claimed. Use this ID when saving; no-ID commands may use an existing branch task.'
                 result['next'] = [f'ws claim {a.id}', f'ws checkpoint {a.id} --status in_progress --next "<exact next step>"']
                 out(result)
-            elif a.action == 'list': out(core.task_list(root))
+            elif a.action == 'list': out([core.shown_task(t, human()) for t in core.task_list(root)])
             elif a.action == 'next':
                 worker = a.worker or os.environ.get('USER') or os.environ.get('USERNAME')
                 if not worker: raise core.WsError('Set USER (USERNAME on Windows) or pass --worker.')
                 out(core.claim_next(root, worker))
             elif a.action == 'find':
                 from .answers import read_result
-                out(read_result(core.task_find(root, a.ref), 'ws task show <ID> --section "Next action"'))
+                out(read_result([core.shown_task(t, human()) for t in core.task_find(root, a.ref)], 'ws task show <ID> --section "Next action"'))
             elif a.action == 'depend': out(core.task_depend(root, a.id, a.on))
             elif a.action == 'sha': out(core.task_read(root, a.id)['sha'])
             elif a.action == 'criteria': out(core.task_criteria(root, a.id, a.step, a.value, a.evidence))
@@ -1103,9 +1103,9 @@ def _main(argv=None):
                 out(res['text'] if 'text' in res else res)
         elif a.cmd == 'next':
             res = core.task_next(root)
-            if a.json: out(res)
+            if a.json: out({**res, 'ready': [{**r, 'title': core.shown(r['title'])} for r in res['ready']]})
             else:
-                lines = [f"{t['id']} {t['status']} {t['title']}" + (f" (unblocks: {', '.join(t['unblocks'])})" if t['unblocks'] else '')
+                lines = [f"{t['id']} {t['status']} {core.shown(t['title'], 200)}" + (f" (unblocks: {', '.join(t['unblocks'])})" if t['unblocks'] else '')
                          for t in res['ready']] or ['No ready tasks.']
                 if res['waiting']: lines.append(f"{res['waiting']} waiting on dependencies")
                 out('\n'.join(lines))
@@ -1169,15 +1169,15 @@ def _main(argv=None):
                 from . import user_standing
                 user = user_standing.list_rules()
                 repo_rules = core.standing_rules(root)
-                lines = [f'User {i}. {rule}' for i, rule in enumerate(user, 1)]
-                lines += [f'Workspace {i}. {rule}' for i, rule in enumerate(repo_rules, 1)]
+                lines = [f'User {i}. {core.shown(rule, 400)}' for i, rule in enumerate(user, 1)]
+                lines += [f'Workspace {i}. {core.shown(rule, 400)}' for i, rule in enumerate(repo_rules, 1)]
                 out('\n'.join(lines) or 'No standing rules.'); return 0
             if a.action == 'review':
                 out(core.lesson_review(root, a.days)); return 0
             if a.action == 'promote':
                 from . import lesson_rules
                 out(lesson_rules.promote(root, a.id)); return 0
-            out(core.lesson_add(root, a.text, a.tag, a.path, a.area, a.always) if a.action == 'add' else '\n'.join(core.lesson_search(root, a.query)) or 'No lessons match.')
+            out(core.lesson_add(root, a.text, a.tag, a.path, a.area, a.always) if a.action == 'add' else '\n'.join(core.lesson_lines_shown(core.lesson_search(root, a.query))) or 'No lessons match.')
             if a.action == 'add' and a.team:
                 from . import sharing
                 with saved_locally(): share_gate(sharing.standalone(root, 'lesson', a.text))
