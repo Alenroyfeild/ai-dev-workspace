@@ -1,0 +1,1 @@
+Added: ws doctor lists user-level allow rules that apply to every project (Codex always-allow lines and Claude permissions for git push, git clone, every git or shell command, or a one-off command), so a one-project approval does not silently stay global.

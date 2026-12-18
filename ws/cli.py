@@ -207,6 +207,8 @@ def text_doctor(report):
     if report.get('mcp_tools'):
         tools = report['mcp_tools']
         lines.append(f"MCP tools listed: {tools['listed']} ({tools['profile']}; set \"mcp_tools\": \"all\" in workspace.json to list every tool)")
+    from . import rules_audit
+    lines.extend(rules_audit.text(report.get('broad_allows', [])))
     missing = [item['name'] for item in report.get('toolbox', [])]
     lines.append('Missing recommended tools: ' + (', '.join(missing) or 'none'))
     if 'mcp' in report:
@@ -701,6 +703,8 @@ def _main(argv=None):
                 problem = f'workspace.json is unreadable ({exc}); fix or restore it, or run ws start --undo in a started repo.'
                 report = core.doctor(None, a.mcp)
             if problem: report['workspace_error'] = problem
+            from . import rules_audit
+            report['broad_allows'] = rules_audit.broad_allows()  # user-level allows apply to every project; advice only, the verdict stays
             if a.json and not a.text: print(json.dumps(core.printable_tree(report), indent=2, ensure_ascii=False))
             else: out(text_doctor(report) if a.text or human() else report)
             return 0
