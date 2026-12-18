@@ -107,7 +107,7 @@ def restore_file(repo, state, name):
         if name == '.cursor/hooks.json' and rest.get('version') == WS_CURSOR_VERSION and 'version' not in (base or {}) and rest.get('hooks') == (base or {}).get('hooks'): del rest['version']
         if old is None and not rest: target.unlink(missing_ok=True)
         elif old is not None and rest == base: core.atomic_write(target, old)  # no user additions: byte-exact restore
-        else: core.atomic_write(target, (json.dumps(rest, indent=2) + '\n').encode())
+        else: core.atomic_write(target, _dump_json(rest, current))
         del state['files'][name]
         return True
     if (current is None and old is not None) or (current is not None and current != old and hashlib.sha256(current).hexdigest() != entry['sha']): return False
@@ -630,6 +630,14 @@ def branch_task(root, repo, branch):
     return name
 
 
+BOM = b'\xef\xbb\xbf'
+
+
+def _dump_json(data, like):
+    """Merged JSON bytes; a user file that began with a UTF-8 BOM (`like` = its bytes) keeps it."""
+    return (BOM if like and like.startswith(BOM) else b'') + (json.dumps(data, indent=2) + '\n').encode()
+
+
 def _json(text, name):
     try: return core.json_loads(text)
     except core.JsonTooDeep: raise core.WsError(_too_deep(name)) from None
@@ -682,7 +690,7 @@ def render(repo, root, clients, prior, plugin=False):
             # A user's own wrapper that already runs this ws hook stays the only one; adding ours would remind twice.
             entries = [e for e in entries if not any(upgrade._wraps_hook(c, h.get('command', ''), repo) for c in have if isinstance(c, str) for h in (e.get('hooks') if isinstance(e.get('hooks'), list) else [e]) if isinstance(h, dict))]
             if entries: hooks[event] = hooks.get(event, []) + entries
-        desired[name] = (json.dumps(data, indent=2) + '\n').encode()
+        desired[name] = _dump_json(data, prior(name))
     for client in clients:
         if client == 'codex' or plugin and client == 'claude': continue  # the plugin brings the MCP server
         name, key = core.MCP_LOCATIONS['vscode' if client == 'copilot' else client]
@@ -690,7 +698,7 @@ def render(repo, root, clients, prior, plugin=False):
         if not isinstance(data, dict) or not isinstance(data.get(key, {}), dict): raise core.WsError('Invalid MCP settings: ' + name)
         servers = data.setdefault(key, {})
         if 'ai-dev-workspace' in servers: raise core.WsError('Existing workspace MCP entry in ' + name + '; review it before ws start.')
-        servers['ai-dev-workspace'] = core.mcp_command(root); desired[name] = (json.dumps(data, indent=2) + '\n').encode()
+        servers['ai-dev-workspace'] = core.mcp_command(root); desired[name] = _dump_json(data, desired[name] if name in desired else prior(name))
     if (Path(root) / 'workspace.json').is_file() and codex_rules.wanted(hook_packs(root), clients):  # Codex enforces these itself; the guard hook stays the full check
         previous = prior(codex_rules.NAME) or b''
         desired[codex_rules.NAME] = previous + (b'\n' if previous and not previous.endswith(b'\n') else b'') + codex_rules.render()
@@ -947,7 +955,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
         if entry is None: return path(repo, name).read_bytes() if path(repo, name).exists() else None  # not written by ws yet: start from what is there, like start()
         if name in JSON_FILES and basis[name] is not None:  # rebuild from the current file minus ws's entries, so user keys survive
             data = stripped(name, basis[name], base64.b64decode(entry['before']) if entry.get('before') else None)
-            if data is not None: return json.dumps(data).encode()
+            if data is not None: return (BOM if basis[name].startswith(BOM) else b'') + json.dumps(data).encode()
         return base64.b64decode(entry['before']) if entry.get('before') else None
     off = bool(state.get('plugin')) and not plugin  # the plugin was switched off since ws start: its Claude files must come back
     hint = ' The Claude plugin is no longer enabled, so ws must restore its Claude hooks and MCP entry: enable the plugin again, or move your file aside (or run ws start --undo) and rerun ws start.'
@@ -991,7 +999,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
             entry = state['files'][name]
             original = base64.b64decode(entry['before']) if entry.get('before') else b''
             rest = stripped(name, old, original) if name in JSON_FILES else None
-            data = (json.dumps(rest, indent=2) + '\n').encode() if rest is not None else original
+            data = _dump_json(rest, old) if rest is not None else original
             show_wiring(name, old, data, quiet)
         if quiet: print(QUIET_HINT, file=sys.stderr)
         tracked = subprocess.run(['git', '-C', str(repo), 'ls-files', '--', LINK, *changes, *gone], capture_output=True, encoding='utf-8', errors='replace', check=True).stdout.strip()
