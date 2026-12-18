@@ -166,7 +166,7 @@ class WrongTypeHooksTests(ClientFilesCase):
         return path
 
     def test_start_refuses_wrong_type_hooks_and_changes_nothing(self):
-        for assistant in HOOK_FILES:
+        for assistant, relative in HOOK_FILES.items():
             for kind in ('text', 'event'):
                 with self.subTest(assistant=assistant, kind=kind):
                     self.setUp()
@@ -178,13 +178,13 @@ class WrongTypeHooksTests(ClientFilesCase):
                     self.assertEqual(result.returncode, 2, text)
                     self.assertIn('Partial setup', text)
                     self.assertNotIn('Already set up', text)
-                    self.assertIn(HOOK_FILES[assistant], text)
+                    self.assertIn(relative, text)
                     self.assertNotIn('Traceback', text)
                     self.assertEqual(path.read_bytes(), raw)
                     self.assertEqual(self.snapshot(), before)
 
     def test_undo_keeps_wrong_type_hooks_file_byte_identical(self):
-        for assistant in HOOK_FILES:
+        for assistant, relative in HOOK_FILES.items():
             for kind in ('text', 'event'):
                 with self.subTest(assistant=assistant, kind=kind):
                     self.setUp()
@@ -193,11 +193,11 @@ class WrongTypeHooksTests(ClientFilesCase):
                     result = self.ws('start', '--undo', '--yes')
                     text = result.stdout + result.stderr
                     self.assertNotIn('Traceback', text)
-                    self.assertIn(HOOK_FILES[assistant], text)
+                    self.assertIn(relative, text)
                     self.assertEqual(path.read_bytes(), raw)
 
     def test_doctor_reports_wrong_type_hooks_file_as_not_wired(self):
-        for assistant in HOOK_FILES:
+        for assistant, relative in HOOK_FILES.items():
             for kind in ('text', 'event'):
                 with self.subTest(assistant=assistant, kind=kind):
                     self.setUp()
@@ -207,9 +207,9 @@ class WrongTypeHooksTests(ClientFilesCase):
                         text = result.stdout + result.stderr
                         self.assertNotIn('Traceback', text)
                         self.assertNotIn('OK:', text.split('\n')[0] if flag == '--text' else '')
-                        self.assertIn(HOOK_FILES[assistant], text)
+                        self.assertIn(relative, text)
                         if flag == '--json':
-                            self.assertEqual([i['file'] for i in json.loads(result.stdout)['unwired_hooks']], [HOOK_FILES[assistant]])
+                            self.assertEqual([i['file'] for i in json.loads(result.stdout)['unwired_hooks']], [relative])
 
 
 class ByteOrderMarkUndoTests(ClientFilesCase):
