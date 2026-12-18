@@ -1,7 +1,7 @@
 # Client parity: Claude Code and Codex
 
 Every mechanism the kit installs for Claude Code or Codex, with the form it takes in each client, or a recorded gap.
-`tests/test_client_parity.py` reads this table. It fails when a hook, a plugin component or a repo file has no row, when a cell is empty, when a gap is recorded for something the client now has, or when a hook, plugin or repo row names an event or file the kit no longer installs. The command-rules, capture, MCP and native-import rows are kept by hand.
+`tests/test_client_parity.py` reads this table. It fails when a hook or a plugin component has no row, when a cell is empty, when a gap is recorded for something the client now has, or when a hook, plugin or repo row names an event or file the kit no longer installs. It does not notice a new repo file without a row, so add that row by hand; the command-rules, capture, MCP and native-import rows are kept by hand too.
 
 How to edit:
 - A change that adds a hook, a plugin component or a file that `ws start` writes adds or updates a row here.
