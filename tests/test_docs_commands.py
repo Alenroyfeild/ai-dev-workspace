@@ -13,7 +13,7 @@ sys.path.insert(0, str(KIT))
 # (a stale entry fails the test below).
 INTERNAL = 'internal: used by generated hook commands'
 UNDOCUMENTED_FLAGS = {
-    ('ws guard', '--client'): INTERNAL, ('ws paste', '--hook'): INTERNAL, ('ws paste', '--client'): INTERNAL,
+    ('ws paste', '--hook'): INTERNAL, ('ws paste', '--client'): INTERNAL,
     ('ws sync', '--automatic'): 'internal: passed by the daily pull job that `ws sync --daily` installs; hidden from --help',
 }
 

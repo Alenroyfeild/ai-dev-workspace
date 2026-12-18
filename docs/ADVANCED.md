@@ -20,6 +20,7 @@ Reference for the 0.3.0 commands that are not in the five-command quick start; f
 - `ws needs-you` lists what is waiting on you, with the command to act on each. Read-only.
 - `ws stats [--text]` shows local memory health numbers; it prints no memory text.
 - `ws validate` also warns when a task record is over 20 KB (`task_record_max_kb`) and names the standard status for a known spelling.
+- `ws validate` also warns when `routing.json` `_ws_managed.models_checked` is missing or older than this ws's own model list, or a managed model id is not one the kit lists; run `ws upgrade` to refresh it.
 - `ws trace-check <transcript>` checks a saved Claude Code or Codex session and prints no command text.
 - `ws export --handoff --goal "<text>"` writes a standalone handoff that starts with your goal and the changed files.
 - `ws lesson add "<rule>" --always` saves a standing rule shown in every brief (at most 8 rules, 60 words in total).
@@ -241,3 +242,32 @@ Every line in this section is opt-in. `ws` does not write these settings: copy w
 - Compact instructions: add a section to your project `CLAUDE.md`, for example `# Compact instructions` followed by "When you are using compact, please focus on test output and code changes". For a single run, `/compact <what to keep>` works the same way. Docs: [manage costs](https://code.claude.com/docs/en/costs#manage-context-proactively).
 - Check spending with `/usage`: the Session block shows token use and an estimated cost, and a `Prompt cache (main)` line shows the share of input tokens served from cache, misses and whether the cache is warm (Claude Code v2.1.251 or later; main conversation only). Docs: [manage costs](https://code.claude.com/docs/en/costs#prompt-cache-statistics).
 - Start with a single agent before going multi-agent. Anthropic's engineering post reports that agents use about 4x more tokens than chat and multi-agent systems about 15x ([How we built our multi-agent research system](https://www.anthropic.com/engineering/multi-agent-research-system)); those multiples describe that research system, not Claude Code in general. The Claude Code costs page separately says agent teams use approximately 7x more tokens than standard sessions when teammates run in plan mode.
+
+## Long output
+
+If your agent keeps pasting huge test or build logs into its context, use one of these.
+
+- Keep the log out of the context with `ws check --tail N`. The full output is redacted as it streams and saved in `Tasks/logs/<ID>.check-<UTC stamp>.txt` (the newest 5 per task are kept). Only the last N lines print, then the path of the log.
+
+  ```bash
+  ws check --tail 40 -- pytest -q
+  ```
+
+  Without `--tail`, `ws check` prints the output but cuts it at 64 KiB and saves no log.
+
+- Send a long command's output to a file, then read a digest of it, not the file. `--focus` shows the lines that match a regex first.
+
+  ```bash
+  make test > build.log 2>&1
+  ws digest build.log --focus 'error|FAILED'
+  ```
+
+- Turn on the digest pack. Its hook adds a line of advice when a tool output is over 40 KB (40,000 bytes): use `ws digest <file>` before you read it again. In Claude Code it also adds a line when a `Read` repeats the same file, offset and limit and the file has not changed, whatever the size. It never changes or saves the output.
+
+  ```bash
+  ws pack add digest
+  ```
+
+  Then run `ws start` and restart the client, as in [Packs](PACKS.md#optional-digest-advice).
+
+No `ws` hook rewrites or trims tool output. The provider's own cap is the hard limit: for Claude Code that is `BASH_MAX_OUTPUT_LENGTH`, see [Claude Code cost settings](#claude-code-cost-settings-opt-in) above.
