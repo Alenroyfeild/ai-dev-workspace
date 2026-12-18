@@ -1,0 +1,1 @@
+Changed: `ws brief` Memory check now says "Re-read <file> before acting; if it contradicts this handoff, stop and ask", shows the saved claim beside a value-free summary of what changed, ranks higher in the brief, accepts workspace-relative paths, and skips non-matching files faster.

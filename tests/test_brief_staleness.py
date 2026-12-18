@@ -32,7 +32,8 @@ class BriefStalenessTests(Base):
         head = self.git(repo, 'rev-parse', '--short=7', 'HEAD')
         self.commit(repo, 'export.py', 'v2\n')
         brief = core.brief(self.root)
-        self.assertIn(f'Memory check: written at {head}; changed since: export.py (verify before acting).', brief)
+        self.assertIn(f'Memory check: written at {head}; changed since: export.py. Re-read export.py before acting; if it contradicts this handoff, stop and ask.', brief)
+        self.assertIn('File change (untrusted): 1 line(s) added, 1 removed', brief)
         self.assertLess(len(brief.split()), 200)
 
     def test_unrelated_change_is_silent(self):

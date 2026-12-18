@@ -62,7 +62,7 @@ Hands-on walkthrough with a throwaway repo: [TUTORIAL.md](TUTORIAL.md).
 
 **Memory that follows the work**
 - One Markdown record per task: objective, evidence, blockers, next action, handoff. Hooks are configured to capture conversation decisions and inject a short brief (under 280 words) at session start. Historical Claude and Codex sessions exercised some hooks; Cursor, Gemini CLI and VS Code Copilot are fixture-tested (CI). See Client compatibility for limits.
-- **Stale-memory check**: the brief warns when files named in the next action changed since it was written, or when the code was rolled back past the checkpoint. It also names files deleted or renamed since the checkpoint and uncommitted edits that were reset away.
+- **Stale-memory check**: the brief watches files named in the next action, the saved Handoff and the latest captured block. A path may be repository-relative, workspace-relative, or a basename no other current file has. It reports up to five changed files and three deleted or renamed files since the checkpoint, or a rollback past it. For a changed file it says "Re-read <file> before acting; if it contradicts this handoff, stop and ask", quotes the saved line that names it (never a line marked private) and adds changed JSON field names or line counts (never file values). Uncommitted edits alone stay silent while HEAD has not moved.
 - **Dead ends**: tried-and-failed approaches from the task's Do not redo and Failures sections appear in the brief as `Do not redo:`, so a new session does not retry them.
 - **Lessons** ("what happened → rule"), ranked by the files you are changing, so a mistake made once is not repeated.
 - Search vault notes, lessons and past Claude, Codex, Cursor and Gemini sessions (`ws sessions search`).
