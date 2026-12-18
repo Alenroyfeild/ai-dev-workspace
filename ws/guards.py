@@ -821,19 +821,27 @@ def _is_guard_command(command):
     return 'guard' in parts and '--hook' in parts and any(_exe(w) in ('ws', 'ws-plugin') for w in parts)
 
 
-def _guard_entries(text):
-    """{command: tools its matcher covers} of the ws guard PreToolUse hooks in a hook-config text; None when the text is not a JSON object."""
+_GEMINI_FILE = re.compile(r'(?i)(?:^|[\\/])\.gemini[\\/]settings\.json$')
+
+
+def _guard_entries(text, path=''):
+    """{command: tools its matcher covers} of the ws guard hooks in a hook-config text, under the event the file's client runs (BeforeTool for Gemini, PreToolUse otherwise); None when the text is not a JSON object."""
     try: data = core.json_loads(text)
     except ValueError: return None
     if not isinstance(data, dict): return None
     hooks = data['hooks'] if isinstance(data.get('hooks'), dict) and data['hooks'].get('enabled') is not False else {}
+    gemini = bool(_GEMINI_FILE.search(path))
+    cfg = data.get('hooksConfig') if gemini and isinstance(data.get('hooksConfig'), dict) else {}  # Gemini settings: hooksConfig.enabled false / hooksConfig.disabled [names or commands] switch hooks off
+    if cfg.get('enabled') is False: hooks = {}
+    off = cfg.get('disabled') if isinstance(cfg.get('disabled'), list) else []
     found = {}
-    for group in [g for event in ('PreToolUse', 'BeforeTool') for g in (hooks.get(event) if isinstance(hooks.get(event), list) else [])]:
+    event = 'BeforeTool' if gemini else 'PreToolUse'
+    for group in (hooks.get(event) if isinstance(hooks.get(event), list) else []):
         if not isinstance(group, dict) or not isinstance(group.get('hooks'), list): continue
         matcher = group.get('matcher')
         for entry in group['hooks']:
             command = entry.get('command') if isinstance(entry, dict) else None
-            if not isinstance(command, str) or not _is_guard_command(command) or entry.get('type', 'command') != 'command': continue
+            if not isinstance(command, str) or not _is_guard_command(command) or entry.get('type', 'command') != 'command' or command in off or entry.get('name') in off: continue
             covered = set()
             for tool in _GUARD_TOOLS:
                 try: covered.add(tool) if matcher in (None, '', '*') or isinstance(matcher, str) and re.fullmatch(matcher, tool) else None
@@ -842,9 +850,9 @@ def _guard_entries(text):
     return found
 
 
-def _config_reason(before, after):
+def _config_reason(before, after, path=''):
     """Deny when a ws guard hook that `before` has is gone, rewritten or no longer matches a tool it guarded in `after`, or hooks get switched off."""
-    old, new = _guard_entries(before) or {}, _guard_entries(after)
+    old, new = _guard_entries(before, path) or {}, _guard_entries(after, path)
     off = f'This edit would switch the ws guards hook off. {_NO_DISABLE}'
     if 'WS_GUARDS' in after and 'WS_GUARDS' not in before: return off
     if new is None: return off if old else ''  # not valid JSON any more: the client ignores the whole file
@@ -878,7 +886,7 @@ def _hook_edit_reason(tool_input, path, cwd):
         new, old = _added(tool_input, cwd)
         return _fragment_reason(new, old)
     after = _after_edit(tool_input, before)
-    return '' if after is None else _config_reason(before, after)
+    return '' if after is None else _config_reason(before, after, path)
 
 
 def _edit_reason(new, old):
@@ -926,7 +934,7 @@ def _patch_reason(patch, cwd=None):
             if kind == 'Add': after = new
             elif source is None: after = None
             else: after = _apply_hunks(source, lines)
-            why = _fragment_reason(new, old) if before is None or after is None else _config_reason(before, after)
+            why = _fragment_reason(new, old) if before is None or after is None else _config_reason(before, after, target)
             if why: return why
         why = _edit_reason(new, old)
         if why: return why

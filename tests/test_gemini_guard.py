@@ -52,14 +52,15 @@ class GeminiGuardTests(Base):
         core.connect(self.root, 'gemini'); self.assertNotIn('BeforeTool', json.loads(target.read_text())['hooks'])
 
 
-class GeminiHookFileProtectionTests(Base):
-    GUARD = {'matcher': 'run_shell_command|write_file|replace', 'hooks': [{'type': 'command', 'command': 'ws guard --hook'}]}
+GUARD = {'matcher': 'run_shell_command|write_file|replace', 'hooks': [{'type': 'command', 'command': 'ws guard --hook'}]}
 
+
+class GeminiHookFileProtectionTests(Base):
     def setUp(self):
         super().setUp()
         (self.root / '.gemini').mkdir(exist_ok=True)
         self.path = self.root / '.gemini/settings.json'
-        self.before = json.dumps({'mcpServers': {}, 'hooks': {'BeforeTool': [self.GUARD]}}, indent=2)
+        self.before = json.dumps({'mcpServers': {}, 'hooks': {'BeforeTool': [GUARD]}}, indent=2)
         self.path.write_text(self.before)
 
     def write(self, data):
@@ -68,13 +69,13 @@ class GeminiHookFileProtectionTests(Base):
     def test_dropping_or_narrowing_the_guard_is_denied(self):
         self.assertEqual(self.write({'hooks': {}}), 'deny')
         self.assertEqual(self.write({'hooks': {'BeforeTool': []}}), 'deny')
-        narrow = {'matcher': 'write_file', 'hooks': self.GUARD['hooks']}
+        narrow = {'matcher': 'write_file', 'hooks': GUARD['hooks']}
         self.assertEqual(self.write({'hooks': {'BeforeTool': [narrow]}}), 'deny')
         edit = {'file_path': '.gemini/settings.json', 'old_string': 'ws guard --hook', 'new_string': 'true'}
         self.assertEqual(call('replace', edit, str(self.root))['decision'], 'deny')
 
     def test_keeping_the_guard_or_unrelated_edits_is_allowed(self):
-        self.assertEqual(self.write({'mcpServers': {'x': {}}, 'hooks': {'BeforeTool': [self.GUARD]}}), 'allow')
+        self.assertEqual(self.write({'mcpServers': {'x': {}}, 'hooks': {'BeforeTool': [GUARD]}}), 'allow')
         edit = {'file_path': '.gemini/settings.json', 'old_string': '"mcpServers": {}', 'new_string': '"mcpServers": {"a": {}}'}
         self.assertEqual(call('replace', edit, str(self.root))['decision'], 'allow')
 
@@ -82,3 +83,18 @@ class GeminiHookFileProtectionTests(Base):
         (self.root / '.claude').mkdir(exist_ok=True)
         (self.root / '.claude/settings.json').write_text(json.dumps({'hooks': {'PreToolUse': [{'matcher': 'Bash', 'hooks': [{'type': 'command', 'command': 'ws guard --hook'}]}]}}))
         self.assertTrue(guards.reason('Write', {'file_path': '.claude/settings.json', 'content': '{}'}, str(self.root)))
+
+    def test_moving_the_guard_to_the_wrong_event_key_is_denied_both_ways(self):
+        self.assertEqual(self.write({'hooks': {'PreToolUse': [GUARD]}}), 'deny')
+        (self.root / '.claude').mkdir(exist_ok=True)
+        claude = {'hooks': {'PreToolUse': [GUARD]}}
+        (self.root / '.claude/settings.json').write_text(json.dumps(claude))
+        moved = json.dumps({'hooks': {'BeforeTool': [GUARD]}})
+        self.assertTrue(guards.reason('Write', {'file_path': '.claude/settings.json', 'content': moved}, str(self.root)))
+        self.assertFalse(guards.reason('Write', {'file_path': '.claude/settings.json', 'content': json.dumps(claude)}, str(self.root)))
+
+    def test_gemini_hooks_config_switches_are_denied(self):
+        base = {'hooks': {'BeforeTool': [GUARD]}}
+        self.assertEqual(self.write(dict(base, hooksConfig={'enabled': False})), 'deny')
+        self.assertEqual(self.write(dict(base, hooksConfig={'disabled': ['ws guard --hook']})), 'deny')
+        self.assertEqual(self.write(dict(base, hooksConfig={'enabled': True, 'disabled': ['other'], 'notifications': False})), 'allow')
