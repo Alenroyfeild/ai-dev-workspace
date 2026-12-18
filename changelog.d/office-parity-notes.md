@@ -1,0 +1,1 @@
+Added: `docs/CLIENT-PARITY.md` notes that hook errors fail open in both clients, Codex skips new or changed hooks until trusted, Codex has three more unused events, and the Claude plugin ships no guard, `async` or `args` today.
