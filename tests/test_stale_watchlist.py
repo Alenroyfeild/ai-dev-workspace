@@ -35,30 +35,50 @@ class StaleWatchlistTests(Base):
         self.assertNotIn('violet', text, 'brief must not inject changed file values')
         self.assertIn('before acting; if it contradicts this handoff, stop and ask.', text)
 
+    def pressured_fixture(self):
+        """Five changed files with long names, a 30-word next action and a long handoff: the brief has to choose what to keep."""
+        names = [f'amber release lane report {n} for review.json' for n in range(5)]
+        claims = ' '.join(f'{name} records lane amber and receipt old with checked flag {n}.' for n, name in enumerate(names))
+        handoff = claims + ' ' + ' '.join(f'context{i}' for i in range(120))
+        repo = self.root / 'repo'; repo.mkdir()
+        self.git(repo, 'init', '-q')
+        for name in names: (repo / name).write_text('{"lane":"amber","receipt":"old"}\n')
+        self.git(repo, 'add', '.'); self.git(repo, 'commit', '-qm', 'initial')
+        core.task_new(self.root, 'ST-1', 'Finish release', repo=str(repo))
+        core.claim(self.root, 'ST-1', 'fixture')
+        next_action = 'Finish the release ' + ' '.join(f'n{i}' for i in range(27)) + '.'
+        core.checkpoint(self.root, 'ST-1', 'in_progress', next_action, notes={'Handoff': handoff})
+        for name in names: (repo / name).write_text('{"lane":"violet","receipt":"new"}\n')
+        self.git(repo, 'add', '.'); self.git(repo, 'commit', '-qm', 'update')
+        return repo
+
     def test_latest_captured_correction_survives_the_stale_warning(self):
-        handoff = 'prepared.json records lane amber and receipt old. ' + ' '.join(f'context{i}' for i in range(100))
-        repo = self.fixture(handoff)
+        """Tuned so the brief is just full: it fails if the Memory check may grow past 60 words (ws/core.py, the
+        `fields +=` list) or if CAPTURE_CORRECTION_LABEL leaves _BRIEF_PRIORITY. Neither is allowed to push the correction out."""
+        self.pressured_fixture()
         correction = ('Correction: use lane violet for the release and keep the replacement receipt; '
                       'the earlier lane must not be used.')
         transcript = self.root / 'correction.jsonl'
-        entries = [
-            {'type': 'user', 'message': {'content': 'Use the amber lane initially.'}},
+        earlier = [{'type': 'user', 'message': {'content': f'Do not skip the audit trail {n} and never rename the receipt w0 w1.'}}
+                   for n in range(3)]
+        entries = earlier + [
             {'type': 'user', 'message': {'content': correction}},
             {'type': 'assistant', 'message': {'content': [
                 {'type': 'tool_use', 'name': 'Read'},
-                {'type': 'text', 'text': 'Next step: finish the release.'}]}},
+                {'type': 'text', 'text': 'Next step: ' + ' '.join(f's{i}' for i in range(39))}]}},
         ]
         transcript.write_text('\n'.join(json.dumps(entry) for entry in entries), encoding='utf-8')
         self.assertTrue(core.capture_decisions(self.root, str(transcript), 'claude', task_id='ST-1'),
                         'the test must capture the user correction into the task')
-        self.change(repo)
         brief = core.brief(self.root, 'ST-1')
-        self.assertIn('changed since: prepared.json', brief,
-                      'the brief must warn that the handoff-named file changed')
+        self.assertIn('changed since: amber release lane report 0 for review.json', brief,
+                      'the brief must warn that the handoff-named files changed')
         self.assertIn('before acting; if it contradicts this handoff, stop and ask.', brief,
                       'the stale warning must instruct reconciliation')
         self.assertIn(f'{core.CAPTURE_CORRECTION_LABEL} “{correction}”', brief,
                       'the complete latest user correction must remain visible alongside the warning')
+        self.assertIn('Captured last session (unverified): User constraints', brief,
+                      'the fixture must keep the brief under pressure from captured constraints')
 
     def test_captured_line_named_file_warns_without_next_action_reference(self):
         repo = self.fixture('Initial handoff.')
