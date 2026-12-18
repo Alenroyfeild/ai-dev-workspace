@@ -11,6 +11,12 @@ from . import core
 MAX_BYTES = 8192
 
 
+def _shown(key):
+    """Key name, or the redaction marker when it looks like a secret (also checks `_` as `-`: sk_ant_... keys)."""
+    dashed = key.replace('_', '-')
+    return '[REDACTED]' if core.redact(key) != key or core.redact(dashed) != dashed else key
+
+
 def preview(root, task_id, saved, name):
     """Summarize changed JSON keys or line counts; never copy file values into memory."""
     try:
@@ -31,7 +37,7 @@ def preview(root, task_id, saved, name):
             if isinstance(old, dict) and isinstance(new, dict):
                 missing = object()
                 keys = sorted(k for k in old.keys() | new.keys() if isinstance(k, str) and old.get(k, missing) != new.get(k, missing))
-                safe = [core.redact(k) for k in keys if re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.-]{0,39}', k)]
+                safe = [_shown(k) for k in keys if re.fullmatch(r'[A-Za-z_][A-Za-z0-9_.-]{0,39}', k)]
                 if safe: return 'changed fields: ' + ', '.join(safe[:5]) + ('…' if len(safe) > 5 else '')
         except (ValueError, RecursionError):
             pass
