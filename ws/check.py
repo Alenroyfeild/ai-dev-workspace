@@ -76,6 +76,7 @@ class _Redactor:
     def __init__(self):
         self.pending = ''
         self.dropping = False
+        self.carry = ''  # redacted tail of earlier segments of a line a lone CR rewrote, so a secret split by CR is still found
 
     def feed(self, line):
         if self.dropping: return ''
@@ -85,14 +86,30 @@ class _Redactor:
             self.pending, self.dropping = '', True
             return '[REDACTED: unclosed secret block; rest of output dropped]\n'
         text, self.pending = self.pending, ''
-        return core.redact(core.strip_private(text))
+        return self._redact(text)
 
     def finish(self):
         if self.dropping or not self.pending: return ''
         text, self.pending = self.pending, ''
-        return core.redact(core.strip_private(text))
+        return self._redact(text)
+
+    def _redact(self, text):
+        """A lone CR is outside every secret's characters, so detect on text without it. A secret found only that way
+        hides the whole line (CRs dropped), or the segment when its first half was already shown."""
+        shown = core.redact(core.strip_private(text))
+        if not self.carry and not _LONE_CR_RE.search(text): return shown
+        flat = _LONE_CR_RE.sub('', text)
+        joined = core.redact(core.strip_private(self.carry + flat))
+        if self.carry and joined != core.redact(self.carry) + core.redact(core.strip_private(flat)):
+            shown = '[REDACTED]' + text[len(text.rstrip('\r\n')):]
+        elif not self.carry and joined != _LONE_CR_RE.sub('', shown):  # keep CRs unless flattening found a secret
+            shown = joined
+        self.carry = joined[-CARRY_CAP:] if text.endswith('\r') else ''
+        return shown
 
 
+_LONE_CR_RE = re.compile(r'\r(?!\n)')
+CARRY_CAP = 8192  # longest stretch of earlier CR-ended segments searched for a secret that continues after the CR
 _SEGMENT_RE = re.compile(rb'[^\r\n]*(?:\r\n|\n|\r)')  # a line, ended by LF, CRLF or a lone CR (a progress bar rewriting itself)
 
 
