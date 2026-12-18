@@ -1,12 +1,9 @@
-import datetime
 import json
 import os
 import tempfile
 from unittest import mock
 from test_ws import Base
 from ws import core, orchestration
-
-TODAY = datetime.date(2026, 12, 18)
 
 
 class ValidateRoutingModelTests(Base):
@@ -22,25 +19,27 @@ class ValidateRoutingModelTests(Base):
         if models: managed['providers']['codex']['models'].update(models)
         (self.root / 'routing.json').write_text(json.dumps(data))
 
-    def warnings(self, today=TODAY):
-        return orchestration.routing_model_warnings(self.root, today)
+    def warnings(self):
+        return orchestration.routing_model_warnings(self.root)
 
-    def test_fresh_date_and_known_ids_are_quiet(self):
-        self.write(); self.assertEqual(self.warnings(), [])
+    def kit(self): return json.loads(orchestration.routing_template())['_ws_managed']['models_checked']
 
-    def test_shipped_template_is_quiet_one_day_after_its_date(self):
-        template = json.loads(orchestration.routing_template())['_ws_managed']['models_checked']
-        day = datetime.date.fromisoformat(template) + datetime.timedelta(days=1)
-        (self.root / 'routing.json').write_text(orchestration.routing_template())
-        self.assertEqual(self.warnings(day), [])
+    def test_equal_and_newer_dates_are_quiet(self):
+        self.write(self.kit()); self.assertEqual(self.warnings(), [])
+        self.write('2099-01-01'); self.assertEqual(self.warnings(), [])
 
-    def test_old_date_warns_with_file_field_and_fix(self):
-        self.write('2026-06-01'); [warning] = self.warnings()
-        for part in ('routing.json', 'models_checked', '2026-06-01', 'ws upgrade'): self.assertIn(part, warning)
+    def test_shipped_template_is_quiet(self):
+        (self.root / 'routing.json').write_text(orchestration.routing_template()); self.assertEqual(self.warnings(), [])
+
+    def test_older_date_warns_with_file_field_and_fix(self):
+        self.write('2026-01-01'); [warning] = self.warnings()
+        for part in ('routing.json', 'models_checked', '2026-01-01', self.kit(), 'ws upgrade'): self.assertIn(part, warning)
 
     def test_missing_or_bad_date_warns(self):
-        self.write(None); self.assertIn('models_checked', self.warnings()[0])
-        self.write('soon'); self.assertIn('models_checked', self.warnings()[0])
+        self.write(None); self.assertIn('is missing', self.warnings()[0])
+        self.write('soon'); self.assertIn('is soon', self.warnings()[0])
+        data = json.loads((self.root / 'routing.json').read_text()); data['_ws_managed']['models_checked'] = 5
+        (self.root / 'routing.json').write_text(json.dumps(data)); self.assertEqual(len(self.warnings()), 1)
 
     def test_unknown_model_id_warns(self):
         self.write(models={'luna': 'gpt-4o-mini'}); [warning] = self.warnings()
