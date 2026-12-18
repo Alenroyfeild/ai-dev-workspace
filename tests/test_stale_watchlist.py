@@ -236,6 +236,31 @@ class StaleWatchlistTests(Base):
         self.assertIn('Check what replaced prepared.json before acting; if it contradicts this handoff, stop and ask.',
                       core.brief(self.root, 'ST-1'))
 
+    def test_changed_only_wording_is_pinned(self):
+        repo = self.fixture('prepared.json records lane amber and receipt old.')
+        self.change(repo)
+        memory = next(l for l in core.brief(self.root, 'ST-1').splitlines() if l.startswith('Memory check:'))
+        self.assertIn('. Re-read prepared.json before acting; if it contradicts this handoff, stop and ask. Saved', memory)
+        self.assertNotIn('Check what replaced', memory)
+
+    def test_gone_and_changed_names_both_instructions(self):
+        repo = self.fixture('prepared.json records lane amber; old.json was the input.')
+        (repo / 'old.json').write_text('{}\n')
+        self.git(repo, 'add', 'old.json'); self.git(repo, 'commit', '-qm', 'add')
+        core.checkpoint(self.root, 'ST-1', 'in_progress', 'Finish the release.',
+                        notes={'Handoff': 'prepared.json records lane amber; old.json was the input.'})
+        self.change(repo)
+        self.git(repo, 'rm', '-q', 'old.json'); self.git(repo, 'commit', '-qm', 'delete')
+        memory = next(l for l in core.brief(self.root, 'ST-1').splitlines() if l.startswith('Memory check:'))
+        self.assertIn('Re-read prepared.json before acting. Check what replaced old.json before acting; '
+                      'if it contradicts this handoff, stop and ask.', memory)
+
+    def test_memory_instruction_regex_strips_single_and_combined_text(self):
+        tail = 'before acting; if it contradicts this handoff, stop and ask.'
+        for text in (f'Re-read a.json {tail}', f'Check what replaced b.json {tail}',
+                     f'Re-read a.json before acting. Check what replaced b.json {tail}'):
+            self.assertEqual(core._MEMORY_INSTRUCTION_RE.sub('', f'x. {text} Saved handoff: y.'), 'x.  Saved handoff: y.')
+
     def test_private_handoff_line_is_not_quoted(self):
         repo = self.fixture('prepared.json records lane amber.\nprepared.json holds hush-canary-one #private')
         self.change(repo)

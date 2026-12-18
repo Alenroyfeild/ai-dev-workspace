@@ -2778,7 +2778,9 @@ def _memory_check(root, task_id, meta, next_action, handoff=''):
     if not parts: return ''
     warning = f'Memory check: written at {saved[:7]}; {"; ".join(parts)}'
     if not (changed_paths or gone_paths): return warning + ' (verify before acting).'
-    if changed_paths:
+    if changed_paths and gone_paths:  # both: the stop-and-ask tail is said once, after the second sentence
+        warning += f'. Re-read {_short_name(changed_shown[0])} before acting. Check what replaced {_short_name(os.path.basename(gone_paths[0]))} before acting; if it contradicts this handoff, stop and ask.'
+    elif changed_paths:
         first = _short_name(changed_shown[0])
         warning += f'. Re-read {first} before acting; if it contradicts this handoff, stop and ask.'
     else:
@@ -2965,7 +2967,7 @@ BRIEF_TOTAL_WORDS = 280  # the hook output: brief plus the exact checkpoint comm
 CAPTURE_CONSTRAINT_PREFIX = f'Captured last session (unverified): {CAPTURE_CONSTRAINT_LABEL}'
 # These fields hold the newest next step and corrections; lower-priority fields give way to them.
 PLAN_WARNING = 'Captured plan differs from saved checkpoint; verify before replacing.'
-_MEMORY_INSTRUCTION_RE = re.compile(r'(?:Re-read|Check what replaced) [^\n]{1,40}? before acting; if it contradicts this handoff, stop and ask\.')
+_MEMORY_INSTRUCTION_RE = re.compile(r'(?:Re-read [^\n]{1,40}? before acting\. )?(?:Re-read|Check what replaced) [^\n]{1,40}? before acting; if it contradicts this handoff, stop and ask\.')
 _BRIEF_PRIORITY = ('Memory check:', 'Next action:', 'Captured next step (unverified):', CAPTURE_CORRECTION_LABEL, CAPTURE_CONSTRAINT_PREFIX)
 
 
