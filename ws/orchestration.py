@@ -36,6 +36,32 @@ def routing_template(preset='mixed', assistants=None):
     return json.dumps(data, indent=2) + '\n'
 
 
+# Model ids the kit last checked; keeping this and routing.json "models_checked" current is a maintainer chore.
+KNOWN_MODELS = {'claude': {'opus', 'sonnet'}, 'codex': {'gpt-6-sol', 'gpt-6-luna', 'gpt-6-astra'}}
+MODELS_MAX_AGE_DAYS = 90
+
+
+def routing_model_warnings(root, today=None):
+    """Warnings only (never errors): routing.json model date missing or old, or a model id the kit does not list."""
+    import datetime
+    try: managed = json.loads(core.read_text(Path(root) / 'routing.json', [Path(root)]))['_ws_managed']
+    except (OSError, ValueError, KeyError, TypeError, core.WsError): return []
+    if not isinstance(managed, dict): return []
+    out, today = [], today or datetime.date.today()
+    try: age = (today - datetime.date.fromisoformat(managed.get('models_checked'))).days
+    except (ValueError, TypeError): age = None
+    if age is None or age > MODELS_MAX_AGE_DAYS:
+        seen = f'last checked {managed["models_checked"]}' if age is not None else 'no valid date'
+        out.append(f'routing.json: _ws_managed.models_checked is stale ({seen}); update ws, then run `ws upgrade` to refresh the managed model list, and confirm your model ids')
+    providers = managed.get('providers')
+    for name, known in KNOWN_MODELS.items():
+        models = providers.get(name, {}).get('models') if isinstance(providers, dict) and isinstance(providers.get(name), dict) else None
+        for family, model in (models.items() if isinstance(models, dict) else ()):
+            if isinstance(model, str) and model not in known:
+                out.append(f'routing.json: _ws_managed.providers.{name}.models.{family} is "{model[:60]}", not a model id the kit lists; check it, or ignore this if you pinned it on purpose')
+    return out
+
+
 def codex_model(family, default):
     """Resolve a family from the local catalog without credential reads or refreshes."""
     cache = Path(os.environ.get('CODEX_HOME') or Path.home() / '.codex') / 'models_cache.json'
