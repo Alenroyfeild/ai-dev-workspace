@@ -11,10 +11,10 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from . import core, setup, upgrade, memory_import, safe_delete
+from . import core, setup, upgrade, memory_import, safe_delete, codex_rules
 
 LINK = '.ws-start.json'
-FILES = ('CLAUDE.local.md', 'AGENTS.override.md', '.claude/settings.local.json', '.codex/hooks.json', '.mcp.json', '.codex/config.toml', '.codex/config.toml.ws-backup', '.cursor/hooks.json', '.cursor/mcp.json', '.cursor/rules/ws-current-task.mdc', '.github/hooks/ws.json', '.github/copilot-instructions.md', '.vscode/mcp.json', '.gemini/settings.json', 'GEMINI.md', '.agents/mcp_config.json', '.agents/hooks.json')
+FILES = ('CLAUDE.local.md', 'AGENTS.override.md', '.claude/settings.local.json', '.codex/hooks.json', '.mcp.json', '.codex/config.toml', '.codex/config.toml.ws-backup', '.cursor/hooks.json', '.cursor/mcp.json', '.cursor/rules/ws-current-task.mdc', '.github/hooks/ws.json', '.github/copilot-instructions.md', '.vscode/mcp.json', '.gemini/settings.json', 'GEMINI.md', '.agents/mcp_config.json', '.agents/hooks.json', codex_rules.NAME)
 
 
 def path(repo, name):
@@ -661,6 +661,9 @@ def render(repo, root, clients, prior, plugin=False):
         servers = data.setdefault(key, {})
         if 'ai-dev-workspace' in servers: raise core.WsError('Existing workspace MCP entry in ' + name + '; review it before ws start.')
         servers['ai-dev-workspace'] = core.mcp_command(root); desired[name] = (json.dumps(data, indent=2) + '\n').encode()
+    if (Path(root) / 'workspace.json').is_file() and codex_rules.wanted(hook_packs(root), clients):  # Codex enforces these itself; the guard hook stays the full check
+        previous = prior(codex_rules.NAME) or b''
+        desired[codex_rules.NAME] = previous + (b'\n' if previous and not previous.endswith(b'\n') else b'') + codex_rules.render()
     return desired
 
 
@@ -939,6 +942,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
     new = {n: before(n) for n in desired if n not in state['files']}  # what render() saw, to catch an edit while confirming
     changes = {n: data for n, data in desired.items() if n not in keep and (n in new or path(repo, n).read_bytes() != data)}
     gone = [n for n in WITHOUT_PLUGIN if 'claude' in clients and n in state['files'] and n not in desired and n not in keep]
+    gone += [n for n in (codex_rules.NAME,) if 'codex' in clients and n in state['files'] and n not in desired and n not in keep]  # guards pack removed
     for name in keep:
         if name not in current: print('Kept your edits, not refreshed: ' + str(repo / name), file=sys.stderr)
     quiet = yes and not dry_run and not diff

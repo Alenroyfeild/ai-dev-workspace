@@ -1,7 +1,7 @@
 # Client parity: Claude Code and Codex
 
 Every mechanism the kit installs for Claude Code or Codex, with the form it takes in each client, or a recorded gap.
-`tests/test_client_parity.py` reads this table. It fails when a hook, a plugin component or a repo file has no row, when a cell is empty, when a gap is recorded for something the client now has, or when a hook, plugin or repo row names an event or file the kit no longer installs. The command-rules, capture, MCP and native-import rows are kept by hand.
+`tests/test_client_parity.py` reads this table. It fails when a hook or a plugin component has no row, when a cell is empty, when a gap is recorded for something the client now has, or when a hook, plugin or repo row names an event or file the kit no longer installs. It does not notice a new repo file without a row, so add that row by hand; the command-rules, capture, MCP and native-import rows are kept by hand too.
 
 How to edit:
 - A change that adds a hook, a plugin component or a file that `ws start` writes adds or updates a row here.
@@ -25,6 +25,6 @@ How to edit:
 | `mcp:tools` MCP tools and prompts | the same server (`mcp/server.py`): tools plus the handoff, pickup and lesson prompts | the same server, once MCP is wired (row `repo:mcp`) | Neither client gets slash-command files; the MCP prompts and the skills cover them. |
 | `capture:decisions` Decision capture from the session | read from the Claude Code transcript at `PreCompact` and `Stop` | read from the Codex session at `PreCompact` and `Stop`; at `SessionStart` it also reads what the claimed task's previous session added after its last capture | Capture health is recorded per client; `capture: false` in `workspace.json` turns capture off. |
 | `native:import` Read-only import of the client's own memory (`ws import native`) | `~/.claude/projects/*/memory/*.md` | `~/.codex` memories database and goals | Import only; ws never writes these. |
-| `rules:commands` Static command rules enforced by the client | Gap: ws writes no `permissions.deny` list; the guard hook covers these commands (row `hook:guard`) | Gap: ws writes no `.codex/rules` file; the guard hook covers these commands (row `hook:guard`) | Codex rules are checked by Codex itself and can be tested with `codex execpolicy check` without a model. |
+| `rules:commands` Static command rules enforced by the client | Gap: ws writes no `permissions.deny` list; the guard hook covers these commands (row `hook:guard`) | `.codex/rules/ai-dev-workspace.rules`, written by `ws start` while the `guards` pack is on: forbidden prefix rules for the guard's commands that a fixed prefix can express (`git reset --hard`, `git clean -f`, force push, remote branch delete, `rm -r` and `find -delete` on home or root, removing the pack) | Codex checks these rules itself and loads project rules only in trusted projects. The rules cannot see options in another order, `git -C <path>`, aliases or variables, so the guard hook stays the full check. `WS_GUARDS=off` turns off the hook, not these rules. Test them without a model: `codex execpolicy check --rules <file> <command>`. |
 
 Not shipped for either client: a status line, subagent definitions (this repo's `.claude/agents` are maintainer tooling), and a `SessionEnd` hook (used for Cursor and Gemini CLI only).
