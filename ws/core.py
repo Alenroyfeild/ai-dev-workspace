@@ -162,8 +162,8 @@ SECRET_RE = re.compile(
     r'|hf_[A-Za-z0-9]{30,}'  # Hugging Face
     r'|[rs]k_(?:live|test)_[A-Za-z0-9]{20,})(?:\b|(?<=-))'  # Stripe
     r'|https://(?:(?i:hooks\.slack\.com)/(?:services|workflows|triggers)/[A-Za-z0-9/_-]{20,512}|(?i:discord(?:app)?\.com)/api/webhooks/[0-9]{1,25}/[A-Za-z0-9_-]{20,512})'  # Slack/Discord webhook URLs
-    r'|(?<!claim_)(?i:(?:api[_-]?key|token|secret|password)["\']?\s*[:=]\s*["\']?)[A-Za-z0-9/+_.-]{12,}'
-    r'|(?i:authorization["\']?\s*[:=]\s*["\']?(?:basic|bearer|digest|token)\s+)[^\s"\']{8,}'
+    r'|(?<!claim_)(?i:(?:api[_-]?key|token|secret|password)(?:\\?["\'])?\s*[:=]\s*(?:\\?["\'])?)[A-Za-z0-9/+_.-]{12,}'
+    r'|(?i:authorization(?:\\?["\'])?\s*[:=]\s*(?:\\?["\'])?(?:basic|bearer|digest|token)\s+)[^\s"\'\\]{8,}'
     # .env-style names ending in KEY/TOKEN/SECRET/PASSWORD; upper case only, so prose is left alone.
     r'|(?<![A-Za-z0-9_])[A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD)\s*=\s*(?:"[^"\n]*"|\'[^\'\n]*\'|[^\s"\']+)', re.S)
 PRIVATE_KEY_BEGIN_RE = re.compile(r'-----BEGIN ([^-]*PRIVATE KEY(?: BLOCK)?)-----')
@@ -227,6 +227,13 @@ def printable(text):
     """Printed text: control sequences removed. Stripping can join the halves of a token an escape split, so changed text is redacted again."""
     clean = strip_terminal(text)
     return text if clean == text else redact(clean)
+
+
+def _diagnostic_tail(text, limit=400):
+    """Clean subprocess diagnostics before clipping, so a partial credential cannot escape."""
+    if isinstance(text, bytes):
+        text = text.decode('utf-8', 'replace')
+    return redact(strip_terminal(text or '')).strip()[-limit:]
 
 
 def printable_tree(value):
@@ -4340,18 +4347,18 @@ def mcp_doctor(root, clients=('claude', 'cursor', 'vscode', 'gemini', 'antigravi
         path, command = config
         report = {'client': client, 'config': path.relative_to(root).as_posix(), 'ok': False}
         if isinstance(command, str):
-            report.update(step='config', stderr=command)
+            report.update(step='config', stderr=_diagnostic_tail(command))
             checks.append(report)
             continue
         try:
             run = subprocess.run(command, input=''.join(json.dumps(message) + '\n' for message in messages),
                                  capture_output=True, encoding='utf-8', errors='replace', timeout=timeout)
         except OSError as exc:
-            report.update(step='launch', stderr=str(exc)[-400:])
+            report.update(step='launch', stderr=_diagnostic_tail(str(exc)))
             checks.append(report)
             continue
         except subprocess.TimeoutExpired as exc:
-            report.update(step='timeout', timeout=timeout, stderr=(exc.stderr.decode('utf-8', 'replace') if isinstance(exc.stderr, bytes) else (exc.stderr or ''))[-400:])
+            report.update(step='timeout', timeout=timeout, stderr=_diagnostic_tail(exc.stderr))
             checks.append(report)
             continue
         try:
@@ -4361,7 +4368,7 @@ def mcp_doctor(root, clients=('claude', 'cursor', 'vscode', 'gemini', 'antigravi
         for ident, step in ((1, 'initialize'), (2, 'tools/list'), (3, 'status')):
             reply = replies.get(ident, {})
             if 'error' in reply or reply.get('result', {}).get('isError') or 'result' not in reply:
-                report.update(step=step, stderr=run.stderr[-400:])
+                report.update(step=step, stderr=_diagnostic_tail(run.stderr))
                 break
         else:
             report.update(ok=True, steps=['initialize', 'tools/list', 'status'])
@@ -4657,7 +4664,7 @@ def update_kit():
         raise WsError('The kit has local changes; commit or stash them first. Nothing was changed.')
     run = subprocess.run(['git', '-C', str(KIT), 'pull', '--ff-only'], capture_output=True, encoding='utf-8', errors='replace')
     if run.returncode:
-        raise WsError('git pull failed: ' + run.stderr.strip())
+        raise WsError('git pull failed: ' + _diagnostic_tail(run.stderr))
     return {'updated_to': kit_meta()['version'], 'git': run.stdout.strip()[-300:]}
 
 
@@ -4704,7 +4711,7 @@ def feedback_submit(root, n, yes=False, use_gh=None):
         run = subprocess.run([gh, 'issue', 'create', '-R', repo, '-t', title, '-b', body, '-l', f'feedback,{item["kind"]}'],
                              capture_output=True, encoding='utf-8', errors='replace')
         if run.returncode:
-            raise WsError('gh issue create failed: ' + run.stderr.strip())
+            raise WsError('gh issue create failed: ' + _diagnostic_tail(run.stderr))
         lines = run.stdout.strip().splitlines()
         if not lines: raise WsError(f'gh created no issue URL; check GitHub, then run `ws feedback link {n} <issue-url>`.')
         url = lines[-1]
