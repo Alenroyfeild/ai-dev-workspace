@@ -1,0 +1,1 @@
+Added: a read-only `ws.lesson_suggest` module that proposes lessons from dead ends repeated across tasks, flags near-duplicate lessons, and lists lessons whose paths match nothing in the workspace or linked repo; it saves nothing (CLI wiring follows).
