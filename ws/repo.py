@@ -635,7 +635,14 @@ BOM = b'\xef\xbb\xbf'
 
 def _dump_json(data, like):
     """Merged JSON bytes; a user file that began with a UTF-8 BOM (`like` = its bytes) keeps it."""
-    return (BOM if like and like.startswith(BOM) else b'') + (json.dumps(data, indent=2) + '\n').encode()
+    return _bom_run(like) + (json.dumps(data, indent=2) + '\n').encode()
+
+
+def _bom_run(like):
+    """The exact run of leading BOMs of `like` (empty for none), so a doubled BOM survives too."""
+    run, data = b'', like or b''
+    while data.startswith(BOM): run, data = run + BOM, data[len(BOM):]
+    return run
 
 
 def _json(text, name):
@@ -955,7 +962,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
         if entry is None: return path(repo, name).read_bytes() if path(repo, name).exists() else None  # not written by ws yet: start from what is there, like start()
         if name in JSON_FILES and basis[name] is not None:  # rebuild from the current file minus ws's entries, so user keys survive
             data = stripped(name, basis[name], base64.b64decode(entry['before']) if entry.get('before') else None)
-            if data is not None: return (BOM if basis[name].startswith(BOM) else b'') + json.dumps(data).encode()
+            if data is not None: return _bom_run(basis[name]) + json.dumps(data).encode()
         return base64.b64decode(entry['before']) if entry.get('before') else None
     off = bool(state.get('plugin')) and not plugin  # the plugin was switched off since ws start: its Claude files must come back
     hint = ' The Claude plugin is no longer enabled, so ws must restore its Claude hooks and MCP entry: enable the plugin again, or move your file aside (or run ws start --undo) and rerun ws start.'
