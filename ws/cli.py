@@ -153,6 +153,7 @@ def doctor_verdict(report):
         if any(i.get('missing') == '--workspace-root' for i in report['stale_hooks']):
             return 'Needs attention: repo hook command is malformed. Next: edit it by hand in that repo.'
         return 'Needs attention: repo hooks point to something missing. Next: run ws start again in that repo.'
+    if report.get('unwired_hooks'): return 'Needs attention: a repo hook file is not wired (' + report['unwired_hooks'][0]['file'] + '). Next: fix it by hand, or ws start --undo then ws start.'
     if not connected: return 'Needs attention: no assistant connected. Next: run ws start in your repo, or ws connect claude.'
     return 'OK: workspace valid; ' + '; '.join(n + ' connected' for n in connected)
 
@@ -175,6 +176,8 @@ def text_doctor(report):
             lines.append(f"Hook command is malformed — {item['repo']}/{item['file']}: {item['missing']}; edit it by hand in that repo")
         else:
             lines.append(f"Hooks point to a missing kit or workspace — {item['repo']}/{item['file']}: {item['missing']}; run ws start again in that repo (if you edited that file, ws start --undo then ws start)")
+    for item in report.get('unwired_hooks', []):
+        lines.append(f"Hooks not wired — {item['repo']}/{item['file']}: {item['problem']}, so no hook runs; fix it by hand (ws leaves the file untouched)")
     for path in report.get('claude_plugin_duplicates', []): lines.append('Claude: plugin and ws start hooks both active (two briefs per session) — ' + path + '; disable one')
     for path in report.get('claude_plugin_missing', []): lines.append('Claude: the plugin was enabled when ws start ran but is not now, so Claude has no memory hooks — ' + path + '; run ws start to restore Claude hooks')
     if report.get('half_migrated'): lines.append('Half-migrated store: pending .ws-new proposals await review; review them and run ws upgrade')

@@ -463,6 +463,13 @@ def _too_deep(name):
     return f'Repo setup stopped; nothing was changed. {name} is nested too deeply to read. Fix or move that file, then run ws start (or ws start --undo) again.'
 
 
+def hook_shape_problem(data):
+    """Why a hook file's `hooks` cannot be merged into (text, or an event that is not a list), else ''. ws leaves such a file alone."""
+    if not isinstance(data, dict) or 'hooks' not in data: return ''
+    if not isinstance(data['hooks'], dict): return '"hooks" is not an object'
+    return next((f'"{event}" is not a list' for event, groups in data['hooks'].items() if not isinstance(groups, list)), '')
+
+
 def stripped(name, raw, before=None):
     """The JSON file's data without the hooks and MCP server ws wrote (user keys stay); None if it is not a JSON object.
     `before` is the file as it was before ws: an event or container the user already had stays even when ws's removal empties it."""
@@ -470,6 +477,7 @@ def stripped(name, raw, before=None):
     except core.JsonTooDeep: raise core.WsError(_too_deep(name)) from None
     except (ValueError, UnicodeError): return None
     if not isinstance(data, dict): return None
+    if name in HOOK_FILES and hook_shape_problem(data): return None  # not wired, and not ours to rewrite: treated like a file that is not JSON
     try: had = core.json_loads(before.decode('utf-8-sig') if isinstance(before, bytes) else before) if before else {}
     except (ValueError, UnicodeError): had = {}
     had = had if isinstance(had, dict) else {}
@@ -520,6 +528,20 @@ def stale_hooks(root):
             except (OSError, ValueError, RecursionError): continue
             missing = next(filter(None, (_missing_in_hook(c, root) for c in _strings(data.get('hooks') if isinstance(data, dict) else None))), '')
             if missing: found.append({'repo': str(repo), 'file': name, 'missing': missing})
+    return found
+
+
+def unwired_hooks(root):
+    """Hook files ws start recorded whose `hooks` has the wrong type, so no hook runs; ws start and ws start --undo leave them untouched."""
+    found = []
+    for repo in core.read_roots(root)[1:]:
+        if not (repo / LINK).is_file(): continue
+        try: names = [n for n in load(repo)['files'] if n in HOOK_FILES]
+        except (OSError, ValueError, core.WsError): continue
+        for name in names:
+            try: problem = hook_shape_problem(core.json_loads((repo / name).read_text(encoding='utf-8-sig')))
+            except (OSError, ValueError, RecursionError): continue
+            if problem: found.append({'repo': str(repo), 'file': name, 'problem': problem})
     return found
 
 
