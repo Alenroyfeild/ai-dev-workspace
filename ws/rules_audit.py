@@ -25,7 +25,7 @@ def _why(tokens):
 
 def _shown(rule):
     """Rule text safe to print or paste: secrets redacted, terminal controls removed, long rules shortened."""
-    rule = core.strip_terminal(core.redact(rule))
+    rule = core.redact(core.strip_terminal(rule))  # strip first: an escape sequence inside a token must not split it past redaction
     return rule if len(rule) <= RULE_CHARS else rule[:RULE_CHARS] + '...'
 
 

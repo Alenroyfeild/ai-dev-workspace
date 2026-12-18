@@ -78,6 +78,14 @@ class RulesAuditTests(unittest.TestCase):
         self.assertTrue(all(len(i['rule']) <= 210 for i in items))
         self.assertNotIn(token, self.doctor('--text'))
 
+    def test_escape_inside_a_secret_does_not_split_it(self):
+        head, tail = 'sk-ant-api03-' + 'a1B2' * 6, 'c3D4' * 6
+        self.claude.mkdir()
+        (self.claude / 'settings.json').write_text(json.dumps({'permissions': {'allow': [f'Bash(git push {head}\x1b[0m{tail}:*)']}}))
+        rules = [i['rule'] for i in rules_audit.broad_allows()]
+        self.assertEqual(len(rules), 1, rules)
+        self.assertNotIn(tail, rules[0], f'the half of the token after the escape sequence leaked: {rules[0]}')
+
     def test_text_is_capped(self):
         items = [dict(client='codex', file='f', rule=f'r{n}', why='w') for n in range(rules_audit.LIMIT + 3)]
         lines = rules_audit.text(items)
