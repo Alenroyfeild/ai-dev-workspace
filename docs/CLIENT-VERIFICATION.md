@@ -4,6 +4,8 @@ Checked 2026-10-09 against the official documentation of each client. Only docum
 
 Status: **matches** (code agrees with docs), **fixed**, **unclear** (docs silent or contradictory; code left as is).
 
+Rename note, checked 2026-12-18: `https://cursor.com/docs` and the `/docs/hooks`, `/docs/context/rules` and `/docs/plugins/building` pages answer 308 and redirect to `docs.grok.com/build/...`. The product is now called Grok Build. The Cursor URLs below still redirect to the matching Grok Build page. Grok Build lets a stop hook set `loop_limit` (default 5 for Grok Build hooks, `null` for Claude Code hooks). Its terminal UI also reads hook files from `.claude/settings.json` and `.cursor/hooks.json`, so a Claude hook and a Cursor hook can both fire there. See [Grok Build hooks](https://docs.grok.com/build/agents-window/hooks.md) and [terminal hooks](https://docs.grok.com/build/features/hooks.md).
+
 Which mechanism each client gets, or the recorded gap, is in [Client parity](CLIENT-PARITY.md); a test keeps that table in step with the code.
 
 | Item | Our behaviour | Official doc says (URL) | Status |
