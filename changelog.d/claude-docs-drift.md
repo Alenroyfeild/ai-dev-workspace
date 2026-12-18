@@ -1,0 +1,1 @@
+Fixed: `docs/COMMANDS.md` now documents `ws start --diff` and `--assistants` and `ws check --expected-sha`, `--worker`, `--token` and `--note`. A test fails when a `ws` option is missing from the reference, unless it is listed as a known gap with a reason.
