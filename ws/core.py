@@ -153,19 +153,26 @@ SECRET_RE = re.compile(
     # stay readable); only `sk-ant-`, `sk-proj-` and `sk-svcacct-` are distinctive enough to match glued.
     r'|(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{40,}'  # GitHub
     r'|sk-(?:ant|proj|svcacct)-[A-Za-z0-9_-]{20,}'  # Anthropic, OpenAI project/service keys: distinctive, so also glued
+    r'|(?<![A-Za-z0-9_])sk\.ant\.[A-Za-z0-9_.-]{20,}'  # Anthropic with dots for dashes; boundary because `.` joins identifiers
     r'|\bsk-[A-Za-z0-9_-]{20,}'  # OpenAI-style; plain sk- keeps its word boundary (risk-, task-, disk-)
     r'|xox[abcdeprs]-[A-Za-z0-9-]{10,}'  # Slack
-    r'|AKIA[0-9A-Z]{16}'  # AWS access key ID
+    r'|A(?:KIA|SIA)[0-9A-Z]{16}'  # AWS access key ID (AKIA) and temporary one (ASIA)
     r'|glpat-[A-Za-z0-9_-]{20,}'  # GitLab
     r'|AIza[0-9A-Za-z_-]{35}'  # Google API key
     r'|npm_[A-Za-z0-9]{36}'  # npm
     r'|hf_[A-Za-z0-9]{30,}'  # Hugging Face
-    r'|[rs]k_(?:live|test)_[A-Za-z0-9]{20,})(?:\b|(?<=-))'  # Stripe
+    r'|[prs]k_(?:live|test)_[A-Za-z0-9]{20,})(?:\b|(?<=-))'  # Stripe (pk_ is public but names the account: hidden like AIza)
     r'|https://(?:(?i:hooks\.slack\.com)/(?:services|workflows|triggers)/[A-Za-z0-9/_-]{20,512}|(?i:discord(?:app)?\.com)/api/webhooks/[0-9]{1,25}/[A-Za-z0-9_-]{20,512})'  # Slack/Discord webhook URLs
     r'|(?<!claim_)(?i:(?:api[_-]?key|token|secret|password)(?:\\*["\'])?\s*[:=]\s*(?:\\*["\'])?)[A-Za-z0-9/+_.-]{12,}'
     r'|(?i:authorization(?:\\*["\'])?\s*[:=]\s*(?:\\*["\'])?(?:basic|bearer|digest|token)\s+)[^\s"\']{8,}'
     # .env-style names ending in KEY/TOKEN/SECRET/PASSWORD; upper case only, so prose is left alone.
     r'|(?<![A-Za-z0-9_])[A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD)\s*=\s*(?:"[^"\n]*"|\'[^\'\n]*\'|[^\s"\']+)', re.S)
+# 6-11 characters: needs a digit and a letter, is not a bare version (`v1.2.3`), and is not followed by `(`/`[`, so words, type
+# hints, calls, numbers, dates and versions (`max_token=128000`, `token: 2026-12-18`) stay readable.
+# Its own regex, applied by redact() after SECRET_RE: inside SECRET_RE it could start before (and so swallow the start of) a
+# glued webhook or token, leaving the rest in clear. As a second pass it only turns visible characters into [REDACTED].
+SHORT_SECRET_RE = re.compile(
+    r'(?<!claim_)(?i:(?:api[_-]?key|token|secret|password)(?:\\*["\'])?\s*[:=]\s*(?:\\*["\'])?)(?=[A-Za-z0-9/+_.-]*\d)(?=[A-Za-z0-9/+_.-]*[A-Za-z])(?!v?\d+(?:\.\d+)+(?![A-Za-z0-9/+_.(\[-]))[A-Za-z0-9/+_.-]{6,11}(?![A-Za-z0-9/+_.(\[-])', re.S)
 PRIVATE_KEY_BEGIN_RE = re.compile(r'-----BEGIN ([^-]*PRIVATE KEY(?: BLOCK)?)-----')
 URL_CREDENTIALS_RE = re.compile(r'(?<=[A-Za-z0-9+.-])(://)[^\s/@:]+:[^\s/@]+@')  # anchored on `://`: no rescan of a long scheme-like run
 PRIVATE_TAG_RE = re.compile(r'<\s{0,64}(?:(/)\s{0,64}private\b[^>]{0,256}>|private\b)', re.I)  # opener prefix fails closed for long attributes; group 1 = complete closer
@@ -206,7 +213,7 @@ def redact_private_keys(text, keep_lines=False):
 
 
 def redact(text):
-    return URL_CREDENTIALS_RE.sub(r'\1[REDACTED]@', SECRET_RE.sub('[REDACTED]', redact_private_keys(text)))
+    return URL_CREDENTIALS_RE.sub(r'\1[REDACTED]@', SHORT_SECRET_RE.sub('[REDACTED]', SECRET_RE.sub('[REDACTED]', redact_private_keys(text))))
 
 
 # Terminal control sequences: string types (OSC, DCS, SOS, PM, APC) end at BEL or ST on the same line, so an unterminated one
@@ -4567,9 +4574,9 @@ def _git(root, *args):
 def _secret_warning_lines(text):
     """Ignore assignment references in warnings while retaining literal matches."""
     lines = set()
-    for regex in (SECRET_RE, URL_CREDENTIALS_RE):
+    for regex in (SECRET_RE, SHORT_SECRET_RE, URL_CREDENTIALS_RE):
         for match in regex.finditer(text):
-            if regex is SECRET_RE:
+            if regex is not URL_CREDENTIALS_RE:
                 assignment = re.match(r"""[A-Za-z_][A-Za-z0-9_]*["']?\s*[:=]\s*(.*)\Z""", match[0], re.S)
                 if assignment:
                     value = assignment[1].strip()
@@ -4581,7 +4588,7 @@ def _secret_warning_lines(text):
                     if value.startswith('$') or placeholder:
                         # A quoted substitution can contain a literal provider
                         # token which the outer assignment match consumed.
-                        if not SECRET_RE.search(value):
+                        if not (SECRET_RE.search(value) or SHORT_SECRET_RE.search(value)):
                             continue
             lines.add(text.count('\n', 0, match.start()) + 1)
     return lines

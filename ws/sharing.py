@@ -26,7 +26,7 @@ def portable(root, text):
     # UNC paths may contain spaces: hide the rest of that line rather than expose a suffix.
     text = re.sub(r'(</[A-Za-z][A-Za-z0-9-]*\s*>)|(?<![\w:/])(?:/[\w.-]+(?:/[\w./~-]*)?|[A-Za-z]:[\\/]\S+|(?:\\\\[^\\\s]+\\|//[^/\s]+/)[^\n]+)',
                   lambda m: m.group(1) or '[local path]', text)
-    if core.SECRET_RE.search(text) or core.conflicted(text): raise core.WsError('Unsafe or conflicted projection; edit the private source first.')
+    if core.SECRET_RE.search(text) or core.SHORT_SECRET_RE.search(text) or core.conflicted(text): raise core.WsError('Unsafe or conflicted projection; edit the private source first.')
     return text.strip()
 
 
