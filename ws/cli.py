@@ -552,6 +552,8 @@ def _main(argv=None):
     s = l.add_parser('promote', help='write an inactive draft from a repeated-lesson ID'); s.add_argument('id')
     s = l.add_parser('review', help='list old lesson date stamps for manual review; never delete')
     s.add_argument('--days', type=int, default=60, help='strictly older than this many days (default: 60)')
+    s = l.add_parser('suggest', help='read-only lesson candidates from repeated dead ends, duplicates and stale paths; saves nothing')
+    s.add_argument('--json', action='store_true', help='print JSON even in a terminal')
     f = sub.add_parser('feedback', help='record or submit product feedback').add_subparsers(dest='action', required=True)
     s = f.add_parser('add', help='record feedback locally'); s.add_argument('text'); s.add_argument('--kind', default='idea', help='idea, bug, praise or friction (default idea)'); s.add_argument('--source', default='user')
     s = f.add_parser('list', help='list feedback items'); s.add_argument('--all', action='store_true', help='include items already done')
@@ -1174,6 +1176,12 @@ def _main(argv=None):
                 out('\n'.join(lines) or 'No standing rules.'); return 0
             if a.action == 'review':
                 out(core.lesson_review(root, a.days)); return 0
+            if a.action == 'suggest':
+                from . import lesson_suggest
+                result = lesson_suggest.collect(root)
+                if a.json: print(json.dumps(core.printable_tree(result), indent=2, ensure_ascii=False))
+                else: out(lesson_suggest.render(result))
+                return 0
             if a.action == 'promote':
                 from . import lesson_rules
                 out(lesson_rules.promote(root, a.id)); return 0

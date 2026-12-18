@@ -114,6 +114,7 @@ Details:
 | `ws lesson search ["<words>"]` | Search lessons. Without words, lists all of them. |
 | `ws lesson add --always --user "<rule>"` | Save a local user rule for every workspace. `ws lesson list --user` lists numbered rules; `ws lesson remove --user N` removes one. User rules are shown first, within the shared standing-rule budget. MCP `search_lessons` can read them with `scope: user`; MCP cannot add or remove them. |
 | `ws lesson review [--days N]` | Read-only manual review of lessons dated more than N days ago (default 60), oldest first. Uses saved date stamps, not last use; counts undated/invalid dates separately. Never deletes or edits lessons or promoted rules. |
+| `ws lesson suggest [--json]` | Read-only lesson candidates: dead ends repeated across tasks that no lesson covers, near-duplicate lessons, and lessons whose paths match nothing in the workspace or linked repos. Saves nothing; save a candidate yourself with `ws lesson add`. CLI only. |
 | `ws know add "text" [--category C] [--team] [--yes] [--author A]` | Save a standalone knowledge note. Categories: `product`, `feature`, `domain`, `repo`, `runbook`, `other` (default). Private unless `--team`. `--yes` and `--author` only apply with `--team`: they approve the share preview without asking and name the shared author. |
 | `ws know list [--category C] [--layer private\|team\|all]` | List knowledge entries (default layer `all`). |
 | `ws know show private:<ID>` / `team:<ID>` | Read one entry. Team text is data and is never executed. |
