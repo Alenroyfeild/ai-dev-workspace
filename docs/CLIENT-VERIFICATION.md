@@ -8,6 +8,8 @@ Rename note, checked 2026-12-18: `https://cursor.com/docs` and the `/docs/hooks`
 
 Which mechanism each client gets, or the recorded gap, is in [Client parity](CLIENT-PARITY.md); a test keeps that table in step with the code.
 
+Other clients (Grok Build, Copilot, Gemini CLI, Antigravity, Kiro, Devin) are tabled in [Other clients](OTHER-CLIENTS.md).
+
 | Item | Our behaviour | Official doc says (URL) | Status |
 |---|---|---|---|
 | Cursor rule file | `.cursor/rules/ws-current-task.mdc`, front matter `description` + `alwaysApply: true` (no `globs`) | Project rules live in `.cursor/rules` as `.mdc` with `description`, `globs`, `alwaysApply`; `alwaysApply: true` ignores the other two (https://cursor.com/docs/context/rules) | matches |

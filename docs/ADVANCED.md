@@ -11,6 +11,8 @@ Most workspaces need only `ws tools`, `ws assist` and the defaults. These settin
 
 See [Experimental features](EXPERIMENTAL.md) for the full list and its limits.
 
+See [Long runs](LONG-RUNS.md) for using workspace checkpoints with the Claude Code Ralph Loop plugin.
+
 ## Commands added in 0.3.0
 
 Reference for the 0.3.0 commands that are not in the five-command quick start; full syntax is in [CLI commands](COMMANDS.md).
@@ -216,3 +218,26 @@ Stable in beta.6: Three local lesson/dead-end occurrences with at least 60% word
 ### Compact MCP recall
 
 Stable in beta.6: MCP `search_vault` first returns bounded ID/title/date cards instead of snippets. Call it again with `detail: "<id>"` for up to 20,000 characters of sanitized content, labelled untrusted. Dates use saved metadata when available and file modification dates otherwise. Vault notes, validated team entries and configured codebase reports stay read-only; hidden/local-only files, run logs, traversal and escaping symlinks are refused. The core catalog remains seven tools; CLI `ws search` keeps its existing snippets. This applies the progressive-disclosure idea described by [claude-mem](https://github.com/thedotmack/claude-mem), using our own implementation and existing readers.
+
+## Claude Code cost settings (opt-in)
+
+Every line in this section is opt-in. `ws` does not write these settings: copy what you want into your own Claude Code settings file. Each key below was checked against the official Claude Code docs on 2026-12-18; versions and defaults change, so re-check before relying on them.
+
+```json
+{
+  "env": {
+    "CLAUDE_CODE_SUBAGENT_MODEL": "sonnet",
+    "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "200000",
+    "BASH_MAX_OUTPUT_LENGTH": "30000"
+  },
+  "model": "opusplan"
+}
+```
+
+- `CLAUDE_CODE_SUBAGENT_MODEL` sets the default model for subagents that are not given a model another way; it accepts an alias such as `haiku` or a full model name. A subagent's own `model` field takes precedence, and it does not change the built-in Explore and Plan subagents unless you also set `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` to `1`. Docs: [model configuration](https://code.claude.com/docs/en/model-config), [sub-agents](https://code.claude.com/docs/en/sub-agents#run-every-subagent-on-one-model).
+- `CLAUDE_CODE_AUTO_COMPACT_WINDOW` is a token count (100000 or more) for how full the context gets before auto-compaction. It takes precedence over the `/autocompact` command, the `--autocompact` flag and the `autoCompactWindow` setting. Docs: [environment variables](https://code.claude.com/docs/en/env-vars), [set the auto-compact window](https://code.claude.com/docs/en/model-config#set-the-auto-compact-window). One user's measurement, not from the docs: in one setup a percentage override for auto-compaction was not honoured while this variable was.
+- `BASH_MAX_OUTPUT_LENGTH` caps the characters of bash output read back into a command result (default 30000, maximum 150000; the value above is the default, lower it to trim). If the `bashOutputMaxChars` setting is set, Claude Code ignores this variable. Docs: [environment variables](https://code.claude.com/docs/en/env-vars).
+- `"model": "opusplan"` uses Opus in plan mode and Sonnet when executing. Plan before you implement: the costs page recommends plan mode for complex tasks to avoid expensive re-work. Docs: [model configuration](https://code.claude.com/docs/en/model-config), [manage costs](https://code.claude.com/docs/en/costs#work-efficiently-on-complex-tasks).
+- Compact instructions: add a section to your project `CLAUDE.md`, for example `# Compact instructions` followed by "When you are using compact, please focus on test output and code changes". For a single run, `/compact <what to keep>` works the same way. Docs: [manage costs](https://code.claude.com/docs/en/costs#manage-context-proactively).
+- Check spending with `/usage`: the Session block shows token use and an estimated cost, and a `Prompt cache (main)` line shows the share of input tokens served from cache, misses and whether the cache is warm (Claude Code v2.1.251 or later; main conversation only). Docs: [manage costs](https://code.claude.com/docs/en/costs#prompt-cache-statistics).
+- Start with a single agent before going multi-agent. Anthropic's engineering post reports that agents use about 4x more tokens than chat and multi-agent systems about 15x ([How we built our multi-agent research system](https://www.anthropic.com/engineering/multi-agent-research-system)); those multiples describe that research system, not Claude Code in general. The Claude Code costs page separately says agent teams use approximately 7x more tokens than standard sessions when teammates run in plan mode.
