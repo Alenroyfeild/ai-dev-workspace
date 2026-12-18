@@ -700,7 +700,10 @@ def _main(argv=None):
             try:
                 report = core.doctor(root, a.mcp)
             except (OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
-                problem = f'workspace.json is unreadable ({exc}); fix or restore it, or run ws start --undo in a started repo.'
+                failed = getattr(exc, 'filename', None) if isinstance(exc, OSError) else None
+                if failed and Path(str(failed)).name != 'workspace.json':  # name the file that failed, not workspace.json
+                    problem = f'{failed} is unreadable ({exc.strerror or exc}); fix its permissions or move it, then run ws doctor again.'
+                else: problem = f'workspace.json is unreadable ({exc}); fix or restore it, or run ws start --undo in a started repo.'
                 report = core.doctor(None, a.mcp)
             if problem: report['workspace_error'] = problem
             from . import rules_audit
