@@ -58,7 +58,7 @@ def managed_command(command):
     rest = parts[2:]
     if rest[:1] == ['--workspace-root']:
         rest = rest[2:]
-    return (len(rest) in (2, 4) and (rest[0] in ('brief', 'nudge', 'paste') or rest[0] == 'guard' and rest[-2:] == ['--client', 'antigravity']) and rest[1] == '--hook'
+    return (len(rest) in (2, 4) and (rest[0] in ('brief', 'nudge', 'paste') or rest[0] == 'guard' and rest[-1:] in (['antigravity'], ['gemini'])) and rest[1] == '--hook'
             and (len(rest) == 2 or rest[2] == '--client' and rest[3] in ('claude', 'codex', 'cursor', 'gemini', 'vscode', 'antigravity')))
 
 
