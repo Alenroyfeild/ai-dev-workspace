@@ -241,3 +241,32 @@ Every line in this section is opt-in. `ws` does not write these settings: copy w
 - Compact instructions: add a section to your project `CLAUDE.md`, for example `# Compact instructions` followed by "When you are using compact, please focus on test output and code changes". For a single run, `/compact <what to keep>` works the same way. Docs: [manage costs](https://code.claude.com/docs/en/costs#manage-context-proactively).
 - Check spending with `/usage`: the Session block shows token use and an estimated cost, and a `Prompt cache (main)` line shows the share of input tokens served from cache, misses and whether the cache is warm (Claude Code v2.1.251 or later; main conversation only). Docs: [manage costs](https://code.claude.com/docs/en/costs#prompt-cache-statistics).
 - Start with a single agent before going multi-agent. Anthropic's engineering post reports that agents use about 4x more tokens than chat and multi-agent systems about 15x ([How we built our multi-agent research system](https://www.anthropic.com/engineering/multi-agent-research-system)); those multiples describe that research system, not Claude Code in general. The Claude Code costs page separately says agent teams use approximately 7x more tokens than standard sessions when teammates run in plan mode.
+
+## Long output
+
+If your agent keeps pasting huge test or build logs into its context, use one of these.
+
+- Keep the log out of the context with `ws check --tail N`. The full output is redacted as it streams and saved in `Tasks/logs/<ID>.check-<UTC stamp>.txt` (the newest 5 per task are kept). Only the last N lines print, then the path of the log.
+
+  ```bash
+  ws check --tail 40 -- pytest -q
+  ```
+
+  Without `--tail`, `ws check` prints the output but cuts it at 64 KiB and saves no log.
+
+- Send a long command's output to a file, then read a digest of it, not the file. `--focus` shows the lines that match a regex first.
+
+  ```bash
+  make test > build.log 2>&1
+  ws digest build.log --focus 'error|FAILED'
+  ```
+
+- Turn on the digest pack. Its hook only adds a line of advice when a tool output is over 40 KB (40,000 bytes): use `ws digest <file>` before you read it again. It never changes or saves the output.
+
+  ```bash
+  ws pack add digest
+  ```
+
+  Then run `ws start` and restart the client, as in [Packs](PACKS.md#optional-digest-advice).
+
+No `ws` hook rewrites or trims tool output. The provider's own cap is the hard limit: for Claude Code that is `BASH_MAX_OUTPUT_LENGTH`, see [Claude Code cost settings](#claude-code-cost-settings-opt-in) above.
