@@ -1001,11 +1001,13 @@ def hook(payload, client='claude'):
                                for chunk in args['ReplacementChunks'] if isinstance(chunk, dict)]
         payload = {'tool_name': call.get('name'), 'tool_input': mapped,
                    'cwd': paths[0] if isinstance(paths, list) and paths else None}
+    gemini = client == 'gemini'  # BeforeTool sends tool_name, tool_input (command / file_path, content, old_string, new_string) and cwd as the common form does
+    if gemini and payload.get('tool_name') not in ('run_shell_command', 'write_file', 'replace'): return {'decision': 'allow'}
     why = reason(payload.get('tool_name', ''), payload.get('tool_input'), payload.get('cwd'))
     streak = _denial_streak(payload, bool(why))
-    if not why: return {'decision': 'allow'} if client == 'antigravity' else allow
+    if not why: return {'decision': 'allow'} if client in ('antigravity', 'gemini') else allow
     why = f'ws guards: {why} If the user really wants this, they can run it themselves or start the assistant with WS_GUARDS=off.'
     if streak >= DENIAL_LIMIT: why += ' ' + DENIAL_ASK
     if client == 'cursor': return {'permission': 'deny', 'user_message': why, 'agent_message': why}
-    if client == 'antigravity': return {'decision': 'deny', 'reason': why}
+    if client in ('antigravity', 'gemini'): return {'decision': 'deny', 'reason': why}
     return {'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny', 'permissionDecisionReason': why}}

@@ -223,6 +223,17 @@ class StartTests(unittest.TestCase):
         self.assertNotIn('PreToolUse', hooks('.claude/settings.local.json'))
         self.start_ok('--undo')
 
+    def test_gemini_before_tool_guard_follows_the_pack_and_undo_keeps_user_hooks(self):
+        self.start_ok('--yes', '--assistants', 'gemini')
+        root = core.find_root(self.repo); path = self.repo / '.gemini/settings.json'
+        self.assertNotIn('BeforeTool', json.loads(path.read_text())['hooks'])
+        core.pack_add(root, 'guards'); self.start_ok('--yes', '--assistants', 'gemini')
+        handler = json.loads(path.read_text())['hooks']['BeforeTool'][0]['hooks'][0]
+        self.assertTrue(handler['command'].endswith(core.command_line(['guard', '--hook', '--client', 'gemini'])), handler); self.assertEqual(handler['timeout'], 10000)
+        data = json.loads(path.read_text()); data['hooks']['BeforeTool'].append({'hooks': [{'type': 'command', 'command': 'echo mine'}]}); path.write_text(json.dumps(data))
+        self.start_ok('--undo', '--yes')
+        self.assertEqual(json.loads(path.read_text())['hooks'], {'BeforeTool': [{'hooks': [{'type': 'command', 'command': 'echo mine'}]}]})
+
     def test_first_start_suggests_a_starter_pack_for_the_repo_type(self):
         (self.repo / 'package.json').write_text('{}\n')
         code, out, _ = self.start('--yes')

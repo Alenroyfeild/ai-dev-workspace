@@ -787,14 +787,14 @@ HOOK_PACKS = ('guards', 'discipline', 'digest')  # packs that add repo hooks; ws
 
 def pack_hooks(root, client):
     """Hooks for the opt-in guards, discipline and digest packs (repo setup only, so the kit fingerprint stays config-free)."""
-    if client not in ('claude', 'codex', 'antigravity') or not (Path(root) / 'workspace.json').is_file(): return {}
+    if client not in ('claude', 'codex', 'antigravity', 'gemini') or not (Path(root) / 'workspace.json').is_file(): return {}
     packs = config(root).get('packs', [])
     def hook(*suffix):
         arguments = [python_command(), str(KIT / 'bin/ws'), '--workspace-root', str(root), *suffix, '--hook', '--client', client]
-        return {'type': 'command', 'timeout': 10, 'command': encoded_hook_command(arguments) if needs_encoded_launcher(arguments) else command_line(arguments)}
+        return {'type': 'command', 'timeout': 10000 if client == 'gemini' else 10, 'command': encoded_hook_command(arguments) if needs_encoded_launcher(arguments) else command_line(arguments)}
     result = {}
     if 'guards' in packs:  # Codex: every tool; the guard allows tools it cannot read
-        result['PreToolUse'] = [{'matcher': 'Bash|PowerShell|Write|Edit|MultiEdit|Monitor|NotebookEdit', 'hooks': [hook('guard')]} if client == 'claude' else {'hooks': [hook('guard')]}]
+        result['BeforeTool' if client == 'gemini' else 'PreToolUse'] = [{'matcher': 'Bash|PowerShell|Write|Edit|MultiEdit|Monitor|NotebookEdit', 'hooks': [hook('guard')]} if client == 'claude' else {'matcher': 'run_shell_command|write_file|replace', 'hooks': [hook('guard')]} if client == 'gemini' else {'hooks': [hook('guard')]}]
     if 'discipline' in packs and client in ('claude', 'codex'):  # Claude reports failed commands separately; Codex reports every Bash call
         result['PostToolUseFailure' if client == 'claude' else 'PostToolUse'] = [{'matcher': 'Bash', 'hooks': [hook('discipline')]}]
     if isinstance(packs, list) and 'digest' in packs and client in ('claude', 'codex'):
@@ -1143,9 +1143,12 @@ def _connect_gemini(root):
         servers = data.setdefault('mcpServers', {})
         servers['ai-dev-workspace'] = mcp_command(root)
         hooks = data.setdefault('hooks', {})
-        for event, groups in memory_hooks(root, 'gemini')['hooks'].items():
+        generated = dict(memory_hooks(root, 'gemini')['hooks'], **pack_hooks(root, 'gemini'))
+        for event in dict.fromkeys([*generated, 'BeforeTool']):  # BeforeTool is the opt-in guard: drop ours when the pack is off; stable order
+            groups = generated.get(event, [])
             kept = [g for g in hooks.get(event, []) if not any(isinstance(h.get('command'), str) and managed_command(h['command']) for h in g.get('hooks', []))]
-            hooks[event] = kept + groups
+            if kept + groups: hooks[event] = kept + groups
+            else: hooks.pop(event, None)
         bom = '\ufeff' if path.exists() and path.read_bytes().startswith(b'\xef\xbb\xbf') else ''  # keep the user's BOM
         atomic_write(path, bom + json.dumps(data, indent=2) + '\n')
     return {'client': 'gemini', 'connected': True, 'path': str(path), 'hooks': {'path': str(path), 'collisions': []}}

@@ -1,0 +1,1 @@
+Added: the guards pack now also guards Gemini CLI. `ws connect gemini` and `ws start` write a `BeforeTool` hook in `.gemini/settings.json` (only while the pack is on; turning the pack off removes it) that denies the same risky shell commands and secret writes as the other assistants, and allows tools it does not know.
