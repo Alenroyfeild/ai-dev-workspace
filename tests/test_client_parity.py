@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DOC = ROOT / 'docs/CLIENT-PARITY.md'
 CLIENTS = ('claude', 'codex')
 COMPONENTS = ('hooks', 'mcpServers', 'skills', 'rules', 'agents', 'commands', 'lspServers', 'outputStyles', 'apps')
-HOOK_WORD = re.compile(r'\s([a-z][a-z-]*) --hook\b')
+HOOK_WORD = re.compile(r'\s"?([a-z][a-z-]*)"? --hook\b')  # Windows quotes every argument: "guard" --hook
 FIX = 'Add or fix the row in docs/CLIENT-PARITY.md: name the form, or write "Gap: <why, and what covers it>".'
 
 
