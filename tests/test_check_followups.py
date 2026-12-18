@@ -40,6 +40,32 @@ class CheckFollowupTests(Base):
         self.assertNotIn('A' * 10, log.read_text(encoding='utf-8'))
 
 
+    def test_cr_before_word_boundary_secret_stays_hidden(self):
+        token = 'A' * 40
+        code = f'import sys; sys.stdout.write("done\\rBearer {token}\\n")'
+        core.claim(self.root, 'T-1', 'synthetic')
+        core.checkpoint(self.root, 'T-1', 'in_progress', 'Run the focused check.')
+        for args in ((), ('--tail', '5')):
+            with self.subTest(args=args):
+                result = _check(self.root, *args, code=code)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertNotIn('A' * 10, result.stdout)
+                self.assertIn('[REDACTED]', result.stdout)
+        for log in (core.vault(self.root) / 'Tasks' / 'logs').glob('T-1.check-*.txt'):
+            self.assertNotIn('A' * 10, log.read_text(encoding='utf-8'))
+
+    def test_cr_split_secret_found_across_carry_segments(self):
+        from ws import check
+        jwt_head = 'eyJ' + 'a' * 3000
+        for segments in (['done\r', 'Bearer ' + 'A' * 40 + '\n'], [jwt_head + '\r', '.' + 'b' * 8 + '\n'],
+                         ['x' * 5000 + '\r', 'Bearer ' + 'B' * 40 + '\n'], ['API_KEY=\r', '"' + 'C' * 900 + '"\n']):
+            redactor = check._Redactor()
+            out = ''.join(redactor.feed(i) for i in segments) + redactor.finish()
+            self.assertNotIn('A' * 10, out)
+            self.assertNotIn('b' * 8, out)
+            self.assertNotIn('B' * 10, out)
+            self.assertIn('[REDACTED]', out)
+
     def test_cr_lines_without_secret_are_unchanged(self):
         from ws import check
         for segments in (['10%\r', '20%\r', '30%\n'], ['10%\r20%\r30%\n'], ['abc\r', 'def\n'], ['abc\rdef\n']):
