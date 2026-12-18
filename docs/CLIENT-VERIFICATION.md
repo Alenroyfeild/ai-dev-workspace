@@ -4,6 +4,8 @@ Checked 2026-10-09 against the official documentation of each client. Only docum
 
 Status: **matches** (code agrees with docs), **fixed**, **unclear** (docs silent or contradictory; code left as is).
 
+Which mechanism each client gets, or the recorded gap, is in [Client parity](CLIENT-PARITY.md); a test keeps that table in step with the code.
+
 | Item | Our behaviour | Official doc says (URL) | Status |
 |---|---|---|---|
 | Cursor rule file | `.cursor/rules/ws-current-task.mdc`, front matter `description` + `alwaysApply: true` (no `globs`) | Project rules live in `.cursor/rules` as `.mdc` with `description`, `globs`, `alwaysApply`; `alwaysApply: true` ignores the other two (https://cursor.com/docs/context/rules) | matches |
