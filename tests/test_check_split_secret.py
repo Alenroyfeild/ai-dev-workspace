@@ -77,3 +77,29 @@ class CheckSplitSecretTests(Base):
                     observed = Counter(c for c in shown if c in alphabet)
                     with self.subTest(tail=tail, case=i):
                         self.assertFalse(observed - allowed, 'the stream shows more canary characters than whole-text redaction')
+
+    def test_streams_cover_whole_text_redactions_with_several_seams(self):
+        rng = random.Random(9417)
+        alphabet = 'fjqvxz'
+        def secret(size):
+            return ''.join(rng.choice(alphabet) for _ in range(size))
+        cases = []
+        for _ in range(150):
+            text = rng.choice(('key ', 'x: ', '')) + rng.choice((
+                'sk-' + secret(30), 'ghp_' + secret(36), 'Bearer ' + secret(25),
+                'password: "' + ' ' * rng.choice((0, 3, 200, 700)) + secret(20) + '"',
+                'TOKEN=' + secret(24), 'api_key: ' + secret(24)))
+            for _ in range(rng.choice((1, 2, 3))):
+                at = rng.randrange(len(text) + 1)
+                text = text[:at] + rng.choice(('\r', '\n', '\r\n', '\r \r', '  \r')) + text[at:]
+            cases.append(text)
+        corpus = ''.join(f'###CASE {i:04d}###\n{value}\n' for i, value in enumerate(cases))
+        for tail in (False, True):
+            for output in self.run_check(corpus, tail):
+                visible = re.split(r'^###CASE \d+###\r?$', output, flags=re.M)[1:]
+                self.assertEqual(len(visible), len(cases), 'the stream must retain every case boundary')
+                for i, (text, shown) in enumerate(zip(cases, visible)):
+                    allowed = Counter(c for c in core.redact(core.strip_private(text)) if c in alphabet)
+                    observed = Counter(c for c in shown if c in alphabet)
+                    with self.subTest(tail=tail, case=i):
+                        self.assertFalse(observed - allowed, 'several CR/LF seams must not show more canary characters than whole-text redaction')
