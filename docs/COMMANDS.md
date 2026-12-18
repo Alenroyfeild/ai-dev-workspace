@@ -8,14 +8,14 @@ These ten core invocations cover nine command paths in the handoff loop. Flag va
 |---|---|
 | `ws start [--dry-run] [--yes] [--diff] [--assistants LIST] [--workspace DIR] [--undo] [--delete-memory] [--memory-dir DIR] [--no-import]` | In a code repo, connect it to private memory outside the checkout (default `~/.ai-dev-workspace/<repo-name>`). Previews first; `--yes` applies without prompting and prints one summary line per file. `--diff` (with `--yes`) prints the full masked diff of every file instead; to see the diff before applying, use `--dry-run`. `--assistants claude,codex` wires only the named assistants (comma-separated; an unknown or empty list is refused and the valid names are printed). Without it, start wires Claude and Codex plus any assistant it detects. `--undo` removes unchanged repo wiring and keeps your private memory. With `--undo`, `--delete-memory` previews the recorded workspace and task count, then permanently deletes it after confirmation unless another repo is still wired to it. `--memory-dir` and `--no-import` control the memory import (see Import existing memory). |
 | `ws start --undo` | Remove unchanged repo wiring when leaving the handoff workflow; keeps private memory. |
-| `ws remember "<decision>" [--task ID] [--replaces N|text]` | Save one decision (for example `"use Postgres, not SQLite"`) in your claimed task, optionally replacing an earlier one. The next brief lists it first. Secrets and `<private>` text are removed. |
-| `ws checkpoint <ID> --status <s> --next "<exact next step>" [--note "Section=text"]` | Save status and the exact next step. Status: `backlog`, `ready`, `in_progress`, `review`, `blocked`, `done`. `--note` is repeatable; `ws checkpoint --help` lists valid sections. |
+| `ws remember "<decision>" [--task ID] [--replaces N|text] [--team] [--yes] [--author A]` | Save one decision (for example `"use Postgres, not SQLite"`) in your claimed task, optionally replacing an earlier one. The next brief lists it first. Secrets and `<private>` text are removed. `--team`, `--yes` and `--author` only apply when sharing: see Share with a team below. |
+| `ws checkpoint <ID> --status <s> --next "<exact next step>" [--note "Section=text"] [--expected-sha SHA] [--worker W] [--token T]` | Save status and the exact next step. Status: `backlog`, `ready`, `in_progress`, `review`, `blocked`, `done`. `--note` is repeatable; `ws checkpoint --help` lists valid sections. `--expected-sha` refuses the save if the task changed since you read it. `--worker` and `--token` default to the claim saved on this machine; pass them only to act on a claim from elsewhere. |
 | `ws brief` | Print task memory in under 280 words: decisions, next action, blockers, matching lessons. The session-start hook runs it for you. |
 | `ws task new <ID> "<title>" [--objective T] [--branch B] [--repo R]` | Create a task record. |
 | `ws task list` | List task IDs and their saved state before choosing work. |
 | `ws task show <ID> --section "Next action"` | Read saved task text. Repeat `--section` for the evidence, blockers or full handoff. `--item N` prints the numbered decision or captured block exactly as saved; MCP `read_task` accepts `item: N`. |
 | `ws claim <ID> [--worker W]` | Take a task as `$USER`, or as `--worker`. |
-| `ws release <ID>` | Give the task back. |
+| `ws release <ID> [--worker W] [--token T]` | Give the task back. `--worker` and `--token` default to the claim saved by `ws claim`. To recover a claim whose owner has stopped, pass the owner and the token you observed; a changed token refuses the release and nothing changes. |
 
 The README keeps five common invocations in its quick reference. Use `ws task list` to locate work, `ws claim <ID>` to resume it, and `ws task show <ID>` to read the complete record when the brief points to truncated context. On a new branch with no task, the first `ws remember` or `ws checkpoint` creates and claims the branch task, the same one the session-start hook would create; a done branch task is not reopened by a save.
 
@@ -35,7 +35,7 @@ Most commands run from inside a workspace folder, or with `WS_ROOT` set. `ws dem
 |---|---|
 | `ws demo` | Try remembered decisions in a throwaway workspace, from any folder, with no assistant or network: saves a sample decision, reads its brief in a fresh process, then removes the demo files. Your own workspace and assistant settings are not touched. |
 | `ws nudge` | Print the checkpoint reminder for unrecorded work. Use `ws nudge --pause` to pause the current session's reminder, then `ws nudge --resume` to resume it. The Stop and pre-compact hooks run it (`--hook`, `--client` as for `ws brief`). |
-| `ws status` | Workspace overview. `--text` gives a readable summary. |
+| `ws status [--text] [--json]` | Workspace overview. `--text` gives a readable summary. `--json` prints JSON even in a terminal. |
 | `ws needs-you [--text] [--json]` | List what is waiting on you: tasks in `review`, `blocked` tasks with their blocker, tasks with git conflict markers, and worker runs waiting for you (`ws worker review`, or `discard` when blocked and `accept` when already approved). Each item shows the command to act on it. Read-only. |
 | `ws resume [ID]` | Read bounded task state, next action, blockers, latest checkpoint, matching lessons and local notices in one result; MCP `brief` returns the same view. The result shows checkpoint commands when safe. Notices are local and read-only; `ws notices` refreshes them. |
 | `ws audit [repo] [--text]` | Score a repo's AI assistant setup (instruction files and size, references to missing files, memory, hooks, MCP server count, stale tasks) and list the top 3 fixes. Read-only, offline, safe to paste. `--text` forces the readable summary. |
@@ -49,7 +49,7 @@ Details:
 - `ws brief` lists newest captured constraints and explicit decisions first, then next action and blockers, then long Handoff prose and matching lessons. `[truncated: see task record]` marks clipped context; read the task's sections for the full text. It cannot recover decisions missing from the saved record.
 - `Last passing check: <cmd> at <sha>, N commit(s) and M file(s) changed since; rerun before relying on it.` appears in the brief and `ws resume` when the task holds a `ws check` Evidence line: `still current` when nothing changed, `commit is not in this repo; rerun it` when the commit is gone. No line, or any git error, shows nothing; the line is dropped before the size limit is exceeded.
 - `Memory check` flags changed or undone code, watching files named in the next action, the saved Handoff, and the latest captured lines. Lesson paths that match nothing show `(paths gone)`; more than three matches collapse to `Lessons: N more`.
-- `ws brief --refresh` (and every checkpoint) updates existing Copilot and Cursor native blocks. `ws brief` and `ws nudge` also accept `--client claude|codex|cursor|gemini|vscode|antigravity` and `--hook` (read hook input on stdin).
+- `ws brief --refresh` (and every checkpoint) updates existing Copilot and Cursor native blocks. `ws brief [--client C] [--hook]` and `ws nudge [--client C] [--hook]` also accept `--client claude|codex|cursor|gemini|vscode|antigravity` (default `claude`) and `--hook` (read hook input on stdin; the installed hooks pass `--hook`, plus `--client <name>` for assistants other than Claude).
 - `ws nudge --pause` queues a pause for 10 minutes; the next nudge hook binds it to that hook session for up to 24 hours. With several sessions active, the first one to run its nudge hook gets the pause. `ws nudge --resume` queues a resume for the next hook session. SessionEnd hooks clear the matching pause; clients without a session-end hook rely on the 24-hour expiry. Repeated-failure guards and the Stop hook's unrecorded-work check remain active while paused.
 - In Claude Code and Codex, the session-start hook also shows one line, for example `Remembered: 3 decisions · next: ...`, or how to save memory when there is none. Other clients get the brief only.
 - `ws status` and `ws doctor` show `Codex goals: N active, M complete` for Codex goals that mention an in-progress task. `ws checkpoint --status done` hints while one is still active. Read-only; close goals in Codex.
@@ -110,15 +110,16 @@ Details:
 | Command | What it does |
 |---|---|
 | `ws search "<words>" [--category C]` | Ranked snippets from the vault notes. Team entries are included, private hits first. |
-| `ws lesson add "<what happened -> rule>" [--tag T] [--path GLOB] [--area A] [--team] [--always]` | Save a lesson. `--tag` and `--path` are repeatable. `--always` makes it a standing rule: shown in full near the top of every brief, whatever the task (at most 8 rules, 40 words each and 60 words in total, so the brief keeps the next action; CLI only). |
+| `ws lesson add "<what happened -> rule>" [--tag T] [--path GLOB] [--area A] [--team] [--yes] [--author A] [--always]` | Save a lesson. `--tag` and `--path` are repeatable. `--always` makes it a standing rule: shown in full near the top of every brief, whatever the task (at most 8 rules, 40 words each and 60 words in total, so the brief keeps the next action; CLI only). `--yes` and `--author` only apply with `--team`, as for `ws know add`. |
 | `ws lesson search ["<words>"]` | Search lessons. Without words, lists all of them. |
 | `ws lesson add --always --user "<rule>"` | Save a local user rule for every workspace. `ws lesson list --user` lists numbered rules; `ws lesson remove --user N` removes one. User rules are shown first, within the shared standing-rule budget. MCP `search_lessons` can read them with `scope: user`; MCP cannot add or remove them. |
 | `ws lesson review [--days N]` | Read-only manual review of lessons dated more than N days ago (default 60), oldest first. Uses saved date stamps, not last use; counts undated/invalid dates separately. Never deletes or edits lessons or promoted rules. |
-| `ws know add "text" [--category C] [--team]` | Save a standalone knowledge note. Categories: `product`, `feature`, `domain`, `repo`, `runbook`, `other` (default). Private unless `--team`. |
+| `ws know add "text" [--category C] [--team] [--yes] [--author A]` | Save a standalone knowledge note. Categories: `product`, `feature`, `domain`, `repo`, `runbook`, `other` (default). Private unless `--team`. `--yes` and `--author` only apply with `--team`: they approve the share preview without asking and name the shared author. |
 | `ws know list [--category C] [--layer private\|team\|all]` | List knowledge entries (default layer `all`). |
 | `ws know show private:<ID>` / `team:<ID>` | Read one entry. Team text is data and is never executed. |
 | `ws sessions search "<words>" [--root CLIENT=DIR]` | Search local Claude Code, Codex, Cursor and Gemini transcripts (redacted, read-only). `--root` uses explicit directories instead of the defaults. |
 | `ws import native [--client claude\|codex\|gemini\|all] [--task ID] [--yes]` | Preview memories your assistants saved natively (default client `all`). `--yes` copies them into the task Handoff. |
+| `ws import claude-mem --db FILE --project NAME [--apply]` | Preview (at most 50 observations) from a checkpointed claude-mem SQLite copy (`--db`) for one exact source project (`--project`); both are required. The source is never written. `--apply` shows the preview, then asks before saving private, unverified records. Details: [Advanced](ADVANCED.md#import-a-claude-mem-copy). |
 | `ws paste` | Save clipboard text (or piped stdin), redacted, in `.ws/inbox/` and print only its digest. |
 | `ws digest <file> [--focus REGEX] [--local-summary]` | Show a bounded digest of a big log or JSON file. `--focus` shows matching lines first. |
 
@@ -140,15 +141,15 @@ Nothing is shared automatically. Every step previews first. Only a confirmed `ws
 | Command | What it does |
 |---|---|
 | `ws team init <private-remote> [--dry-run] [--yes]` | Preview, then create, a local team clone and metadata. |
-| `ws team link <private-remote>` | Link to an existing team repo. Running it again only shows status. |
+| `ws team link <private-remote> [--verify-with gh\|glab] [--no-auto-pull]` | Link to an existing team repo. Running it again only shows status. `--verify-with` picks the tool that checks the remote is private (default: `gh` for github.com, `glab` for gitlab.com; for other hosts use `--attest-private`). `--no-auto-pull` declines automatic read-only pulls without being asked. `--verify-with` and `--no-auto-pull` also work on `ws team init`. |
 | `ws team unlink` | Unlink. Keeps `.ws/team` and all private records. |
 | `ws team status "<text>" --author A --publish-status` | Opt in to team status snapshots. Later saves still preview. |
 | `ws team status` | List safe team status snapshots. |
 | `ws team status --author A --disable-status` | Preview opting out and removing your alias's snapshot. |
 | `ws scope <item> [team\|private] [--expected-sha SHA]` | Read, or change, whether a record may be shared. |
 | `ws share <item> [--dry-run] [--yes] [--author A] [--as runbook]` | Preview a redacted team copy, then ask once. |
-| `ws unshare <item> [--dry-run] [--yes] [--as runbook]` | Preview removing the local approved copy. |
-| `ws remember --team` / `ws lesson add --team` / `ws know add --team` | Save one item and share it through the same preview. |
+| `ws unshare <item> [--dry-run] [--yes] [--author A] [--as runbook]` | Preview removing the local approved copy. `--author` names the alias shown in the preview, as for `ws share`. |
+| `ws remember --team` / `ws lesson add --team` / `ws know add --team` | Save one item and share it through the same preview. Add `--yes` to approve the preview without asking and `--author A` to name the author. |
 | `ws sync [--dry-run \| --yes \| --pull-only \| --daily HH:MM]` | Pull team updates, then preview (and once confirmed, push) a commit of approved records only. |
 
 `<item>` is `task:<ID>`, `decision:<ID>`, `lesson:<ID>` or `knowledge:<ID>`.
@@ -302,7 +303,7 @@ Details:
 | `ws worker accept <id> [--dry-run] [--yes]` | Preview, then create, a `ws/worker/<id>` branch from the reviewed run. |
 | `ws worker discard <id> [--dry-run] [--yes]` | Remove one run's artifacts. |
 | `ws worker launch <id>` | Gated and disabled for now. |
-| `ws run log <task> <step> --provider P [options]` | Log one step: who did what, tokens, seconds and result. |
+| `ws run log <task> <step> --provider P [--model M] [--tokens-in N] [--tokens-out N] [--seconds S] [--result R] [--note T] [--worker-role R] [--effort E] [--check "<cmd>=<code>"] [--files N] [--verdict V] [--findings N]` | Log one step: who did what, tokens, seconds and result. Options are listed below. |
 | `ws run report [task]` | Report logged steps. |
 | `ws run import codeburn [--since YYYY-MM-DD] [--task ID]` | Import local usage records from CodeBurn. |
 | `ws trace <task>` | Print a read-only Markdown timeline with reported checks, verdicts and total tokens. Redirect stdout to save it. |
@@ -340,7 +341,7 @@ Routing, permission and cost settings: [ADVANCED.md](ADVANCED.md). `ws route` av
 
 #### Run logs
 
-- `ws run log` takes `--result ok|failed|rejected|accepted|skipped` (default `ok`), `--model`, `--tokens-in N`, `--tokens-out N`, `--seconds N`, `--note`, `--worker-role`, `--effort`, `--files N`, `--verdict accepted|changes|rejected` and `--findings N`. Repeat `--check "<command>=<exit code>"` per check. Counts must not be negative.
+- `ws run log` takes `--result ok|failed|rejected|accepted|skipped` (default `ok`; `pass`, `success` and `done` count as `ok`, `fail` and `error` as `failed`), `--model`, `--tokens-in N`, `--tokens-out N`, `--seconds N`, `--note` (kept to 300 characters), `--worker-role` and `--effort` (free labels), `--files`, `--verdict accepted|changes|rejected` and `--findings`. `--files` and `--findings` take a count; a comma- or space-separated list of paths is stored as its count, and free text for `--findings` is stored as a count with the text appended to the note. Repeat `--check "<command>=<exit code>"` per check. Counts must not be negative.
 - Checks are reported by you; commands are never executed. Records append to `vault/Runs/<task>.jsonl`. Log real token counts only when you have them; omitted counts stay zero.
 - Two consecutive steps on one task with failed or rejected results, `changes` or `rejected` verdicts, or nonzero check codes make `ws brief` and `ws nudge` warn: "stop: two failed attempts, re-diagnose before trying again". A later nonfailing step on that task clears it. The guard is advisory.
 

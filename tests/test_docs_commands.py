@@ -8,21 +8,13 @@ from pathlib import Path
 KIT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(KIT))
 
-# Long options that no `ws <command>` code span in docs/COMMANDS.md lists yet. Each is a known gap,
-# not an internal flag: delete the entry when the docs gain it (a stale entry fails the test below).
-GAP = 'known docs gap: no `ws <command>` row lists it yet'
+# Long options that no `ws <command>` code span in docs/COMMANDS.md lists. Each is internal plumbing that
+# generated hook or scheduler commands pass, not something to type. Delete the entry when the docs gain it
+# (a stale entry fails the test below).
+INTERNAL = 'internal: used by generated hook commands'
 UNDOCUMENTED_FLAGS = {
-    ('ws status', '--json'): GAP, ('ws guard', '--client'): GAP, ('ws unshare', '--author'): GAP,
-    ('ws sync', '--automatic'): GAP, ('ws team', '--verify-with'): GAP, ('ws team', '--no-auto-pull'): GAP,
-    ('ws release', '--worker'): GAP, ('ws release', '--token'): GAP,
-    ('ws checkpoint', '--expected-sha'): GAP, ('ws checkpoint', '--worker'): GAP, ('ws checkpoint', '--token'): GAP,
-    ('ws remember', '--yes'): GAP, ('ws remember', '--author'): GAP,
-    ('ws know add', '--yes'): GAP, ('ws know add', '--author'): GAP,
-    ('ws lesson add', '--yes'): GAP, ('ws lesson add', '--author'): GAP,
-    ('ws import claude-mem', '--db'): GAP, ('ws import claude-mem', '--project'): GAP, ('ws import claude-mem', '--apply'): GAP,
-    ('ws brief', '--hook'): GAP, ('ws brief', '--client'): GAP, ('ws paste', '--hook'): GAP, ('ws paste', '--client'): GAP,
-    **{('ws run log', f): GAP for f in ('--model', '--tokens-in', '--tokens-out', '--seconds', '--result', '--note',
-                                        '--worker-role', '--effort', '--check', '--files', '--verdict', '--findings')},
+    ('ws guard', '--client'): INTERNAL, ('ws paste', '--hook'): INTERNAL, ('ws paste', '--client'): INTERNAL,
+    ('ws sync', '--automatic'): 'internal: passed by the daily pull job that `ws sync --daily` installs; hidden from --help',
 }
 
 
