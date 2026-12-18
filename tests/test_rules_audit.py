@@ -61,6 +61,31 @@ class RulesAuditTests(unittest.TestCase):
         (self.claude / 'settings.json').write_bytes(b'\xef\xbb\xbf' + json.dumps({'permissions': {'allow': ['Bash(git push:*)']}}).encode())
         self.assertEqual(sorted(i['client'] for i in rules_audit.broad_allows()), ['claude', 'codex'])
 
+    def test_unreadable_codex_home_does_not_stop_doctor(self):
+        if os.name == 'nt' or os.geteuid() == 0: self.skipTest('needs POSIX permissions as a normal user')
+        (self.codex / 'rules').mkdir(parents=True); self.codex.chmod(0); self.addCleanup(self.codex.chmod, 0o755)
+        self.assertEqual(rules_audit.broad_allows(), [])
+        self.doctor('--text')
+
+    def test_rules_are_shown_redacted_and_short(self):  # doctor output gets pasted into bug reports
+        token = 'sk-ant-api03-' + 'a1B2' * 12
+        (self.codex / 'rules').mkdir(parents=True); self.claude.mkdir()
+        (self.codex / 'rules/default.rules').write_text(f'prefix_rule(pattern=["git", "push", "{token}"], decision="allow")\n')
+        (self.claude / 'settings.json').write_text(json.dumps({'permissions': {'allow': ['Bash(git push ' + 'x' * 5000 + ':*)']}}))
+        items = rules_audit.broad_allows()
+        self.assertEqual(len(items), 2)
+        self.assertFalse(any(token in i['rule'] for i in items))
+        self.assertTrue(all(len(i['rule']) <= 210 for i in items))
+        self.assertNotIn(token, self.doctor('--text'))
+
+    def test_escape_inside_a_secret_does_not_split_it(self):
+        head, tail = 'sk-ant-api03-' + 'a1B2' * 6, 'c3D4' * 6
+        self.claude.mkdir()
+        (self.claude / 'settings.json').write_text(json.dumps({'permissions': {'allow': [f'Bash(git push {head}\x1b[0m{tail}:*)']}}))
+        rules = [i['rule'] for i in rules_audit.broad_allows()]
+        self.assertEqual(len(rules), 1, rules)
+        self.assertNotIn(tail, rules[0], f'the half of the token after the escape sequence leaked: {rules[0]}')
+
     def test_text_is_capped(self):
         items = [dict(client='codex', file='f', rule=f'r{n}', why='w') for n in range(rules_audit.LIMIT + 3)]
         lines = rules_audit.text(items)

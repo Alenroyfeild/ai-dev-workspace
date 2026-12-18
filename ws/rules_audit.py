@@ -4,11 +4,14 @@ import os
 import re
 from pathlib import Path
 
+from . import core
+
 # The line Codex appends to $CODEX_HOME/rules/default.rules when the user picks "always allow"; hand-written rules are left alone.
 AMEND = re.compile(r'^\s*prefix_rule\(\s*pattern\s*=\s*(\[.*\])\s*(?:,\s*decision\s*=\s*"([a-z-]+)"\s*)?\)\s*$')
 BASH = re.compile(r'^Bash(?:\((.*)\))?$')
 LONG = 5  # tokens; an allow this specific was usually approved for one command in one project
 LIMIT = 10
+RULE_CHARS = 200
 
 
 def _why(tokens):
@@ -20,9 +23,17 @@ def _why(tokens):
     return ''
 
 
+def _shown(rule):
+    """Rule text safe to print or paste: secrets redacted, terminal controls removed, long rules shortened."""
+    rule = core.redact(core.strip_terminal(rule))  # strip first: an escape sequence inside a token must not split it past redaction
+    return rule if len(rule) <= RULE_CHARS else rule[:RULE_CHARS] + '...'
+
+
 def _codex(home):
     found = []
-    for path in sorted((home / 'rules').glob('*.rules')) if (home / 'rules').is_dir() else []:
+    try: paths = sorted((home / 'rules').glob('*.rules')) if (home / 'rules').is_dir() else []
+    except OSError: return []  # an unreadable CODEX_HOME must not stop doctor
+    for path in paths:
         try: lines = path.read_text(encoding='utf-8-sig', errors='replace').splitlines()
         except OSError: continue
         for line in lines:
@@ -32,7 +43,7 @@ def _codex(home):
             except (ValueError, RecursionError): continue  # RecursionError: absurdly nested JSON must not stop doctor
             if not isinstance(tokens, list) or not all(isinstance(t, str) for t in tokens): continue  # alternatives: not an amend line
             why = _why(tokens)
-            if why: found.append(dict(client='codex', file=str(path), rule=line.strip(), why=why))
+            if why: found.append(dict(client='codex', file=str(path), rule=_shown(line.strip()), why=why))
     return found
 
 
@@ -47,7 +58,7 @@ def _claude(directory):
         spec = (match.group(1) or '').strip()
         spec = spec[:-2] if spec.endswith(':*') else spec.rstrip('*').strip()
         why = 'lets the assistant run every shell command' if not spec else _why(spec.split())
-        if why: found.append(dict(client='claude', file=str(path), rule=entry, why=why))
+        if why: found.append(dict(client='claude', file=str(path), rule=_shown(entry), why=why))
     return found
 
 
