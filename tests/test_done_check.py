@@ -1,6 +1,7 @@
 import subprocess
 
 from test_ws import Base
+from testutil import needs_symlinks
 from ws import core
 
 
@@ -33,6 +34,15 @@ class DoneCheckTests(Base):
         res = core.checkpoint(self.root, 'CF-1', 'done')
         self.assertIn('rerun before relying on it', res['warning'])
         self.assertEqual(core.task_read(self.root, 'CF-1', ['Next action'])['meta']['status'], 'done')
+
+    @needs_symlinks
+    def test_symlink_loop_in_repo_never_crashes_done(self):
+        repo = self.setup_task()
+        (repo / 'loop').symlink_to('loop')
+        self.git(repo, 'add', '.'); self.git(repo, 'commit', '-qm', 'loop')
+        res = core.checkpoint(self.root, 'CF-1', 'done')
+        self.assertEqual(core.task_read(self.root, 'CF-1', ['Next action'])['meta']['status'], 'done')
+        self.assertIn('rerun before relying on it', res['warning'])
 
     def test_current_check_gives_no_warning(self):
         self.setup_task()

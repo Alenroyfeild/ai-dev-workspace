@@ -2826,8 +2826,9 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False):
         files |= {l[3:] for l in status.splitlines() if len(l) > 3}
         if ignore_workspace:  # the task file and native files saved by the checkpoint itself are not code changes
             top = Path(_task_git(root, task_id, 'rev-parse', '--show-toplevel').strip())
-            own = [(root / n).resolve() for n in NATIVE_FILES]
-            mine = lambda n: (top / n).resolve() in own or vault(root).resolve() in (top / n).resolve().parents
+            real = lambda p: Path(os.path.realpath(p))  # unlike Path.resolve, never raises on a symlink loop (Python 3.9): a looping file just counts as changed
+            own = [real(root / n) for n in NATIVE_FILES]
+            mine = lambda n: real(top / n) in own or real(vault(root)) in real(top / n).parents
             files = {n for n in files if not mine(n)}
             status = '\n'.join(l for l in status.splitlines() if len(l) > 3 and not mine(l[3:]))
         label = _clean_command(command)
