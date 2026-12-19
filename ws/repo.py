@@ -26,7 +26,7 @@ def path(repo, name):
 
 
 def load(repo):
-    data = json.loads(path(repo, LINK).read_text(encoding='utf-8'))
+    data = json.loads(core.retry_file_access(path(repo, LINK).read_text, encoding='utf-8'))
     if not isinstance(data, dict) or not isinstance(data.get('files'), dict) or any(n not in FILES for n in data['files']):
         raise core.WsError('Invalid start record; restore .ws-start.json before ws start --undo.')
     return data
@@ -210,7 +210,7 @@ def _memory_deletion_details(repo, state):
 
 def _undo_and_delete_memory(repo, state, yes):
     record_path = path(repo, LINK)
-    recorded = record_path.read_bytes()
+    recorded = core.retry_file_access(record_path.read_bytes)
     preview = _memory_deletion_details(repo, state)
     root, count, _, identity, entries, blocker = preview
     print(f'Private workspace to delete: {root} ({count} task(s)).', file=sys.stderr)
@@ -227,7 +227,7 @@ def _undo_and_delete_memory(repo, state, yes):
             raise core.WsError('Nothing was changed; rerun `ws start --undo --delete-memory --yes` to confirm.')
 
     def checked_undo():
-        if _memory_deletion_details(repo, state) != preview or record_path.read_bytes() != recorded:
+        if _memory_deletion_details(repo, state) != preview or core.retry_file_access(record_path.read_bytes) != recorded:
             raise core.WsError('Repo wiring or workspace changed; nothing was undone. Review both, then retry `ws start --undo --delete-memory`.')
         return undo(repo, state)
 
@@ -508,7 +508,7 @@ def _other_kit_here(repo):
     except (OSError, ValueError, core.WsError): return False
     mine = (core.KIT / 'bin/ws').resolve()
     for name in names:
-        try: data = core.json_loads((repo / name).read_text(encoding='utf-8-sig'))
+        try: data = core.json_loads(core.retry_file_access((repo / name).read_text, encoding='utf-8-sig'))
         except (OSError, ValueError, RecursionError): continue
         for command in _strings(data.get('hooks') if isinstance(data, dict) else None):
             parts = _ws_hook_parts(command)
@@ -524,7 +524,7 @@ def stale_hooks(root):
         try: names = [n for n in load(repo)['files'] if n in HOOK_FILES]
         except (OSError, ValueError, core.WsError): continue
         for name in names:
-            try: data = core.json_loads((repo / name).read_text(encoding='utf-8-sig'))
+            try: data = core.json_loads(core.retry_file_access((repo / name).read_text, encoding='utf-8-sig'))
             except (OSError, ValueError, RecursionError): continue
             missing = next(filter(None, (_missing_in_hook(c, root) for c in _strings(data.get('hooks') if isinstance(data, dict) else None))), '')
             if missing: found.append({'repo': str(repo), 'file': name, 'missing': missing})
@@ -539,7 +539,7 @@ def unwired_hooks(root):
         try: names = [n for n in load(repo)['files'] if n in HOOK_FILES]
         except (OSError, ValueError, core.WsError): continue
         for name in names:
-            try: problem = hook_shape_problem(core.json_loads((repo / name).read_text(encoding='utf-8-sig')))
+            try: problem = hook_shape_problem(core.json_loads(core.retry_file_access((repo / name).read_text, encoding='utf-8-sig')))
             except (OSError, ValueError, RecursionError): continue
             if problem: found.append({'repo': str(repo), 'file': name, 'problem': problem})
     return found
@@ -551,9 +551,9 @@ def upgrade_codex(repo, root, state, yes, dry_run):
         if core.client_connected(root, 'codex', global_only=True):
             state['codex_status'] = 'connected via global config'; return True
         if state.get('codex_status') == 'manual step pending': return True
-        record_before = path(repo, LINK).read_bytes()
+        record_before = core.retry_file_access(path(repo, LINK).read_bytes)
         if not confirm(yes, dry_run): return False
-        if path(repo, LINK).read_bytes() != record_before: raise core.WsError('Setup record changed during confirmation; review it before retrying ws start.')
+        if core.retry_file_access(path(repo, LINK).read_bytes) != record_before: raise core.WsError('Setup record changed during confirmation; review it before retrying ws start.')
         if not path(repo, '.codex/config.toml').is_file(): raise core.WsError('Codex config disappeared during confirmation; retry ws start.')
         state['codex_status'] = 'manual step pending'
         if not dry_run:
@@ -561,14 +561,14 @@ def upgrade_codex(repo, root, state, yes, dry_run):
             core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
         return True
     exclude, block = exclusions(repo, state)
-    record = path(repo, LINK); record_before = record.read_bytes()
+    record = path(repo, LINK); record_before = core.retry_file_access(record.read_bytes)
     if subprocess.check_output(['git', '-C', str(repo), 'ls-files', '--', LINK, *desired], encoding='utf-8', errors='replace').strip(): raise core.WsError('Start will not change tracked files; untrack them, then rerun `ws start`.')
     before = {n: path(repo, n).read_bytes() if path(repo, n).exists() else None for n in desired}
     print('Create Codex MCP locally; no global config writes:', file=sys.stderr)
     for name in (LINK, *desired): print('  ' + str(repo / name), file=sys.stderr)
     print('  ' + str(exclude) + ' (local exclusions)', file=sys.stderr)
     if not confirm(yes, dry_run): return False
-    if not record.is_file() or record.read_bytes() != record_before: raise core.WsError('Setup record changed during confirmation; review it before retrying ws start.')
+    if not record.is_file() or core.retry_file_access(record.read_bytes) != record_before: raise core.WsError('Setup record changed during confirmation; review it before retrying ws start.')
     if any((path(repo, n).read_bytes() if path(repo, n).exists() else None) != data for n, data in before.items()): raise core.WsError('Local config changed during confirmation; review it before retrying.')
     if subprocess.check_output(['git', '-C', str(repo), 'ls-files', '--', LINK, *desired], encoding='utf-8', errors='replace').strip(): raise core.WsError('Start will not change tracked files; untrack them, then rerun `ws start`.')
     exclude, block = exclusions(repo, state)

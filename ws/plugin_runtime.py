@@ -32,9 +32,9 @@ def repo_wired(client, repo, event):
     """True when ws start wrote this client's repo hooks and they already handle the event, so the plugin must not run it too."""
     relative = REPO_HOOKS.get(client)
     try:
-        files = json.loads((repo / '.ws-start.json').read_text(encoding='utf-8-sig')).get('files')
+        files = json.loads(core.retry_file_access((repo / '.ws-start.json').read_text, encoding='utf-8-sig')).get('files')
         return bool(relative and isinstance(files, dict) and relative in files
-                    and event in core.json_loads((repo / relative).read_text(encoding='utf-8-sig')).get('hooks', {}))
+                    and event in core.json_loads(core.retry_file_access((repo / relative).read_text, encoding='utf-8-sig')).get('hooks', {}))
     except (OSError, ValueError, AttributeError, TypeError):
         return False
 

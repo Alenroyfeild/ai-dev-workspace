@@ -10,6 +10,65 @@ from test_ws import Base, KIT
 from ws import core
 
 
+class ConcurrentReadRetryTests(Base):
+    def test_workspace_readers_retry_transient_windows_open_errors(self):
+        task = core.task_path(self.root, 'T-1')
+        readers = (
+            (core.read_lenient, task), (core.read_exact, task), (core.read_text, task),
+            (lambda _: core.task_items(self.root, 'T-1'), task),
+            (lambda _: core.config(self.root), self.root / 'workspace.json'),
+        )
+        for reader, path in readers:
+            with self.subTest(reader=reader):
+                self.assert_retries_open(reader, path)
+
+    def assert_retries_open(self, reader, path):
+        expected = reader(path)
+        original_open = Path.open
+        low_open = os.open
+        attempts = []
+
+        def check_open(file):
+            if Path(file).resolve() == path.resolve():
+                attempts.append(file)
+                if len(attempts) <= 2:
+                    raise PermissionError('fixture sharing violation')
+
+        def open_file(file, *args, **kwargs):
+            check_open(file)
+            return original_open(file, *args, **kwargs)
+
+        def open_fd(file, *args, **kwargs):
+            check_open(file)
+            return low_open(file, *args, **kwargs)
+
+        with mock.patch.object(core, 'WINDOWS', True), mock.patch.object(core.time, 'sleep') as sleep, \
+                mock.patch.object(Path, 'open', open_file), mock.patch.object(os, 'open', open_fd):
+            self.assertEqual(reader(path), expected)
+        self.assertEqual(len(attempts), 3)
+        self.assertEqual([call.args[0] for call in sleep.call_args_list], [0.05, 0.1])
+
+    def test_permission_error_is_raised_after_the_windows_retry_window(self):
+        path = core.task_path(self.root, 'T-1')
+        error = PermissionError('fixture still in use')
+        for native, expected_attempts, expected_seconds in ((True, 6, 1.55), (False, 1, 0)):
+            with self.subTest(windows=native), mock.patch.object(core, 'WINDOWS', native), \
+                    mock.patch.object(Path, 'open', side_effect=error) as open_file, \
+                    mock.patch.object(core.time, 'sleep') as sleep, self.assertRaises(PermissionError) as raised:
+                core.read_lenient(path)
+            self.assertIs(raised.exception, error)
+            self.assertEqual(open_file.call_count, expected_attempts)
+            self.assertAlmostEqual(sum(call.args[0] for call in sleep.call_args_list), expected_seconds)
+
+    def test_other_open_errors_do_not_retry_on_windows(self):
+        path = core.task_path(self.root, 'T-1')
+        with mock.patch.object(core, 'WINDOWS', True), mock.patch.object(Path, 'open', side_effect=FileNotFoundError) as opened, \
+                mock.patch.object(core.time, 'sleep') as sleep, self.assertRaises(FileNotFoundError):
+            core.read_lenient(path)
+        opened.assert_called_once()
+        sleep.assert_not_called()
+
+
 class ConcurrentWriteTests(Base):
     def holder(self, seconds):
         ready = threading.Event()

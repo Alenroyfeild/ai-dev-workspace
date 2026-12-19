@@ -23,7 +23,7 @@ def _worker_runs(root):
     runs = []
     for record in sorted(storage.glob('*/run.json')):
         if core.is_link(record.parent) or core.is_link(record): continue
-        try: state = json.loads(record.read_text(encoding='utf-8'))
+        try: state = json.loads(core.retry_file_access(record.read_text, encoding='utf-8'))
         except (OSError, ValueError): continue
         if not isinstance(state, dict) or state.get('state') != 'needs-review' or state.get('id') != record.parent.name: continue
         runs.append(state)

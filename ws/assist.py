@@ -11,7 +11,7 @@ from . import core
 
 def state(root):
     path = root / '.ws/assist.json'
-    return core.load_json(path.read_text(encoding='utf-8'), '.ws/assist.json', 'delete it (only snooze and offer history is lost)') if path.exists() else {}
+    return core.load_json(core.retry_file_access(path.read_text, encoding='utf-8'), '.ws/assist.json', 'delete it (only snooze and offer history is lost)') if path.exists() else {}
 
 
 def save(root, data):
@@ -24,7 +24,7 @@ def cost_data():
     # notices runs at every session start: reuse one Codeburn scan per day instead of ~30 s of subprocesses.
     cache = Path.home() / '.cache' / 'ai-dev-workspace' / 'codeburn-assist.json'
     try:
-        cached = json.loads(cache.read_text(encoding='utf-8'))
+        cached = json.loads(core.retry_file_access(cache.read_text, encoding='utf-8'))
         if cached.get('day') == core.now()[:10]:
             return _dict(cached['report']), _dict(cached['usage'])
     except (OSError, ValueError, KeyError, AttributeError):
@@ -183,7 +183,7 @@ def feature_suggestions(root, add):
         add('upgrade', 'Kit is newer than this workspace or .ws-new proposals await review', 'ws upgrade --dry-run', 'local-reversible')
     from . import orchestration
     path = root / '.ws/delegate-selftests.json'
-    try: records = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
+    try: records = json.loads(core.retry_file_access(path.read_text, encoding='utf-8')) if path.is_file() else {}
     except (OSError, ValueError): records = {}
     if not isinstance(records, dict): records = {}
     seen = set()
