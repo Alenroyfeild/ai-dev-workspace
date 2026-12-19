@@ -8,7 +8,7 @@ Your agent hits compaction, a restart or a switch from Claude Code to Codex, and
 **Works with** Claude Code and Codex (tested live on macOS) · Cursor, Copilot, Gemini CLI and Antigravity (setup generated and tested in CI; not yet run live) · **Python 3.9+, no dependencies** · memory stays in local files · MIT
 ## Quick start
 
-Want to see it first? The [offline demo](docs/COMMANDS.md#daily-use) (run ws demo) saves a sample decision, reads it back in a fresh process and cleans up. It is offline; no assistant account is needed.
+Want to see it first? Run ws demo: an [offline demo](docs/COMMANDS.md#daily-use) that saves a sample decision, reads it back in a fresh process and cleans up. No assistant account is needed.
 
 ```bash
 python3 -m venv ~/.ws && ~/.ws/bin/pip install ai-dev-workspace
