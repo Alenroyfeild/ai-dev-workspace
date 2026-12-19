@@ -23,6 +23,9 @@ class StartRepairTests(unittest.TestCase):
         seeded_repo(self.repo, 'feature/synthetic', {'AGENTS.md': 'User rules remain.\n'})
         self.old = Path.cwd(); os.chdir(self.repo); self.addCleanup(os.chdir, self.old)
         detection = mock.patch('ws.setup.detect', return_value=[]); detection.start(); self.addCleanup(detection.stop)
+        real = __import__('shutil').which  # the assistant CLIs are found on every host, so output never depends on what is installed
+        found = mock.patch('ws.core.shutil.which', side_effect=lambda name, *a, **k: '/fixture/bin/' + name if name in ('claude', 'codex') else real(name, *a, **k))
+        found.start(); self.addCleanup(found.stop)
 
     def run_ws(self, *args):
         out, err = io.StringIO(), io.StringIO()
