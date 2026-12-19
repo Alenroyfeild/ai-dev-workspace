@@ -969,6 +969,11 @@ def _toml_has_workspace_entry(text):
     return bool(re.search(r'^[ \t]*\[{1,2}[ \t]*' + mcp + r'[ \t]*\.[ \t]*' + server + r'(?:[ \t]*\]{1,2}|[ \t]*\.)', text, re.M))
 
 
+def cli_found():
+    """Whether each hook-based client's CLI is on PATH; written config files alone never prove a client works."""
+    return {client: bool(shutil.which(client)) for client in ('claude', 'codex')}
+
+
 def client_connected(root, client, global_only=False):
     if client == 'copilot': client = 'vscode'
     if client == 'codex':
@@ -4700,6 +4705,7 @@ def doctor(root=None, mcp=False):
         if report['codex_manual_pending']: report['codex_status'] = 'manual step pending'
         report['stale_hooks'] = repo.stale_hooks(root)
         report['unwired_hooks'] = repo.unwired_hooks(root)
+        report['cli_found'] = cli_found()
         report['configured_clients'] = {client: client_connected(root, client)
                                         for client in ('claude', 'codex', 'cursor', 'vscode', 'gemini', 'antigravity')}
         report['protocol_checks'], report['protocol_check_date'] = _protocol_health(
