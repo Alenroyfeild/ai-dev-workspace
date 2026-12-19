@@ -44,6 +44,13 @@ class StartRepairTests(unittest.TestCase):
     def hook_states(self):
         return {(i['client']): i['state'] for i in self.doctor()[1]['repo_hook_files']}
 
+    @staticmethod
+    def ws_hooks(node):
+        """The ws-generated hook commands inside parsed JSON, found with ws's own detector (no path or launcher text assumed)."""
+        if isinstance(node, dict): return ([node['command']] if repo_module._is_ws_hook(node) else []) + [c for v in node.values() for c in StartRepairTests.ws_hooks(v)]
+        if isinstance(node, list): return [c for v in node for c in StartRepairTests.ws_hooks(v)]
+        return []
+
     def full(self):
         code, out, err = self.start('--assistants', 'claude,codex'); self.assertEqual(code, 0, out + err)
 
@@ -100,11 +107,11 @@ class StartRepairTests(unittest.TestCase):
         self.assertIn('Codex: configured', out)
         restored = json.loads((self.repo / CODEX).read_text())
         self.assertEqual(restored['mine'], 1)
-        self.assertIn('echo mine', json.dumps(restored)); self.assertIn('bin/ws', json.dumps(restored))
+        self.assertIn('echo mine', json.dumps(restored)); self.assertTrue(self.ws_hooks(restored))
         self.assertEqual(self.hook_states()['codex'], 'ok')
         self.assertEqual(self.run_ws('start', '--undo', '--yes')[0], 0)
         self.assertFalse((self.repo / '.ws-start.json').exists())
-        left = (self.repo / CODEX).read_text(); self.assertIn('echo mine', left); self.assertNotIn('bin/ws', left)  # undo removes ws's entries, not the user's
+        left = (self.repo / CODEX).read_text(); self.assertIn('echo mine', left); self.assertEqual(self.ws_hooks(json.loads(left)), [])  # undo removes ws's entries, not the user's
 
     def test_rerun_after_removed_file_is_scenario_d(self):
         self.full()
@@ -200,7 +207,7 @@ class StartRepairTests(unittest.TestCase):
                 data = json.loads((self.repo / name).read_text())
                 self.assertEqual(data['mine'], 1)
                 commands = json.dumps(data['hooks']['SessionStart'])
-                self.assertIn('echo mine', commands); self.assertIn('brief --hook', commands)
+                self.assertIn('echo mine', commands); self.assertIn('brief', [repo_module._hook_subcommand(c) for c in self.ws_hooks(data['hooks']['SessionStart'])])
                 self.assertEqual(self.hook_states()[client], 'ok')
         self.assertTrue(self.verdict().startswith('OK'))
 
@@ -259,7 +266,7 @@ class StartRepairTests(unittest.TestCase):
             for groups in json.loads((self.repo / name).read_text())['hooks'].values():
                 for group in groups:
                     for hook in group.get('hooks', [group]):
-                        self.assertIn('--hook', hook['command'])
+                        self.assertTrue(repo_module._is_ws_hook(hook), hook)
 
 
 if __name__ == '__main__':
