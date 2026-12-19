@@ -1,7 +1,7 @@
 # AI Dev Workspace
 **Handoffs you can verify.** When an assistant stops, a configured client can start from a handoff with what was done, what was decided, the evidence you recorded and what not to retry. No background AI; plain Markdown you own.
 
-Your agent hits compaction, a restart or a switch from Claude Code to Codex, and the next session has lost what you decided and retries what already failed. `ws` keeps each task's next step, decisions and dead ends in Markdown that every configured assistant reads at session start. Built-in memory keeps notes about you and the project; `ws` keeps the task ([compared with](#compared-with)).
+When you restart a session or switch from Claude Code to Codex, `ws` keeps your next step, decisions and dead ends in local Markdown. Loading that brief at session start is best-effort. If your assistant misses it, run `ws brief` on the same branch and share the relevant parts. [Compare with built-in memory](#compared-with).
 
 [![PyPI version](https://img.shields.io/pypi/v/ai-dev-workspace)](https://pypi.org/project/ai-dev-workspace/) [![CI](https://github.com/Alenroyfeild/ai-dev-workspace/actions/workflows/test.yml/badge.svg)](https://github.com/Alenroyfeild/ai-dev-workspace/actions) [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) <!-- Demo GIF -->
 
@@ -38,7 +38,7 @@ More: [5-minute tutorial](docs/TUTORIAL.md) · [CLI commands](docs/COMMANDS.md) 
 | `ws start` | Connect this repo to private memory outside the checkout; previews first |
 | `ws remember "<decision>"` | Save one decision or correction in your claimed task |
 | `ws checkpoint --status in_progress --next "<exact next step>"` | Save status and the exact next step |
-| `ws brief` | Print the task memory: decisions, next action, blockers, `Do not redo:`; the session-start hook runs it for you |
+| `ws brief` | Print the saved decisions, next action, blockers and `Do not redo:` on demand |
 | `ws start --undo` | Remove the repo wiring again; private memory is kept |
 
 ## Results
@@ -126,7 +126,7 @@ Memory storage makes no background model calls. Task memory is plain Markdown yo
 
 | Alongside | What it gives you | What `ws` adds |
 |---|---|---|
-| Built-in automatic memory (Claude Code auto memory, Codex memories) | Each assistant keeps its own notes about you and the project | Per-task state that every configured assistant reads at session start: next action, decisions, blockers and `Do not redo:`. Use both; the [native import](docs/COMMANDS.md#import-existing-memory) reads existing memory files |
+| Built-in automatic memory (Claude Code auto memory, Codex memories) | Each assistant keeps its own notes about you and the project | A task brief with the next action, decisions, blockers and `Do not redo:`. The [native import](docs/COMMANDS.md#import-existing-memory) reads existing memory files |
 | Built-in memory files (CLAUDE.md, AGENTS.md) | Plain instructions per assistant | Cross-assistant handoffs, active task state and `Do not redo:` constraints |
 | A plain HANDOFF.md | Manual notes; it did well in earlier runs ([bench/README.md](bench/README.md)) | Cross-assistant automation, structured brief injection and staleness warnings |
 | [claude-mem](https://github.com/thedotmack/claude-mem) | Captures tool use through hooks and compresses it with AI into SQLite + vector search, with no explicit commands | Explicit Markdown you own, no background model calls for memory, durable handoffs with next steps and dead ends ([guide](docs/guides/keep-decisions-without-background-ai.md)) |
