@@ -694,8 +694,9 @@ class StartTests(unittest.TestCase):
     def test_interrupted_setup_reports_partial_and_can_be_undone(self):
         with mock.patch('ws.repo.record_file', side_effect=OSError('fixture interrupted write')):
             self.assertEqual(self.start('--yes')[0], 2)
-        code, output, _ = self.start('--yes')
-        self.assertEqual(code, 2); self.assertIn('Partial setup', output)
+        code, output, _ = self.start('--yes')  # a rerun redoes the interrupted setup instead of stopping at Partial
+        self.assertEqual(code, 0); self.assertIn('Set up:', output)
+        self.assertTrue((self.repo / '.claude/settings.local.json').is_file())
         self.start_ok('--undo')
         self.assertEqual(subprocess.check_output(['git', 'status', '--porcelain']), b'')
         self.start_ok('--yes')

@@ -147,15 +147,26 @@ def start_summary(result):
     found = result.get('cli_found', {})
     selected = [c.split(' ')[0] for c in result['assistants']]
     parts = []
-    if 'claude' in selected: parts.append('Claude: ' + client_state('claude', found.get('claude')))
+    bad = result.get('unconfigured', {})  # a client is only "configured" when its hook file was written or checked in this run
+    if 'claude' in selected: parts.append('Claude: ' + (f"NOT configured ({bad['claude']} is missing or not wired; fix it, then run ws start --yes)" if 'claude' in bad else client_state('claude', found.get('claude'))))
     if 'codex' in selected:
         status = result.get('codex_status', 'connected')
-        if status == 'manual step pending': parts.append('Codex: manual step pending')
+        if 'codex' in bad: parts.append(f"Codex: NOT configured ({bad['codex']} is missing or not wired; fix it, then run ws start --yes)")
+        elif status == 'manual step pending': parts.append('Codex: manual step pending')
         else:
             note = ' via global config' if status == 'connected via global config' else ''
             parts.append('Codex: ' + client_state('codex', found.get('codex')).replace('configured', 'configured' + note, 1))
             if found.get('codex') is not False: parts[-1] += ' (open a new Codex session to verify)'
     return ''.join('; ' + p for p in parts)
+
+
+def hook_files_verdict(item, names):
+    """Needs-attention line for a repo whose hook file is gone, unreadable or no longer ws-wired, with the step that restores it."""
+    what = {'missing': 'is missing', 'unreadable': 'cannot be read', 'unwired': 'no longer runs ws hooks'}[item['state']]
+    label = names.get(item['client'], item['client'])
+    if item['state'] == 'unreadable' or item.get('detail'): fix = 'fix or move that file by hand (ws will not overwrite it), then run `ws start --yes` in that repo.'
+    else: fix = 'run `ws start --yes --assistants ' + ','.join(item.get('assistants') or [item['client']]) + '` in that repo.'
+    return f"Needs attention: {label} hook file {item['file']} {what} in {item['repo']}, so {label} gets no automatic memory. Next: " + fix
 
 
 def doctor_verdict(report):
@@ -174,6 +185,8 @@ def doctor_verdict(report):
         if any(i.get('missing') == '--workspace-root' for i in report['stale_hooks']):
             return 'Needs attention: repo hook command is malformed. Next: edit it by hand in that repo.'
         return 'Needs attention: repo hooks point to something missing. Next: run ws start again in that repo.'
+    bad_files = [i for i in report.get('repo_hook_files', []) if i['state'] != 'ok']
+    if bad_files: return hook_files_verdict(bad_files[0], names)
     if report.get('unwired_hooks'): return 'Needs attention: a repo hook file is not wired (' + report['unwired_hooks'][0]['file'] + '). Next: fix it by hand, or ws start --undo then ws start.'
     if not connected: return 'Needs attention: no assistant connected. Next: run ws start in your repo, or ws connect claude.'
     found = report.get('cli_found', {})
@@ -199,6 +212,7 @@ def text_doctor(report):
             lines.append(f"Hook command is malformed — {item['repo']}/{item['file']}: {item['missing']}; edit it by hand in that repo")
         else:
             lines.append(f"Hooks point to a missing kit or workspace — {item['repo']}/{item['file']}: {item['missing']}; run ws start again in that repo (if you edited that file, ws start --undo then ws start)")
+    for item in (i for i in report.get('repo_hook_files', []) if i['state'] != 'ok'): lines.append(hook_files_verdict(item, {'claude': 'Claude', 'codex': 'Codex'}).replace('Needs attention: ', 'Hook file: ', 1))
     for item in report.get('unwired_hooks', []):
         lines.append(f"Hooks not wired — {item['repo']}/{item['file']}: {item['problem']}, so no hook runs; fix it by hand (ws leaves the file untouched)")
     for path in report.get('claude_plugin_duplicates', []): lines.append('Claude: plugin and ws start hooks both active (two briefs per session) — ' + path + '; disable one')
