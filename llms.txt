@@ -30,7 +30,7 @@ Commands beyond the core list are Experimental and may change or be removed. Exp
 - `ws audit` (Stable), `ws import claude-mem` (Preview), `ws digest` and the advisory behavior pack (Stable), `digest_file` (Preview), lesson promotion (Stable), Discipline pack (Stable), MCP Registry entry (Preview).
 - Private team sharing (Preview): no hosted team check yet.
 - Codex plugin and Cursor plugin (Preview), MCP plugin roots discovery (Preview), Codex SessionStart catch-up (Preview).
-- Cursor, Copilot (VS Code), Gemini CLI and Antigravity: fixture-tested (CI); [live reports welcome](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=bug.yml).
+- Cursor, Copilot (VS Code), Gemini CLI and Antigravity: fixture-tested (CI); [live reports welcome](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml).
 
 ## Released in 0.4.0
 

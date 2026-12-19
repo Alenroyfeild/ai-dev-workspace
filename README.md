@@ -5,10 +5,10 @@ Your agent hits compaction, a restart or a switch from Claude Code to Codex, and
 
 [![PyPI version](https://img.shields.io/pypi/v/ai-dev-workspace)](https://pypi.org/project/ai-dev-workspace/) [![CI](https://github.com/Alenroyfeild/ai-dev-workspace/actions/workflows/test.yml/badge.svg)](https://github.com/Alenroyfeild/ai-dev-workspace/actions) [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) <!-- Demo GIF -->
 
-![Offline simulation, no live assistant: a decision saved under Claude Code shows up in the brief that Codex starts from (animation)](https://raw.githubusercontent.com/Alenroyfeild/ai-dev-workspace/main/docs/demo.gif)
-
 **Works with** Claude Code and Codex (tested live on macOS) · Cursor, Copilot, Gemini CLI and Antigravity (setup generated and tested in CI; not yet run live) · **Python 3.9+, no dependencies** · memory stays in local files · MIT
 ## Quick start
+
+Want to see it first? Run ws demo: an [offline demo](docs/COMMANDS.md#daily-use) that saves a sample decision, reads it back in a fresh process and cleans up. No assistant account is needed.
 
 ```bash
 python3 -m venv ~/.ws && ~/.ws/bin/pip install ai-dev-workspace
@@ -26,9 +26,11 @@ ws brief                                   # in a new terminal or AI session; it
 
 The branch is the task: create a branch first. Saves go to the branch you are on. On `main`, `ws start` creates and claims a task named `main`; on a branch with no task yet, `ws brief` says "No in-progress task". `ws start` without `--yes` previews every file and writes nothing until you confirm. No repo to try it on? [The tutorial](docs/TUTORIAL.md) uses a throwaway one.
 
-Other installs: `pipx install ai-dev-workspace` (`brew install pipx` if you lack it) · `uv tool install ai-dev-workspace` (upgrade with `uv tool upgrade ai-dev-workspace`; not `uvx`, because the hooks need an installed `ws` that stays put) · Debian/Ubuntu: `sudo apt install python3-venv` first for the venv route above.
+Other installs: `pipx install ai-dev-workspace` (`brew install pipx` if you lack it) · `uv tool install ai-dev-workspace` (upgrade with `uv tool upgrade ai-dev-workspace`; not `uvx`: the hooks call `ws`, so it must stay installed) · Debian/Ubuntu: `sudo apt install python3-venv` first for the venv route above.
 
 More: [5-minute tutorial](docs/TUTORIAL.md) · [CLI commands](docs/COMMANDS.md) · [Advanced usage](docs/ADVANCED.md).
+
+![Offline simulation, no live assistant: a decision saved under Claude Code shows up in the brief that Codex starts from (animation)](https://raw.githubusercontent.com/Alenroyfeild/ai-dev-workspace/main/docs/demo.gif)
 
 ## The 5 commands
 
@@ -52,7 +54,7 @@ Method, costs and limits: [handoff vs plain Markdown](docs/MEASUREMENTS.md#hando
 | Claude Code | supported, tested live on macOS | CI-tested; [live sessions](docs/MEASUREMENTS.md#claude-and-cross-assistant-runs-2026-10-09) |
 | Codex | supported, tested live on macOS | CI-tested; [live sessions](docs/MEASUREMENTS.md#claude-and-cross-assistant-runs-2026-10-09) |
 
-Cursor, Copilot (VS Code), Gemini CLI and Antigravity are fixture-tested: CI checks the hook and config files `ws` writes for them, but no live session is on record yet. Linux and Windows: CI only. Tried one of them? Tell us through [Something broke](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=bug.yml), even when it worked. Details: [Experimental features](docs/EXPERIMENTAL.md) and [client verification](docs/CLIENT-VERIFICATION.md).
+Cursor, Copilot (VS Code), Gemini CLI and Antigravity are fixture-tested: CI checks the hook and config files `ws` writes for them, but no live session is on record yet. Linux and Windows: CI only. Tried one of them? Tell us through [How did it go?](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml), even when it worked. Details: [Experimental features](docs/EXPERIMENTAL.md) and [client verification](docs/CLIENT-VERIFICATION.md).
 
 ## Plugin and videos
 
@@ -129,6 +131,7 @@ Memory storage makes no background model calls. Task memory is plain Markdown yo
 | Built-in memory files (CLAUDE.md, AGENTS.md) | Plain instructions per assistant | Cross-assistant handoffs, active task state and `Do not redo:` constraints |
 | A plain HANDOFF.md | Manual notes; it did well in earlier runs ([bench/README.md](bench/README.md)) | Cross-assistant automation, structured brief injection and staleness warnings |
 | [claude-mem](https://github.com/thedotmack/claude-mem) | Captures tool use through hooks and compresses it with AI into SQLite + vector search, with no explicit commands | Explicit Markdown you own, no background model calls for memory, durable handoffs with next steps and dead ends ([guide](docs/guides/keep-decisions-without-background-ai.md)) |
+| When to skip `ws` | A HANDOFF.md you reliably keep, or one assistant's own memory, may be enough if you switch assistants or sessions rarely | The measured gain over plain Markdown is not clear: the pass-difference interval includes 0, at 1.33x the tokens ([measurements](docs/MEASUREMENTS.md#handoff-as-written-vs-plain-markdown-2026-12-09)). `ws` earns its place when the handoff keeps getting skipped or stale |
 
 ## Known limits
 
@@ -145,8 +148,6 @@ Memory storage makes no background model calls. Task memory is plain Markdown yo
 ## Experimental
 
 Commands beyond the [core commands](docs/COMMANDS.md#core) are [Experimental](docs/EXPERIMENTAL.md) and may change or be removed.
-
-Want to see it before wiring a repo? `ws demo` runs the handoff in an offline sandbox repo; no assistant is started.
 
 Updating? `ws update` updates the ws software (a package install prints the `pipx upgrade` command instead). Then `ws upgrade --dry-run` previews managed private-workspace updates and `ws upgrade --yes` applies them. Then run `ws start` in each repo to refresh its wiring. Running assistant sessions and MCP servers keep the old code until you start a new session or reload MCP connections.
 
@@ -172,6 +173,6 @@ Updating? `ws update` updates the ws software (a package install prints the `pip
 
 `ai-dev-workspace` is pre-1.0 (v0.4.0 on PyPI). The results above link to reproducible runs, and results are published even when `ws` does not win ([principles](docs/PRINCIPLES.md)). Planned work is in the [Roadmap](docs/ROADMAP.md) and the [changelog](CHANGELOG.md).
 
-Bug reports and feedback are welcome through [Something broke](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=bug.yml); code and docs changes through [CONTRIBUTING.md](CONTRIBUTING.md). If `ws` saved you from re-explaining a task, a star helps other developers find it.
+Bugs: [Something broke](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=bug.yml). Tried it, it worked, or something confused you: [How did it go?](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml). Code and docs changes through [CONTRIBUTING.md](CONTRIBUTING.md). If `ws` saved you from re-explaining a task, a star helps other developers find it.
 
 Released under the [MIT License](LICENSE). <!-- mcp-name: io.github.Alenroyfeild/ai-dev-workspace mcp-name: io.github.alenroyfeild/ai-dev-workspace -->

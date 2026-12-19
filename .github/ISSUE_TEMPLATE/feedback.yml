@@ -1,5 +1,5 @@
-name: Something confused me
-description: Tell us what you were trying to do and what felt confusing (about 30 seconds).
+name: How did it go?
+description: Tried it, it worked, or something confused you (about 30 seconds). No transcript or repository link needed.
 title: "[feedback] "
 labels:
   - feedback
@@ -14,14 +14,26 @@ body:
         - praise
     validations:
       required: true
+  - type: dropdown
+    id: outcome
+    attributes:
+      label: How did it go?
+      options:
+        - worked automatically
+        - recovered manually
+        - wrong task
+        - gave up
+        - other
+    validations:
+      required: true
   - type: textarea
     id: text
     attributes:
-      label: What were you trying to do, and what confused you?
-      description: One sentence is enough. Redact secrets and private data.
+      label: Anything confusing? (optional)
+      description: One sentence is enough. Redact secrets and private data. Do not paste a transcript or a repository URL.
       placeholder: I tried …, but …
     validations:
-      required: true
+      required: false
   - type: input
     id: recorded
     attributes:
