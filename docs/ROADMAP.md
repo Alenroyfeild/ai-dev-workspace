@@ -3,9 +3,9 @@
 The pre-1.0 tool is usable for personal session memory and consent-based team sharing.
 Compatibility claims stay limited to tested behavior; see the [client table](CLIENT-VERIFICATION.md).
 
-## 0.4.0 (in release candidate)
+## 0.4.0 (released)
 
-See [the 0.4.0 changelog](../CHANGELOG.md#040-unreleased) for the full release and its limits.
+See [the 0.4.0 changelog](../CHANGELOG.md#040-2026-12-18) for the full release and its limits.
 
 - [x] Saved check evidence: `ws check` records what passed, the brief and `ws resume` say whether it is still current, and `ws check --tail N` keeps long output short.
 - [x] `ws lesson suggest` proposes lessons from repeated dead ends, duplicates and stale paths without saving anything.
