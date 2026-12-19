@@ -61,8 +61,8 @@ Assistant files: Claude and Codex by default, plus detected assistants; use ws s
 Full diff: ws start --dry-run (before applying), or ws start --yes --diff.
   ~/code/demo-app/.git/info/exclude (local exclusions)
   plus 25 private workspace files (ws start --dry-run lists them)
-Set up: ~/.ai-dev-workspace/demo-app; assistants: claude, codex; Codex: connected
-Open this repo in Claude or Codex as usual; trust local hooks/MCP when asked.
+Set up: ~/.ai-dev-workspace/demo-app; assistants: claude, codex; Claude: configured; Codex: configured (open a new Codex session to verify)
+Open this repo in Claude or Codex as usual and trust local hooks/MCP when asked; if a new session does not mention task fix-login, run ws brief here and paste its output.
 Next: task fix-login (fix-login); work normally and save a checkpoint before stopping.
 ```
 
