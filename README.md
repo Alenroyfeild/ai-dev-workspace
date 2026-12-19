@@ -8,11 +8,10 @@ Your agent hits compaction, a restart or a switch from Claude Code to Codex, and
 **Works with** Claude Code and Codex (tested live on macOS) · Cursor, Copilot, Gemini CLI and Antigravity (setup generated and tested in CI; not yet run live) · **Python 3.9+, no dependencies** · memory stays in local files · MIT
 ## Quick start
 
-Want to see it first? Run ws demo: an [offline demo](docs/COMMANDS.md#daily-use) that saves a sample decision, reads it back in a fresh process and cleans up. No assistant account is needed.
-
 ```bash
 python3 -m venv ~/.ws && ~/.ws/bin/pip install ai-dev-workspace
 export PATH="$HOME/.ws/bin:$PATH"   # add this line to ~/.zshrc or ~/.bashrc to keep it
+ws demo                                   # optional offline demo: saves, reads back, cleans up; no account
 cd ~/code/myapp && git switch -c my-first-task   # any git repo; the branch is the task
 ws start --dry-run                         # preview the files and private memory
 ws start --yes                             # approve and wire this repo
@@ -24,7 +23,7 @@ ws brief                                   # in a new terminal or AI session; it
 # Next action: Add the retry test in tests/test_api.py
 ```
 
-The branch is the task: create a branch first. Saves go to the branch you are on. On `main`, `ws start` creates and claims a task named `main`; on a branch with no task yet, `ws brief` says "No in-progress task". `ws start` without `--yes` previews every file and writes nothing until you confirm. No repo to try it on? [The tutorial](docs/TUTORIAL.md) uses a throwaway one.
+The branch is the task: create a branch first. Saves go to the branch you are on. On `main`, `ws start` creates and claims a task named `main`; on a branch with no task yet, `ws brief` says "No in-progress task". `ws start` without `--yes` previews every file and writes nothing until you confirm. Loading the brief at session start is best-effort: if a new session does not mention your task, run `ws brief` and paste its output. No repo to try it on? [The tutorial](docs/TUTORIAL.md) uses a throwaway one.
 
 Other installs: `pipx install ai-dev-workspace` (`brew install pipx` if you lack it) · `uv tool install ai-dev-workspace` (upgrade with `uv tool upgrade ai-dev-workspace`; not `uvx`: the hooks call `ws`, so it must stay installed) · Debian/Ubuntu: `sudo apt install python3-venv` first for the venv route above.
 
@@ -127,7 +126,7 @@ Memory storage makes no background model calls. Task memory is plain Markdown yo
 
 | Alongside | What it gives you | What `ws` adds |
 |---|---|---|
-| Built-in automatic memory (Claude Code auto memory, Codex memories) | Each assistant keeps its own notes about you and the project | Per-task state that every configured assistant reads at session start: next action, decisions, blockers and `Do not redo:`. Use both; `ws import native` reads existing memory files |
+| Built-in automatic memory (Claude Code auto memory, Codex memories) | Each assistant keeps its own notes about you and the project | Per-task state that every configured assistant reads at session start: next action, decisions, blockers and `Do not redo:`. Use both; the [native import](docs/COMMANDS.md#import-existing-memory) reads existing memory files |
 | Built-in memory files (CLAUDE.md, AGENTS.md) | Plain instructions per assistant | Cross-assistant handoffs, active task state and `Do not redo:` constraints |
 | A plain HANDOFF.md | Manual notes; it did well in earlier runs ([bench/README.md](bench/README.md)) | Cross-assistant automation, structured brief injection and staleness warnings |
 | [claude-mem](https://github.com/thedotmack/claude-mem) | Captures tool use through hooks and compresses it with AI into SQLite + vector search, with no explicit commands | Explicit Markdown you own, no background model calls for memory, durable handoffs with next steps and dead ends ([guide](docs/guides/keep-decisions-without-background-ai.md)) |
