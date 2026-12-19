@@ -4,6 +4,12 @@ Checked 2026-10-09 against the official documentation of each client. Only docum
 
 Status: **matches** (code agrees with docs), **fixed**, **unclear** (docs silent or contradictory; code left as is).
 
+Rename note, checked 2026-12-18: `https://cursor.com/docs` and the `/docs/hooks`, `/docs/context/rules` and `/docs/plugins/building` pages answer 308 and redirect to `docs.grok.com/build/...`. The product is now called Grok Build. The Cursor URLs below still redirect to the matching Grok Build page. Grok Build lets a stop or subagentStop hook set `loop_limit` (default 5 for Grok Build hooks, `null` for Claude Code hooks). Its terminal UI also reads hook files from `.claude/settings.json` and `.cursor/hooks.json`. See [Grok Build hooks](https://docs.grok.com/build/agents-window/hooks.md) and [terminal hooks](https://docs.grok.com/build/features/hooks.md).
+
+Which mechanism each client gets, or the recorded gap, is in [Client parity](CLIENT-PARITY.md); a test keeps that table in step with the code.
+
+Other clients (Grok Build, Copilot, Gemini CLI, Antigravity, Kiro, Devin) are tabled in [Other clients](OTHER-CLIENTS.md).
+
 | Item | Our behaviour | Official doc says (URL) | Status |
 |---|---|---|---|
 | Cursor rule file | `.cursor/rules/ws-current-task.mdc`, front matter `description` + `alwaysApply: true` (no `globs`) | Project rules live in `.cursor/rules` as `.mdc` with `description`, `globs`, `alwaysApply`; `alwaysApply: true` ignores the other two (https://cursor.com/docs/context/rules) | matches |
@@ -33,9 +39,10 @@ Status: **matches** (code agrees with docs), **fixed**, **unclear** (docs silent
 | Codex hook output | SessionStart `additionalContext`; prompt guard `{"decision": "block", "reason": ...}` | SessionStart `hookSpecificOutput.additionalContext` (plain stdout also context); UserPromptSubmit `decision: "block"` or exit 2 (same page) | matches |
 | Codex memories / goals (report only) | Reads `memories_1.sqlite` `stage1_outputs` | Memories are off by default, enabled with `[features] memories = true`; files under `~/.codex/memories/`, "generated state" (https://developers.openai.com/codex/memories). Goals: `/goal`, `features.goals` (https://developers.openai.com/codex/use-cases/follow-goals/). Upstream feature table: `memories` stable and off by default, `goals` stable and on by default (openai/codex `codex-rs/features/src/lib.rs`). The docs do not describe the `memories_1.sqlite` schema we read | unclear for the sqlite reader; not changed |
 
-## 0.3.0 release coverage
+## 0.4.0 release coverage
 
-These labels describe the released integrations, not new live-session evidence. The Claude Code live check below dates from beta.7 and was not repeated for 0.3.0.
+These labels describe the released integrations, not new live-session evidence. The Claude Code live check below dates from beta.7 and was not repeated for 0.4.0.
+The Codex rules file and the Gemini CLI guard hook added in 0.4.0 are fixture-tested only; neither was run in a live session.
 All plugin paths require the CLI and `ws start` in the target repo.
 
 | Integration | Release label and verification limit |

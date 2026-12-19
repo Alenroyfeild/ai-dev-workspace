@@ -71,8 +71,12 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+        with: {fetch-depth: 0}  # commit-trailers reads the PR's commits
       - uses: actions/setup-python@v7
         with: {python-version: "3.9"}
+      - name: No Co-Authored-By trailers (AGENTS.md)
+        if: github.event_name == 'pull_request'
+        run: python scripts/commit-trailers "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}"
       - run: python -m compileall -q ws mcp tests bench scripts
       - run: python -m pip install ruff==0.17.7
       - run: python scripts/lint

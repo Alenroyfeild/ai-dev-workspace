@@ -11,6 +11,18 @@ Most workspaces need only `ws tools`, `ws assist` and the defaults. These settin
 
 See [Experimental features](EXPERIMENTAL.md) for the full list and its limits.
 
+See [Long runs](LONG-RUNS.md) for using workspace checkpoints with the Claude Code Ralph Loop plugin.
+
+## Commands added in 0.4.0
+
+Reference for the 0.4.0 commands and options that are not in the five-command quick start; full syntax is in [CLI commands](COMMANDS.md).
+
+- `ws check` saves an Evidence line when the check passes; the brief and `ws resume` say whether that check is still current. `ws check --tail N` prints only the last N lines and keeps the full redacted output in `Tasks/logs/` (newest 5 kept).
+- `ws lesson suggest [--json]` lists lesson candidates (repeated dead ends, near-duplicate lessons, lessons with stale paths). Read-only; it saves nothing.
+- `ws stage-hunk <file> --match <text>` (experimental) stages the one matching hunk of a tracked file without touching the working tree.
+- `ws validate`, `ws stats`, `ws checkpoint` and `ws task fix-status` honor `status_aliases` in `workspace.json`, which maps your vault's own status words to the standard ones.
+- `ws validate` also warns when `routing.json` `_ws_managed.models_checked` is missing or older than this ws's own model list, or a managed model id is not one the kit lists; run `ws upgrade` to refresh it.
+
 ## Commands added in 0.3.0
 
 Reference for the 0.3.0 commands that are not in the five-command quick start; full syntax is in [CLI commands](COMMANDS.md).
@@ -190,7 +202,7 @@ What is and is not verified:
 
 **Preview, released in beta.6: fixture-tested only, not submitted, and not tested in Cursor; no verified install command.** The repo carries a Cursor plugin (`.cursor-plugin/plugin.json` and `marketplace.json`): the handoff, pickup, lesson and thinkbeforeact skills, one always-on rule (`rules/ai-dev-workspace.mdc`, generated from the same text `ws start` writes into `.cursor/rules`, and told to do nothing in a repo without `.ws-start.json`), hooks for sessionStart, preCompact, stop, sessionEnd, beforeSubmitPrompt and preToolUse through `bin/ws-plugin`, and the MCP server in `--plugin` mode. It stays inactive until `ws start` has run in a repo, so `ws` itself is still needed.
 
-- Fixture-tested only: manifests, hook mapping, the rule file, duplicate avoidance and the guard output are unit tests written from [Cursor's plugin](https://cursor.com/docs/plugins/building) and [hooks](https://cursor.com/docs/hooks) docs. No Cursor install has loaded this plugin yet. Where the docs were silent we assumed: hook commands run from the plugin folder (`./bin/...`), and the MCP server is started in the opened repo. If Cursor starts it elsewhere, its tools answer "run ws start" unless the client advertises roots for an already started workspace; use the `ws start` MCP entry instead.
+- Fixture-tested only: manifests, hook mapping, the rule file, duplicate avoidance and the guard output are unit tests written from [Cursor's plugin](https://cursor.com/docs/plugins/building) and [hooks](https://cursor.com/docs/hooks) docs. No Cursor install has loaded this plugin yet. Plugin hooks run from the plugin folder (`./bin/...`), except `stop` and `subagentStop`, which run from the workspace root (Cursor's hooks docs now redirect to [Grok Build hooks](https://docs.grok.com/build/agents-window/hooks.md), checked 2026-12-18). So the `stop` hook names `${CURSOR_PLUGIN_ROOT}` and falls back to `./bin` if the variable is unset. It is written as `sh -c 'set -f; IFS=; exec sh ...'`, one single-quoted word with no inner double quotes, so PowerShell (the desktop app runs hooks through it on Windows) hands it to `sh` unchanged and `sh` does the `${VAR:-.}` expansion itself; the empty `IFS` and `set -f` keep a plugin folder with spaces or glob characters in one piece. Only the Windows CI run proves the PowerShell leg. Where the docs were silent we assumed that the MCP server is started in the opened repo. If Cursor starts it elsewhere, its tools answer "run ws start" unless the client advertises roots for an already started workspace; use the `ws start` MCP entry instead.
 - Not published: public listing needs Cursor's review (cursor.com/marketplace/publish) and nothing has been submitted. Cursor's docs describe importing a GitHub repo as a team marketplace; we have not run that, so there is no install command to show yet.
 - The preToolUse hook is the guard and acts only in a started repo whose workspace has the `guards` pack on; otherwise it answers allow, because Cursor blocks a permission hook that prints nothing readable. Other hook errors let the action proceed.
 - Both can be on: for each event that the `.cursor/hooks.json` from `ws start` already handles, the plugin hook does nothing.
@@ -216,3 +228,55 @@ Stable in beta.6: Three local lesson/dead-end occurrences with at least 60% word
 ### Compact MCP recall
 
 Stable in beta.6: MCP `search_vault` first returns bounded ID/title/date cards instead of snippets. Call it again with `detail: "<id>"` for up to 20,000 characters of sanitized content, labelled untrusted. Dates use saved metadata when available and file modification dates otherwise. Vault notes, validated team entries and configured codebase reports stay read-only; hidden/local-only files, run logs, traversal and escaping symlinks are refused. The core catalog remains seven tools; CLI `ws search` keeps its existing snippets. This applies the progressive-disclosure idea described by [claude-mem](https://github.com/thedotmack/claude-mem), using our own implementation and existing readers.
+
+## Claude Code cost settings (opt-in)
+
+Every line in this section is opt-in. `ws` does not write these settings: copy what you want into your own Claude Code settings file. Each key below was checked against the official Claude Code docs on 2026-12-18; versions and defaults change, so re-check before relying on them.
+
+```json
+{
+  "env": {
+    "CLAUDE_CODE_SUBAGENT_MODEL": "sonnet",
+    "CLAUDE_CODE_AUTO_COMPACT_WINDOW": "200000",
+    "BASH_MAX_OUTPUT_LENGTH": "30000"
+  },
+  "model": "opusplan"
+}
+```
+
+- `CLAUDE_CODE_SUBAGENT_MODEL` sets the default model for subagents that are not given a model another way; it accepts an alias such as `haiku` or a full model name. A subagent's own `model` field takes precedence, and it does not change the built-in Explore and Plan subagents unless you also set `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` to `1`. Docs: [model configuration](https://code.claude.com/docs/en/model-config), [sub-agents](https://code.claude.com/docs/en/sub-agents#run-every-subagent-on-one-model).
+- `CLAUDE_CODE_AUTO_COMPACT_WINDOW` is a token count (100000 or more) for how full the context gets before auto-compaction. It takes precedence over the `/autocompact` command, the `--autocompact` flag and the `autoCompactWindow` setting. Docs: [environment variables](https://code.claude.com/docs/en/env-vars), [set the auto-compact window](https://code.claude.com/docs/en/model-config#set-the-auto-compact-window). One user's measurement, not from the docs: in one setup a percentage override for auto-compaction was not honoured while this variable was.
+- `BASH_MAX_OUTPUT_LENGTH` caps the characters of bash output read back into a command result (default 30000, maximum 150000; the value above is the default, lower it to trim). If the `bashOutputMaxChars` setting is set, Claude Code ignores this variable. Docs: [environment variables](https://code.claude.com/docs/en/env-vars).
+- `"model": "opusplan"` uses Opus in plan mode and Sonnet when executing. Plan before you implement: the costs page recommends plan mode for complex tasks to avoid expensive re-work. Docs: [model configuration](https://code.claude.com/docs/en/model-config), [manage costs](https://code.claude.com/docs/en/costs#work-efficiently-on-complex-tasks).
+- Compact instructions: add a section to your project `CLAUDE.md`, for example `# Compact instructions` followed by "When you are using compact, please focus on test output and code changes". For a single run, `/compact <what to keep>` works the same way. Docs: [manage costs](https://code.claude.com/docs/en/costs#manage-context-proactively).
+- Check spending with `/usage`: the Session block shows token use and an estimated cost, and a `Prompt cache (main)` line shows the share of input tokens served from cache, misses and whether the cache is warm (Claude Code v2.1.251 or later; main conversation only). Docs: [manage costs](https://code.claude.com/docs/en/costs#prompt-cache-statistics).
+- Start with a single agent before going multi-agent. Anthropic's engineering post reports that agents use about 4x more tokens than chat and multi-agent systems about 15x ([How we built our multi-agent research system](https://www.anthropic.com/engineering/multi-agent-research-system)); those multiples describe that research system, not Claude Code in general. The Claude Code costs page separately says agent teams use approximately 7x more tokens than standard sessions when teammates run in plan mode.
+
+## Long output
+
+If your agent keeps pasting huge test or build logs into its context, use one of these.
+
+- Keep the log out of the context with `ws check --tail N`. The full output is redacted as it streams and saved in `Tasks/logs/<ID>.check-<UTC stamp>.txt` (the newest 5 per task are kept). Only the last N lines print, then the path of the log.
+
+  ```bash
+  ws check --tail 40 -- pytest -q
+  ```
+
+  Without `--tail`, `ws check` prints the output but cuts it at 64 KiB and saves no log.
+
+- Send a long command's output to a file, then read a digest of it, not the file. `--focus` shows the lines that match a regex first.
+
+  ```bash
+  make test > build.log 2>&1
+  ws digest build.log --focus 'error|FAILED'
+  ```
+
+- Turn on the digest pack. Its hook adds a line of advice when a tool output is over 40 KB (40,000 bytes): use `ws digest <file>` before you read it again. In Claude Code it also adds a line when a `Read` repeats the same file, offset and limit and the file has not changed, whatever the size. It never changes or saves the output.
+
+  ```bash
+  ws pack add digest
+  ```
+
+  Then run `ws start` and restart the client, as in [Packs](PACKS.md#optional-digest-advice).
+
+No `ws` hook rewrites or trims tool output. The provider's own cap is the hard limit: for Claude Code that is `BASH_MAX_OUTPUT_LENGTH`, see [Claude Code cost settings](#claude-code-cost-settings-opt-in) above.

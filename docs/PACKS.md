@@ -29,7 +29,7 @@ packs/android/
 }
 ```
 
-- `kind`: `domain` (knowledge for a platform), `worker` (a cheaper executor), `editor` (a way to read the vault), `rules` (Stable: opt-in advice like `behavior`, not enforcement), or `guard` (the built-in `guards` and `discipline` packs: hooks that `ws start` adds to Claude Code and Codex while the pack is on).
+- `kind`: `domain` (knowledge for a platform), `worker` (a cheaper executor), `editor` (a way to read the vault), `rules` (Stable: opt-in advice like `behavior`, not enforcement), or `guard` (the built-in `guards` and `discipline` packs: hooks that `ws start` adds to Claude Code and Codex while the pack is on; `guards` also adds a Gemini CLI `BeforeTool` hook).
 - `next`: optional lines `ws pack add` prints after installing, such as "run ws start again".
 - `requires`: each entry has `cmd` (checked on PATH) or `app` (checked in /Applications), plus `why` and `install`. `ws doctor` shows unmet ones with the install line.
 
@@ -54,7 +54,13 @@ suggestion to use `ws digest <file>` or `digest_file`. Structured responses are
 measured as compact UTF-8 JSON. The hook never saves the output, changes it,
 blocks a call or creates a summary automatically. Save a log inside an allowed
 repo yourself before digesting it. Smaller, malformed or unrelated events are
-ignored. The hint is advisory and contains no tool-output text or input paths.
+ignored. The size hint is advisory and contains no tool-output text or input paths.
+
+Claude Code only: when a `Read` repeats the same file, offset and limit in one session and the file
+is unchanged (same modification time and size), the hook adds one line saying so, to save context.
+That line echoes the path the assistant itself passed to `Read`. The state file under `.ws/`
+(the discipline pack's session file) keeps up to 300 hashed read keys per session and stores only
+hashes, no paths; session files older than 14 days are removed.
 
 Remove it with `ws pack remove digest`, rerun `ws start`, and restart the client.
 This removes the advertised extra tool and hook. Existing digest calls remain

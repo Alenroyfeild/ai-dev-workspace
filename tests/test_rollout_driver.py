@@ -32,6 +32,47 @@ class RolloutDriverTests(unittest.TestCase):
             self.assertEqual(len(result['runs']), 2)
             self.assertFalse(any(row['success'] for row in result['runs']))
 
+    def test_host_block_keys_and_load_warning(self):
+        keys = {'cpu_count', 'ram_gb', 'load_before', 'load_after', 'codex_processes'}
+        with tempfile.TemporaryDirectory() as d:
+            args = argparse.Namespace(n=5, seed=42, output=Path(d) / 'result.json')
+            benchmark = SimpleNamespace(seed=lambda n: n, trial=mock.Mock(return_value={'result': 'pass'}),
+                run=SimpleNamespace(KIT=Path(d), command=lambda *a: SimpleNamespace(stdout='fixture')))
+            err = io.StringIO()
+            with mock.patch('os.getloadavg', return_value=(99.0, 1.0, 1.0), create=True), \
+                    mock.patch.object(rollout_run.os, 'cpu_count', return_value=4), \
+                    contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
+                rollout_run.run_trials(benchmark, args, Path(d) / 'absent-auth')
+            host = json.loads(args.output.read_text())['host']
+            self.assertEqual(set(host), keys)
+            self.assertEqual(host['cpu_count'], 4)
+            self.assertEqual(host['load_before'], [99.0, 1.0, 1.0]); self.assertEqual(host['load_after'], [99.0, 1.0, 1.0])
+            self.assertIn('warning: host 1-minute load 99.00 exceeds 4 CPUs', err.getvalue())
+
+    def test_host_info_failures_never_raise_and_low_load_is_quiet(self):
+        err = io.StringIO()
+        with mock.patch('os.getloadavg', side_effect=OSError, create=True), \
+                mock.patch.object(rollout_run.subprocess, 'run', side_effect=FileNotFoundError), \
+                contextlib.redirect_stderr(err):
+            host = rollout_run.host_start(); rollout_run.host_end(host)
+        self.assertEqual((host['ram_gb'], host['load_before'], host['load_after'], host['codex_processes']), (None,) * 4)
+        self.assertEqual(err.getvalue(), '')
+        with mock.patch('os.getloadavg', return_value=(0.5, 0.5, 0.5), create=True), mock.patch.object(rollout_run.os, 'cpu_count', return_value=4), \
+                contextlib.redirect_stderr(err):
+            rollout_run.host_start()
+        self.assertEqual(err.getvalue(), '')
+
+    def test_missing_getloadavg_gives_null_load(self):
+        fake_os = SimpleNamespace(cpu_count=lambda: 4, getpid=os.getpid, getppid=os.getppid)
+        with mock.patch.object(rollout_run, 'os', fake_os), mock.patch.object(rollout_run.subprocess, 'run', side_effect=OSError):
+            host = rollout_run.host_start(); rollout_run.host_end(host)
+        self.assertEqual((host['load_before'], host['load_after']), (None, None))
+
+    def test_codex_count_excludes_own_and_parent_pid(self):
+        out = SimpleNamespace(returncode=0, stdout='%d\n%d\n777\n' % (os.getpid(), os.getppid()))
+        with mock.patch.object(rollout_run.subprocess, 'run', return_value=out):
+            self.assertEqual(rollout_run._count_codex(), 1)
+
     def test_two_failed_transports_stop_and_keep_both_attempts(self):
         with tempfile.TemporaryDirectory() as d:
             args = argparse.Namespace(n=5, seed=42, output=Path(d) / 'result.json')
@@ -52,7 +93,7 @@ class RolloutDriverTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {'HOME': d, 'CODEX_HOME': d + '/.codex'}):
             root = Path(d) / 'fixture'; calls = []
             expected = rollout.seed(42)
-            def worker(root, home, prompt, workspace, auth, *args):
+            def worker(root, home, prompt, workspace, auth, *args, **kwargs):
                 calls.append(prompt)
                 if len(calls) == 1: (root / 'repo/.step-log').write_text('prepare\n')
                 if len(calls) == 2:
@@ -81,7 +122,7 @@ class RolloutDriverTests(unittest.TestCase):
                 def message(role, value):
                     return {'type': 'response_item', 'payload': {'type': 'message', 'role': role,
                         'content': [{'type': 'input_text' if role == 'user' else 'output_text', 'text': value}]}}
-                def worker(root, home, prompt, workspace, auth, *args):
+                def worker(root, home, prompt, workspace, auth, *args, **kwargs):
                     calls.append(home)
                     if len(calls) == 1:
                         (root / 'repo/.step-log').write_text('prepare\n')
@@ -120,7 +161,7 @@ class RolloutDriverTests(unittest.TestCase):
         for arm in ('baseline', 'markdown'):
             with self.subTest(arm=arm), tempfile.TemporaryDirectory() as d:
                 calls = []
-                def worker(root, home, prompt, workspace, auth, *args):
+                def worker(root, home, prompt, workspace, auth, *args, **kwargs):
                     calls.append(home)
                     if len(calls) == 1:
                         (root / 'repo/.step-log').write_text('prepare\n')
@@ -156,7 +197,7 @@ class RolloutDriverTests(unittest.TestCase):
         from bench import rollout
         with tempfile.TemporaryDirectory() as d:
             calls = []
-            def worker(root, home, prompt, workspace, auth, *args):
+            def worker(root, home, prompt, workspace, auth, *args, **kwargs):
                 calls.append(home)
                 if len(calls) == 1: (root / 'repo/.step-log').write_text('prepare\n')
                 return {'completed': True}, 'done', 'fixture-session'
@@ -176,7 +217,7 @@ class RolloutDriverTests(unittest.TestCase):
             with self.subTest(arm=arm), tempfile.TemporaryDirectory() as d, \
                     mock.patch.dict(os.environ, {'HOME': d, 'CODEX_HOME': d + '/.codex'}):
                 calls = []
-                def worker(root, home, prompt, workspace, auth, *args):
+                def worker(root, home, prompt, workspace, auth, *args, **kwargs):
                     calls.append((prompt, workspace))
                     if len(calls) == 1:
                         (root / 'repo/.step-log').write_text('prepare\n')
@@ -204,11 +245,11 @@ class RolloutDriverTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             args = argparse.Namespace(n=5, seed=42, output=Path(d) / 'result.json', verbatim_kit=Path(d) / 'candidate')
             seen = []
-            def trial(root, expected, arm, auth, *, trial_root):
+            def trial(root, expected, arm, auth, *, trial_root, **kwargs):
                 self.assertEqual(trial_root.resolve(), root.parent.resolve())
                 seen.append((arm, expected))
                 return {'arm': arm, 'result': 'pass', 'calls': [{'completed': True}]}
-            def candidate(kit, root, expected, auth, benchmark, *, trial_root):
+            def candidate(kit, root, expected, auth, benchmark, *, trial_root, **kwargs):
                 return trial(root, expected, 'verbatim', auth, trial_root=trial_root)
             benchmark = SimpleNamespace(seed=lambda n: n, trial=trial,
                 run=SimpleNamespace(KIT=Path(d), HERE=Path(d) / 'bench',
@@ -229,11 +270,11 @@ class RolloutDriverTests(unittest.TestCase):
             args = argparse.Namespace(n=10, seed=42, output=Path(d) / 'result.json',
                                       verbatim_kit=Path(d) / 'candidate')
             seen = []
-            def normal(root, expected, arm, auth, *, trial_root):
+            def normal(root, expected, arm, auth, *, trial_root, **kwargs):
                 self.assertEqual(trial_root.resolve(), root.parent.resolve())
                 seen.append((arm, expected))
                 return {'arm': arm, 'result': 'pass', 'calls': [{'completed': True}]}
-            def candidate(kit, root, expected, auth, benchmark, *, trial_root):
+            def candidate(kit, root, expected, auth, benchmark, *, trial_root, **kwargs):
                 self.assertEqual(trial_root.resolve(), root.parent.resolve())
                 seen.append(('verbatim', expected))
                 return {'arm': 'verbatim', 'result': 'pass', 'calls': [{'completed': True}]}
@@ -316,7 +357,7 @@ class RolloutDriverTests(unittest.TestCase):
             (harness / 'bench/run.py').write_text('KIT = None\n')
             (harness / 'bench/rollout.py').write_text(
                 'from bench import run\nfrom ws import core\n'
-                'def trial(root, expected, arm, auth, *, trial_root=None):\n'
+                'def trial(root, expected, arm, auth, *, trial_root=None, **kwargs):\n'
                 '    result = {"arm": arm, "marker": core.MARKER, "kit": str(run.KIT), "expected": expected}\n'
                 '    if trial_root is not None: result["trial_root"] = str(trial_root)\n'
                 '    return result\n')
@@ -463,7 +504,7 @@ class RolloutTransportTests(unittest.TestCase):
                 'result': 'Saved synthetic decision.', 'usage': {'input_tokens': 7, 'output_tokens': 3}, 'total_cost_usd': 0.01}), '')
             with mock.patch.object(rollout_transport.subprocess, 'Popen', return_value=worker) as launch, \
                     mock.patch.object(rollout_transport.subprocess, 'run', return_value=SimpleNamespace(returncode=0, stdout='2.1.300 (Claude Code)')):
-                result, message, session = rollout_transport.session(root, home, 'synthetic prompt', False, Path(d) / 'absent', resume='prior-session')
+                result, message, session = rollout_transport.session(root, home, 'synthetic prompt', False, Path(d) / 'absent', resume='prior-session', provider='claude')
             args = launch.call_args.args[0]; env = launch.call_args.kwargs['env']
             self.assertEqual(env['HOME'], str(home))
             self.assertNotIn('CLAUDE_CONFIG_DIR', env)
@@ -549,7 +590,7 @@ class RolloutIsolationTests(unittest.TestCase):
             output = base / 'score.json'
             roots = []
 
-            def trial(root, _expected, arm, _auth, *, trial_root):
+            def trial(root, _expected, arm, _auth, *, trial_root, **kwargs):
                 self.assertEqual(trial_root.resolve(), root.parent.resolve())
                 self.assertFalse(output.exists())
                 self.assertEqual(list(base.glob('ws-rollout-*')), [root.parent.resolve()])
@@ -620,7 +661,7 @@ class RolloutIsolationTests(unittest.TestCase):
             homes = []
             outside = str(base / 'previous' / 'HANDOFF.md')
 
-            def worker(cwd, home, _prompt, _workspace, _auth, *_extra):
+            def worker(cwd, home, _prompt, _workspace, _auth, *_extra, **kwargs):
                 self.assertEqual(cwd, root)
                 self.assertEqual(home.parent.parent, root.parent)
                 self.assertNotIn(root, home.parents)

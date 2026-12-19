@@ -207,6 +207,7 @@ def build(root, task_id=None, *, notices=None, mcp=False):
     handoff = core.drop_replaced(core.section(safe, 'Handoff'))
     evidence = core.section(safe, 'Evidence')
     lessons = _visible_lessons(root, safe_task)
+    fresh = core._check_freshness(root, task['id'], evidence)
     notice_text = _notice_text(notices, mcp)
     team = _team_context(root, safe_title, action, handoff)
     from . import closed_followup
@@ -219,6 +220,7 @@ def build(root, task_id=None, *, notices=None, mcp=False):
              f'Last checkpoint: {checkpoint} (count {count})',
              f'Handoff: {"[includes unverified capture] " if "<!-- ws:captured:" in handoff else ""}{_latest(handoff, 400) or "None"}',
              f'Evidence: {_clean(evidence, 200) or "None"}',
+             *([fresh] if fresh else []),
              'Matching lessons: ' + ('; '.join(_clean(lesson, 120) for lesson in lessons) or 'None'),
              f'Team context: {team}',
              f'Notices: {notice_text}{refresh}']
@@ -230,11 +232,15 @@ def build(root, task_id=None, *, notices=None, mcp=False):
     lines += ['Checkpoint: ' + command for command in commands]
     if not eligible:
         lines.append('Checkpoint: unavailable until the task conflict or claim is resolved.')
+    elif meta.get('status') == 'done': pass  # a done task needs no in_progress command; the done line stands alone
     elif not saved_action and (len(commands) < 2 or meta.get('status') in OFFER_NEXT and not _saved_action(original_action, meta)):
         lines.append('Checkpoint: no next action saved yet; checkpoint status in_progress with the real next step before stopping.')
     elif len(commands) < 2:
         lines.append('Checkpoint: exact command unavailable; review the saved next action first.')
     output = '\n'.join(lines)
+    if len(output) > MAX_CHARS and fresh:
+        lines.remove(fresh)  # optional line: drop it whole rather than overflow
+        output = '\n'.join(lines)
     if len(output) > MAX_CHARS:
         # Keep every field and exact executable commands; reduce optional detail first.
         for prefix in ('Handoff: ', 'Evidence: ', 'Matching lessons: ', 'Team context: ', 'Notices: '):
@@ -255,7 +261,10 @@ def build(root, task_id=None, *, notices=None, mcp=False):
             lines[at:at + len(closed_lines)] = replacement; closed_lines = replacement
             output = '\n'.join(lines)
             if len(output) <= MAX_CHARS: break
-    if len(output) > MAX_CHARS: raise core.WsError('Resume result exceeds its safety limit.')
+    if len(output) > MAX_CHARS:
+        raise core.WsError('Resume result exceeds its safety limit. ' + (
+            'Use the read_task tool with the sections argument (for example "Next action") to read one section at a time.' if mcp
+            else 'Use `ws task show <id> --section "Next action"` to read one section at a time.'))
     return output
 
 

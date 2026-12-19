@@ -37,4 +37,4 @@ class RulesFewerCallsTests(Base):
         self.assertIn('Nontrivial code: need/reuse/risk gate', text)
         self.assertIn('ws check [--next "..."] -- <test>', text)
         self.assertIn('[<test> &&] ws checkpoint --status done', text)
-        self.assertLessEqual(len(text), 1000)
+        self.assertLessEqual(len(text), 1051)  # 959 chars of rules + the 92-char 'Plain words: <URL>' pointer line

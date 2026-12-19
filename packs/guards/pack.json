@@ -1,5 +1,5 @@
 {"name": "guards", "version": "0.1.0", "kind": "guard",
- "description": "Opt-in PreToolUse hooks for Claude Code and Codex that deny rm -rf on home or root, git reset --hard, force push, git clean -f, secrets in commands or files, and newly skipped tests.",
+ "description": "Opt-in PreToolUse hooks for Claude Code and Codex, and a BeforeTool hook for Gemini CLI (.gemini/settings.json), that deny rm -rf on home or root, git reset --hard, force push, git clean -f, secrets in commands or files, and newly skipped tests. Codex also gets matching command rules it checks itself.",
  "requires": [],
- "next": ["run ws start again in each connected repo to add the guard hook (it previews the change first)",
-          "to turn the rules off for one session, start the assistant with WS_GUARDS=off"]}
+ "next": ["run ws start again in each connected repo to add the guard hook, and for Codex its command rules (it previews the change first)",
+          "to turn the hook off for one session, start the assistant with WS_GUARDS=off; Codex's command rules stay on, so run such a command in your own terminal"]}

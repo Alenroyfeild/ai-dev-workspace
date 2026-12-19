@@ -23,6 +23,37 @@ def save(output, result):
                       ',\n"runs": [\n' + ',\n'.join(map(json.dumps, result['runs'])) + '\n]}\n')
 
 
+def _load():
+    try: return [round(x, 2) for x in os.getloadavg()]
+    except (OSError, AttributeError): return None
+
+
+def _count_codex():
+    try:
+        out = subprocess.run(['pgrep', '-f', 'codex exec'], capture_output=True, text=True, timeout=10)
+        if out.returncode not in (0, 1): return None
+        return len([pid for pid in out.stdout.split() if pid not in (str(os.getpid()), str(os.getppid()))])
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError): return None
+
+
+def _ram_gb():
+    try: return round(int(subprocess.run(['sysctl', '-n', 'hw.memsize'], capture_output=True, text=True, timeout=10, check=True).stdout.strip()) / 2**30, 1)
+    except (OSError, subprocess.SubprocessError, ValueError, TypeError): return None
+
+
+def host_start():
+    """Host conditions before a run; never raises. Warns on stderr when the 1-minute load exceeds the CPU count."""
+    cpus = os.cpu_count()
+    host = {'cpu_count': cpus, 'ram_gb': _ram_gb(), 'load_before': _load(), 'load_after': None, 'codex_processes': _count_codex()}
+    if host['load_before'] and cpus and host['load_before'][0] > cpus:
+        print('warning: host 1-minute load %.2f exceeds %d CPUs; results may be noisy' % (host['load_before'][0], cpus), file=sys.stderr)
+    return host
+
+
+def host_end(host):
+    host['load_after'] = _load()
+
+
 def transport_failures(calls, previous=0):
     for call in calls:
         previous = 0 if call['completed'] else previous + 1
@@ -47,7 +78,9 @@ sys.modules['bench'] = package
 from bench import run
 run.KIT = kit
 from bench import rollout
-options = {'trial_root': Path(data['trial_root'])} if data.get('trial_root') else {}
+options = {'provider': data.get('provider', 'codex'), 'pickup_provider': data.get('pickup_provider', 'codex')}
+if data.get('trial_root'): options['trial_root'] = Path(data['trial_root'])
+if data.get('stale'): options['stale'] = True
 if data.get('keep_sessions'):
     options.update(keep_sessions=data['keep_sessions'], trial_seed=data['trial_seed'], retention_arm='verbatim')
 if data.get('defer_sessions'):
@@ -57,13 +90,14 @@ Path(data['output']).write_text(json.dumps(record), encoding='utf-8')
 """
 
 
-def candidate_trial(kit, root, expected, auth, benchmark, *, keep_sessions=None, trial_seed=None, defer_sessions=False, trial_root=None):
+def candidate_trial(kit, root, expected, auth, benchmark, *, keep_sessions=None, trial_seed=None, defer_sessions=False, trial_root=None, provider='codex', pickup_provider=None, stale=False):
     """Run the existing workspace trial against the candidate kit in a fresh interpreter."""
     kit = Path(kit).resolve()
     with tempfile.TemporaryDirectory(dir=root.parent, prefix='candidate-') as temporary:
         output = Path(temporary) / 'record.json'
         payload = {'kit': str(kit), 'harness': str(benchmark.run.HERE), 'root': str(root),
-                   'expected': expected, 'auth': str(auth), 'output': str(output)}
+                   'expected': expected, 'auth': str(auth), 'output': str(output),
+                   'provider': provider, 'pickup_provider': pickup_provider or provider, 'stale': stale}
         if trial_root is not None: payload['trial_root'] = str(trial_root)
         if keep_sessions is not None:
             payload.update(keep_sessions=str(keep_sessions), trial_seed=trial_seed, defer_sessions=defer_sessions)
@@ -186,7 +220,7 @@ def summarize(result):
     stats = paired_bootstrap(pairs)
     complete = not result.get('stopped') and all(not arm['unrun'] for arm in arms.values())
     clean = not any(arm['contaminated'] for arm in arms.values())
-    eligible = complete and clean and len(pairs) >= 30
+    eligible = complete and clean and len(pairs) >= 30 and not result.get('stale') and not result.get('cross')
     ratio_interval = stats['token_ratio']['ci95']
     verbatim_rows = [row for (_, label), row in rows.items() if label == 'verbatim']
     flags = [row.get('handoff_truncated') for row in verbatim_rows]
@@ -199,10 +233,27 @@ def summarize(result):
     certifies = bool(eligible and ratio_interval and ratio_interval[1] <= 1.5
                      and stats['pass_rate_difference']['estimate'] >= 0
                      and verbatim_rate is not None and verbatim_rate >= PASS_RATE_FLOOR and as_written)
-    return {'arms': arms, 'bar_line_1': {'paired_blocks': len(pairs), 'complete': complete,
+    summary = {'arms': arms, 'bar_line_1': {'paired_blocks': len(pairs), 'complete': complete,
             'clean': clean, 'eligible': eligible, 'certifies': certifies,
             'verbatim_pass_rate_floor': PASS_RATE_FLOOR, 'verbatim_truncation_rate': truncation_rate,
             'scope': 'as written' if as_written else 'bounded, not as written', **stats}}
+    if result.get('cross'):
+        cross_pairs, time_differences = [], []
+        for index in range(len(plan)):
+            left, right = (rows.get((index, arm)) for arm in ('workspace-explicit', 'markdown'))
+            if left and right and is_scored(left) and is_scored(right):
+                cross_pairs.append((trial_metrics(left)['total_tokens'], trial_metrics(right)['total_tokens'],
+                                    is_pass(left), is_pass(right)))
+                a, b = left.get('seconds'), right.get('seconds')
+                if type(a) in (int, float) and type(b) in (int, float): time_differences.append(a - b)
+        workspace_rows = [row for (_, arm), row in rows.items() if arm == 'workspace-explicit']
+        warnings = [row['stale_warning'] for row in workspace_rows if type(row.get('stale_warning')) is bool]
+        summary['cross'] = {'paired_blocks': len(cross_pairs), **paired_bootstrap(cross_pairs),
+                            'mean_seconds_difference': sum(time_differences) / len(time_differences) if cross_pairs and len(time_differences) == len(cross_pairs) else None,
+                            'stale_warning_rate': sum(warnings) / len(warnings) if warnings else None,
+                            'stale_warning_observed': len(warnings),
+                            'stale_warning_unavailable': len(workspace_rows) - len(warnings)}
+    return summary
 
 
 def read_candidate_head(benchmark, candidate):
@@ -227,7 +278,8 @@ def publish_sessions(retained, session_files):
 
 
 FIXTURE_VERSION = 'bench-home-v1'
-RESUME_KEYS = ('fixture_version', 'provider', 'model', 'effort', 'seed', 'n', 'kit', 'kit_dirty', 'verbatim_kit', 'verbatim_kit_dirty', 'arm_order', 'runs')
+STALE_FIXTURE_VERSION = 'cross-stale-v2'
+RESUME_KEYS = ('fixture_version', 'provider', 'model', 'pickup_provider', 'pickup_model', 'cross', 'stale', 'effort', 'seed', 'n', 'kit', 'kit_dirty', 'verbatim_kit', 'verbatim_kit_dirty', 'arm_order', 'runs')
 
 
 def load_partial(path):
@@ -284,11 +336,17 @@ def run_trials(benchmark, args, auth):
         retained = keep_sessions.validate_destination(retained)
         publish_sessions(retained, {})
     base_seed = seed if seed is not None else random.SystemRandom().getrandbits(64)
-    claude = os.environ.get('WS_BENCH_PROVIDER') == 'claude'
-    result = {'fixture_version': FIXTURE_VERSION, 'model': 'sonnet' if claude else 'gpt-6-luna', 'effort': 'default' if claude else 'high', 'provider': 'claude' if claude else 'codex', 'seed': base_seed, 'n': n,
+    provider = getattr(args, 'provider', None) or os.environ.get('WS_BENCH_PROVIDER', 'codex')
+    pickup = getattr(args, 'pickup_provider', None) or provider
+    cross, stale = bool(getattr(args, 'cross', False)), bool(getattr(args, 'stale', False))
+    claude = provider == 'claude'
+    result = {'pickup_provider': pickup, 'pickup_model': 'sonnet' if pickup == 'claude' else 'gpt-6-luna', 'cross': cross, 'stale': stale, 'fixture_version': STALE_FIXTURE_VERSION if stale else FIXTURE_VERSION, 'model': 'sonnet' if claude else 'gpt-6-luna', 'effort': 'default' if claude else 'high', 'provider': 'claude' if claude else 'codex', 'seed': base_seed, 'n': n,
               'kit': benchmark.run.command(['git', 'rev-parse', 'HEAD'], benchmark.run.KIT).stdout.strip(), 'runs': [],
-              'resumed_attempts': [], 'resumes': []}
+              'resumed_attempts': [], 'resumes': [], 'host': host_start()}
     candidate = getattr(args, 'verbatim_kit', None)
+    if cross:
+        _, result['kit_dirty'] = read_candidate_head(benchmark, benchmark.run.KIT)
+        result.update(verbatim_kit=None, verbatim_kit_dirty=False)
     if candidate:
         _, result['kit_dirty'] = read_candidate_head(benchmark, benchmark.run.KIT)
         head, dirty = read_candidate_head(benchmark, candidate)
@@ -302,6 +360,8 @@ def run_trials(benchmark, args, auth):
         if not candidate:
             raise ValueError('--paired-only requires --verbatim-kit.')
         arms = ['markdown', 'verbatim']
+    if cross:
+        arms = ['markdown', 'workspace-explicit']
     # Rotating puts each arm in each position once per full cycle.
     result['arm_order'] = [arms[i % len(arms):] + arms[:i % len(arms)] for i in range(n)]
     session_files = {}
@@ -325,7 +385,8 @@ def run_trials(benchmark, args, auth):
                     continue
                 with tempfile.TemporaryDirectory(prefix='ws-rollout-') as directory:
                     root = Path(directory).resolve() / 'workspace'
-                    options = {'trial_root': Path(directory)}
+                    options = {'trial_root': Path(directory), 'provider': provider, 'pickup_provider': pickup}
+                    if stale: options['stale'] = True
                     if retained: options.update(keep_sessions=retained, trial_seed=base_seed + number, defer_sessions=True)
                     if arm == 'verbatim':
                         record = {'arm': arm, 'calls': [], 'usage_incomplete': True}
@@ -363,7 +424,7 @@ def run_trials(benchmark, args, auth):
         if partial:  # failures that were never rerun stay in the cohort; keep the original seed and arm order
             result['runs'] += pending.values()
             result['runs'].sort(key=lambda row: (row['seed_index'], result['arm_order'][row['seed_index']].index(row['arm'])))
-        result['summary'] = summarize(result)
+        result['summary'] = summarize(result); host_end(result['host'])
         save(args.output, result)
         if retained is not None:
             publish_sessions(retained, session_files)
@@ -373,28 +434,32 @@ def run_trials(benchmark, args, auth):
 def main():
     p = argparse.ArgumentParser(description=__doc__); p.add_argument('-n', type=int)
     p.add_argument('--verbatim-kit', type=Path, help='candidate checkout for the fourth handoff arm')
+    p.add_argument('--cross', action='store_true', help='run paired markdown and explicit workspace arms')
+    p.add_argument('--stale', action='store_true', help='roll back preparation after handoff')
+    p.add_argument('--pickup-provider', choices=('codex', 'claude'), help='client for the completion call; defaults to provider')
     p.add_argument('--paired-only', action='store_true', help='run only markdown and verbatim')
     p.add_argument('--resume', type=Path, help='partial paired result to continue: only failed or unattempted trials run')
     p.add_argument('--seed', type=int); p.add_argument('--output', type=Path, required=True)
     p.add_argument('--keep-sessions', type=Path, help='retain synthetic Codex session and request logs in DIR/arm/seed/call')
     p.add_argument('--provider', choices=('codex', 'claude'), default='codex', help='claude runs Claude Code sonnet with its saved transcripts kept, as for a real user')
     args = p.parse_args()
+    args.pickup_provider = args.pickup_provider or args.provider
+    if args.cross and (args.paired_only or args.verbatim_kit): p.error('--cross cannot be combined with --paired-only or --verbatim-kit.')
     if args.paired_only and not args.verbatim_kit: p.error('--paired-only requires --verbatim-kit.')
-    if args.resume and not args.paired_only: p.error('--resume needs --paired-only.')
+    if args.resume and not (args.paired_only or args.cross): p.error('--resume needs --paired-only or --cross.')
     if args.resume and args.keep_sessions: p.error('--resume cannot be combined with --keep-sessions.')
     if args.n is None and not args.resume: args.n = 30 if args.paired_only else 10 if args.verbatim_kit else 5
     if not args.resume and (args.output.exists() or args.output.is_symlink()): p.error('--output must be a new path.')
-    if args.keep_sessions and args.provider != 'codex': p.error('--keep-sessions supports Codex trials only.')
+    if args.keep_sessions and 'claude' in (args.provider, args.pickup_provider): p.error('--keep-sessions supports Codex trials only.')
     if args.keep_sessions is not None:
         from bench import keep_sessions
         try: args.keep_sessions = keep_sessions.validate_destination(args.keep_sessions)
         except ValueError as exc: p.error(str(exc))
-    if os.name == 'nt' or (args.n is not None and args.n < 5) or not shutil.which(args.provider): p.error('Needs POSIX process isolation, the selected CLI and n >= 5; no installs or fallback.')
+    if os.name == 'nt' or (args.n is not None and args.n < 5) or not all(shutil.which(p) for p in (args.provider, args.pickup_provider)): p.error('Needs POSIX process isolation, the selected CLI and n >= 5; no installs or fallback.')
     if args.verbatim_kit:
         args.verbatim_kit = args.verbatim_kit.resolve()
         if not (args.verbatim_kit / 'ws/core.py').is_file():
             p.error('The fourth arm needs a candidate checkout containing ws/core.py.')
-    os.environ['WS_BENCH_PROVIDER'] = args.provider
     from bench import rollout
     auth = Path(os.environ.get('CODEX_HOME', str(Path.home() / '.codex'))) / 'auth.json'
     try:

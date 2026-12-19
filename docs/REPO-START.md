@@ -29,7 +29,7 @@ Deletion refuses symlinks or junctions in the workspace, and stops if another
 listed repo is wired to it or cannot be inspected.
 
 Codex MCP: if global Codex config already connects this workspace, start reports
-"connected". Otherwise start creates `.codex/config.toml` only when it is absent
+"configured". Otherwise start creates `.codex/config.toml` only when it is absent
 (Git-excluded, removed by `--undo`). An existing project config is never parsed,
 edited or backed up: start prints the MCP block and its destination, and start and
 doctor show "manual step pending" until you paste it yourself. Existing repo setups

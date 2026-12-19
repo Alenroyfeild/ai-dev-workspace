@@ -92,6 +92,22 @@ class ResumeTests(Base):
         self.assertNotIn('--status in_progress --next', result)
         self.assertIn('exact command unavailable', result)
 
+    def test_done_task_prints_one_checkpoint_line_and_no_fallback(self):
+        # A done task needs no in_progress command, so no "unavailable" or "not saved" line may contradict the done command.
+        for action in ('Long unsafe action ' * 40, ''):
+            with self.subTest(action=action[:12]):
+                core.checkpoint(self.root, 'T-1', 'done', action)
+                result = resume.build(self.root, 'T-1')
+                lines = [line for line in result.splitlines() if line.startswith('Checkpoint: ')]
+                self.assertEqual(lines, ['Checkpoint: ws checkpoint T-1 --status done'], result)
+                self.assertNotIn('exact command unavailable', result)
+                self.assertNotIn('no next action saved yet', result)
+
+    def test_in_progress_task_with_unsafe_action_keeps_the_fallback_line(self):
+        core.checkpoint(self.root, 'T-1', 'in_progress', 'Long unsafe action ' * 40)
+        result = resume.build(self.root, 'T-1')
+        self.assertIn('exact command unavailable', result)
+
     def test_windows_quote_characters_fall_back_to_the_done_line(self):
         with mock.patch.object(core, 'WINDOWS', True):
             self.assertEqual(resume.checkpoint_commands('T-1', "keep the user's quote"), ['ws checkpoint T-1 --status done'])
@@ -419,7 +435,7 @@ class ResumeTests(Base):
                     commands = [l for l in text.splitlines() if l.startswith('Checkpoint:') and 'no next action' not in l]
                     self.assertEqual(any('in_progress' in l for l in commands), offered, text)
                     self.assertRegex(text, r'status.{1,5}done')
-                self.assertEqual('no next action saved yet' in outputs[0], True)
+                self.assertEqual('no next action saved yet' in outputs[0], status != 'done')  # a done task needs no next action
                 self.assertEqual(resume.checkpoint_commands('T-2', ''), ['ws checkpoint T-2 --status done'])
 
     def test_mcp_names_tools_with_the_exact_saved_action(self):

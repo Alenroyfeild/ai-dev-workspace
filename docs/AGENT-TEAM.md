@@ -10,9 +10,11 @@ The three Claude subagents in `.claude/agents/` match roles that `ws` already ro
 
 | Agent | `ws` role | Tools | Writes? | Model |
 |---|---|---|---|---|
-| `ws-explorer` | `explorer` | Read, Glob, Grep | Only its memory folder | sonnet |
+| `ws-explorer` | `explorer` | Read, Glob, Grep | Only its memory folder | haiku |
 | `ws-reviewer` | `reviewer` | Read, Glob, Grep | Only its memory folder | opus |
 | `ws-builder` | `worker` | Read, Glob, Grep, Edit, Write, Bash | In its own worktree only | sonnet |
+
+`ws-explorer` runs on Haiku. On a small 5-question search bench of this repository (5/5 for each model), Haiku matched Sonnet at about 1/13 of the cost.
 
 The lead is your main Claude Code session. It is the only agent that commits, opens PRs or writes task memory. `ws-builder` is instructed not to commit or push; nothing enforces that.
 
@@ -48,6 +50,17 @@ Passing tests is not the same as correct. The reviewer looks for what no assert 
 Workers never accept their own work. This is the same rule `ws delegate` uses: "lead decides and reviews, workers do bounded work".
 
 For other assistants, `ws delegate APP-1 --role explorer` and `--role reviewer` prepare the same bounded request for any routed provider. See [Write-capable workers](AGENT-ORCHESTRATION.md) for the planned write path.
+
+## Optional: an advisor model
+
+Claude Code has an experimental advisor: a second model, ranked at or above the main model, that the main session can consult. This kit does not configure it; you turn it on yourself. See the [advisor docs](https://code.claude.com/docs/en/advisor).
+
+- Enable it with `claude --advisor opus`, `/advisor opus` in a session, or the `advisorModel` setting. Turn it off with `/advisor off` or the env var `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1`.
+- The advisor must rank at or above the main model. A Sonnet main session can use an Opus advisor.
+- Claude decides when to consult it, often before committing to an approach, when an error keeps recurring and before declaring a task done. The timing is model-driven, and no setting forces or caps calls.
+- The advisor sees the full conversation. Its tokens bill at the advisor model's rates and count toward plan usage limits.
+- Subagents, including the three above, inherit the configured advisor.
+- It is available on the Anthropic API, but not on Bedrock, Vertex Agent Platform or Foundry.
 
 ## Agent spec checklist
 

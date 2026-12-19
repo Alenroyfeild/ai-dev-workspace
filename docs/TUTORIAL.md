@@ -3,11 +3,11 @@
 You will save a decision in one session, then see the next session start with it. Use a throwaway repo. Nothing here touches your real projects.
 
 <!-- videos:start -->
-### Watch (videos for 0.2.0)
+### Watch (videos for 0.3.0)
 
 - [Watch the 2-minute explainer](https://youtu.be/sfcBNSELq-8)
 - [Under the hood: real commands, real output](https://youtu.be/ZmwwgYzZUJY)
-- Feature shorts: [Switch assistants](https://youtu.be/GAX8Jbl4KqY) · [Resume the next step](https://youtu.be/d4iicMtNq0o) · [Dead ends](https://youtu.be/Pf5JuXsKz98) · [Skills](https://youtu.be/NI69JfxGR_s) · [Team workspace (Preview)](https://youtu.be/-BlKcnaS6yM) · [Guards](https://youtu.be/_jmPEb2wSj4) · [Assistants](https://youtu.be/R6-hfqvz1YA) · [Install as a plugin (Preview)](https://youtu.be/BnbVLSl1vVs) · [Review old lessons](https://youtu.be/mcec1EtTi0A) · [Guards read git's grammar](https://youtu.be/GSZikn9b9qE) · [Check before updating](https://youtu.be/VbDFCLC5qPY) · [Read the upgrade result](https://youtu.be/m7JLC4pFLmg) · [Delete private memory](https://youtu.be/vacxo_HHfpc) · [Claim the next task](https://youtu.be/2O4C0JhMaxw)
+- Feature shorts: [Switch assistants](https://youtu.be/GAX8Jbl4KqY) · [Resume the next step](https://youtu.be/d4iicMtNq0o) · [Dead ends](https://youtu.be/Pf5JuXsKz98) · [Skills](https://youtu.be/NI69JfxGR_s) · [Team workspace (Preview)](https://youtu.be/-BlKcnaS6yM) · [Guards](https://youtu.be/_jmPEb2wSj4) · [Assistants](https://youtu.be/R6-hfqvz1YA) · [Install as a plugin (Preview)](https://youtu.be/BnbVLSl1vVs) · [Review old lessons](https://youtu.be/mcec1EtTi0A) · [Guards read git's grammar](https://youtu.be/GSZikn9b9qE) · [Check before updating](https://youtu.be/VbDFCLC5qPY) · [Read the upgrade result](https://youtu.be/m7JLC4pFLmg) · [Delete private memory](https://youtu.be/vacxo_HHfpc) · [Claim the next task](https://youtu.be/2O4C0JhMaxw) · [See what needs you](https://youtu.be/Ii9zBbFFBS8) · [Run a check and save it](https://youtu.be/9Wp22CgH5IY) · [Export a handoff](https://youtu.be/EenKB7BJENI) · [Start-here page](https://youtu.be/Xf6upyDVaiI)
 - Earlier editions: [0.1.0b5](https://youtu.be/w5EwQNO8Lz0)
 <!-- videos:end -->
 
@@ -61,8 +61,8 @@ Assistant files: Claude and Codex by default, plus detected assistants; use ws s
 Full diff: ws start --dry-run (before applying), or ws start --yes --diff.
   ~/code/demo-app/.git/info/exclude (local exclusions)
   plus 25 private workspace files (ws start --dry-run lists them)
-Set up: ~/.ai-dev-workspace/demo-app; assistants: claude, codex; Codex: connected
-Open this repo in Claude or Codex as usual; trust local hooks/MCP when asked.
+Set up: ~/.ai-dev-workspace/demo-app; assistants: claude, codex; Claude: configured; Codex: configured (open a new Codex session to verify)
+Open this repo in Claude or Codex as usual and trust local hooks/MCP when asked; if a new session does not mention task fix-login, run ws brief here and paste its output.
 Next: task fix-login (fix-login); work normally and save a checkpoint before stopping.
 ```
 
@@ -79,7 +79,7 @@ Empty output. Your repo is still clean.
 
 ## 3. Session 1: save a decision and a next step
 
-In a real session you say "use argon2, not bcrypt" and the hooks save it. The manual equivalent:
+In a real session, tell the assistant "use argon2, not bcrypt" and ask it to save the decision. Then check that it appears in the next brief (`ws brief`). Hooks may also capture decisions from the chat, but that is best-effort; if it is missing, run `ws remember "..."`. The manual equivalent:
 
 ```bash
 ws remember "Use argon2 for password hashing, not bcrypt"

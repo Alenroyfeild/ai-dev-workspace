@@ -58,11 +58,74 @@ def managed_command(command):
     rest = parts[2:]
     if rest[:1] == ['--workspace-root']:
         rest = rest[2:]
-    return (len(rest) in (2, 4) and (rest[0] in ('brief', 'nudge', 'paste') or rest[0] == 'guard' and rest[-2:] == ['--client', 'antigravity']) and rest[1] == '--hook'
+    return (len(rest) in (2, 4) and (rest[0] in ('brief', 'nudge', 'paste') or rest[0] == 'guard' and rest[-1:] in (['antigravity'], ['gemini'])) and rest[1] == '--hook'
             and (len(rest) == 2 or rest[2] == '--client' and rest[3] in ('claude', 'codex', 'cursor', 'gemini', 'vscode', 'antigravity')))
 
 
-def hooks(old, new, allow_new=(), remove=()):
+_SEGMENT_BREAKS = frozenset({';', '&', '&&', '|', '||', '|&', '(', ')', ';;'})
+_PY = re.compile(r'python(?:\d+(?:\.\d+)?)?(?:\.exe)?')
+
+
+def _invocations(text):
+    """Yield (program-args) token lists for every command-position segment of `text`: split on ; & && || |, comments dropped,
+    quoted text stays one token (so `echo "ws nudge --hook"` is an echo argument), leading exec/env/command/VAR=x removed.
+    Known limit: a call after `then`/`do`/`else` is not at a command position here, so it is not counted (we add ours; a double reminder is the safe error)."""
+    for line in text.splitlines():
+        try:
+            lex = shlex.shlex(line, posix=not core.WINDOWS, punctuation_chars=';&|()')
+            lex.whitespace_split, lex.commenters = True, '#'
+            tokens = list(lex)
+        except ValueError: continue
+        if core.WINDOWS: tokens = [t[1:-1] if len(t) > 1 and t[0] == t[-1] == '"' else t for t in tokens]
+        segment = []
+        for token in [*tokens, ';']:
+            if token not in _SEGMENT_BREAKS: segment.append(token); continue
+            while segment and (segment[0] in ('exec', 'env', 'command') or re.fullmatch(r'[A-Za-z_]\w*=.*', segment[0])): segment.pop(0)
+            if segment: yield segment
+            segment = []
+
+
+def _runs_ws(segment, sub):
+    """True when the command-position `segment` is `ws <sub> --hook` (ws, <path>/ws, ws-python -m ws, python[3] -m ws, python[3] <path>/bin/ws)."""
+    path = PureWindowsPath if core.WINDOWS else PurePath
+    head, rest = segment[0], segment[1:]
+    if path(head).name.lower() in ('ws', 'ws.exe'): pass  # py -3 / pythonw launchers are a known limit
+    elif path(head).name == 'ws-python' or _PY.fullmatch(path(head).name):
+        if rest[:2] == ['-m', 'ws']: rest = rest[2:]
+        elif path(head).name != 'ws-python' and rest and path(rest[0]).name.lower() in ('ws', 'ws.exe') and path(rest[0]).parent.name == 'bin': rest = rest[1:]
+        else: return False
+    else: return False
+    if rest[:1] == ['--workspace-root']: rest = rest[2:]
+    elif rest[:1] and rest[0].startswith('--workspace-root='): rest = rest[1:]
+    return rest[:2] == [sub, '--hook']
+
+
+def _wraps_hook(command, want, root=None):
+    """True when a user command (or a small script inside `root` it runs) already calls the same `ws <sub> --hook` we would add, so adding ours would double it.
+    Only a real invocation counts (see _invocations/_runs_ws): not an echo argument, a comment, or ws.py.
+    Never true for guard (a comment must not switch off a safety hook) and never reads a script outside `root`."""
+    if not isinstance(command, str) or not isinstance(want, str) or len(command) > 65536: return False  # shlex is quadratic: refuse before any tokenizing
+    sub = re.search(r'\b(brief|nudge|paste)\s+--hook\b', want)
+    if not sub: return False
+    sub = sub.group(1)
+    live = lambda text: len(text) <= 65536 and any(_runs_ws(seg, sub) for seg in _invocations(text))
+    if live(command): return True
+    if root is None: return False
+    try:
+        tokens = shlex.split(command, posix=not core.WINDOWS)
+        top = Path(root).resolve()
+    except (ValueError, OSError): return False
+    for token in tokens[:6]:
+        try:
+            file = Path(token).expanduser()
+            file = (file if file.is_absolute() else top / file).resolve()  # relative to the repo, not the process cwd
+            if top not in file.parents or not file.is_file() or file.stat().st_size > 65536: continue
+            if live(file.read_text(encoding='utf-8', errors='replace')): return True
+        except (OSError, ValueError): continue
+    return False
+
+
+def hooks(old, new, allow_new=(), remove=(), root=None):
     """Replace only our hook commands (recognized by `ws brief|nudge --hook`); keep every other setting."""
     try:
         data, desired = json.loads(old.lstrip('\ufeff')), json.loads(new)['hooks']
@@ -86,6 +149,13 @@ def hooks(old, new, allow_new=(), remove=()):
                     found[event] = found.get(event, 0) + 1
                     want = desired[event][0]; changed |= group != want; groups[index] = want
         additions = set(desired) - set(found)
+        # All-or-nothing per event: fine while each event has at most one wrappable (brief|nudge|paste) hook; split per hook if that changes.
+        for event in list(additions):  # a user's own wrapper that already runs this ws hook stays the only one (our guard is never matched)
+            have = data.get('hooks', {}).get(event)
+            if not isinstance(have, list): continue
+            commands = [h.get('command') for g in have if isinstance(g, dict) for h in (g.get('hooks') if isinstance(g.get('hooks'), list) else [g]) if isinstance(h, dict)]
+            wanted = [h.get('command', '') for e in desired[event] for h in (e.get('hooks') if isinstance(e.get('hooks'), list) else [e]) if isinstance(h, dict)]
+            if wanted and all(any(_wraps_hook(c, w, root) for c in commands) for w in wanted): additions.discard(event)
         if additions - {'UserPromptSubmit', 'beforeSubmitPrompt', 'BeforeAgent', *allow_new} or any(n != 1 for n in found.values()):
             return None  # Missing lifecycle hooks or duplicate handlers need review.
         for event in additions:
@@ -96,6 +166,14 @@ def hooks(old, new, allow_new=(), remove=()):
         return json.dumps(data, indent=2) + '\n' if changed else old
     except (ValueError, AttributeError, KeyError, TypeError, IndexError):
         return None
+
+
+def _keep_order(value, previous):
+    """`value` with dict keys in `previous`'s order (recursively); keys new to `previous` follow in template order."""
+    if not isinstance(value, dict) or not isinstance(previous, dict): return value
+    ordered = {k: _keep_order(value[k], previous[k]) for k in previous if k in value}
+    ordered.update((k, v) for k, v in value.items() if k not in ordered)
+    return ordered
 
 
 def routing(old, new):
@@ -110,7 +188,11 @@ def routing(old, new):
         for name, settings in previous.get('providers', {}).items():
             value['providers'][name] = dict(value.get('providers', {}).get(name, {}), **settings)
         if previous == value: return old
-        return old[:start] + json.dumps(value, indent=2) + old[end:]
+        value = _keep_order(value, previous)  # unchanged keys stay on their lines, so a one-value change is a one-line diff
+        lead = old[old.rfind('\n', 0, matches[0].start()) + 1:matches[0].start()]
+        indent = lead if not lead.strip() else ''  # the block sits inside the file's object: nest it at the same depth
+        newline = '\r\n' if '\r\n' in old else '\n'  # keep the file's line endings (Windows checkouts): every line would differ otherwise
+        return old[:start] + json.dumps(value, indent=2).replace('\n', newline + indent) + old[end:]
     except (ValueError, KeyError, TypeError): return None
 
 
@@ -134,6 +216,14 @@ def json_keys(old, new):
     return ' '.join(f'{sign}{n}' for sign, n in zip('+-~', counts) if n)
 
 
+def changed_names(old, new):
+    """Sorted dotted key names that differ in a changed JSON object file ('' sides that are not JSON give [])."""
+    try:
+        a, b = flat(json.loads(old)), flat(json.loads(new))
+    except ValueError: return []
+    return sorted(a.keys() ^ b.keys() | {k for k in a.keys() & b.keys() if a[k] != b[k]})
+
+
 def summary(changes):
     """One line per file plus totals; the full diff stays behind --diff."""
     lines, added, edited = [], 0, 0
@@ -144,7 +234,7 @@ def summary(changes):
             lines.append(f'+ {path} (new{": " + reason if reason else ""})')
         else:
             n = sum(1 for l in c['diff'].splitlines() if l.startswith(('+', '-')) and not l.startswith(('+++', '---')))
-            edited += 1; lines.append(f'~ {path} (changed, {n} lines{"; keys " + c["keys"] if c.get("keys") else ""})')
+            edited += 1; lines.append(f'~ {path} (changed, {n} lines{"; keys " + c["keys"] + (": " + ", ".join(c["names"]) if 0 < len(c.get("names", ())) <= 3 else "") if c.get("keys") else ""})')
     lines.append(f'{added} new, {edited} changed. `ws upgrade --dry-run --diff` shows the full diff.')
     return '\n'.join(lines)
 
@@ -187,7 +277,7 @@ def upgrade(root, dry_run=False, expected=None):
                     if relative in private:
                         merged = candidate if core.hashlib.sha256(before).hexdigest() == private[relative] else None
                     else:
-                        merged = routing(before.decode(), candidate) if relative == 'routing.json' else hooks(before.decode(), candidate) if relative.endswith('.json') else markdown(before.decode(), candidate)
+                        merged = routing(before.decode(), candidate) if relative == 'routing.json' else hooks(before.decode(), candidate, root=root) if relative.endswith('.json') else markdown(before.decode(), candidate)
                         if relative == 'AGENTS.md': merged = packs.merge_rules(before.decode(), merged, cfg)
                 except UnicodeError: merged = None
                 if merged is None:
@@ -205,7 +295,7 @@ def upgrade(root, dry_run=False, expected=None):
         before = path.read_bytes(); after = (json.dumps(cfg, indent=2) + '\n').encode()
         if before != after: operations.append((path, before, after))
         claims = root / '.ws/claims'; safe(claims)
-        changes = [dict(path=p.relative_to(root).as_posix(), action='write', new=not old, keys=json_keys(old, new), diff=''.join(difflib.unified_diff(
+        changes = [dict(path=p.relative_to(root).as_posix(), action='write', new=not old, keys=json_keys(old, new), names=changed_names(old, new), diff=''.join(difflib.unified_diff(
             old.decode(errors='replace').splitlines(True), new.decode(errors='replace').splitlines(True),
             fromfile=p.relative_to(root).as_posix(), tofile=p.relative_to(root).as_posix()))) for p, old, new in operations]
         backups = []

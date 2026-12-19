@@ -36,6 +36,7 @@ ws start
 ```
 
 - **discipline** is advisory. After the same shell command fails 3 times in one session, the assistant is told once to stop, form one hypothesis and save the dead end with the command above. Counts are per command and per session; it stores a hash of the command, not the text.
+- **guards** also count denials in a row per session (state in `.ws/discipline/<session hash>.json` under the workspace root, shared with discipline, created on the first denial). On the third, the denial message adds a line telling the assistant to stop trying variants, say what it was trying to do and ask you. Any allowed tool call resets the count.
 - **guards** denies a few risky commands before they run: `rm -rf` on home or root, `git reset --hard`, force push, `git clean -f`, secrets in commands or files, and newly skipped tests. Start the assistant with `WS_GUARDS=off` to turn it off for one session.
 
 Guards are a safety net for common mistakes, not a security boundary. A determined or creative command can get around pattern matching, so keep your normal permissions and review in place.

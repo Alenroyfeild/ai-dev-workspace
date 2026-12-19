@@ -628,8 +628,9 @@ def claude_session(root, home, prompt, workspace, resume=None, *, trial_root=Non
     return metrics, result.get('result') or '', result.get('session_id', resume)
 
 
-def session(root, home, prompt, workspace, auth, resume=None, prior=None, *, trial_root=None):
-    if os.environ.get('WS_BENCH_PROVIDER') == 'claude': return claude_session(root, home, prompt, workspace, resume, trial_root=trial_root)
+def session(root, home, prompt, workspace, auth, resume=None, prior=None, *, provider='codex', trial_root=None):
+    if provider not in ('codex', 'claude'): raise ValueError('Unsupported pickup provider')
+    if provider == 'claude': return claude_session(root, home, prompt, workspace, resume, trial_root=trial_root)
     codex = home / '.codex'; codex.mkdir(parents=True, exist_ok=True)
     if not (codex / 'auth.json').exists() and auth.is_file(): (codex / 'auth.json').symlink_to(auth)
     (codex / 'config.toml').write_text('[projects.' + json.dumps(str(root)) + ']\ntrust_level="trusted"\n')

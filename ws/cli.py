@@ -102,13 +102,16 @@ def text_status(report):
     tasks = ', '.join(f'{name} {count}' for name, count in sorted(report['tasks'].items())) or 'none'
     lines.append('Tasks: ' + tasks)
     for label, key in (('Active claims', 'active_claims'), ('Blocked', 'blocked')):
-        lines.append(label + ': ' + ('; '.join(report[key]) or 'none'))
+        lines.append(label + ': ' + ('; '.join(core.shown(item, 200) for item in report[key]) or 'none'))
     lines.extend(f'Conflicted: {hint}' for hint in report.get('conflicted', []))
     lines.extend((f"Open feedback: {report['open_feedback']}", f"Lessons: {report['lessons']}",
                   f"Recent runs: {report['runs']['steps']}"))
     if 'codex_goals' in report:
         lines.append(f"Codex goals: {report['codex_goals']['active']} active, {report['codex_goals']['complete']} complete")
     for state in report.get('repo_wiring', []):
+        if state.get('started') is False:
+            lines.append(f"Repo wiring: {state['repo']}: not started (no .ws-start.json); run ws start there to wire hooks")
+            continue
         blocked = ', '.join(state['blocked_by']) or 'none'
         lines.append(f"Repo wiring: {state['repo']}: {state['kit_version'] or 'unknown'}; "
                      f"current: {str(state['current']).lower()}; blocked_by: {blocked}"
@@ -134,6 +137,27 @@ def text_route(report):
     return '\n'.join(lines)
 
 
+def client_state(name, found):
+    """Config files written is 'configured'; nothing here proves the client ran, so never 'connected'."""
+    return 'configured' + ('' if found is not False else ' (CLI not found)')
+
+
+def start_summary(result):
+    """One status line for ws start: only selected clients, and 'configured' until a client is seen working."""
+    found = result.get('cli_found', {})
+    selected = [c.split(' ')[0] for c in result['assistants']]
+    parts = []
+    if 'claude' in selected: parts.append('Claude: ' + client_state('claude', found.get('claude')))
+    if 'codex' in selected:
+        status = result.get('codex_status', 'connected')
+        if status == 'manual step pending': parts.append('Codex: manual step pending')
+        else:
+            note = ' via global config' if status == 'connected via global config' else ''
+            parts.append('Codex: ' + client_state('codex', found.get('codex')).replace('configured', 'configured' + note, 1))
+            if found.get('codex') is not False: parts[-1] += ' (open a new Codex session to verify)'
+    return ''.join('; ' + p for p in parts)
+
+
 def doctor_verdict(report):
     """One line first: OK, or what needs attention and the next step."""
     if report.get('workspace_error'): return 'Needs attention: ' + report['workspace_error']
@@ -150,8 +174,11 @@ def doctor_verdict(report):
         if any(i.get('missing') == '--workspace-root' for i in report['stale_hooks']):
             return 'Needs attention: repo hook command is malformed. Next: edit it by hand in that repo.'
         return 'Needs attention: repo hooks point to something missing. Next: run ws start again in that repo.'
+    if report.get('unwired_hooks'): return 'Needs attention: a repo hook file is not wired (' + report['unwired_hooks'][0]['file'] + '). Next: fix it by hand, or ws start --undo then ws start.'
     if not connected: return 'Needs attention: no assistant connected. Next: run ws start in your repo, or ws connect claude.'
-    return 'OK: workspace valid; ' + '; '.join(n + ' connected' for n in connected)
+    found = report.get('cli_found', {})
+    labels = {names.get(c, c): c for c in report.get('configured_clients', {})}
+    return 'OK: workspace valid; ' + '; '.join(n + ' ' + client_state(n, found.get(labels.get(n))) for n in connected)
 
 
 def text_doctor(report):
@@ -172,6 +199,8 @@ def text_doctor(report):
             lines.append(f"Hook command is malformed — {item['repo']}/{item['file']}: {item['missing']}; edit it by hand in that repo")
         else:
             lines.append(f"Hooks point to a missing kit or workspace — {item['repo']}/{item['file']}: {item['missing']}; run ws start again in that repo (if you edited that file, ws start --undo then ws start)")
+    for item in report.get('unwired_hooks', []):
+        lines.append(f"Hooks not wired — {item['repo']}/{item['file']}: {item['problem']}, so no hook runs; fix it by hand (ws leaves the file untouched)")
     for path in report.get('claude_plugin_duplicates', []): lines.append('Claude: plugin and ws start hooks both active (two briefs per session) — ' + path + '; disable one')
     for path in report.get('claude_plugin_missing', []): lines.append('Claude: the plugin was enabled when ws start ran but is not now, so Claude has no memory hooks — ' + path + '; run ws start to restore Claude hooks')
     if report.get('half_migrated'): lines.append('Half-migrated store: pending .ws-new proposals await review; review them and run ws upgrade')
@@ -198,12 +227,14 @@ def text_doctor(report):
         lines.append('Last protocol check: ' + ', '.join(rendered) + f' (date: {date})')
     routes = report.get('routes', {})
     if routes:
-        rendered = [f"{name}={value['provider']} ({'available' if value.get('available') else 'unavailable'})"
+        rendered = [f"{name}={value['provider']} ({'available' if value.get('available') else 'CLI not on PATH' if not value.get('executable') and not value.get('gateway') else 'unavailable'})"
                     for name, value in routes.items() if isinstance(value, dict) and 'provider' in value]
         lines.append('Routes: ' + (', '.join(rendered) or routes.get('error', 'unavailable')))
     if report.get('mcp_tools'):
         tools = report['mcp_tools']
         lines.append(f"MCP tools listed: {tools['listed']} ({tools['profile']}; set \"mcp_tools\": \"all\" in workspace.json to list every tool)")
+    from . import rules_audit
+    lines.extend(rules_audit.text(report.get('broad_allows', [])))
     missing = [item['name'] for item in report.get('toolbox', [])]
     lines.append('Missing recommended tools: ' + (', '.join(missing) or 'none'))
     if 'mcp' in report:
@@ -368,6 +399,8 @@ def _main(argv=None):
     s = sub.add_parser('trace-check', help='run fast behavior checks on one saved session transcript; read-only, prints no command text')
     s.add_argument('transcript'); s.add_argument('--client', choices=('claude', 'codex')); s.add_argument('--protect', action='append', help='glob of paths agents must not edit (repeatable)')
     s.add_argument('--text', action='store_true', help='show a human-readable summary'); s.add_argument('--json', action='store_true', help='print JSON even in a terminal')
+    s = sub.add_parser('stage-hunk', help='experimental: stage the one hunk of a tracked file that contains --match; the working tree is untouched')
+    s.add_argument('file'); s.add_argument('--match', required=True, help='text found in an added or removed line of exactly one hunk'); s.add_argument('--repo', help='git repository (default: current folder)')
     s = sub.add_parser('needs-you', help='list what is waiting on you: reviews, blockers, conflicts, worker runs; read-only')
     s.add_argument('--text', action='store_true', help='show a human-readable list'); s.add_argument('--json', action='store_true', help='print JSON even in a terminal')
     s = sub.add_parser('route', help='resolve an explicit role binding; PATH availability only'); s.add_argument('role', nargs='?', default='lead'); s.add_argument('--text', action='store_true', help='show a human-readable summary')
@@ -487,6 +520,7 @@ def _main(argv=None):
     check.add_argument('--next', default=None, help='exact next action; defaults to the saved next action')
     check.add_argument('--status', choices=core.STATUSES, help='required when no command is supplied')
     check.add_argument('--expected-sha'); check.add_argument('--worker'); check.add_argument('--token')
+    check.add_argument('--tail', type=int, default=None, metavar='N', help='print only the last N lines; the full output goes to Tasks/logs/<ID>.check-<stamp>.txt')
     check.add_argument('--note', action='append', default=[], metavar='SECTION=TEXT')
     check.add_argument('command', nargs=argparse.REMAINDER, help='command after --')
 
@@ -541,6 +575,8 @@ def _main(argv=None):
     s = l.add_parser('promote', help='write an inactive draft from a repeated-lesson ID'); s.add_argument('id')
     s = l.add_parser('review', help='list old lesson date stamps for manual review; never delete')
     s.add_argument('--days', type=int, default=60, help='strictly older than this many days (default: 60)')
+    s = l.add_parser('suggest', help='read-only lesson candidates from repeated dead ends, duplicates and stale paths; saves nothing')
+    s.add_argument('--json', action='store_true', help='print JSON even in a terminal')
     f = sub.add_parser('feedback', help='record or submit product feedback').add_subparsers(dest='action', required=True)
     s = f.add_parser('add', help='record feedback locally'); s.add_argument('text'); s.add_argument('--kind', default='idea', help='idea, bug, praise or friction (default idea)'); s.add_argument('--source', default='user')
     s = f.add_parser('list', help='list feedback items'); s.add_argument('--all', action='store_true', help='include items already done')
@@ -616,7 +652,7 @@ def _main(argv=None):
             out(demo.run()); return 0
         if a.cmd == 'start':
             from . import repo
-            if a.workspace_root: raise core.WsError('Run ws start inside the code repo; no --workspace-root is needed.')
+            if a.workspace_root: raise core.WsError('ws start does not take --workspace-root; run it again without the flag, inside the code repo.')
             try: result = repo.start(a.yes, a.dry_run, a.workspace, a.undo, a.memory_dir, a.no_import, delete_memory=a.delete_memory, assistants=a.assistants, diff=a.diff)
             except core.WsError: raise  # already says what to do; the prefix below is for unexpected file errors
             except (OSError, ValueError) as exc: raise core.WsError('Repo setup stopped; review local files before retrying: ' + str(exc))
@@ -626,11 +662,12 @@ def _main(argv=None):
                 out(message)
                 return 2 if result.get('partial') else 0
             if result:
-                out(('Partial setup: ' if result.get('partial') else 'Already set up: ' if result['already'] else 'Set up: ') + result['root'] + '; assistants: ' + (', '.join(result['assistants']) or 'none detected') + ('; Codex: ' + result.get('codex_status', 'connected')))
+                out(('Partial setup: ' if result.get('partial') else 'Already set up: ' if result['already'] else 'Set up: ') + result['root'] + '; assistants: ' + (', '.join(result['assistants']) or 'none detected') + start_summary(result))
                 if result['already'] and a.assistants is None and not {'claude', 'codex'}.issubset(result['assistants']):
                     out('To add assistants, run ws start --assistants claude,codex (include the assistants you want).')
                 recover = f"; if a new session does not mention task {result['task']}, run ws brief here and paste its output" if result['task'] else ''
-                out('Open this repo in Claude or Codex as usual and trust local hooks/MCP when asked' + recover + '.')
+                chosen = [n for n in ('Claude', 'Codex') if n.lower() in [c.split(' ')[0] for c in result['assistants']]]
+                out('Open this repo in ' + (' or '.join(chosen) or 'your assistant') + ' as usual and trust local hooks/MCP when asked' + recover + '.')
                 out('Next: ' + ('task ' + result['task'] if result['task'] else 'no saved task') + ' (' + result['branch'] + '); work normally and save a checkpoint before stopping.')
                 if result.get('starter'): out(f"Looks like {repo.STARTERS[result['starter']]}: ws pack add {result['starter']} adds a few starter rules (optional).")
                 if repo.plugin_duplicates(Path(result['root']), only=result.get('repo')):
@@ -692,9 +729,14 @@ def _main(argv=None):
             try:
                 report = core.doctor(root, a.mcp)
             except (OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
-                problem = f'workspace.json is unreadable ({exc}); fix or restore it, or run ws start --undo in a started repo.'
+                failed = getattr(exc, 'filename', None) if isinstance(exc, OSError) else None
+                if failed and Path(str(failed)).name != 'workspace.json':  # name the file that failed, not workspace.json
+                    problem = f'{failed} is unreadable ({exc.strerror or exc}); fix its permissions or move it, then run ws doctor again.'
+                else: problem = f'workspace.json is unreadable ({exc}); fix or restore it, or run ws start --undo in a started repo.'
                 report = core.doctor(None, a.mcp)
             if problem: report['workspace_error'] = problem
+            from . import rules_audit
+            report['broad_allows'] = rules_audit.broad_allows()  # user-level allows apply to every project; advice only, the verdict stays
             if a.json and not a.text: print(json.dumps(core.printable_tree(report), indent=2, ensure_ascii=False))
             else: out(text_doctor(report) if a.text or human() else report)
             return 0
@@ -703,6 +745,10 @@ def _main(argv=None):
             report = trace_checks.check_file(a.transcript, a.client, a.protect)
             out(trace_checks.text(report) if not a.json and (a.text or human()) else report)
             return 0 if report['passed'] else 1
+        if a.cmd == 'stage-hunk':  # git only: no workspace needed
+            from . import stage_hunk
+            out(f'Staged hunk: {stage_hunk.stage_hunk(a.repo, a.file, a.match)}')
+            return 0
         if a.cmd == 'audit':
             from . import audit
             report = audit.audit(a.repo)
@@ -897,7 +943,10 @@ def _main(argv=None):
                 result = core.upgrade_workspace(root, False, result['changes'])  # refuses if the plan changed since the preview
                 if applied and not getattr(a, 'json', False):
                     print(upgrade.migration_result(root, result), file=sys.stderr)
-            out({'pending_review': result['pending'], 'backups': result['backups']})
+            if getattr(a, 'json', False) or os.environ.get('WS_JSON'): out({'pending_review': result['pending'], 'backups': result['backups']})
+            else:  # people get short lines, and nothing for an empty list; the JSON block is for --json (or WS_JSON=1)
+                if result['pending']: out(f"Pending review: {len(result['pending'])} file(s): {', '.join(result['pending'])}")
+                if result['backups']: out(f"Backups: {len(result['backups'])} file(s) under {'/'.join(result['backups'][0].split('/')[:3])}")
             if not a.dry_run and result['changes']: print(RELOAD_NOTE, file=sys.stderr)  # only when files were written
             return 0
         if a.cmd == 'assist':
@@ -1051,14 +1100,14 @@ def _main(argv=None):
                 result['note'] = 'Created, not claimed. Use this ID when saving; no-ID commands may use an existing branch task.'
                 result['next'] = [f'ws claim {a.id}', f'ws checkpoint {a.id} --status in_progress --next "<exact next step>"']
                 out(result)
-            elif a.action == 'list': out(core.task_list(root))
+            elif a.action == 'list': out([core.shown_task(t, human()) for t in core.task_list(root)])
             elif a.action == 'next':
                 worker = a.worker or os.environ.get('USER') or os.environ.get('USERNAME')
                 if not worker: raise core.WsError('Set USER (USERNAME on Windows) or pass --worker.')
                 out(core.claim_next(root, worker))
             elif a.action == 'find':
                 from .answers import read_result
-                out(read_result(core.task_find(root, a.ref), 'ws task show <ID> --section "Next action"'))
+                out(read_result([core.shown_task(t, human()) for t in core.task_find(root, a.ref)], 'ws task show <ID> --section "Next action"'))
             elif a.action == 'depend': out(core.task_depend(root, a.id, a.on))
             elif a.action == 'sha': out(core.task_read(root, a.id)['sha'])
             elif a.action == 'criteria': out(core.task_criteria(root, a.id, a.step, a.value, a.evidence))
@@ -1080,9 +1129,9 @@ def _main(argv=None):
                 out(res['text'] if 'text' in res else res)
         elif a.cmd == 'next':
             res = core.task_next(root)
-            if a.json: out(res)
+            if a.json: out({**res, 'ready': [{**r, 'title': core.shown(r['title'])} for r in res['ready']]})
             else:
-                lines = [f"{t['id']} {t['status']} {t['title']}" + (f" (unblocks: {', '.join(t['unblocks'])})" if t['unblocks'] else '')
+                lines = [f"{t['id']} {t['status']} {core.shown(t['title'], 200)}" + (f" (unblocks: {', '.join(t['unblocks'])})" if t['unblocks'] else '')
                          for t in res['ready']] or ['No ready tasks.']
                 if res['waiting']: lines.append(f"{res['waiting']} waiting on dependencies")
                 out('\n'.join(lines))
@@ -1101,7 +1150,8 @@ def _main(argv=None):
             if command:
                 if a.status is not None: raise core.WsError('With a command, status comes from its exit code; omit `--status`.')
                 from . import check as check_command
-                return check_command.run(root, a.id, command, a.next, a.expected_sha, a.worker, a.token, notes)
+                if a.tail is not None and a.tail < 0: raise core.WsError('--tail needs a number of lines, 0 or more.')
+                return check_command.run(root, a.id, command, a.next, a.expected_sha, a.worker, a.token, notes, a.tail)
             if a.status is None: raise core.WsError('Without a command, pass `--status` as with `ws checkpoint`.')
             out(core.checkpoint(root, a.id, a.status, a.next or '', a.expected_sha, a.worker, a.token, notes))
         elif a.cmd == 'checkpoint':
@@ -1145,15 +1195,21 @@ def _main(argv=None):
                 from . import user_standing
                 user = user_standing.list_rules()
                 repo_rules = core.standing_rules(root)
-                lines = [f'User {i}. {rule}' for i, rule in enumerate(user, 1)]
-                lines += [f'Workspace {i}. {rule}' for i, rule in enumerate(repo_rules, 1)]
+                lines = [f'User {i}. {core.shown(rule, 400)}' for i, rule in enumerate(user, 1)]
+                lines += [f'Workspace {i}. {core.shown(rule, 400)}' for i, rule in enumerate(repo_rules, 1)]
                 out('\n'.join(lines) or 'No standing rules.'); return 0
             if a.action == 'review':
                 out(core.lesson_review(root, a.days)); return 0
+            if a.action == 'suggest':
+                from . import lesson_suggest
+                result = lesson_suggest.collect(root)
+                if a.json: print(json.dumps(core.printable_tree(result), indent=2, ensure_ascii=False))
+                else: out(lesson_suggest.render(result))
+                return 0
             if a.action == 'promote':
                 from . import lesson_rules
                 out(lesson_rules.promote(root, a.id)); return 0
-            out(core.lesson_add(root, a.text, a.tag, a.path, a.area, a.always) if a.action == 'add' else '\n'.join(core.lesson_search(root, a.query)) or 'No lessons match.')
+            out(core.lesson_add(root, a.text, a.tag, a.path, a.area, a.always) if a.action == 'add' else '\n'.join(core.lesson_lines_shown(core.lesson_search(root, a.query))) or 'No lessons match.')
             if a.action == 'add' and a.team:
                 from . import sharing
                 with saved_locally(): share_gate(sharing.standalone(root, 'lesson', a.text))

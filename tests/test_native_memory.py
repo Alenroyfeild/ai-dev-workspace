@@ -157,6 +157,16 @@ class ImportTests(NativeBase):
         self.assertEqual(native.collect(self.root, 'codex'), [])
         self.assertIn('skipped', native.codex_goals(self.root))
 
+    def test_unreadable_goals_file_shows_the_sqlite_error(self):
+        core.claim(self.root, 'T-1', 'fixture'); core.checkpoint(self.root, 'T-1', 'in_progress', 'Inspect')
+        self.codex.mkdir(exist_ok=True)
+        (self.codex / 'goals_1.sqlite').write_bytes(b'not sqlite' * 20)
+        skipped = native.codex_goals(self.root)['skipped']
+        self.assertRegex(skipped, r'^goals_1\.sqlite: unreadable - .+')
+        self.assertLessEqual(len(skipped), 160)
+        self.assertNotIn(str(self.home), skipped)
+        self.assertIn('Codex goals: skipped (goals_1.sqlite: unreadable - ', cli.text_doctor(core.doctor(self.root)))
+
     def test_cli_import_native(self):
         self.memory(self.claude_dir(self.repo), 'r', 'cli rule')
         with mock.patch('builtins.print') as output:

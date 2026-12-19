@@ -11,10 +11,10 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from . import core, setup, upgrade, memory_import, safe_delete
+from . import core, setup, upgrade, memory_import, safe_delete, codex_rules
 
 LINK = '.ws-start.json'
-FILES = ('CLAUDE.local.md', 'AGENTS.override.md', '.claude/settings.local.json', '.codex/hooks.json', '.mcp.json', '.codex/config.toml', '.codex/config.toml.ws-backup', '.cursor/hooks.json', '.cursor/mcp.json', '.cursor/rules/ws-current-task.mdc', '.github/hooks/ws.json', '.github/copilot-instructions.md', '.vscode/mcp.json', '.gemini/settings.json', 'GEMINI.md', '.agents/mcp_config.json', '.agents/hooks.json')
+FILES = ('CLAUDE.local.md', 'AGENTS.override.md', '.claude/settings.local.json', '.codex/hooks.json', '.mcp.json', '.codex/config.toml', '.codex/config.toml.ws-backup', '.cursor/hooks.json', '.cursor/mcp.json', '.cursor/rules/ws-current-task.mdc', '.github/hooks/ws.json', '.github/copilot-instructions.md', '.vscode/mcp.json', '.gemini/settings.json', 'GEMINI.md', '.agents/mcp_config.json', '.agents/hooks.json', codex_rules.NAME)
 
 
 def path(repo, name):
@@ -107,7 +107,7 @@ def restore_file(repo, state, name):
         if name == '.cursor/hooks.json' and rest.get('version') == WS_CURSOR_VERSION and 'version' not in (base or {}) and rest.get('hooks') == (base or {}).get('hooks'): del rest['version']
         if old is None and not rest: target.unlink(missing_ok=True)
         elif old is not None and rest == base: core.atomic_write(target, old)  # no user additions: byte-exact restore
-        else: core.atomic_write(target, (json.dumps(rest, indent=2) + '\n').encode())
+        else: core.atomic_write(target, _dump_json(rest, current))
         del state['files'][name]
         return True
     if (current is None and old is not None) or (current is not None and current != old and hashlib.sha256(current).hexdigest() != entry['sha']): return False
@@ -118,6 +118,8 @@ def restore_file(repo, state, name):
 
 
 def undo(repo, state):
+    for name in state['files']:  # a file too deeply nested to read stops the undo before anything is removed
+        if name in JSON_FILES and path(repo, name).is_file(): stripped(name, path(repo, name).read_bytes())
     exclude, block = exclusions(repo, state)
     kept = []
     config = state['files'].get('.codex/config.toml')
@@ -282,8 +284,8 @@ def claude_plugin_enabled(repo, recorded=''):
     value = None
     user = Path(os.environ.get('CLAUDE_CONFIG_DIR') or recorded or Path.home() / '.claude')  # Claude Code honours CLAUDE_CONFIG_DIR
     for settings in (user / 'settings.json', repo / '.claude/settings.json', repo / '.claude/settings.local.json'):
-        try: plugins = json.loads(settings.read_text(encoding='utf-8-sig')).get('enabledPlugins')  # -sig: PowerShell 5 writes a BOM
-        except (OSError, ValueError, AttributeError): continue
+        try: plugins = core.json_loads(settings.read_text(encoding='utf-8-sig')).get('enabledPlugins')  # -sig: PowerShell 5 writes a BOM
+        except (OSError, ValueError, AttributeError, RecursionError): continue
         if isinstance(plugins, dict) and isinstance(plugins.get(PLUGIN), bool): value = plugins[PLUGIN]
     return value is True
 
@@ -327,8 +329,11 @@ def wiring_status(root):
     except (OSError, ValueError):
         return result
     for project in projects:
-        version, blockers, missing = None, [], []
+        version, blockers, missing, started = None, [], [], True
         try:
+            if not path(project, LINK).exists():
+                started = False  # declared but never wired: nothing is blocking it, ws start there wires it
+                raise FileNotFoundError(LINK)
             state = load(project)
             version = state.get('kit_version')
             if not isinstance(version, str):
@@ -349,10 +354,11 @@ def wiring_status(root):
                     continue
                 blockers.append(name)
         except (OSError, ValueError, TypeError, KeyError):
-            blockers.append(LINK)
+            if started:
+                blockers.append(LINK)
         result.append(dict(repo=str(project), kit_version=version,
                            current=version == current_version, blocked_by=sorted(set(blockers)),
-                           missing=sorted(set(missing))))
+                           missing=sorted(set(missing)), started=started))
     return result
 
 
@@ -378,7 +384,9 @@ def codex_pending(root, check_global=True):
     global_connected = core.client_connected(root, 'codex', global_only=True)
     if check_global and global_connected: return []
     def status(p):  # a corrupt start record must not crash doctor; ws start reports it
-        try: return load(p).get('codex_status')
+        try:
+            record = load(p)
+            return record.get('codex_status') if 'codex' in record.get('assistants', ['claude', 'codex']) else None  # an unselected client has no pending step
         except (OSError, ValueError, core.WsError): return None
     return [str(p / '.codex/config.toml') for p in core.read_roots(root)[1:]
             if (p / LINK).is_file() and status(p) in (('manual step pending', 'connected via global config') if global_connected else ('manual step pending',))]
@@ -453,14 +461,27 @@ def _user_entries(entries):
     return out
 
 
+def _too_deep(name):
+    return f'Repo setup stopped; nothing was changed. {name} is nested too deeply to read. Fix or move that file, then run ws start (or ws start --undo) again.'
+
+
+def hook_shape_problem(data):
+    """Why a hook file's `hooks` cannot be merged into (text, or an event that is not a list), else ''. ws leaves such a file alone."""
+    if not isinstance(data, dict) or 'hooks' not in data: return ''
+    if not isinstance(data['hooks'], dict): return '"hooks" is not an object'
+    return next((f'"{event}" is not a list' for event, groups in data['hooks'].items() if not isinstance(groups, list)), '')
+
+
 def stripped(name, raw, before=None):
     """The JSON file's data without the hooks and MCP server ws wrote (user keys stay); None if it is not a JSON object.
     `before` is the file as it was before ws: an event or container the user already had stays even when ws's removal empties it."""
-    try: data = json.loads(raw)
-    except ValueError: return None
+    try: data = core.json_loads(raw.decode('utf-8-sig') if isinstance(raw, bytes) else raw)
+    except core.JsonTooDeep: raise core.WsError(_too_deep(name)) from None
+    except (ValueError, UnicodeError): return None
     if not isinstance(data, dict): return None
-    try: had = json.loads(before) if before else {}
-    except ValueError: had = {}
+    if name in HOOK_FILES and hook_shape_problem(data): return None  # not wired, and not ours to rewrite: treated like a file that is not JSON
+    try: had = core.json_loads(before.decode('utf-8-sig') if isinstance(before, bytes) else before) if before else {}
+    except (ValueError, UnicodeError): had = {}
     had = had if isinstance(had, dict) else {}
     had_hooks = had.get('hooks') if isinstance(had.get('hooks'), dict) else {}
     hooks = data.get('hooks')
@@ -489,8 +510,8 @@ def _other_kit_here(repo):
     except (OSError, ValueError, core.WsError): return False
     mine = (core.KIT / 'bin/ws').resolve()
     for name in names:
-        try: data = json.loads((repo / name).read_text(encoding='utf-8-sig'))
-        except (OSError, ValueError): continue
+        try: data = core.json_loads((repo / name).read_text(encoding='utf-8-sig'))
+        except (OSError, ValueError, RecursionError): continue
         for command in _strings(data.get('hooks') if isinstance(data, dict) else None):
             parts = _ws_hook_parts(command)
             if parts and Path(parts[1]).name == 'ws' and Path(parts[1]).exists() and Path(parts[1]).resolve() != mine: return True
@@ -505,10 +526,24 @@ def stale_hooks(root):
         try: names = [n for n in load(repo)['files'] if n in HOOK_FILES]
         except (OSError, ValueError, core.WsError): continue
         for name in names:
-            try: data = json.loads((repo / name).read_text(encoding='utf-8-sig'))
-            except (OSError, ValueError): continue
+            try: data = core.json_loads((repo / name).read_text(encoding='utf-8-sig'))
+            except (OSError, ValueError, RecursionError): continue
             missing = next(filter(None, (_missing_in_hook(c, root) for c in _strings(data.get('hooks') if isinstance(data, dict) else None))), '')
             if missing: found.append({'repo': str(repo), 'file': name, 'missing': missing})
+    return found
+
+
+def unwired_hooks(root):
+    """Hook files ws start recorded whose `hooks` has the wrong type, so no hook runs; ws start and ws start --undo leave them untouched."""
+    found = []
+    for repo in core.read_roots(root)[1:]:
+        if not (repo / LINK).is_file(): continue
+        try: names = [n for n in load(repo)['files'] if n in HOOK_FILES]
+        except (OSError, ValueError, core.WsError): continue
+        for name in names:
+            try: problem = hook_shape_problem(core.json_loads((repo / name).read_text(encoding='utf-8-sig')))
+            except (OSError, ValueError, RecursionError): continue
+            if problem: found.append({'repo': str(repo), 'file': name, 'problem': problem})
     return found
 
 
@@ -597,8 +632,24 @@ def branch_task(root, repo, branch):
     return name
 
 
+BOM = b'\xef\xbb\xbf'
+
+
+def _dump_json(data, like):
+    """Merged JSON bytes; a user file that began with a UTF-8 BOM (`like` = its bytes) keeps it."""
+    return _bom_run(like) + (json.dumps(data, indent=2) + '\n').encode()
+
+
+def _bom_run(like):
+    """The exact run of leading BOMs of `like` (empty for none), so a doubled BOM survives too."""
+    run, data = b'', like or b''
+    while data.startswith(BOM): run, data = run + BOM, data[len(BOM):]
+    return run
+
+
 def _json(text, name):
-    try: return json.loads(text)
+    try: return core.json_loads(text)
+    except core.JsonTooDeep: raise core.WsError(_too_deep(name)) from None
     except ValueError as exc: raise core.WsError(f'Repo setup stopped; nothing was changed. {name} is not valid JSON ({exc}); JSON comments are not supported. Fix or move that file, then run ws start again.') from None
 
 
@@ -644,8 +695,11 @@ def render(repo, root, clients, prior, plugin=False):
         if 'version' in generated: data.setdefault('version', generated['version'])
         for event, entries in generated['hooks'].items():
             if not isinstance(hooks.get(event, []), list): raise core.WsError('Invalid local hook event: ' + name)
-            hooks[event] = hooks.get(event, []) + entries
-        desired[name] = (json.dumps(data, indent=2) + '\n').encode()
+            have = [h.get('command', '') for g in hooks.get(event, []) if isinstance(g, dict) for h in (g.get('hooks') if isinstance(g.get('hooks'), list) else [g]) if isinstance(h, dict)]
+            # A user's own wrapper that already runs this ws hook stays the only one; adding ours would remind twice.
+            entries = [e for e in entries if not any(upgrade._wraps_hook(c, h.get('command', ''), repo) for c in have if isinstance(c, str) for h in (e.get('hooks') if isinstance(e.get('hooks'), list) else [e]) if isinstance(h, dict))]
+            if entries: hooks[event] = hooks.get(event, []) + entries
+        desired[name] = _dump_json(data, prior(name))
     for client in clients:
         if client == 'codex' or plugin and client == 'claude': continue  # the plugin brings the MCP server
         name, key = core.MCP_LOCATIONS['vscode' if client == 'copilot' else client]
@@ -653,7 +707,10 @@ def render(repo, root, clients, prior, plugin=False):
         if not isinstance(data, dict) or not isinstance(data.get(key, {}), dict): raise core.WsError('Invalid MCP settings: ' + name)
         servers = data.setdefault(key, {})
         if 'ai-dev-workspace' in servers: raise core.WsError('Existing workspace MCP entry in ' + name + '; review it before ws start.')
-        servers['ai-dev-workspace'] = core.mcp_command(root); desired[name] = (json.dumps(data, indent=2) + '\n').encode()
+        servers['ai-dev-workspace'] = core.mcp_command(root); desired[name] = _dump_json(data, desired[name] if name in desired else prior(name))
+    if (Path(root) / 'workspace.json').is_file() and codex_rules.wanted(hook_packs(root), clients):  # Codex enforces these itself; the guard hook stays the full check
+        previous = prior(codex_rules.NAME) or b''
+        desired[codex_rules.NAME] = previous + (b'\n' if previous and not previous.endswith(b'\n') else b'') + codex_rules.render()
     return desired
 
 
@@ -907,7 +964,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
         if entry is None: return path(repo, name).read_bytes() if path(repo, name).exists() else None  # not written by ws yet: start from what is there, like start()
         if name in JSON_FILES and basis[name] is not None:  # rebuild from the current file minus ws's entries, so user keys survive
             data = stripped(name, basis[name], base64.b64decode(entry['before']) if entry.get('before') else None)
-            if data is not None: return json.dumps(data).encode()
+            if data is not None: return _bom_run(basis[name]) + json.dumps(data).encode()
         return base64.b64decode(entry['before']) if entry.get('before') else None
     off = bool(state.get('plugin')) and not plugin  # the plugin was switched off since ws start: its Claude files must come back
     hint = ' The Claude plugin is no longer enabled, so ws must restore its Claude hooks and MCP entry: enable the plugin again, or move your file aside (or run ws start --undo) and rerun ws start.'
@@ -932,6 +989,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
     new = {n: before(n) for n in desired if n not in state['files']}  # what render() saw, to catch an edit while confirming
     changes = {n: data for n, data in desired.items() if n not in keep and (n in new or path(repo, n).read_bytes() != data)}
     gone = [n for n in WITHOUT_PLUGIN if 'claude' in clients and n in state['files'] and n not in desired and n not in keep]
+    gone += [n for n in (codex_rules.NAME,) if 'codex' in clients and n in state['files'] and n not in desired and n not in keep]  # guards pack removed
     for name in keep:
         if name not in current: print('Kept your edits, not refreshed: ' + str(repo / name), file=sys.stderr)
     quiet = yes and not dry_run and not diff
@@ -950,7 +1008,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
             entry = state['files'][name]
             original = base64.b64decode(entry['before']) if entry.get('before') else b''
             rest = stripped(name, old, original) if name in JSON_FILES else None
-            data = (json.dumps(rest, indent=2) + '\n').encode() if rest is not None else original
+            data = _dump_json(rest, old) if rest is not None else original
             show_wiring(name, old, data, quiet)
         if quiet: print(QUIET_HINT, file=sys.stderr)
         tracked = subprocess.run(['git', '-C', str(repo), 'ls-files', '--', LINK, *changes, *gone], capture_output=True, encoding='utf-8', errors='replace', check=True).stdout.strip()
@@ -976,7 +1034,8 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
     # Kept (user-edited) files stay pending unless customized-but-current: the version moves only once every recorded file is current. Packs and plugin describe the hook/MCP files only,
     # so they move as soon as none of those is kept; otherwise a stale value would hide a later flip back (the rest was already rewritten).
     if selected is None and not set(keep) - set(current): state['kit_version'] = core.kit_meta()['version']
-    if selected is None and not {*HOOK_FILES, '.mcp.json'} & set(keep): state['hook_packs'] = hook_packs(root); state['plugin'] = plugin
+    covered = selected is None or set(state.get('assistants', ['claude', 'codex'])) <= set(selected)  # a narrower run leaves other clients' hook files untouched
+    if covered and not {*HOOK_FILES, '.mcp.json'} & set(keep): state['hook_packs'] = hook_packs(root); state['plugin'] = plugin
     if claude_dir(): state['claude_config_dir'] = claude_dir()  # kept when a later shell lacks CLAUDE_CONFIG_DIR
     core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
     return sorted({*changes, *gone})
@@ -1034,7 +1093,7 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
             core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
         if not partial and not newer and (selected is None or 'codex' in selected) and ('codex' in state.get('assistants', ['claude', 'codex']) or 'codex' in additions) and '.codex/config.toml' not in state['files']:  # a newer setup is never changed
             if not upgrade_codex(repo, root, state, yes, dry_run): return None
-        return dict(root=str(root), repo=str(repo), already=True, partial=partial, refreshed=refreshed, assistants=state.get('assistants', ['claude', 'codex']), task=task, branch=current, codex_status=state.get('codex_status', 'connected'))
+        return dict(root=str(root), repo=str(repo), already=True, partial=partial, refreshed=refreshed, assistants=state.get('assistants', ['claude', 'codex']), task=task, branch=current, codex_status=state.get('codex_status', 'connected'), cli_found=core.cli_found())
     if remove: raise core.WsError('No repo setup to undo; run ws start first.')
     root = Path(workspace).expanduser().resolve() if workspace else (Path.home() / '.ai-dev-workspace' / repo.name).resolve()
     if root == repo or repo in root.parents: raise core.WsError('Choose a workspace outside the repo with ws start --workspace <dir>.')
@@ -1106,4 +1165,4 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
                 core.atomic_write(target, core.set_meta(core.set_section(text, 'Next action', ''), {'status': 'in_progress'}))
     memory_import.apply(root, repo, task, imports)
     state['complete'] = True; core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
-    return dict(root=str(root), repo=str(repo), already=False, assistants=[c for c in clients if not (plugin and c == 'claude')] + (['claude (plugin)'] if plugin else []), task=task, branch=current, codex_status=state['codex_status'], starter=starter(repo, root))
+    return dict(root=str(root), repo=str(repo), already=False, assistants=[c for c in clients if not (plugin and c == 'claude')] + (['claude (plugin)'] if plugin else []), task=task, branch=current, codex_status=state['codex_status'], cli_found=core.cli_found(), starter=starter(repo, root))

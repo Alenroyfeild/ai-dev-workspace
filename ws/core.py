@@ -116,7 +116,30 @@ STATUS_ALIASES = {'in-progress': 'in_progress', 'inprogress': 'in_progress', 'in
                   'wip': 'in_progress', 'started': 'in_progress', 'active': 'in_progress', 'delegated': 'in_progress', 'complete': 'done', 'completed': 'done', 'merged': 'done',
                   'closed': 'done', 'finished': 'done', 'queued': 'ready', 'todo': 'ready', 'to-do': 'ready', 'open': 'ready',
                   'waiting': 'blocked', 'on-hold': 'blocked', 'on hold': 'blocked', 'in-review': 'review', 'in review': 'review',
-                  'diagnosed': 'review'}
+                  'diagnosed': 'review', 'investigating': 'in_progress', 'superseded': 'done'}
+
+
+def status_alias_problems(cfg):
+    """Errors for workspace.json `status_aliases` (word -> canonical status); one line names each bad entry."""
+    raw = cfg.get('status_aliases') if isinstance(cfg, dict) else None
+    if raw is None: return []
+    if not isinstance(raw, dict): return ['workspace.json status_aliases must be an object like {"wip": "in_progress"}']
+    return [f'workspace.json status_aliases: "{k}" maps to {v!r}, which is not a standard status (use one of: {", ".join(STATUSES)})'
+            for k, v in raw.items() if not isinstance(v, str) or v not in STATUSES]
+
+
+def status_aliases(root):
+    """Built-in STATUS_ALIASES merged with workspace.json `status_aliases`; the user's words win. Bad entries are skipped
+    here (validate and fix-status report them)."""
+    merged = dict(STATUS_ALIASES)
+    try: cfg = config(Path(root))
+    except (OSError, ValueError, WsError): return merged
+    raw = cfg.get('status_aliases') if isinstance(cfg, dict) else None
+    if isinstance(raw, dict):
+        merged.update({str(k).strip().lower(): v for k, v in raw.items() if isinstance(v, str) and v in STATUSES})
+    return merged
+
+
 ID_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,79}')
 SECRET_RE = re.compile(
     # Marker only: redact() splices whole key blocks (linear); this still locates a key for line numbers.
@@ -125,20 +148,31 @@ SECRET_RE = re.compile(
     # Bounded dot precheck keeps repeated eyJ- fast; a recognized header/payload prefix hides the whole token.
     r'|\beyJ(?=.{1,4097}\.)[A-Za-z0-9_-]{1,4096}\.[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*'
     # Provider tokens recognisable by prefix alone. The group may also end on a `-` (Google keys can).
-    r'|\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{40,}'  # GitHub
-    r'|sk-[A-Za-z0-9_-]{20,}'  # OpenAI-style, Anthropic (sk-ant-)
+    # No leading \b: a token glued to letters, digits or `_` (logs, minified output) must still be hidden. The prefix, charset
+    # and minimum length stay, so short look-alikes do not match. Plain `sk-` keeps `\b` (`risk-assessment-for-the-release` must
+    # stay readable); only `sk-ant-`, `sk-proj-` and `sk-svcacct-` are distinctive enough to match glued.
+    r'|(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{40,}'  # GitHub
+    r'|sk-(?:ant|proj|svcacct)-[A-Za-z0-9_-]{20,}'  # Anthropic, OpenAI project/service keys: distinctive, so also glued
+    r'|(?<![A-Za-z0-9_])sk\.ant\.[A-Za-z0-9_.-]{20,}'  # Anthropic with dots for dashes; boundary because `.` joins identifiers
+    r'|\bsk-[A-Za-z0-9_-]{20,}'  # OpenAI-style; plain sk- keeps its word boundary (risk-, task-, disk-)
     r'|xox[abcdeprs]-[A-Za-z0-9-]{10,}'  # Slack
-    r'|AKIA[0-9A-Z]{16}'  # AWS access key ID
+    r'|A(?:KIA|SIA)[0-9A-Z]{16}'  # AWS access key ID (AKIA) and temporary one (ASIA)
     r'|glpat-[A-Za-z0-9_-]{20,}'  # GitLab
     r'|AIza[0-9A-Za-z_-]{35}'  # Google API key
     r'|npm_[A-Za-z0-9]{36}'  # npm
     r'|hf_[A-Za-z0-9]{30,}'  # Hugging Face
-    r'|[rs]k_(?:live|test)_[A-Za-z0-9]{20,})(?:\b|(?<=-))'  # Stripe
+    r'|[prs]k_(?:live|test)_[A-Za-z0-9]{20,})(?:\b|(?<=-))'  # Stripe (pk_ is public but names the account: hidden like AIza)
     r'|https://(?:(?i:hooks\.slack\.com)/(?:services|workflows|triggers)/[A-Za-z0-9/_-]{20,512}|(?i:discord(?:app)?\.com)/api/webhooks/[0-9]{1,25}/[A-Za-z0-9_-]{20,512})'  # Slack/Discord webhook URLs
-    r'|(?<!claim_)(?i:(?:api[_-]?key|token|secret|password)["\']?\s*[:=]\s*["\']?)[A-Za-z0-9/+_.-]{12,}'
-    r'|(?i:authorization["\']?\s*[:=]\s*["\']?(?:basic|bearer|digest|token)\s+)[^\s"\']{8,}'
+    r'|(?<!claim_)(?i:(?:api[_-]?key|token|secret|password)(?:\\*["\'])?\s*[:=]\s*(?:\\*["\'])?)[A-Za-z0-9/+_.-]{12,}'
+    r'|(?i:authorization(?:\\*["\'])?\s*[:=]\s*(?:\\*["\'])?(?:basic|bearer|digest|token)\s+)[^\s"\']{8,}'
     # .env-style names ending in KEY/TOKEN/SECRET/PASSWORD; upper case only, so prose is left alone.
     r'|(?<![A-Za-z0-9_])[A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD)\s*=\s*(?:"[^"\n]*"|\'[^\'\n]*\'|[^\s"\']+)', re.S)
+# 6-11 characters: needs a digit and a letter, is not a bare version (`v1.2.3`), and is not followed by `(`/`[`, so words, type
+# hints, calls, numbers, dates and versions (`max_token=128000`, `token: 2026-12-18`) stay readable.
+# Its own regex, applied by redact() after SECRET_RE: inside SECRET_RE it could start before (and so swallow the start of) a
+# glued webhook or token, leaving the rest in clear. As a second pass it only turns visible characters into [REDACTED].
+SHORT_SECRET_RE = re.compile(
+    r'(?<!claim_)(?i:(?:api[_-]?key|token|secret|password)(?:\\*["\'])?\s*[:=]\s*(?:\\*["\'])?)(?=[A-Za-z0-9/+_.-]*\d)(?=[A-Za-z0-9/+_.-]*[A-Za-z])(?!v?\d+(?:\.\d+)+(?![A-Za-z0-9/+_.(\[-]))[A-Za-z0-9/+_.-]{6,11}(?![A-Za-z0-9/+_.(\[-])', re.S)
 PRIVATE_KEY_BEGIN_RE = re.compile(r'-----BEGIN ([^-]*PRIVATE KEY(?: BLOCK)?)-----')
 URL_CREDENTIALS_RE = re.compile(r'(?<=[A-Za-z0-9+.-])(://)[^\s/@:]+:[^\s/@]+@')  # anchored on `://`: no rescan of a long scheme-like run
 PRIVATE_TAG_RE = re.compile(r'<\s{0,64}(?:(/)\s{0,64}private\b[^>]{0,256}>|private\b)', re.I)  # opener prefix fails closed for long attributes; group 1 = complete closer
@@ -179,7 +213,7 @@ def redact_private_keys(text, keep_lines=False):
 
 
 def redact(text):
-    return URL_CREDENTIALS_RE.sub(r'\1[REDACTED]@', SECRET_RE.sub('[REDACTED]', redact_private_keys(text)))
+    return URL_CREDENTIALS_RE.sub(r'\1[REDACTED]@', SHORT_SECRET_RE.sub('[REDACTED]', SECRET_RE.sub('[REDACTED]', redact_private_keys(text))))
 
 
 # Terminal control sequences: string types (OSC, DCS, SOS, PM, APC) end at BEL or ST on the same line, so an unterminated one
@@ -200,6 +234,55 @@ def printable(text):
     """Printed text: control sequences removed. Stripping can join the halves of a token an escape split, so changed text is redacted again."""
     clean = strip_terminal(text)
     return text if clean == text else redact(clean)
+
+
+def _diagnostic_tail(text, limit=400):
+    """Clean subprocess diagnostics before clipping, so a partial credential cannot escape."""
+    if isinstance(text, bytes):
+        text = text.decode('utf-8', 'replace')
+    return redact(strip_terminal(text or '')).strip()[-limit:]
+
+
+def shown(text, limit=None):
+    """Text from a note, task or config that is about to be printed: controls removed, secrets and <private> spans hidden,
+    then cut to `limit` characters (the start is kept; a cut ends in `...`). No limit: nothing is cut (JSON output)."""
+    if not isinstance(text, str): return text
+    text = strip_private(redact(strip_terminal(text)))
+    return text if limit is None or len(text) <= limit else text[:limit] + '...'
+
+
+SECRET_FLAG_RE = re.compile(r'(?i)key|token|secret|passw|auth|credential')
+
+
+def shown_argv(args, limit=200):
+    """`shown` for each argument of a command line. Secret-named flags (a flag whose name holds key, token, secret, passw,
+    auth or credential) hide their value: `--flag=VALUE` prints `--flag=[REDACTED]` whatever the length, and in `--flag VALUE`
+    the next argument is hidden unless it starts with `-` (that is another flag, not a value)."""
+    out, hide = [], False
+    for arg in args:
+        flag = isinstance(arg, str) and arg.startswith('-')
+        name, equals, _ = arg.partition('=') if flag else ('', '', '')
+        secret = flag and bool(SECRET_FLAG_RE.search(name))
+        if hide and isinstance(arg, str) and not flag: out.append('[REDACTED]')
+        elif secret and equals: out.append(f'{name}=[REDACTED]')
+        else: out.append(shown(arg, limit))
+        hide = secret and not equals
+    return out
+
+
+def shown_tree(value, limit=500):
+    """`shown` for every string inside JSON-shaped data (keys and structure stay)."""
+    if isinstance(value, str): return shown(value, limit)
+    if isinstance(value, dict): return {k: shown_tree(v, limit) for k, v in value.items()}
+    if isinstance(value, (list, tuple)): return [shown_tree(v, limit) for v in value]
+    return value
+
+
+def shown_task(task, capped=True):
+    """A task_list row ready to print: title, claim text and next action cleaned (capped for text display, whole for JSON)."""
+    cap = (lambda n: n) if capped else (lambda n: None)
+    return {**task, 'title': shown(task['title'], cap(200)), 'claimed_by': shown(task['claimed_by'], cap(80)),
+            'claim': shown(task['claim'], cap(200)), 'next': shown(task['next'], cap(200))}
 
 
 def printable_tree(value):
@@ -287,9 +370,38 @@ def find_root(start=None):
     raise WsError('No workspace.json found here or above. In a git repo run `ws start`; otherwise `ws init <dir>`, or set WS_ROOT.')
 
 
+class JsonTooDeep(WsError):
+    """The JSON text nests deeper than any real config; refused before the decoder can exhaust the stack."""
+
+
+MAX_JSON_DEPTH = 200
+
+
+def _check_json_depth(text, limit=MAX_JSON_DEPTH):
+    """Linear scan of bracket nesting that skips strings, so the verdict does not depend on how deep the Python stack is."""
+    depth = 0
+    in_string = escaped = False
+    for ch in text:
+        if in_string:
+            if escaped: escaped = False
+            elif ch == '\\': escaped = True
+            elif ch == '"': in_string = False
+        elif ch == '"': in_string = True
+        elif ch in '[{':
+            depth += 1
+            if depth > limit: raise JsonTooDeep(f'nested too deeply (more than {limit} levels)')
+        elif ch in ']}': depth -= 1
+
+
 def json_loads(text):
-    """json.loads that tolerates a UTF-8 BOM, which Windows PowerShell 5.1 and some editors put at the start of a file."""
-    return json.loads(text.lstrip('\ufeff'))
+    """json.loads that tolerates a UTF-8 BOM, which Windows PowerShell 5.1 and some editors put at the start of a file.
+    Input nested deeper than MAX_JSON_DEPTH raises JsonTooDeep (a ValueError) instead of a RecursionError."""
+    if isinstance(text, (bytes, bytearray)): text = bytes(text).decode('utf-8-sig')
+    text = text.lstrip('\ufeff')
+    # Raises only at depth > MAX_JSON_DEPTH; depth <= bracket count, so a count <= the limit cannot raise: skip the scan.
+    if text.count('[') + text.count('{') > MAX_JSON_DEPTH: _check_json_depth(text)
+    try: return json.loads(text)
+    except RecursionError: raise JsonTooDeep('nested too deeply') from None
 
 
 def stdin_json():
@@ -385,7 +497,7 @@ MAX_READ_BYTES = 50 * 1024 * 1024
 
 def read_lenient(path):
     """Display read: a stray non-UTF-8 byte becomes U+FFFD instead of crashing the command."""
-    return Path(path).read_text(encoding='utf-8', errors='replace')
+    return Path(path).read_text(encoding='utf-8-sig', errors='replace')
 
 
 def read_exact(path):
@@ -416,7 +528,7 @@ def read_text(path, roots=None, errors='replace', preserve_newlines=False):
             if not stat.S_ISREG(os.fstat(source.fileno()).st_mode): raise WsError('Non-regular file refused; run ws doctor.')
             data = source.read(MAX_READ_BYTES + 1)
         if len(data) > MAX_READ_BYTES: raise WsError('Read exceeds 50 MB; run ws digest on a smaller file.')
-        text = data.decode('utf-8', errors=errors)
+        text = data.decode('utf-8', errors=errors).removeprefix('\ufeff')  # Windows editors add a BOM; it is not content.
         return text if preserve_newlines else text.replace('\r\n', '\n')  # Default reads recognize Windows frontmatter.
     except (OSError, RuntimeError):
         raise WsError('File cannot be read safely; check the path, then run ws doctor.')
@@ -651,9 +763,10 @@ def codebase_map(root, repo=None, allow_external=False):
     rendered = redact('\n'.join(section) + '\n')
     path = inside(vault(root) / 'Project' / 'Codebase map.md', [root])
     existing = read_text(path, [root]) if path.exists() else '# Codebase map\n'
+    bom = '\ufeff' if path.exists() and path.read_bytes().startswith(b'\xef\xbb\xbf') else ''  # keep the user's BOM when rewriting
     pattern = r'<!-- ws:codebase-map:start -->.*?<!-- ws:codebase-map:end -->\n?'
     text = re.sub(pattern, lambda _: rendered, existing, flags=re.S) if re.search(pattern, existing, re.S) else existing.rstrip() + '\n\n' + rendered
-    with lock(root): atomic_write(path, text)
+    with lock(root): atomic_write(path, bom + text)
     return {'repo': str(repo), 'path': path.relative_to(root).as_posix(), 'words': len(rendered.split())}
 
 
@@ -682,14 +795,14 @@ HOOK_PACKS = ('guards', 'discipline', 'digest')  # packs that add repo hooks; ws
 
 def pack_hooks(root, client):
     """Hooks for the opt-in guards, discipline and digest packs (repo setup only, so the kit fingerprint stays config-free)."""
-    if client not in ('claude', 'codex', 'antigravity') or not (Path(root) / 'workspace.json').is_file(): return {}
+    if client not in ('claude', 'codex', 'antigravity', 'gemini') or not (Path(root) / 'workspace.json').is_file(): return {}
     packs = config(root).get('packs', [])
     def hook(*suffix):
         arguments = [python_command(), str(KIT / 'bin/ws'), '--workspace-root', str(root), *suffix, '--hook', '--client', client]
-        return {'type': 'command', 'timeout': 10, 'command': encoded_hook_command(arguments) if needs_encoded_launcher(arguments) else command_line(arguments)}
+        return {'type': 'command', 'timeout': 10000 if client == 'gemini' else 10, 'command': encoded_hook_command(arguments) if needs_encoded_launcher(arguments) else command_line(arguments)}
     result = {}
     if 'guards' in packs:  # Codex: every tool; the guard allows tools it cannot read
-        result['PreToolUse'] = [{'matcher': 'Bash|PowerShell|Write|Edit|MultiEdit|Monitor|NotebookEdit', 'hooks': [hook('guard')]} if client == 'claude' else {'hooks': [hook('guard')]}]
+        result['BeforeTool' if client == 'gemini' else 'PreToolUse'] = [{'matcher': 'Bash|PowerShell|Write|Edit|MultiEdit|Monitor|NotebookEdit', 'hooks': [hook('guard')]} if client == 'claude' else {'matcher': 'run_shell_command|write_file|replace', 'hooks': [hook('guard')]} if client == 'gemini' else {'hooks': [hook('guard')]}]
     if 'discipline' in packs and client in ('claude', 'codex'):  # Claude reports failed commands separately; Codex reports every Bash call
         result['PostToolUseFailure' if client == 'claude' else 'PostToolUse'] = [{'matcher': 'Bash', 'hooks': [hook('discipline')]}]
     if isinstance(packs, list) and 'digest' in packs and client in ('claude', 'codex'):
@@ -856,6 +969,11 @@ def _toml_has_workspace_entry(text):
     return bool(re.search(r'^[ \t]*\[{1,2}[ \t]*' + mcp + r'[ \t]*\.[ \t]*' + server + r'(?:[ \t]*\]{1,2}|[ \t]*\.)', text, re.M))
 
 
+def cli_found():
+    """Whether each hook-based client's CLI is on PATH; written config files alone never prove a client works."""
+    return {client: bool(shutil.which(client)) for client in ('claude', 'codex')}
+
+
 def client_connected(root, client, global_only=False):
     if client == 'copilot': client = 'vscode'
     if client == 'codex':
@@ -865,7 +983,7 @@ def client_connected(root, client, global_only=False):
         if not global_only and str(project / '.codex/config.toml') in repo.codex_pending(root, check_global=False): return client_connected(root, client, global_only=True)
         paths = (Path.home() / '.codex/config.toml',) if global_only else (project / '.codex/config.toml', Path.home() / '.codex/config.toml')
         for path in paths:
-            text = path.read_text(encoding='utf-8') if path.is_file() else ''
+            text = path.read_text(encoding='utf-8-sig') if path.is_file() else ''  # a BOM must not hide a line-1 table
             scan_text = toml_mask_multiline_strings(text)
             mcp_key = r'(?:mcp_servers|"mcp_servers"|\'mcp_servers\')'
             server_key = r'(?:ai-dev-workspace|"ai-dev-workspace"|\'ai-dev-workspace\')'
@@ -1006,7 +1124,7 @@ def connect(root, client, write=False, skills=False, verify=False):
         with lock(root):
             merged = hooks(path.read_text(encoding='utf-8'), candidate,
                            allow_new=('PreToolUse',) if client == 'antigravity' else (),
-                           remove=('PreToolUse',) if client == 'antigravity' and 'PreToolUse' not in generated['hooks'] else ()) if path.exists() else candidate
+                           remove=('PreToolUse',) if client == 'antigravity' and 'PreToolUse' not in generated['hooks'] else (), root=root) if path.exists() else candidate
             collisions = []
             if merged is not None: atomic_write(path, merged)
             else: write_preserving(path, candidate.encode(), collisions)
@@ -1038,10 +1156,14 @@ def _connect_gemini(root):
         servers = data.setdefault('mcpServers', {})
         servers['ai-dev-workspace'] = mcp_command(root)
         hooks = data.setdefault('hooks', {})
-        for event, groups in memory_hooks(root, 'gemini')['hooks'].items():
+        generated = dict(memory_hooks(root, 'gemini')['hooks'], **pack_hooks(root, 'gemini'))
+        for event in dict.fromkeys([*generated, 'BeforeTool']):  # BeforeTool is the opt-in guard: drop ours when the pack is off; stable order
+            groups = generated.get(event, [])
             kept = [g for g in hooks.get(event, []) if not any(isinstance(h.get('command'), str) and managed_command(h['command']) for h in g.get('hooks', []))]
-            hooks[event] = kept + groups
-        atomic_write(path, json.dumps(data, indent=2) + '\n')
+            if kept + groups: hooks[event] = kept + groups
+            else: hooks.pop(event, None)
+        bom = '\ufeff' if path.exists() and path.read_bytes().startswith(b'\xef\xbb\xbf') else ''  # keep the user's BOM
+        atomic_write(path, bom + json.dumps(data, indent=2) + '\n')
     return {'client': 'gemini', 'connected': True, 'path': str(path), 'hooks': {'path': str(path), 'collisions': []}}
 
 
@@ -1057,10 +1179,10 @@ def _connect_config(root, client, write=False):
         if not write or result['connected']:
             return result
         path = Path.home() / '.codex/config.toml'
-        original = path.read_text(encoding='utf-8') if path.exists() else ''
-        top_level = toml_top_level_text(original)
+        original = path.read_text(encoding='utf-8') if path.exists() else ''  # kept as is: it is written back below
+        top_level = toml_top_level_text(original.removeprefix('\ufeff'))
         root_map = re.search(r'^[ \t]*(?:"mcp_servers"|\'mcp_servers\'|mcp_servers)[ \t]*=', top_level, re.M)
-        if root_map or _toml_has_workspace_entry(original):
+        if root_map or _toml_has_workspace_entry(original.removeprefix('\ufeff')):
             raise WsError('Codex already has a different workspace entry; review the printed block manually.')
         path.parent.mkdir(parents=True, exist_ok=True)
         if path.exists():
@@ -1145,10 +1267,8 @@ LOCK_WAIT = 4.0
 
 
 @contextlib.contextmanager
-def lock(root):
-    inside(root / '.ws', [root]); inside(root / '.ws/lock', [root])
-    (root / '.ws').mkdir(exist_ok=True)
-    with (root / '.ws' / 'lock').open('a+b') as stream:
+def _hold(lock_path):
+    with lock_path.open('a+b') as stream:
         deadline = time.monotonic() + LOCK_WAIT  # hooks and MCP calls overlap; a short wait beats dropping a save
         while True:
             try:
@@ -1160,6 +1280,21 @@ def lock(root):
                 time.sleep(0.05)
         try: yield
         finally: file_lock(stream, release=True)
+
+
+@contextlib.contextmanager
+def lock(root):
+    inside(root / '.ws', [root]); inside(root / '.ws/lock', [root])
+    (root / '.ws').mkdir(exist_ok=True)
+    with _hold(root / '.ws' / 'lock'): yield
+
+
+@contextlib.contextmanager
+def state_lock(path):
+    """Lock for one per-session state file (read-modify-write by parallel hooks); a sibling .lock file, so the workspace lock stays free.
+    Raises WsError on timeout: advisory state callers skip the write."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with _hold(path.with_suffix('.lock')): yield
 
 
 def file_lock(stream, release=False):
@@ -1350,10 +1485,29 @@ def claim_note(root, task_id, meta):
     if not meta.get('claimed_by'):
         return ''
     worker = ' '.join(plain_text(meta['claimed_by']).split()) or '[hidden]'
-    # Reserve the fixed ownership warning within the brief's 12-word allowance.
-    shown = ' '.join(worker.split()[:5])[:31].rstrip()
+    idle = _idle_days(meta)
+    # Reserve the fixed ownership warning (and the idle age) within the brief's 12-word allowance.
+    shown = ' '.join(worker.split()[:3 if idle else 5])[:31].rstrip()
     if shown != worker: shown += '…'
-    return f"claimed elsewhere by {shown}: ask before taking over"
+    age = f', idle {idle}d' if idle else ''
+    return f"claimed elsewhere by {shown}{age}: ask before taking over"
+
+
+def _idle_days(meta):
+    """Whole days since the newest timezone-aware claimed_at/checkpoint_at; 0 when under a day or unknown.
+
+    Display only: age never releases or changes a claim."""
+    dates = []
+    for value in (meta.get('claimed_at'), meta.get('checkpoint_at')):
+        try:
+            stamp = datetime.datetime.fromisoformat(value or '')
+            if stamp.tzinfo:
+                dates.append(stamp)
+        except (ValueError, TypeError):
+            pass
+    if not dates: return 0
+    seconds = (datetime.datetime.fromisoformat(now()) - max(dates)).total_seconds()
+    return int(seconds // 86400) if seconds >= 86400 else 0
 
 
 def task_list(root):
@@ -1505,6 +1659,9 @@ def task_import(root, file, prefix='SPEC', write=False):
 
 def task_fix_status(root, apply=False):
     """Rename known status spellings (STATUS_ALIASES) to the standard ones; preview unless apply. Keeps old_status."""
+    problems = status_alias_problems(config(root))
+    if problems: raise WsError('; '.join(problems) + '; fix workspace.json, then rerun.')
+    aliases = status_aliases(root)
     renames, unknown = [], []
     with lock(root):
         for path in sorted((vault(root) / 'Tasks').glob('*.md')):
@@ -1513,14 +1670,19 @@ def task_fix_status(root, apply=False):
             if conflicted(text): continue
             status = parse_meta(text).get('status', '')
             if status in STATUSES: continue
-            target = STATUS_ALIASES.get(status.lower())
+            target = aliases.get(status.strip().lower())
             if not target:
                 unknown.append({'task': path.stem, 'status': status}); continue
             renames.append({'task': path.stem, 'from': status, 'to': target})
             if apply:
                 atomic_write(path, set_meta(text, {'status': target, 'old_status': status}))
-    return {'applied': bool(apply and renames), 'renames': renames, 'unknown': unknown,
-            'next': '' if apply or not renames else 'ws task fix-status --yes'}
+    steps = []
+    if renames and not apply: steps.append('ws task fix-status --yes')
+    if unknown:
+        words = ', '.join(sorted({u['status'] or '(empty)' for u in unknown}))
+        steps.append(f'map each unknown status ({words}) in workspace.json status_aliases to one of {", ".join(STATUSES)}, '
+                     'for example {"<word>": "done"}, then rerun ws task fix-status')
+    return {'applied': bool(apply and renames), 'renames': renames, 'unknown': unknown, 'next': '; then '.join(steps)}
 
 
 SPLIT_KEEP = ('Objective', 'Acceptance criteria', 'Blockers', 'Next action', 'Handoff', 'Failures', 'Do not redo')
@@ -1701,7 +1863,7 @@ def task_items(root, task_id):
 def task_item(root, task_id, number):
     items = task_items(root, task_id)
     if type(number) is not int or not 1 <= number <= len(items):
-        raise WsError(f'Item must be between 1 and {len(items)}; pass --item with a number in that range.')
+        raise WsError(f'Item must be between 1 and {len(items)}; pass item (CLI: --item) with a number in that range.')
     return redact(strip_private(items[number - 1]))  # same hygiene as every other read (CLI and MCP)
 
 def claim(root, task_id, worker):
@@ -1795,13 +1957,13 @@ def refuse_placeholder_next(next_action):
 
 
 def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=None, token=None, notes=None):
-    status = STATUS_ALIASES.get(status.strip().lower(), status.strip().lower())
+    status = status_aliases(root).get(status.strip().lower(), status.strip().lower())
     if status not in STATUSES:
-        raise WsError(f'Status must be one of: {", ".join(STATUSES)}')
+        raise WsError(f'Status must be one of: {", ".join(STATUSES)}; pass one as the status (CLI: --status).')
     next_action = plain_text(next_action)
     refuse_placeholder_next(next_action)
     if status != 'done' and not next_action.strip():
-        raise WsError('Next action is required: pass --next with exactly what the next person or AI should do (optional for done).')
+        raise WsError('Next action is required: pass next (CLI: --next) with exactly what the next person or AI should do (optional for done).')
     if not task_id and not sole_local_claim(root): _adopt_branch_task(root)  # before the lock: it takes the lock itself
     with lock(root):
         if not task_id:
@@ -1818,7 +1980,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
             raise WsError(f'{task_id} is claimed by {meta["claimed_by"]}; pass its worker and token.')
         if expected_sha is not None and not str(expected_sha).strip():
             raise WsError(f'expected_sha is empty, so the stale-write check cannot run. Pass the current value from `ws task sha {task_id}`, or omit it to save without the check.')
-        if expected_sha and expected_sha != digest_text(text):
+        if expected_sha and expected_sha != digest_text(text.removeprefix('\ufeff')):  # same text as `ws task sha` shows
             raise WsError(f'Task changed since you read it; get the current sha with `ws task sha {task_id}` (and re-read what changed) before checkpointing.')
         values = {'status': status, 'updated': now(), 'checkpoint_at': now(), 'checkpoint_count': int(meta.get('checkpoint_count', 0)) + 1}
         nonce = uuid.uuid4().hex if status == 'done' else ''
@@ -1831,7 +1993,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
         text = set_section(text, 'Next action', next_action)
         for name, body in (notes or {}).items():
             if name not in NOTE_SECTIONS:
-                raise WsError(f'Unknown section {name}. Valid note sections: {", ".join(NOTE_SECTIONS)}.')
+                raise WsError(f'Unknown section {name}; use one of the valid note sections as a key in notes (CLI: --note "<section>=text"). Valid note sections: {", ".join(NOTE_SECTIONS)}.')
             if name in ('Do not redo', 'Failures'):
                 # Dead ends only accumulate: earlier ones the new text does not repeat are kept (edit the file to drop one).
                 present = {i.lower() for i in _list_items(body)}
@@ -1853,7 +2015,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
         refresh_native(root, locked=True)
     result = {'task': task_id, 'status': status, 'sha': digest_text(text)}
     if nonce: result['closing_nonce'] = nonce
-    if status == 'done' and (warning := _unmet_criteria_warning(task_id, text)): result['warning'] = warning
+    if status == 'done' and (warning := ' '.join(w for w in (_unmet_criteria_warning(task_id, text), _stale_check_warning(root, task_id, text)) if w)): result['warning'] = warning
     from . import team_auto
     update = team_auto.maybe_pull(root)
     if update is not None: result['team_update'] = update
@@ -1868,6 +2030,12 @@ def _unmet_criteria_warning(task_id, text):
     shown = '; '.join(f'{n}. {item}' for n, item in unmet[:3]) + (f'; and {len(unmet) - 3} more' if len(unmet) > 3 else '')
     return (f'Done with unmet acceptance criteria ({len(items) - len(unmet)}/{len(items)} met): {shown}. '
             f'Record them with ws task criteria {task_id} pass|fail N --evidence "<proof>".')
+
+
+def _stale_check_warning(root, task_id, text):
+    """Warning (never a refusal) when done is saved and the newest passing check no longer matches the tree; '' when current or unknown."""
+    line = _check_freshness(root, task_id, section(text, 'Evidence'), ignore_workspace=True)
+    return '' if not line or line.endswith('still current.') else line
 
 
 NEW_TASK_STEP = '`ws task list` to see task IDs, or `ws task new <id> "<title>"` to create one'
@@ -1927,7 +2095,7 @@ def _replace_decision(head, replaces, decision):
     if len(hits) != 1:
         shown = hits if len(hits) > 1 else found
         listing = ' '.join(f'{found.index(f) + 1}. {f[1]}' for f in shown[:10]) or '(the task has no decisions)'
-        raise WsError(f'--replaces {replaces!r} {"matches several decisions" if hits else "matches no decision"}; nothing saved. Use a number or longer text. Decisions: {listing}')
+        raise WsError(f'replaces (CLI: --replaces) {replaces!r} {"matches several decisions" if hits else "matches no decision"}; nothing saved. Use a number or longer text. Decisions: {listing}')
     i, old = hits[0]
     lines[i] = f'Replaced {now()[:10]} by: {decision[:60]} | was: {old}'
     return '\n'.join(lines), old
@@ -1945,7 +2113,7 @@ def _split_handoff(original):
 def remember(root, text, task_id=None, replaces=None):
     """Save one explicit decision in the task's Handoff, where the brief lists decisions (before captured blocks)."""
     if re.search(r'#private\b', text, re.I) or text.lstrip().lower().startswith('/private'):
-        raise WsError('Not saved: the text is marked private; remove #private to save it.')
+        raise WsError('Not saved: the text is marked private; pass the text without #private to save it.')
     warn_if_spaces_look_removed(text)
     decision = ' '.join(redact(strip_private(text)).split()).replace('<!--', '&lt;!--')
     decision = re.sub(r'^decision:\s*', '', decision, flags=re.I)  # the Handoff line adds the prefix itself
@@ -1962,7 +2130,7 @@ def remember(root, text, task_id=None, replaces=None):
         meta = parse_meta(original)
         worker, token = _claim_defaults(root, task_id, None, None)
         if meta.get('claimed_by') and (worker != meta['claimed_by'] or token != meta.get('claim_token')):
-            raise WsError(f'{task_id} is claimed by {meta["claimed_by"]}; claim it or ask them.')
+            raise WsError(f'{task_id} is claimed by {meta["claimed_by"]}; ask them to release it (`ws release {task_id}` or the release_task tool), then claim it (`ws claim {task_id}` or claim_task).')
         head, tail = _split_handoff(original)
         old = None
         if replaces and replaces.strip(): head, old = _replace_decision(head, replaces, decision)
@@ -2247,7 +2415,7 @@ def _user_standing_fields(root, include_repo=True):
 def lesson_add(root, text, tags=(), paths=(), area='', always=False):
     text = ' '.join(plain_text(text).split())
     if len(text) < 10:
-        raise WsError('Rephrase the lesson as: what happened → rule.')
+        raise WsError('Pass the lesson as: what happened → rule (at least 10 characters).')
     if always:
         if len(text.split()) > STANDING_MAX_WORDS:
             raise WsError(f'A standing rule must fit in {STANDING_MAX_WORDS} words, since every brief shows it in full; shorten it and retry.')
@@ -2283,6 +2451,10 @@ def lesson_search(root, query):
     lines = [l for l in read_lenient(path).splitlines() if l.startswith('- ')] if path.exists() else []
     # Match the lesson text, not the hidden paths/area metadata comment.
     return [l for l in lines if any(w in LESSON_META_RE.sub('', l.rstrip()).lower() for w in words)] if words else lines
+
+
+def lesson_lines_shown(lines):
+    return [shown(line, 600) for line in lines]
 
 
 def lesson_review(root, days=60):
@@ -2564,8 +2736,14 @@ def relevant_lessons(root, task):
     return [line for _, _, line in ranked]
 
 
-def _memory_check(root, task_id, meta, next_action):
-    """One line when the repo moved on from (or behind) the commit the checkpoint was written at; '' if unknown."""
+def _short_name(name, limit=36):
+    return name if len(name) <= limit else '…' + name[-(limit - 1):]
+
+
+def _memory_check(root, task_id, meta, next_action, handoff=''):
+    """One line when the repo moved on from (or behind) the commit the checkpoint was written at; '' if unknown.
+    `next_action` is the text scanned for file names: the next action, the saved Handoff, and the latest captured block.
+    `handoff` is the part of it that may be quoted beside a changed file (private lines are never quoted)."""
     saved = meta.get('checkpoint_commit', '')
     head = _task_git(root, task_id, 'rev-parse', 'HEAD').strip()
     if not re.fullmatch(r'[0-9a-f]{40,64}', saved) or not head: return ''
@@ -2585,23 +2763,103 @@ def _memory_check(root, task_id, meta, next_action):
             seen.add(name)
             if status == 'D': gone[name] = ''
             elif head != saved: changed.append(name)  # uncommitted edits alone stay silent, as before
-    present = []
-    def named(path):
-        """The saved text names this path: in full, or by a basename no other current file has."""
-        text = re.sub(r'(?<![\w.-])\./', '', next_action)  # ./src/a.py names src/a.py
-        mentions = lambda name: re.search(r'(?<![\w./-])' + re.escape(name) + r'(?![\w/-]|\.\w)', text)  # a whole path token, not a.py.bak
-        if mentions(path): return True
+    text = re.sub(r'(?<![\w.-])\./', '', next_action)  # ./src/a.py names src/a.py; normalised once
+    present, prefix = [], []
+    def mentions(name, where=None):  # a whole path token, not a.py.bak
+        return re.search(r'(?<![\w./-])' + re.escape(name) + r'(?![\w/-]|\.\w)', text if where is None else where)
+    def workspace_prefix():
+        if not prefix:  # resolved once: the repo's folder relative to the workspace, '' when it is the workspace itself
+            try: rel = repo_path(root, meta.get('repo', '')).relative_to(Path(root).resolve()).as_posix()
+            except (ValueError, OSError, RuntimeError): rel = '.'
+            prefix.append('' if rel == '.' else rel + '/')
+        return prefix[0]
+    def named(path, where=None):
+        """The saved text names this path: in full, by its workspace-relative path, or by a basename no other current file has."""
         base = os.path.basename(path)
-        if not mentions(base): return False
+        if where is None and base not in text: return False  # every form below contains the basename
+        if where is not None and base not in where: return False
+        if mentions(path, where): return True
+        if workspace_prefix() and mentions(workspace_prefix() + path, where): return True
+        if not mentions(base, where): return False
         if not present: present.extend(_task_git(root, task_id, 'ls-files', '-z', '--cached', '--others', '--exclude-standard').split('\0') or [''])
         return not any(p != path and os.path.basename(p) == base and p not in gone for p in present)
     try: dirty = [p for p in json.loads(meta.get('checkpoint_dirty') or '[]') if isinstance(p, str)]
     except (ValueError, TypeError): dirty = []
     lost = [os.path.basename(p) for p in dirty if p not in seen][:3]  # back to the checkpoint commit's version
-    gone = [os.path.basename(n) + (f' (now {gone[n]})' if gone[n] else '') for n in gone if named(n)][:3]
-    changed = list(dict.fromkeys(os.path.basename(n) for n in changed if named(n)))[:5]
-    parts = ([f'uncommitted edits gone: {", ".join(lost)} (stashed or reset?)'] if lost else []) + ([f'gone since: {", ".join(gone)}'] if gone else []) + ([f'changed since: {", ".join(changed)}'] if changed else [])
-    return f'Memory check: written at {saved[:7]}; {"; ".join(parts)} (verify before acting).' if parts else ''
+    gone_paths = []
+    for n in gone:
+        if len(gone_paths) == 3: break
+        if named(n): gone_paths.append(n)
+    changed_paths, shown = [], set()
+    for n in changed:
+        if len(changed_paths) == 5: break
+        if os.path.basename(n) not in shown and named(n): changed_paths.append(n); shown.add(os.path.basename(n))
+    gone_shown = [os.path.basename(n) + (f' (now {gone[n]})' if gone[n] else '') for n in gone_paths]
+    changed_shown = [os.path.basename(n) for n in changed_paths]
+    parts = ([f'uncommitted edits gone: {", ".join(lost)} (stashed or reset?)'] if lost else []) + ([f'gone since: {", ".join(gone_shown)}'] if gone_shown else []) + ([f'changed since: {", ".join(changed_shown)}'] if changed_shown else [])
+    if not parts: return ''
+    warning = f'Memory check: written at {saved[:7]}; {"; ".join(parts)}'
+    if not (changed_paths or gone_paths): return warning + ' (verify before acting).'
+    if changed_paths and gone_paths:  # both: the stop-and-ask tail is said once, after the second sentence
+        warning += f'. Re-read {_short_name(changed_shown[0])} before acting. Check what replaced {_short_name(os.path.basename(gone_paths[0]))} before acting; if it contradicts this handoff, stop and ask.'
+    elif changed_paths:
+        first = _short_name(changed_shown[0])
+        warning += f'. Re-read {first} before acting; if it contradicts this handoff, stop and ask.'
+    else:
+        first = _short_name(os.path.basename(gone_paths[0]))
+        warning += f'. Check what replaced {first} before acting; if it contradicts this handoff, stop and ask.'
+    # The saved claim beside the change: one flat line, never a private one, so a changed file is read against what was written.
+    lines = [line.strip(' -\t') for line in handoff.splitlines()]
+    lines = [l for l in lines if l and not l.startswith(('<!--', '###')) and not re.search(r'#private\b', l, re.I) and not l.lower().startswith('/private')]
+    claim = next((l for l in reversed(lines) if named((changed_paths or gone_paths)[0], re.sub(r'(?<![\w.-])\./', '', l))), '')
+    if claim:
+        words = plain_text(claim).split()
+        warning += ' Saved handoff: ' + ' '.join(words[:14]).rstrip('.') + ('…' if len(words) > 14 else '.')
+    if changed_paths:
+        from . import stale_diff
+        excerpt = stale_diff.preview(root, task_id, saved, changed_paths[0])
+        if excerpt: warning += ' File change (untrusted): ' + excerpt
+    return warning
+
+
+_CHECK_EVIDENCE_RE = re.compile(r'^- Check passed \(exit 0\): (.+) at (no repo|no-git|[0-9a-f]{7,64}) on \S+$')
+
+
+def _check_freshness(root, task_id, evidence, ignore_workspace=False):
+    """One line saying whether the newest passing `ws check` still holds; '' when there is no such line or git cannot say."""
+    try:
+        found = [m for m in map(_CHECK_EVIDENCE_RE.match, (l.strip() for l in evidence.splitlines())) if m]
+        if not found: return ''
+        command, sha = found[-1].groups()
+        head = _task_git(root, task_id, 'rev-parse', 'HEAD').strip()
+        if not head: return ''  # no repo or git failed: nothing reliable to compare
+        known = sha not in ('no repo', 'no-git') and _task_git(root, task_id, 'rev-parse', '--verify', '--quiet', sha + '^{commit}').strip()
+        if not known: return "Last passing check's commit is not in this repo; rerun it."
+        short = _task_git(root, task_id, 'rev-parse', '--short', known).strip() or sha[:7]
+        count = _task_git(root, task_id, 'rev-list', '--count', f'{known}..{head}').strip()
+        if not count.isdigit(): return ''
+        status = _task_git(root, task_id, 'status', '--porcelain', '--untracked-files=normal')
+        files = {l for l in _task_git(root, task_id, 'diff', '--no-ext-diff', '--name-only', known, '--').splitlines() if l}
+        files |= {l[3:] for l in status.splitlines() if len(l) > 3}
+        if ignore_workspace:  # the task file and native files saved by the checkpoint itself are not code changes
+            top = Path(_task_git(root, task_id, 'rev-parse', '--show-toplevel').strip())
+            real = lambda p: Path(os.path.realpath(p))  # unlike Path.resolve, never raises on a symlink loop (Python 3.9): a looping file just counts as changed
+            own = [real(root / n) for n in NATIVE_FILES]
+            mine = lambda n: real(top / n) in own or real(vault(root)) in real(top / n).parents
+            files = {n for n in files if not mine(n)}
+            status = '\n'.join(l for l in status.splitlines() if len(l) > 3 and not mine(l[3:]))
+        label = _clean_command(command)
+        if (ignore_workspace or int(count) == 0) and not files and not status.strip():
+            return f'Last passing check: {label} at {short}, still current.'
+        return (f'Last passing check: {label} at {short}, {count} commit{"" if int(count) == 1 else "s"} and {len(files)} file{"" if len(files) == 1 else "s"} changed since; '
+                'rerun before relying on it.')
+    except (WsError, OSError, ValueError, subprocess.SubprocessError):
+        return ''
+
+
+def _clean_command(command, limit=60):
+    command = ' '.join(redact(strip_private(command)).split())
+    return command if len(command) <= limit else command[:limit - 1].rstrip() + '…'
 
 
 def _tick_spans(text):
@@ -2738,7 +2996,8 @@ BRIEF_TOTAL_WORDS = 280  # the hook output: brief plus the exact checkpoint comm
 CAPTURE_CONSTRAINT_PREFIX = f'Captured last session (unverified): {CAPTURE_CONSTRAINT_LABEL}'
 # These fields hold the newest next step and corrections; lower-priority fields give way to them.
 PLAN_WARNING = 'Captured plan differs from saved checkpoint; verify before replacing.'
-_BRIEF_PRIORITY = ('Next action:', 'Captured next step (unverified):', CAPTURE_CORRECTION_LABEL, CAPTURE_CONSTRAINT_PREFIX)
+_MEMORY_INSTRUCTION_RE = re.compile(r'(?:Re-read [^\n]{1,40}? before acting\. )?(?:Re-read|Check what replaced) [^\n]{1,40}? before acting; if it contradicts this handoff, stop and ask\.')
+_BRIEF_PRIORITY = ('Memory check:', 'Next action:', 'Captured next step (unverified):', CAPTURE_CORRECTION_LABEL, CAPTURE_CONSTRAINT_PREFIX)
 
 
 def _clip_chars(line, limit):
@@ -2774,6 +3033,11 @@ def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, i
             while kept and len('; '.join(kept).split()) > allowance: kept.pop(0)
             clipped = '; '.join(kept)
             truncated |= len(kept) < len(items[prefix])
+        elif prefix == 'Memory check:' and len(value.split()) > allowance and (must := _MEMORY_INSTRUCTION_RE.search(value)):
+            # The instruction stays whole; the rest of the warning gives way to it.
+            space = allowance - len(must[0].split())
+            clipped = (_capture_words(value[:must.start()].strip(), space) + ' ' if space > 0 else '') + must[0] if space >= 0 else ''
+            truncated = True
         elif not prefix and len(value.split()) <= limit:
             clipped = ' '.join(value.split()) if len(value.split()) <= allowance else ''  # a fixed warning line is whole or absent
             truncated |= not clipped
@@ -2823,7 +3087,7 @@ def task_criteria(root, task_id, action='list', value='', evidence=''):
         meta = parse_meta(text)
         worker, token = _claim_defaults(root, task_id, None, None)
         if meta.get('claimed_by') and (worker != meta['claimed_by'] or token != meta.get('claim_token')):
-            raise WsError(f'{task_id} is claimed by {meta["claimed_by"]}; claim it or ask them.')
+            raise WsError(f'{task_id} is claimed by {meta["claimed_by"]}; ask them to release it (`ws release {task_id}` or the release_task tool), then claim it (`ws claim {task_id}` or claim_task).')
         all_lines = section(text, 'Acceptance criteria').splitlines()  # prose the user wrote here is kept as it is
         slots = [i for i, l in enumerate(all_lines) if CRITERION_RE.match(l)]
         lines = [all_lines[i] for i in slots]
@@ -3170,14 +3434,17 @@ def _brief_once(root, task_id=None, hint=False):
                 plan_warning = PLAN_WARNING
     from . import lesson_rules
     handoff_label = 'Explicit Handoff (saved task record):'
+    memory_check = _memory_check(root, task['id'], meta, '\n'.join([next_action, explicit, captured[-1] if captured else '']),
+                                 '\n'.join([explicit, captured[-1] if captured else '']))
     fields += [(handoff_label, explicit, 75),
+               ('Memory check:', memory_check.removeprefix('Memory check: ').strip(), 60),
                ('Next action:', shown_next, 45),
                ('Repeated lesson:', lesson_rules.hint(root), 8),
                ('Blockers:', sections['Blockers'], 8),
                ('Do not redo:', _dead_ends(sections, template), 32),
                ('', plan_warning, 11),
                ('Captured next step (unverified):', captured_step, CAPTURED_STEP_WORDS),
-               ('', _memory_check(root, task['id'], meta, next_action + '\n' + '\n'.join(decisions)), 18)]
+               ('', _check_freshness(root, task['id'], sections['Evidence']), 40)]
     imported = '\n'.join(filter(None, [sections['Imported memory'], *native_lines]))
     if imported: fields.append(('Imported context (unverified):', imported, 35))
     evidence = '\n'.join(line for line in sections['Evidence'].splitlines() if line.strip())
@@ -3940,10 +4207,21 @@ def run_report(root, task_id=None):
 FENCE_RE = re.compile(r'^[ \t]*(`{3,}|~{3,}).*?(?:^[ \t]*\1[`~]*[ \t]*$|\Z)', re.M | re.S)
 
 
+# Frontmatter is flat text. Detect explicit non-string values without changing
+# how existing metadata is parsed or requiring a branch to exist.
+_NON_STRING_BRANCH = re.compile(
+    r'^(?:[\[{]|-(?:\s|$))|^(?:true|false|null|~|[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?)$',
+    re.I,
+)
+
+
 def validate(root):
     errors, warnings, texts = [], [], {}
     v = vault(root)
     budget_kb = task_record_budget_kb(root)
+    aliases = status_aliases(root)
+    try: errors.extend(status_alias_problems(config(root)))
+    except (OSError, ValueError, WsError): pass
 
     def decode(path):
         # Strict first so a bad byte is reported (name + offset); links and secrets still scan the replaced text.
@@ -3968,15 +4246,21 @@ def validate(root):
             warnings.append(f'{path.name}: task record is {kb:.0f} KB, over the {budget_kb:g} KB budget (workspace.json task_record_max_kb); agents re-read it every session. Run `ws task split-log {path.stem} --dry-run` to preview, then `ws task split-log {path.stem}`.')
         if meta.get('id') != path.stem:
             errors.append(f'{path.name}: id must equal the file name')
-        if meta.get('status') not in STATUSES:
-            alias = STATUS_ALIASES.get(meta.get('status', '').lower())
-            hint = f'; use {alias} (`ws task fix-status` previews the rename)' if alias else ''
-            errors.append(f'{path.name}: status must be one of {", ".join(STATUSES)}{hint}')
+        raw_status = meta.get('status', '')
+        status = raw_status
+        if raw_status not in STATUSES:
+            status = aliases.get(raw_status.strip().lower(), '')
+            if status in STATUSES:
+                warnings.append(f'{path.name}: use {status} (`ws task fix-status` previews the rename)')
+            else:
+                errors.append(f'{path.name}: status must be one of {", ".join(STATUSES)}')
+        if _NON_STRING_BRANCH.search(meta.get('found_on_branch', '')):
+            errors.append(f'{path.name}: found_on_branch must be a string')
         for name in REQUIRED:
             if not re.search(rf'^## {re.escape(name)}\s*$', text, re.M):
                 errors.append(f'{path.name}: missing section {name}')
         # A task ws start just created has no next step until the first checkpoint; the brief already asks for one.
-        if meta.get('status') not in ('done', 'backlog') and meta.get('checkpoint_at') and not section(text, 'Next action'):
+        if status not in ('done', 'backlog') and meta.get('checkpoint_at') and not section(text, 'Next action'):
             errors.append(f'{path.name}: empty Next action')
         keys = re.findall(r'^([A-Za-z_][\w-]*):', text.split('\n---', 1)[0][4:], re.M) if text.startswith('---\n') else []
         for key in sorted({k for k in keys if keys.count(k) > 1}):
@@ -3987,11 +4271,14 @@ def validate(root):
             if dep not in graph: warnings.append(f'{task}.md: depends_on names missing task {dep}')
         if _cycle_through(graph, task): warnings.append(f'{task}.md: depends_on forms a dependency cycle')
     # Obsidian links are case-insensitive and may name any vault file, with or without .md.
-    names = set()
+    names, by_name = set(), {}
     for path in (p for p in v.rglob('*') if p.is_file() and not any(part.startswith('.') for part in p.relative_to(v).parts)):
         rel = path.relative_to(v).as_posix().casefold()
         names |= {path.name.casefold(), rel}
-        if path.suffix.lower() == '.md': names |= {path.stem.casefold(), rel[:-3]}
+        by_name.setdefault(path.name.casefold(), []).append(path.relative_to(v).as_posix())
+        if path.suffix.lower() == '.md':
+            names |= {path.stem.casefold(), rel[:-3]}
+            by_name.setdefault(path.stem.casefold(), []).append(path.relative_to(v).as_posix())
     for path in vault_notes(v):
         text, _ = decode(path)
         if redact(text) != text and _secret_warning_lines(text):
@@ -4000,17 +4287,26 @@ def validate(root):
         for target in re.findall(r'\[\[([^\]|#]+)', scanned):
             link = target.strip()
             relative = link.startswith(('./', '../'))
+            escaped = False
             if relative:
                 base = path.parent.parent if path.parent.name == 'logs' and path.parent.parent.name == 'Tasks' else path.parent  # split-log text stays verbatim
                 resolved = (base / link).resolve()
                 try:
                     key = resolved.relative_to(v.resolve()).as_posix().casefold()
                 except ValueError:  # Relative links may not escape the vault.
-                    key = ''
+                    key, escaped = '', True
             else:
                 key = posixpath.normpath(link).casefold()
             if key not in names:
-                errors.append(f'{path.relative_to(root)}: broken link [[{target}]]')
+                elsewhere = sorted(by_name.get(posixpath.basename(link).casefold(), [])) if relative and not escaped else []  # an escape is always an error
+                if elsewhere:  # Obsidian resolves by name, so the note opens there; only the relative path is wrong
+                    warnings.append(f'{path.relative_to(root)}: link [[{shown(target, 120)}]] fails at its relative path but resolves to {elsewhere[0]}' + (f' (+{len(elsewhere) - 1} more)' if len(elsewhere) > 1 else ''))
+                else:
+                    extension = posixpath.splitext(link)[1].casefold()
+                    hint = '; use backticks for a filename reference' if not escaped and extension not in ('', '.', '.md', '.markdown') else ''
+                    errors.append(f'{path.relative_to(root)}: broken link [[{shown(target, 120)}]]{hint}')
+    from .orchestration import routing_model_warnings
+    warnings.extend(routing_model_warnings(root))
     return {'valid': not errors, 'errors': errors, 'warnings': warnings}
 
 
@@ -4018,6 +4314,7 @@ def stats(root):
     """Local-only health numbers for long-lived memory. Reports IDs, counts and sizes, never memory text."""
     from . import repo
     tasks, warnings = [], []
+    aliases = status_aliases(root)
     for path in sorted((vault(root) / 'Tasks').glob('*.md')):
         if not ID_RE.fullmatch(path.stem): continue
         try:
@@ -4033,7 +4330,7 @@ def stats(root):
                'handoff_words': len(handoff.split()), 'captured_blocks': text.count('<!-- ws:captured:')}
         tasks.append(row)
         if status not in STATUSES:  # the value itself is free text from the file, so it is not echoed
-            fix = ('run `ws task fix-status`' if STATUS_ALIASES.get(str(status).lower())
+            fix = ('run `ws task fix-status`' if aliases.get(str(status).strip().lower())
                    else f'set one with `ws checkpoint {row["id"]} --status <status> --next "<next step>"`')
             warnings.append(f"{row['id']}: status is not standard; {fix}")
         if row['handoff_words'] > 1000:
@@ -4051,7 +4348,8 @@ def stats(root):
     return {'tasks': len(tasks), 'largest': tasks[:10], 'capture': capture_health(root),
             'workspace_version': workspace_version, 'cli_version': cli_version,
             'repo_wiring': [{'repo': w['repo'], 'kit_version': w['kit_version'], 'current': w['current'],
-                             'blocked_by': len(w['blocked_by']), 'missing': len(w.get('missing', []))} for w in wiring],
+                             'blocked_by': len(w['blocked_by']), 'missing': len(w.get('missing', [])),
+                             'started': w.get('started', True)} for w in wiring],
             'warnings': warnings}
 
 
@@ -4062,9 +4360,9 @@ def status(root):
     for t in tasks:
         counts[t['status']] = counts.get(t['status'], 0) + 1
     report = {'workspace': config(root)['name'], 'packs': config(root).get('packs', []), 'tasks': counts,
-              'active_claims': [f"{t['id']} by {t['claimed_by']}" for t in tasks if t['claimed_by']],
+              'active_claims': [f"{t['id']} by {shown(t['claimed_by'])}" for t in tasks if t['claimed_by']],
               'conflicted': [conflict_hint(t['id']) for t in tasks if t['status'] == 'conflicted'],
-              'blocked': [f"{t['id']}: {t['next']}" for t in tasks if t['status'] == 'blocked'],
+              'blocked': [f"{t['id']}: {shown(t['next'])}" for t in tasks if t['status'] == 'blocked'],
               'open_feedback': len(feedback_list(root)), 'lessons': len(lesson_search(root, '')),
               'runs': run_report(root), 'repo_wiring': repo.wiring_status(root)}
     from . import native
@@ -4209,18 +4507,18 @@ def mcp_doctor(root, clients=('claude', 'cursor', 'vscode', 'gemini', 'antigravi
         path, command = config
         report = {'client': client, 'config': path.relative_to(root).as_posix(), 'ok': False}
         if isinstance(command, str):
-            report.update(step='config', stderr=command)
+            report.update(step='config', stderr=_diagnostic_tail(command))
             checks.append(report)
             continue
         try:
             run = subprocess.run(command, input=''.join(json.dumps(message) + '\n' for message in messages),
                                  capture_output=True, encoding='utf-8', errors='replace', timeout=timeout)
         except OSError as exc:
-            report.update(step='launch', stderr=str(exc)[-400:])
+            report.update(step='launch', stderr=_diagnostic_tail(str(exc)))
             checks.append(report)
             continue
         except subprocess.TimeoutExpired as exc:
-            report.update(step='timeout', timeout=timeout, stderr=(exc.stderr.decode('utf-8', 'replace') if isinstance(exc.stderr, bytes) else (exc.stderr or ''))[-400:])
+            report.update(step='timeout', timeout=timeout, stderr=_diagnostic_tail(exc.stderr))
             checks.append(report)
             continue
         try:
@@ -4230,7 +4528,7 @@ def mcp_doctor(root, clients=('claude', 'cursor', 'vscode', 'gemini', 'antigravi
         for ident, step in ((1, 'initialize'), (2, 'tools/list'), (3, 'status')):
             reply = replies.get(ident, {})
             if 'error' in reply or reply.get('result', {}).get('isError') or 'result' not in reply:
-                report.update(step=step, stderr=run.stderr[-400:])
+                report.update(step=step, stderr=_diagnostic_tail(run.stderr))
                 break
         else:
             report.update(ok=True, steps=['initialize', 'tools/list', 'status'])
@@ -4281,9 +4579,9 @@ def _git(root, *args):
 def _secret_warning_lines(text):
     """Ignore assignment references in warnings while retaining literal matches."""
     lines = set()
-    for regex in (SECRET_RE, URL_CREDENTIALS_RE):
+    for regex in (SECRET_RE, SHORT_SECRET_RE, URL_CREDENTIALS_RE):
         for match in regex.finditer(text):
-            if regex is SECRET_RE:
+            if regex is not URL_CREDENTIALS_RE:
                 assignment = re.match(r"""[A-Za-z_][A-Za-z0-9_]*["']?\s*[:=]\s*(.*)\Z""", match[0], re.S)
                 if assignment:
                     value = assignment[1].strip()
@@ -4295,7 +4593,7 @@ def _secret_warning_lines(text):
                     if value.startswith('$') or placeholder:
                         # A quoted substitution can contain a literal provider
                         # token which the outer assignment match consumed.
-                        if not SECRET_RE.search(value):
+                        if not (SECRET_RE.search(value) or SHORT_SECRET_RE.search(value)):
                             continue
             lines.add(text.count('\n', 0, match.start()) + 1)
     return lines
@@ -4373,7 +4671,7 @@ def doctor(root=None, mcp=False):
         cached = json.loads(cache.read_text(encoding='utf-8')).get('result')
     except (OSError, ValueError, AttributeError, RecursionError):
         cached = None  # an optional update cache must not hide the health checks
-    if isinstance(cached, dict): report['kit'].update(cached)
+    if isinstance(cached, dict): report['kit'].update(shown_tree(cached))
     if root:
         report['workspace'] = str(root)
         cfg = config(root)
@@ -4393,7 +4691,7 @@ def doctor(root=None, mcp=False):
         from . import native
         report['codex_goals'] = native.codex_goals(root)
         selftests = root / '.ws/delegate-selftests.json'
-        report['delegate_selftests'] = json.loads(selftests.read_text(encoding='utf-8')) if selftests.exists() else {}
+        report['delegate_selftests'] = shown_tree(json.loads(selftests.read_text(encoding='utf-8'))) if selftests.exists() else {}
         report['valid'] = validate(root)['valid']
         report['upgrade_due'] = upgrade_due(root)
         report['half_migrated'] = bool(cfg.get('upgrade_pending') or any(p.is_file() for p in root.rglob('*.ws-new*')))
@@ -4406,6 +4704,8 @@ def doctor(root=None, mcp=False):
         report['claude_plugin_missing'] = repo.plugin_missing(root)
         if report['codex_manual_pending']: report['codex_status'] = 'manual step pending'
         report['stale_hooks'] = repo.stale_hooks(root)
+        report['unwired_hooks'] = repo.unwired_hooks(root)
+        report['cli_found'] = cli_found()
         report['configured_clients'] = {client: client_connected(root, client)
                                         for client in ('claude', 'codex', 'cursor', 'vscode', 'gemini', 'antigravity')}
         report['protocol_checks'], report['protocol_check_date'] = _protocol_health(
@@ -4417,6 +4717,9 @@ def doctor(root=None, mcp=False):
         try:
             report['routes'] = {role: orchestration.route(root, role)
                                 for role in ('lead', 'planner', 'worker', 'explorer', 'reviewer', 'local')}
+            for binding in report['routes'].values():
+                if isinstance(binding, dict) and isinstance(binding.get('headless'), list):
+                    binding['headless'] = shown_argv(binding['headless'])
         except WsError as exc:  # workspaces created before routing.json: doctor still reports everything else
             report['routes'] = {'error': str(exc)}
         for client, location in (('claude', '.claude/skills'), ('codex', '.agents/skills')):
@@ -4526,7 +4829,7 @@ def update_kit():
         raise WsError('The kit has local changes; commit or stash them first. Nothing was changed.')
     run = subprocess.run(['git', '-C', str(KIT), 'pull', '--ff-only'], capture_output=True, encoding='utf-8', errors='replace')
     if run.returncode:
-        raise WsError('git pull failed: ' + run.stderr.strip())
+        raise WsError('git pull failed: ' + _diagnostic_tail(run.stderr))
     return {'updated_to': kit_meta()['version'], 'git': run.stdout.strip()[-300:]}
 
 
@@ -4573,7 +4876,7 @@ def feedback_submit(root, n, yes=False, use_gh=None):
         run = subprocess.run([gh, 'issue', 'create', '-R', repo, '-t', title, '-b', body, '-l', f'feedback,{item["kind"]}'],
                              capture_output=True, encoding='utf-8', errors='replace')
         if run.returncode:
-            raise WsError('gh issue create failed: ' + run.stderr.strip())
+            raise WsError('gh issue create failed: ' + _diagnostic_tail(run.stderr))
         lines = run.stdout.strip().splitlines()
         if not lines: raise WsError(f'gh created no issue URL; check GitHub, then run `ws feedback link {n} <issue-url>`.')
         url = lines[-1]

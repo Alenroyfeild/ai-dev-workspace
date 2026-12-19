@@ -174,23 +174,23 @@ def validate_input(value, schema, field='arguments'):
     if kind and not valid.get(kind, False):
         raise ValueError(f'{field} must be {kind}')
     if field == 'arguments' and len(json.dumps(value, ensure_ascii=False)) > MAX_TOTAL:  # arrays multiply the per-string limit
-        raise ValueError(f'{field} are larger than {MAX_TOTAL} characters in total')
+        raise ValueError(f'{field} are larger than {MAX_TOTAL} characters in total; split the work and pass smaller calls')
     if 'enum' in schema and value not in schema['enum']:
         raise ValueError(f'{field} is not an allowed value')
     if kind == 'string' and len(value) > MAX_TEXT:
-        raise ValueError(f'{field} is longer than {MAX_TEXT} characters')
+        raise ValueError(f'{field} is longer than {MAX_TEXT} characters; split the text and pass at most {MAX_TEXT} characters per call')
     if kind == 'array' and len(value) > MAX_ITEMS:
-        raise ValueError(f'{field} has more than {MAX_ITEMS} items')
+        raise ValueError(f'{field} has more than {MAX_ITEMS} items; pass fewer items per call (limit {MAX_ITEMS}) and split the rest into more calls')
     if kind == 'object':
         props = schema.get('properties', {})
         if any(key not in value for key in schema.get('required', [])):
-            raise ValueError(f'{field} is missing required fields')
+            raise ValueError(f'{field} is missing required fields; pass every field marked required in the tool inputSchema (tools/list)')
         extra = schema.get('additionalProperties', True)
         for key, item in value.items():
             if key in props:
                 validate_input(item, props[key], f'{field}.{key}')
             elif extra is False:
-                raise ValueError(f'{field} has unknown fields')
+                raise ValueError(f'{field} has unknown fields; use only the fields listed in the tool inputSchema (tools/list)')
             elif isinstance(extra, dict):
                 validate_input(item, extra, f'{field}.{key}')
     elif kind == 'array':

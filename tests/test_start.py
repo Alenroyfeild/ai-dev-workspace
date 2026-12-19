@@ -48,6 +48,27 @@ class StartTests(unittest.TestCase):
         self.assertFalse((self.repo / '.codex/hooks.json').exists())
         self.assertFalse((self.repo / '.claude/settings.local.json').exists())
 
+    def test_guards_removal_is_applied_when_start_names_the_assistants(self):
+        files = {'claude': '.claude/settings.local.json', 'codex': '.codex/hooks.json', 'antigravity': '.agents/hooks.json'}
+        for client, name in files.items():
+            with self.subTest(client):
+                self.start_ok('--undo') if (self.repo / '.ws-start.json').exists() else None
+                self.start_ok('--yes', '--assistants', client)
+                root = core.find_root(self.repo)
+                core.pack_add(root, 'guards')
+                self.start_ok('--yes', '--assistants', client)
+                target = self.repo / name; data = json.loads(target.read_text())
+                self.assertIn('guard', target.read_text())
+                data['hooks'].setdefault('PreToolUse', []).append({'hooks': [{'type': 'command', 'command': 'user-hook'}]})
+                target.write_text(json.dumps(data, indent=2))
+                from ws import packs
+                packs.remove(root, 'guards')
+                self.start_ok('--yes', '--assistants', client)
+                self.assertNotIn('guard', target.read_text()); self.assertIn('user-hook', target.read_text())
+                settled = target.read_bytes()
+                _, _, err = self.start_ok('--yes', '--assistants', client)
+                self.assertNotIn('Refresh repo setup', err); self.assertEqual(target.read_bytes(), settled)  # up to date the second time
+
     def test_default_start_keeps_claude_and_codex_wiring(self):
         code, _, preview = self.start('--yes')
         self.assertEqual(code, 0, preview)
@@ -222,6 +243,17 @@ class StartTests(unittest.TestCase):
         self.start_ok('--yes')
         self.assertNotIn('PreToolUse', hooks('.claude/settings.local.json'))
         self.start_ok('--undo')
+
+    def test_gemini_before_tool_guard_follows_the_pack_and_undo_keeps_user_hooks(self):
+        self.start_ok('--yes', '--assistants', 'gemini')
+        root = core.find_root(self.repo); path = self.repo / '.gemini/settings.json'
+        self.assertNotIn('BeforeTool', json.loads(path.read_text())['hooks'])
+        core.pack_add(root, 'guards'); self.start_ok('--yes', '--assistants', 'gemini')
+        handler = json.loads(path.read_text())['hooks']['BeforeTool'][0]['hooks'][0]
+        self.assertTrue(handler['command'].endswith(core.command_line(['guard', '--hook', '--client', 'gemini'])), handler); self.assertEqual(handler['timeout'], 10000)
+        data = json.loads(path.read_text()); data['hooks']['BeforeTool'].append({'hooks': [{'type': 'command', 'command': 'echo mine'}]}); path.write_text(json.dumps(data))
+        self.start_ok('--undo', '--yes')
+        self.assertEqual(json.loads(path.read_text())['hooks'], {'BeforeTool': [{'hooks': [{'type': 'command', 'command': 'echo mine'}]}]})
 
     def test_first_start_suggests_a_starter_pack_for_the_repo_type(self):
         (self.repo / 'package.json').write_text('{}\n')
@@ -1105,13 +1137,13 @@ class StartTests(unittest.TestCase):
         global_config = self.home / '.codex/config.toml'; global_config.parent.mkdir()
         global_config.write_text(core.codex_mcp_config(root)); global_before = global_config.read_bytes()
         code, output, preview = self.start('--yes')
-        self.assertEqual(code, 0); self.assertIn('connected via global config', output)
+        self.assertEqual(code, 0); self.assertIn('configured via global config', output)
         self.assertNotIn('manual step pending', output + preview); self.assertNotIn('[mcp_servers', preview)
         report = core.doctor(root); self.assertTrue(report['configured_clients']['codex'])
         self.assertEqual(report['codex_manual_pending'], []); self.assertNotIn('manual step pending', cli.text_doctor(report))
         self.assertEqual(config.read_bytes(), original); self.start_ok('--undo')
         config.unlink(); code, output, preview = self.start('--yes')
-        self.assertEqual(code, 0); self.assertIn('connected via global config', output); self.assertFalse(config.exists())
+        self.assertEqual(code, 0); self.assertIn('configured via global config', output); self.assertFalse(config.exists())
         self.assertEqual(global_config.read_bytes(), global_before)
         global_config.unlink(); config.write_text(core.codex_mcp_config(root))
         self.assertTrue(core.client_connected(root, 'codex'))

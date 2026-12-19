@@ -46,7 +46,7 @@ def _mcp_servers(repo):
     try: servers = core.json_loads((repo / '.mcp.json').read_text(encoding='utf-8')).get('mcpServers')
     except (OSError, ValueError, AttributeError): servers = None
     if isinstance(servers, dict): names |= set(servers)
-    try: names |= set(re.findall(r'(?m)^\[mcp_servers\.([^\].]+)\]', (repo / '.codex/config.toml').read_text(encoding='utf-8', errors='replace')))
+    try: names |= set(re.findall(r'(?m)^\[mcp_servers\.([^\].]+)\]', (repo / '.codex/config.toml').read_text(encoding='utf-8-sig', errors='replace')))
     except OSError: pass
     return sorted(names)
 
@@ -115,7 +115,7 @@ def audit(path=None):
           'Add AGENTS.md with the build and test commands and repo rules; CLAUDE.md can import it with @AGENTS.md.')
     check('Instruction size', words <= BIG, f'{words:,} words loaded every session',
           f'Trim the instruction files under {BIG:,} words; move rarely needed detail into linked docs.')
-    broken = [f'{n}: {r}' for n, t in texts.items() for r in _refs(t) if not ((repo / n).parent / r).exists() and not (repo / r).exists()]
+    broken = [core.shown(f'{n}: {r}', 120) for n, t in texts.items() for r in _refs(t) if not ((repo / n).parent / r).exists() and not (repo / r).exists()]
     check('References', not broken, ', '.join(broken[:5]) + (f' (+{len(broken) - 5} more)' if len(broken) > 5 else '') or 'all resolve',
           'Fix or remove references to missing files: ' + ', '.join(broken[:3]) + '.')
 

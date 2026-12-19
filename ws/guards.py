@@ -7,6 +7,7 @@ A best-effort safety net, not a sandbox: it reads command text, it never runs it
 import base64
 import collections
 import itertools
+import json
 import os
 import posixpath
 import re
@@ -32,7 +33,7 @@ def _placeholder(value, following=''):
 def secret_values(text):
     """Real-looking secrets in text. Stricter than redact (which may over-redact): $VAR and placeholders do not count."""
     found = set(TOKENS.findall(text)) | set(re.findall(r'-----BEGIN [^-]*PRIVATE KEY(?: BLOCK)?-----.*?(?:-----END [^-]*PRIVATE KEY(?: BLOCK)?-----|\Z)', text, re.S))
-    for match in list(core.SECRET_RE.finditer(text)) + list(core.URL_CREDENTIALS_RE.finditer(text)):
+    for match in list(core.SECRET_RE.finditer(text)) + list(core.SHORT_SECRET_RE.finditer(text)) + list(core.URL_CREDENTIALS_RE.finditer(text)):
         hit = match[0].rsplit(':', 1)[-1].rstrip('@') if match.re is core.URL_CREDENTIALS_RE else match[0]
         hit = hit.strip()
         if not re.match(r'(?i)bearer\b', hit): hit = re.split(r'\s*[:=]\s*', hit, maxsplit=1)[-1]  # the first : or = only; base64 padding keeps its =
@@ -278,12 +279,12 @@ def _is_root(path):
 
 
 _WIPE_CWD = re.compile(r'(?:\./)*(?:\*|\.\*?|\.\./?)(?:/\*?)?')  # *, ., .*, .., ./* : everything in the current folder
-_HOOK_FILE = re.compile(r'(?i)(?:^|[\\/])(?:\.claude[\\/]settings[\w.-]*\.json|\.codex[\\/]hooks\.json|\.agents[\\/]hooks\.json)$')
+_HOOK_FILE = re.compile(r'(?i)(?:^|[\\/])(?:\.claude[\\/]settings[\w.-]*\.json|\.codex[\\/]hooks\.json|\.agents[\\/]hooks\.json|\.gemini[\\/]settings\.json)$')
 _NO_DISABLE = 'Ask the user to remove the guards pack themselves.'
 
 
 _REDIR = re.compile(r'(?:\d+|&)?>{1,2}[|&]?(.*)', re.S)  # one word of a redirect: >f, >>f, 2>f, &>f, >|f, or a bare operator (the target is the next word)
-_GUARD_TOOLS = ('Bash', 'PowerShell', 'Write', 'Edit', 'MultiEdit', 'Monitor', 'NotebookEdit')  # what the guards pack's matcher covers
+_GUARD_TOOLS = ('Bash', 'PowerShell', 'Write', 'Edit', 'MultiEdit', 'Monitor', 'NotebookEdit', 'run_shell_command', 'write_file', 'replace')  # what the guards pack's matcher covers
 
 
 def _guard_marks(text):
@@ -820,19 +821,27 @@ def _is_guard_command(command):
     return 'guard' in parts and '--hook' in parts and any(_exe(w) in ('ws', 'ws-plugin') for w in parts)
 
 
-def _guard_entries(text):
-    """{command: tools its matcher covers} of the ws guard PreToolUse hooks in a hook-config text; None when the text is not a JSON object."""
+_GEMINI_FILE = re.compile(r'(?i)(?:^|[\\/])\.gemini[\\/]settings\.json$')
+
+
+def _guard_entries(text, path=''):
+    """{command: tools its matcher covers} of the ws guard hooks in a hook-config text, under the event the file's client runs (BeforeTool for Gemini, PreToolUse otherwise); None when the text is not a JSON object."""
     try: data = core.json_loads(text)
     except ValueError: return None
     if not isinstance(data, dict): return None
-    groups = data['hooks'].get('PreToolUse') if isinstance(data.get('hooks'), dict) and data['hooks'].get('enabled') is not False else None
+    hooks = data['hooks'] if isinstance(data.get('hooks'), dict) and data['hooks'].get('enabled') is not False else {}
+    gemini = bool(_GEMINI_FILE.search(path))
+    cfg = data.get('hooksConfig') if gemini and isinstance(data.get('hooksConfig'), dict) else {}  # Gemini settings: hooksConfig.enabled false / hooksConfig.disabled [names or commands] switch hooks off
+    if cfg.get('enabled') is False: hooks = {}
+    off = cfg.get('disabled') if isinstance(cfg.get('disabled'), list) else []
     found = {}
-    for group in groups if isinstance(groups, list) else []:
+    event = 'BeforeTool' if gemini else 'PreToolUse'
+    for group in (hooks.get(event) if isinstance(hooks.get(event), list) else []):
         if not isinstance(group, dict) or not isinstance(group.get('hooks'), list): continue
         matcher = group.get('matcher')
         for entry in group['hooks']:
             command = entry.get('command') if isinstance(entry, dict) else None
-            if not isinstance(command, str) or not _is_guard_command(command) or entry.get('type', 'command') != 'command': continue
+            if not isinstance(command, str) or not _is_guard_command(command) or entry.get('type', 'command') != 'command' or command in off or entry.get('name') in off: continue
             covered = set()
             for tool in _GUARD_TOOLS:
                 try: covered.add(tool) if matcher in (None, '', '*') or isinstance(matcher, str) and re.fullmatch(matcher, tool) else None
@@ -841,9 +850,9 @@ def _guard_entries(text):
     return found
 
 
-def _config_reason(before, after):
+def _config_reason(before, after, path=''):
     """Deny when a ws guard hook that `before` has is gone, rewritten or no longer matches a tool it guarded in `after`, or hooks get switched off."""
-    old, new = _guard_entries(before) or {}, _guard_entries(after)
+    old, new = _guard_entries(before, path) or {}, _guard_entries(after, path)
     off = f'This edit would switch the ws guards hook off. {_NO_DISABLE}'
     if 'WS_GUARDS' in after and 'WS_GUARDS' not in before: return off
     if new is None: return off if old else ''  # not valid JSON any more: the client ignores the whole file
@@ -877,7 +886,7 @@ def _hook_edit_reason(tool_input, path, cwd):
         new, old = _added(tool_input, cwd)
         return _fragment_reason(new, old)
     after = _after_edit(tool_input, before)
-    return '' if after is None else _config_reason(before, after)
+    return '' if after is None else _config_reason(before, after, path)
 
 
 def _edit_reason(new, old):
@@ -925,7 +934,7 @@ def _patch_reason(patch, cwd=None):
             if kind == 'Add': after = new
             elif source is None: after = None
             else: after = _apply_hunks(source, lines)
-            why = _fragment_reason(new, old) if before is None or after is None else _config_reason(before, after)
+            why = _fragment_reason(new, old) if before is None or after is None else _config_reason(before, after, target)
             if why: return why
         why = _edit_reason(new, old)
         if why: return why
@@ -952,6 +961,34 @@ def reason(tool_name, tool_input, cwd=None):
     return why or _edit_reason(*_added(tool_input, cwd))
 
 
+DENIAL_LIMIT = 3  # denials in a row (one session) before the message tells the assistant to stop and ask
+DENIAL_ASK = f'Denied {DENIAL_LIMIT} times in a row: stop trying variants, say what you were trying to do, and ask the user.'
+
+
+def _denial_streak(payload, denied):
+    """Denials in a row for this session, kept in the discipline pack's per-session file; an allowed call resets it.
+    Best effort: no session id, no workspace root for cwd, or an unreadable or corrupt file means no count (0)."""
+    try:
+        session = payload.get('session_id')
+        if not isinstance(session, str) or not session: return 0
+        root = core.find_root(payload.get('cwd') or os.getcwd())  # the same root discipline.hook uses; no workspace means no count
+        path = core.inside(root / '.ws' / 'discipline' / (core.digest_text(session)[:16] + '.json'), [root])
+        if not denied and not path.exists(): return 0  # nothing to reset: no lock file or directory for an allowed call
+        with core.state_lock(path):
+            try: state = json.loads(path.read_text(encoding='utf-8'))
+            except (OSError, ValueError): state = {}
+            if not isinstance(state, dict): state = {}
+            old = state.get('denials')
+            old = old if isinstance(old, int) and not isinstance(old, bool) and old > 0 else 0
+            new = min(old + 1, 1000) if denied else 0
+            if new == old: return new
+            if new: state['denials'] = new
+            else: state.pop('denials', None)
+            path.parent.mkdir(parents=True, exist_ok=True); core.atomic_write(path, json.dumps(state) + '\n')
+            return new
+    except (OSError, ValueError, TypeError, RuntimeError, RecursionError, core.WsError): return 0  # a guard must never break the tool call
+
+
 def hook(payload, client='claude'):
     """PreToolUse output in the selected client dialect; unknown inputs fail open."""
     allow = {'permission': 'allow'} if client == 'cursor' else {}  # Cursor blocks a permission hook whose output it cannot read
@@ -972,9 +1009,13 @@ def hook(payload, client='claude'):
                                for chunk in args['ReplacementChunks'] if isinstance(chunk, dict)]
         payload = {'tool_name': call.get('name'), 'tool_input': mapped,
                    'cwd': paths[0] if isinstance(paths, list) and paths else None}
+    gemini = client == 'gemini'  # BeforeTool sends tool_name, tool_input (command / file_path, content, old_string, new_string) and cwd as the common form does
+    if gemini and payload.get('tool_name') not in ('run_shell_command', 'write_file', 'replace'): return {'decision': 'allow'}
     why = reason(payload.get('tool_name', ''), payload.get('tool_input'), payload.get('cwd'))
-    if not why: return {'decision': 'allow'} if client == 'antigravity' else allow
+    streak = _denial_streak(payload, bool(why))
+    if not why: return {'decision': 'allow'} if client in ('antigravity', 'gemini') else allow
     why = f'ws guards: {why} If the user really wants this, they can run it themselves or start the assistant with WS_GUARDS=off.'
+    if streak >= DENIAL_LIMIT: why += ' ' + DENIAL_ASK
     if client == 'cursor': return {'permission': 'deny', 'user_message': why, 'agent_message': why}
-    if client == 'antigravity': return {'decision': 'deny', 'reason': why}
+    if client in ('antigravity', 'gemini'): return {'decision': 'deny', 'reason': why}
     return {'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny', 'permissionDecisionReason': why}}

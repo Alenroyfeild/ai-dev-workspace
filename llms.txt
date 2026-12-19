@@ -6,7 +6,7 @@
 
 Nine core CLI paths (ten invocations with cleanup): `ws start`, `ws remember`, `ws checkpoint`, `ws brief`, `ws task new`, `ws task list`, `ws task show`, `ws claim`, `ws release`. Flag variations, including `ws start --undo`, use the same path. The default MCP profile lists seven tools: `brief`, `find_task`, `read_task`, `checkpoint`, `remember`, `search_vault`, `add_lesson`. [Core reference](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/COMMANDS.md#core).
 
-## Stable — published 0.3.0
+## Stable — published 0.4.0
 
 - Local Markdown task records, explicit `ws remember`, `ws checkpoint` and `ws brief`.
 - Seven core MCP tools by default; other tools remain callable by name.
@@ -30,7 +30,18 @@ Commands beyond the core list are Experimental and may change or be removed. Exp
 - `ws audit` (Stable), `ws import claude-mem` (Preview), `ws digest` and the advisory behavior pack (Stable), `digest_file` (Preview), lesson promotion (Stable), Discipline pack (Stable), MCP Registry entry (Preview).
 - Private team sharing (Preview): no hosted team check yet.
 - Codex plugin and Cursor plugin (Preview), MCP plugin roots discovery (Preview), Codex SessionStart catch-up (Preview).
-- Cursor, Copilot (VS Code), Gemini CLI and Antigravity: fixture-tested (CI); [live reports welcome](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=bug.yml).
+- Cursor, Copilot (VS Code), Gemini CLI and Antigravity: fixture-tested (CI); [live reports welcome](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml).
+
+## Released in 0.4.0
+
+Labels in the release sections below are as published in that release; the current split between the 1.0 promise and Experimental is in the sections above.
+
+- `ws check` saves passing evidence, the brief and `ws resume` say whether it is still current, and `ws check --tail N` keeps long output short with the full redacted output in task logs.
+- `ws lesson suggest [--json]` lists lesson candidates from repeated dead ends, near-duplicate lessons and stale paths; read-only.
+- The guards pack now guards Codex (`.codex/rules/ai-dev-workspace.rules`) and Gemini CLI (`BeforeTool` hook in `.gemini/settings.json`) as well as Claude Code.
+- `status_aliases` in `workspace.json` maps your vault's status words for `ws validate`, `ws stats`, `ws checkpoint` and `ws task fix-status`; `ws validate` also warns about outdated model ids in `routing.json`.
+- Experimental `ws stage-hunk <file> --match <text>` stages one matching hunk without touching the working tree.
+- Docs: client parity table, other-clients table, Claude Code cost settings, long output, ralph-loop long runs and the agent rules in plain words; `ws doctor` lists user-level allow rules; the README opens with the problem it solves. Full list: [CHANGELOG](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/CHANGELOG.md).
 
 ## Released in 0.3.0
 
@@ -108,6 +119,7 @@ plugin MCP paths, so use `ws start` for MCP. Clients that offer roots get the be
 - [Keep decisions without a background AI](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/guides/keep-decisions-without-background-ai.md)
 - [Stop retrying failed approaches](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/guides/stop-retrying-failed-approaches.md)
 - [Keep the next step through compaction](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/guides/keep-the-next-step-through-compaction.md)
+- [Get better results with fewer tokens](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/guides/get-better-results-with-fewer-tokens.md)
 
 - [README](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/README.md): install, client verification and results with limits
 - [Setup](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/SETUP.md) and [Tutorial](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/TUTORIAL.md)

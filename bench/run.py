@@ -119,8 +119,8 @@ def main():
     if not all(map(shutil.which, (args.provider, args.resume_provider))): parser.error('Selected provider unavailable; no fallback or installation.')
     data = json.loads((HERE / 'scenarios' / (args.scenario + '.json')).read_text())
     auth = Path(os.environ.get('CODEX_HOME', str(Path.home() / '.codex'))) / 'auth.json'
-    result = {'date': datetime.datetime.now(datetime.timezone.utc).isoformat(), 'provider': args.provider, 'model': args.model or ('gpt-6-luna' if args.provider == 'codex' else 'sonnet'), 'resume_provider': args.resume_provider, 'resume_model': args.resume_model or (args.model if args.resume_provider == args.provider else None) or ('gpt-6-luna' if args.resume_provider == 'codex' else 'sonnet'), 'scenario': args.scenario, 'n': args.n, 'kit': command(['git', 'rev-parse', 'HEAD'], KIT).stdout.strip(), 'session1': {}, 'runs': []}
-    from bench.rollout_run import save, transport_failures
+    from bench.rollout_run import host_end, host_start, save, transport_failures
+    result = {'date': datetime.datetime.now(datetime.timezone.utc).isoformat(), 'provider': args.provider, 'model': args.model or ('gpt-6-luna' if args.provider == 'codex' else 'sonnet'), 'resume_provider': args.resume_provider, 'resume_model': args.resume_model or (args.model if args.resume_provider == args.provider else None) or ('gpt-6-luna' if args.resume_provider == 'codex' else 'sonnet'), 'scenario': args.scenario, 'n': args.n, 'kit': command(['git', 'rev-parse', 'HEAD'], KIT).stdout.strip(), 'session1': {}, 'runs': [], 'host': host_start()}
     output = args.output or HERE / 'results' / (result['date'][:10] + '-' + args.provider + ('' if args.resume_provider == args.provider else '-to-' + args.resume_provider) + '.json')
     output.parent.mkdir(parents=True, exist_ok=True); failures = 0
     with tempfile.TemporaryDirectory(prefix='ws-bench-') as temporary:
@@ -144,9 +144,9 @@ def main():
                 result['runs'].append(record); print(json.dumps(record), flush=True)
                 failures = transport_failures([record], failures); save(output, result)
                 if failures >= 2:
-                    result['stopped'] = 'two consecutive transport failures'; save(output, result)
+                    result['stopped'] = 'two consecutive transport failures'; host_end(result['host']); save(output, result)
                     raise RuntimeError(result['stopped'])
-    save(output, result)
+    host_end(result['host']); save(output, result)
     table = '| Arm | Successful session 2 | Mean seconds | Mean cost (USD) |\n|---|---|---|---|\n'
     for arm in ('baseline', 'workspace'):
         rows = [r for r in result['runs'] if r['arm'] == arm]

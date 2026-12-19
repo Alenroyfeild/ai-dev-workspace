@@ -1,0 +1,74 @@
+# Other clients: Grok Build, Copilot, Gemini CLI, Antigravity, Kiro, Devin
+
+What `ws` installs for each client besides Claude Code and Codex (those two are in [Client parity](CLIENT-PARITY.md)). Every cell comes from the code in this repo or from the client's official docs, with the source named. Documentation checks were made on 2026-12-18; no client was run for this page. Verification limits per client are in [Client verification](CLIENT-VERIFICATION.md) and [Setup](SETUP.md#client-compatibility).
+
+Status words: **proven** (live session recorded), **fixture-tested** (CI fixtures only, no live session), **not wired** (the kit does nothing for it).
+
+Source shorthand: `core.py` is `ws/core.py`, `guards.py` is `ws/guards.py`, `cli.py` is `ws/cli.py`; each cite names the function or constant to read.
+
+## Grok Build (formerly Cursor)
+
+The kit still names this client `cursor` (`ws connect cursor`, `.cursor/` files). Cursor's docs now redirect to Grok Build ([Client verification](CLIENT-VERIFICATION.md), rename note).
+
+| Item | What ws does | Source |
+|---|---|---|
+| Rule file | `.cursor/rules/ws-current-task.mdc`, `alwaysApply: true`, managed `current-task` block refreshed on `ws checkpoint` and `ws brief --refresh` (only when `.cursor/` exists) | `core.py` `NATIVE_FILES`, `CURSOR_RULE_HEAD`; [Setup](SETUP.md) native write-back paragraph |
+| Hook file and events | `.cursor/hooks.json`, `version: 1`, flat entries, timeout 10: `sessionStart`, `preCompact`, `stop`, `sessionEnd`, `beforeSubmitPrompt` (the plugin file `hooks/cursor-hooks.json` also has `preToolUse`, timeout 15) | `core.py` `memory_hooks`, `core.py` `connect`; `hooks/cursor-hooks.json` |
+| Prompt-size guard | `beforeSubmitPrompt`, blocks with `{"continue": false, "user_message": ...}` | `core.py` `memory_hooks`; `cli.py` `_block_prompt`; [Client verification](CLIENT-VERIFICATION.md) row "Cursor prompt guard" |
+| Command guard | Plugin only: `preToolUse`, active when the `guards` pack is on and `ws start` has not wired the repo. `ws connect cursor` writes no `preToolUse`, because `pack_hooks` covers only claude, codex and antigravity | `hooks/cursor-hooks.json`; `ws/plugin_runtime.py` `GUARDED`, `main`; `core.py` `pack_hooks` |
+| MCP wiring | `.cursor/mcp.json`, key `mcpServers` | `core.py` `MCP_LOCATIONS` |
+| Capture | `stop`, `preCompact`, `sessionEnd` read `transcript_path` (transcripts must be enabled in the client) | `cli.py` `_main`; [Setup](SETUP.md) hooks paragraph |
+| Status | fixture-tested; plugin Preview, not submitted | [Client verification](CLIENT-VERIFICATION.md) 0.3.0 table |
+
+Recorded facts about Grok Build (checked 2026-12-18):
+
+- `loop_limit` is a per-script cap on follow-ups for `stop` and `subagentStop` hooks. Default `5` for Grok Build hooks, `null` (no cap) for Claude Code hooks. Source: https://docs.grok.com/build/agents-window/hooks.md. The kit's `stop` hook never asks for a follow-up, so it does not use `loop_limit`.
+- The terminal agent reads `~/.grok/hooks/*.json`, `<project>/.grok/hooks/*.json`, `.claude/settings.json` and `.cursor/hooks.json` (https://docs.grok.com/build/features/hooks.md). A repo wired for both Claude Code and Grok Build therefore has ws hooks in two files that this terminal agent reads. Whether the two are deduplicated is **not documented** on that page. The Agents Window page says all matching hooks from every source run, with no deduplication mentioned (https://docs.grok.com/build/agents-window/hooks.md). Treat double firing as possible, not confirmed.
+
+## GitHub Copilot (VS Code)
+
+| Item | What ws does | Source |
+|---|---|---|
+| Rule file | `.github/copilot-instructions.md`: pointer to `AGENTS.md` plus the managed `current-task` block | `core.py` `NATIVE_FILES`; [Setup](SETUP.md) |
+| Hook file and events | `.github/hooks/ai-dev-workspace.json`, flat entries, timeout 10: `SessionStart`, `PreCompact`, `Stop` | `core.py` `memory_hooks`, `core.py` `connect`; [Client verification](CLIENT-VERIFICATION.md) VS Code rows |
+| Prompt-size guard | Not wired: `memory_hooks` defines no prompt event for `vscode` | `core.py` `memory_hooks` |
+| Command guard | Not wired: `pack_hooks` returns nothing for `vscode` | `core.py` `pack_hooks` |
+| MCP wiring | `.vscode/mcp.json`, key `servers` | `core.py` `MCP_LOCATIONS` |
+| Capture | `Stop` and `PreCompact`, only for the version-1 `copilot-agent` JSONL transcript; unknown formats do nothing | `ws/transcripts.py` `records`; [Setup](SETUP.md) "VS Code Local hooks" |
+| Status | fixture-tested, Local harness only; Agent Host Copilot is rules plus MCP only | [Setup](SETUP.md) |
+
+Copilot CLI: not wired. Nothing in `ws/`, `hooks/` or the docs installs rules, hooks or MCP config for it. [GitHub's hooks documentation](https://docs.github.com/en/copilot/concepts/customizations/hooks) says Copilot CLI and cloud agents also read `.github/hooks/*.json`, so Copilot CLI may read the VS Code hook file written by `ws start`; this is untested.
+
+## Gemini CLI
+
+| Item | What ws does | Source |
+|---|---|---|
+| Rule file | `GEMINI.md` pointer to `AGENTS.md` (existing files kept, proposal staged as `.ws-new`) | [Setup](SETUP.md) |
+| Hook file and events | `.gemini/settings.json`, nested `hooks`, timeout `10000` ms: `SessionStart`, `PreCompress`, `AfterAgent`, `SessionEnd`, `BeforeAgent` | `core.py` `memory_hooks`, `core.py` `_connect_gemini` |
+| Prompt-size guard | `BeforeAgent`, blocks with `{"decision": "deny", "reason": ...}` | `core.py` `memory_hooks`; `cli.py` `_block_prompt` |
+| Command guard | **None in ws.** There is no `BeforeTool` entry: `pack_hooks` returns `{}` for `gemini`, and `guards.hook` has no Gemini dialect | `core.py` `pack_hooks`; `guards.py` `hook` |
+| MCP wiring | `.gemini/settings.json`, key `mcpServers`, merged with the hooks in one file | `core.py` `MCP_LOCATIONS`, `core.py` `_connect_gemini` |
+| Capture | `AfterAgent` every turn, plus `PreCompress` and `SessionEnd` (best-effort); reads conversation JSON and JSONL | `cli.py` `_main`; `ws/transcripts.py` `records`; [Setup](SETUP.md) |
+| Status | fixture-tested | [Setup](SETUP.md#client-compatibility) |
+
+The client does offer the hook. Gemini CLI documents a `BeforeTool` event that fires before a tool is invoked and can block it with `decision: "deny"` (or `"block"`) plus a required `reason`, or with exit code 2 (https://geminicli.com/docs/hooks/reference/, checked 2026-12-18). So the gap is in ws, not in the client.
+
+## Antigravity
+
+| Item | What ws does | Source |
+|---|---|---|
+| Rule file | `ws connect` writes no rule file; `ws start` writes a managed block in `GEMINI.md` and keeps the file if it is tracked | `core.py` `connect`; `ws/repo.py` `render`; [Setup](SETUP.md) "Antigravity" |
+| Hook file and events | `.agents/hooks.json`, flat entries, timeout 10: `SessionStart`; `PreToolUse` when the `guards` pack is on | `core.py` `memory_hooks`, `connect`, `core.py` `pack_hooks` |
+| Prompt-size guard | Not wired: no prompt event for `antigravity` | `core.py` `memory_hooks` |
+| Command guard | `PreToolUse` (guards pack); maps Antigravity tool arguments to the common form, answers `{"decision": "allow"}` or `{"decision": "deny", "reason": ...}` | `guards.py` `hook` |
+| MCP wiring | `.agents/mcp_config.json`, key `mcpServers` | `core.py` `MCP_LOCATIONS` |
+| Capture | Not wired | `core.py` `connect` |
+| Status | fixture-tested (SessionStart brief, PreToolUse guard); no signed-in live session | [Client verification](CLIENT-VERIFICATION.md) 0.3.0 table |
+
+## Kiro
+
+Not wired. The repo has no Kiro code, rule file, hook file or MCP location (searched `ws/`, `hooks/`, `docs/`).
+
+## Devin
+
+Not wired. The repo has no Devin code, rule file, hook file or MCP location (searched `ws/`, `hooks/`, `docs/`).

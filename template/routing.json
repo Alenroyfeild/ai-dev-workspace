@@ -1,6 +1,7 @@
 {
   "_ws_managed": {
     "kit_version": "{{kit_version}}",
+    "models_checked": "2026-12-18",
     "priority_rule": "lead decides and reviews, workers do bounded work",
     "roles": {"lead": {"preference": ["claude", "codex", "ollama"], "tier": "planner"}, "planner": {"preference": ["claude", "codex", "ollama"], "tier": "planner"}, "worker": {"preference": ["codex", "claude", "ollama"], "tier": "worker"}, "explorer": {"preference": ["codex", "claude", "ollama"], "tier": "worker"}, "reviewer": {"preference": ["claude", "codex", "ollama"], "tier": "planner"}, "local": {"preference": ["ollama"], "tier": "worker"}},
     "providers": {
