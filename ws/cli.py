@@ -137,6 +137,27 @@ def text_route(report):
     return '\n'.join(lines)
 
 
+def client_state(name, found):
+    """Config files written is 'configured'; nothing here proves the client ran, so never 'connected'."""
+    return 'configured' + ('' if found is not False else ' (CLI not found)')
+
+
+def start_summary(result):
+    """One status line for ws start: only selected clients, and 'configured' until a client is seen working."""
+    found = result.get('cli_found', {})
+    selected = [c.split(' ')[0] for c in result['assistants']]
+    parts = []
+    if 'claude' in selected: parts.append('Claude: ' + client_state('claude', found.get('claude')))
+    if 'codex' in selected:
+        status = result.get('codex_status', 'connected')
+        if status == 'manual step pending': parts.append('Codex: manual step pending')
+        else:
+            note = ' via global config' if status == 'connected via global config' else ''
+            parts.append('Codex: ' + client_state('codex', found.get('codex')).replace('configured', 'configured' + note, 1))
+            if found.get('codex') is not False: parts[-1] += ' (open a new Codex session to verify)'
+    return ''.join('; ' + p for p in parts)
+
+
 def doctor_verdict(report):
     """One line first: OK, or what needs attention and the next step."""
     if report.get('workspace_error'): return 'Needs attention: ' + report['workspace_error']
@@ -155,7 +176,9 @@ def doctor_verdict(report):
         return 'Needs attention: repo hooks point to something missing. Next: run ws start again in that repo.'
     if report.get('unwired_hooks'): return 'Needs attention: a repo hook file is not wired (' + report['unwired_hooks'][0]['file'] + '). Next: fix it by hand, or ws start --undo then ws start.'
     if not connected: return 'Needs attention: no assistant connected. Next: run ws start in your repo, or ws connect claude.'
-    return 'OK: workspace valid; ' + '; '.join(n + ' connected' for n in connected)
+    found = report.get('cli_found', {})
+    labels = {names.get(c, c): c for c in report.get('configured_clients', {})}
+    return 'OK: workspace valid; ' + '; '.join(n + ' ' + client_state(n, found.get(labels.get(n))) for n in connected)
 
 
 def text_doctor(report):
@@ -639,11 +662,12 @@ def _main(argv=None):
                 out(message)
                 return 2 if result.get('partial') else 0
             if result:
-                out(('Partial setup: ' if result.get('partial') else 'Already set up: ' if result['already'] else 'Set up: ') + result['root'] + '; assistants: ' + (', '.join(result['assistants']) or 'none detected') + ('; Codex: ' + result.get('codex_status', 'connected')))
+                out(('Partial setup: ' if result.get('partial') else 'Already set up: ' if result['already'] else 'Set up: ') + result['root'] + '; assistants: ' + (', '.join(result['assistants']) or 'none detected') + start_summary(result))
                 if result['already'] and a.assistants is None and not {'claude', 'codex'}.issubset(result['assistants']):
                     out('To add assistants, run ws start --assistants claude,codex (include the assistants you want).')
                 recover = f"; if a new session does not mention task {result['task']}, run ws brief here and paste its output" if result['task'] else ''
-                out('Open this repo in Claude or Codex as usual and trust local hooks/MCP when asked' + recover + '.')
+                chosen = [n for n in ('Claude', 'Codex') if n.lower() in [c.split(' ')[0] for c in result['assistants']]]
+                out('Open this repo in ' + (' or '.join(chosen) or 'your assistant') + ' as usual and trust local hooks/MCP when asked' + recover + '.')
                 out('Next: ' + ('task ' + result['task'] if result['task'] else 'no saved task') + ' (' + result['branch'] + '); work normally and save a checkpoint before stopping.')
                 if result.get('starter'): out(f"Looks like {repo.STARTERS[result['starter']]}: ws pack add {result['starter']} adds a few starter rules (optional).")
                 if repo.plugin_duplicates(Path(result['root']), only=result.get('repo')):

@@ -117,7 +117,7 @@ class CliPolishTests(unittest.TestCase):
         good = {'core': {'python3': True, 'git': True}, 'workspace': '/w', 'valid': True,
                 'setup': {'preset': 'not selected', 'assistants': []}, 'configured_clients': {'claude': True, 'codex': True, 'cursor': False}}
         lines = cli.text_doctor(good).splitlines()
-        self.assertEqual(lines[0], 'OK: workspace valid; Claude connected; Codex connected')
+        self.assertEqual(lines[0], 'OK: workspace valid; Claude configured; Codex configured')
         self.assertIn('Setup preset: not selected', lines); self.assertNotIn('()', '\n'.join(lines))
         bad = cli.text_doctor(dict(good, configured_clients={'claude': False})).splitlines()[0]
         self.assertTrue(bad.startswith('Needs attention: no assistant connected'), bad); self.assertIn('ws start', bad)
