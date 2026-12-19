@@ -1,26 +1,30 @@
 # Get better results from Claude Code and Codex with fewer tokens
 
-Most wasted tokens come from three things: a vague request, context the task does not need, and work done twice. `ai-dev-workspace` has no token-saving mode. What it has is a task record outside the chat, so you can write a tight brief, keep it, and check the result without a model. This guide maps eight habits to the `ws` commands that support them. It makes no savings promise; section 3 shows how to measure your own.
+Most wasted tokens come from three things: a vague request, context the task does not need, and work done twice. `ai-dev-workspace` has no token-saving mode. What it has is a task record outside the chat, so you can write a tight brief, keep it, and check the result without a model. This guide maps ten habits to the `ws` commands that support them. It makes no savings promise; section 3 shows how to measure your own.
 
 Plan limits and model names change. Check what your plan and machine actually offer before you pick a tier.
 
-## 1. Eight principles
+## 1. Ten principles
 
 **a. Brief with outcome, context, constraints and done-when.** OpenAI's [Codex best-practices guide](https://learn.chatgpt.com/guides/best-practices) asks for these four in each prompt. Claude Code's [costs page](https://code.claude.com/docs/en/costs) says specific requests avoid broad scanning and that a verification target lets Claude check its own work. In `ws`: the outcome is `ws task new ID "Title" --objective "..."`; done-when is a fixed checklist, `ws task criteria ID add "<outcome>"` (`ws` warns when a task is saved done while criteria are unmet); constraints are decisions, `ws remember "<decision>" --task ID`, and standing rules, `ws lesson add "<rule>" --always` (at most 8).
 
-**b. Scope the context.** Keep CLAUDE.md and AGENTS.md short; the costs page suggests under 200 lines for CLAUDE.md and moving workflow detail into skills. Use one task brief per session and `/clear` between unrelated tasks. Send wide exploration to a [subagent](https://code.claude.com/docs/en/sub-agents), so only a summary returns. Codex guidance on [AGENTS.md](https://learn.chatgpt.com/docs/agent-configuration/agents-md) also favours short, layered files.
+**b. Scope the context.** Keep CLAUDE.md and AGENTS.md short; the costs page suggests under 200 lines for CLAUDE.md and moving workflow detail into skills. Use one task brief per session and `/clear` between unrelated tasks. Send wide exploration to a [subagent](https://code.claude.com/docs/en/sub-agents), so only a summary returns. Codex's [AGENTS.md page](https://learn.chatgpt.com/docs/agent-configuration/agents-md) favours layered files, and its [best-practices guide](https://learn.chatgpt.com/guides/best-practices) asks for a short, accurate one.
 
-**c. Keep durable summaries.** Before you stop, clear or compact: `ws checkpoint ID --status in_progress --next "<exact next step>"`. For a fresh session or another client: `ws export --handoff --goal "<goal>"`. The SessionStart and PreCompact hooks bring the brief back after a compaction; see [Keep the next step through compaction](keep-the-next-step-through-compaction.md).
+**c. Keep durable summaries.** Before you stop, clear or compact: `ws checkpoint ID --status in_progress --next "<exact next step>"`. For a fresh session or another client: `ws export --handoff --goal "<goal>"`. One such file works for any client, so you do not re-explain the task per tool. The SessionStart and PreCompact hooks bring the brief back after a compaction; see [Keep the next step through compaction](keep-the-next-step-through-compaction.md).
 
 **d. Avoid duplicate exploration.** Record dead ends: `--note "Do not redo=<what failed and why>"`. Before re-investigating, run `ws search "<words>"` (saved memory), `ws sessions search "<words>"` (local transcripts) and read the lessons. `ws lesson suggest` is read-only and lists dead ends repeated across tasks. See [Stop retrying failed approaches](stop-retrying-failed-approaches.md).
 
-**e. Use deterministic checks before model judgement.** `ws check -- <test command>` runs it, saves the result as evidence, and says when that evidence has gone stale. `ws digest FILE` summarises a big log without a model; the costs page makes the same point about trimming test output before the model reads it. A passing test is the best done-when.
+**e. Use deterministic checks before model judgement.** `ws check -- <test command>` runs it, saves the result as evidence, and says when that evidence has gone stale. It needs a claimed task with a saved next action (or `--next`); a passing check moves the task to review, a failing one leaves it in progress. `ws digest FILE` summarises a big log without a model; the costs page makes the same point about trimming test output before the model reads it. A passing test is the best done-when.
 
-**f. Choose the model by availability and difficulty.** `ws doctor --text` has a Routes line showing which CLIs are on your PATH; `routing.json` maps roles (lead, worker, reviewer and others) to providers ([Advanced](../ADVANCED.md)). Try model-free tools first: tests, grep, `ws digest`, `ws search`. The costs page suggests Sonnet for well-scoped tasks and a lower `/effort` for simple ones; the Codex [best-practices guide](https://learn.chatgpt.com/guides/best-practices) likewise matches reasoning effort to the task. A local model counts only if `ws doctor` shows it available. Do not assume any tier is free: check your plan.
+**f. Choose the model by availability and difficulty.** `ws doctor --text` has a Routes line showing which CLIs are on your PATH; `routing.json` maps roles (lead, worker, reviewer and others) to providers ([Advanced](../ADVANCED.md)). Use token-free tools first (they use no model tokens): tests, grep, `ws digest`, `ws search`. The costs page suggests Sonnet for well-scoped tasks and a lower `/effort` for simple ones; the Codex [best-practices guide](https://learn.chatgpt.com/guides/best-practices) likewise matches reasoning effort to the task. A local model counts only if `ws doctor` shows it available. Do not assume any tier is free: check your plan.
 
-**g. Verify results.** Re-run the check yourself, read the diff, and ask a fresh session or a different model to review with the review brief below. Record what you saw: `ws check` saves it, or `ws task criteria ID pass N --evidence "<what you saw>"`.
+**g. Scope evidence and batch checks.** Save the check result, not the whole log: `ws check --tail 20 -- <cmd>` prints the last 20 lines and keeps the full output in a file. Give the model `ws digest FILE`, not a pasted log. At the end of a step run lint and tests as one command, `ws check -- sh -c "<lint> && <test>"`, so one evidence record covers both and the model reads one result.
 
-**h. Measure before you believe a saving.** See section 3.
+**h. Escalate only when useful.** Start with the smallest model and effort the task supports. Move to higher effort, a stronger model or a second reviewer only when a check keeps failing, or the change is design-heavy or hard to undo. Record why: `--note "Risks=<reason>"` or `ws remember "<decision>"`. The costs page says to start with Opus for complex work and use Sonnet for lighter, well-scoped tasks; it gives no rule beyond that.
+
+**i. Verify results.** Re-run the check yourself, read the diff, and ask a fresh session or a different model to review with the review brief below. Record what you saw: `ws check` saves it, or `ws task criteria ID pass N --evidence "<what you saw>"`.
+
+**j. Measure before you believe a saving.** See section 3.
 
 ## 2. Templates
 
@@ -31,6 +35,8 @@ Outcome:     <one sentence: what is true when this is done>
 Context:     <files, tickets, what already exists; point to ws task show ID --start-here>
 Constraints: <what must not change, libraries to avoid, size limits>
 Done when:   <checkable items; the test command that must pass>
+Plan:        <optional, 2-5 steps; stop and report if a check fails>
+Escalate if: <optional, e.g. the same check fails twice>
 Verify by:   <exact command; then summarise the diff, do not paste it>
 ```
 
@@ -41,6 +47,8 @@ Outcome:     The sync client retries a failed request 3 times with backoff.
 Context:     sync/client.py; a backoff helper already exists in util/retry.py.
 Constraints: No new dependency. Do not touch the public method signatures.
 Done when:   pytest tests/test_sync.py passes, including a new retry test.
+Plan:        1 failing test, 2 retry loop, 3 run the tests. Stop if a check fails.
+Escalate if: the same test fails twice; then propose a stronger model or reviewer.
 Verify by:   pytest tests/test_sync.py -q ; list the files you changed.
 ```
 
@@ -59,7 +67,7 @@ End-of-session checklist:
 ```text
 [ ] ws checkpoint ID --status in_progress --next "<exact next step>"
 [ ] Dead ends saved: --note "Do not redo=<approach and why it failed>"
-[ ] Evidence saved: ws check -- <test command>   (or ws task criteria ID pass N --evidence "...")
+[ ] Evidence saved: ws check -- <test command>   (needs a claimed task and a saved next action; a pass moves it to review; or ws task criteria ID pass N --evidence "...")
 [ ] Next action names a file or command, not "continue"
 ```
 
@@ -75,7 +83,7 @@ Task detail: not here. Run ws brief, or ws task show ID --start-here
 
 ## 3. Measure it yourself
 
-One synthetic workspace; your sizes will differ. On `dev` with PR #654 (2026-12-19), `ws brief` printed 697 characters (11 lines) for a task with 1 decision, 1 standing rule, 1 next action, 1 Do not redo and 1 criterion. The generated `AGENTS.override.md` was 747 bytes, `CLAUDE.local.md` 701 bytes and `GEMINI.md` 700 bytes. Reproduce the sizes in your repo:
+One synthetic workspace; your sizes will differ. On `dev` with PR #654 (2026-12-19), `ws brief` printed 697 characters (11 lines) for a task with 1 decision, 1 standing rule, 1 next action, 1 Do not redo and 1 criterion. The generated `AGENTS.override.md` was 747 bytes, `CLAUDE.local.md` 701 bytes and `GEMINI.md` 700 bytes. The sizes include the workspace path, so they vary with path length (one reviewer got 683 bytes where another got 828 for the same setup). Reproduce them in your repo:
 
 ```sh
 ws brief | wc -c
@@ -102,7 +110,12 @@ A small A/B for your own task:
 - `ws feedback add "<note>"` and `ws feedback list` stay on your machine. `ws feedback submit N` previews the GitHub issue first.
 - `ws notices` shows a new release, fixed issues and unshared feedback.
 
-`ws` sends no usage data. Its only network checks are the update and linked-issue checks, and `WS_OFFLINE=1` skips them ([Privacy and safety](../../README.md#privacy--safety)).
+`ws` has no telemetry and sends no usage data. By default it makes two read-only GitHub checks, a release check and a linked-issue sync, at most once a day and cached; `WS_OFFLINE=1` skips them. Commands you run yourself can reach the network:
+- `ws feedback submit N` shows a preview of the issue. Only with `--yes` does it create the GitHub issue (through `gh`, or it prints a URL to open); `WS_OFFLINE=1` skips that too.
+- `ws team link <remote>` checks that the remote is private by calling `gh` or `glab`, and clones it. With `WS_OFFLINE=1` it refuses to link a remote.
+- An optional gateway route that you configure in `routing.json` sends the redacted brief to the URL you set when you run `ws delegate --run`. `WS_OFFLINE=1` does not gate it, so leave it unconfigured if you want nothing to leave the machine ([Advanced](../ADVANCED.md#openai-compatible-gateway-preview)).
+
+See [Privacy and safety](../../README.md#privacy--safety).
 
 ## 5. Limits
 
