@@ -1,6 +1,5 @@
 """Private repo wiring; workspace memory stays outside the code checkout."""
 import base64
-import copy
 import difflib
 import hashlib
 import json
@@ -695,23 +694,45 @@ def _merge_hooks(data, generated, name, repo):
     return added
 
 
+def _hook_subcommand(command):
+    parts = _ws_hook_parts(command, diagnose=True) if isinstance(command, str) else None
+    if not parts: return None
+    at = parts.index('--workspace-root') + 2
+    return parts[at] if at < len(parts) else None
+
+
+def _has_every_ws_hook(data, generated, repo):
+    """True when each generated (event, ws hook) is in the file, or a user wrapper of the user's own already runs it."""
+    hooks = data.get('hooks') if isinstance(data.get('hooks'), dict) else {}
+    inner = lambda entry: [h for h in (entry.get('hooks') if isinstance(entry.get('hooks'), list) else [entry]) if isinstance(h, dict)] if isinstance(entry, dict) else []
+    for event, entries in generated['hooks'].items():
+        have = [h.get('command', '') for g in hooks.get(event, []) for h in inner(g)]
+        present = {_hook_subcommand(c) for c in have}
+        for entry in entries:
+            for hook in inner(entry):
+                if _hook_subcommand(hook.get('command')) in present: continue
+                if any(upgrade._wraps_hook(c, hook.get('command', ''), repo) for c in have if isinstance(c, str)): continue
+                return False
+    return True
+
+
 def hook_file_state(repo, root, client, plugin):
-    """(state, detail) of the repo-local hook file ws start wires for a client: ok, missing, unreadable (cannot be parsed, left alone),
-    unwired (parses, but no ws hook runs from it) or None when this client has no such file here (the plugin brings it)."""
+    """(state, detail) of the repo-local hook file ws start wires for a client: ok, missing, unreadable (cannot be parsed, or a symlink; left alone),
+    unwired (parses, but a ws hook is absent) or None when this client has no such file here (the plugin brings it)."""
     name = dict(HOOK_TABLE).get(client)
-    if not name or not _generated_hooks(root, client, plugin)['hooks']: return None, ''
+    generated = _generated_hooks(root, client, plugin)
+    if not name or not generated['hooks']: return None, ''
+    target = repo / name
+    if any(core.is_link(p) for p in (target, *target.parents) if p == repo or repo in p.parents): return 'unreadable', 'symlink'
     try:
         target = path(repo, name)
-        if not target.exists() and not target.is_symlink(): return 'missing', ''
+        if not target.exists(): return 'missing', ''
         data = core.json_loads(target.read_bytes().decode('utf-8-sig'))
     except (OSError, ValueError, RecursionError, core.WsError) as exc: return 'unreadable', str(exc)
     if not isinstance(data, dict): return 'unreadable', 'not a JSON object'
     problem = hook_shape_problem(data)
     if problem: return 'unwired', problem
-    if any(_ws_hook_parts(c, diagnose=True) is not None for c in _strings(data.get('hooks'))): return 'ok', ''
-    try: added = _merge_hooks(copy.deepcopy(data), _generated_hooks(root, client, plugin), name, repo)
-    except core.WsError: return 'unwired', 'hooks cannot be merged'
-    return ('unwired', '') if added else ('ok', '')
+    return ('ok', '') if _has_every_ws_hook(data, generated, repo) else ('unwired', '')
 
 
 def hook_file_report(root, only=None):
@@ -1133,16 +1154,20 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
         if not core.task_path(root, task).exists(): task = ''
         plugin_now = claude_plugin_enabled(repo, state.get('claude_config_dir', ''))
         wanted = [c for c in (selected if selected is not None else previous_clients)]
+        blocked_why = {}
         repairs, blocked = [], {}  # recorded hook files that are gone or no longer ws-wired; and ones ws will not touch because it cannot read them
         for client, name in HOOK_TABLE:
             if client not in wanted or name not in state['files']: continue
             where, detail = hook_file_state(repo, root, client, plugin_now)
             if where in ('missing', 'unwired') and not detail: repairs.append(name)
-            elif where in ('unreadable', 'unwired'): blocked[client] = name
+            elif where in ('unreadable', 'unwired'): blocked[client] = name; blocked_why[client] = detail
         for client, name in blocked.items():
+            if blocked_why.get(client) == 'symlink':
+                print(f'{name} is a symlink (or sits under one), and ws will not write through a symlink, so {client} is not wired. Replace it with a regular file or remove it, then run ws start --yes again.', file=sys.stderr); continue
             print(f'{name} cannot be merged into (it is not valid JSON, or its "hooks" has the wrong shape), so ws left it untouched and {client} is not wired. Fix or move that file, then run ws start --yes again.', file=sys.stderr)
-        incomplete = any(not path(repo, n).is_file() for n in state['files'] if n not in repairs)
-        edited = [n for n, e in state['files'].items() if path(repo, n).is_file() and hashlib.sha256(path(repo, n).read_bytes()).hexdigest() != e['sha']
+        aside = set(repairs) | set(blocked.values())  # ws does not look through a symlink, nor judge a file it left alone
+        incomplete = any(not path(repo, n).is_file() for n in state['files'] if n not in aside)
+        edited = [n for n, e in state['files'].items() if n not in aside and path(repo, n).is_file() and hashlib.sha256(path(repo, n).read_bytes()).hexdigest() != e['sha']
                   and not (n in JSON_FILES and stripped(n, path(repo, n).read_bytes()) is not None)]  # valid JSON is merged, not kept
         intact = [n for n in edited if n == '.codex/config.toml' and codex_block_current(root, path(repo, n).read_bytes())]  # customized, but ws's own entry is intact
         customized = [n for n in edited if n not in intact and not (n == '.codex/config.toml' and codex_refresh(path(repo, n).read_bytes(), state['files'][n], root) is not None)]
@@ -1167,11 +1192,10 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
         if not partial and not newer and (selected is None or 'codex' in selected) and ('codex' in state.get('assistants', ['claude', 'codex']) or 'codex' in additions) and '.codex/config.toml' not in state['files']:  # a newer setup is never changed
             if not upgrade_codex(repo, root, state, yes, dry_run): return None
         unconfigured = {}  # a client counts as configured only when its hook file checks out after this run
-        if not dry_run:
-            for client, name in HOOK_TABLE:
-                if client in wanted and (name in state['files'] or client in blocked):
-                    where, _ = hook_file_state(repo, root, client, claude_plugin_enabled(repo, state.get('claude_config_dir', '')))
-                    if where in ('missing', 'unreadable', 'unwired'): unconfigured[client] = name
+        for client, name in HOOK_TABLE:  # on --dry-run too, for files ws would refuse to touch
+            if client in wanted and (name in state['files'] or client in blocked) and (not dry_run or client in blocked):  # a dry run still repairs what a real run would fix
+                where, _ = hook_file_state(repo, root, client, claude_plugin_enabled(repo, state.get('claude_config_dir', '')))
+                if where in ('missing', 'unreadable', 'unwired'): unconfigured[client] = name
         partial = partial or bool(unconfigured)
         return dict(root=str(root), repo=str(repo), already=True, partial=partial, unconfigured=unconfigured, refreshed=refreshed, assistants=state.get('assistants', ['claude', 'codex']), task=task, branch=current, codex_status=state.get('codex_status', 'connected'), cli_found=core.cli_found())
     if remove: raise core.WsError('No repo setup to undo; run ws start first.')

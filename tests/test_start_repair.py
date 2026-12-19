@@ -178,6 +178,78 @@ class StartRepairTests(unittest.TestCase):
         self.assertEqual(before, (self.repo / '.ws-start.json').read_bytes())
         self.assertFalse((self.repo / CODEX).exists())
 
+    # ---- review round: partial loss, dry-run status, undo from interrupted, precedence, exit code, symlinks
+    def drop_session_start(self, name):
+        data = json.loads((self.repo / name).read_text())
+        data['hooks']['SessionStart'] = [{'hooks': [{'type': 'command', 'command': 'echo mine'}]}]  # ws brief hook replaced by the user's own
+        data['mine'] = 1
+        (self.repo / name).write_text(json.dumps(data))
+
+    def test_partial_hook_loss_is_flagged_and_repaired_keeping_user_entries(self):
+        self.full()
+        for client, name in (('codex', CODEX), ('claude', CLAUDE)):
+            with self.subTest(client):
+                self.drop_session_start(name)
+                self.assertEqual(self.hook_states()[client], 'unwired')
+                self.assertTrue(self.verdict().startswith('Needs attention:'), self.verdict())
+                code, out, err = self.start()
+                self.assertEqual(code, 0, out + err)
+                data = json.loads((self.repo / name).read_text())
+                self.assertEqual(data['mine'], 1)
+                commands = json.dumps(data['hooks']['SessionStart'])
+                self.assertIn('echo mine', commands); self.assertIn('brief --hook', commands)
+                self.assertEqual(self.hook_states()[client], 'ok')
+        self.assertTrue(self.verdict().startswith('OK'))
+
+    def test_dry_run_does_not_claim_a_corrupt_file_is_configured(self):
+        self.full()
+        (self.repo / CODEX).write_text('{')
+        code, out, err = self.run_ws('start', '--dry-run')
+        self.assertNotIn('Codex: configured', out); self.assertIn('Codex: NOT configured', out)
+        self.assertEqual((self.repo / CODEX).read_text(), '{')
+
+    def test_undo_right_after_an_interrupted_setup_restores_the_repo(self):
+        import subprocess
+        (self.repo / 'CLAUDE.local.md').write_bytes(b'mine\n')
+        before = subprocess.check_output(['git', 'status', '--porcelain']); kept = (self.repo / 'AGENTS.md').read_bytes()
+        with mock.patch('ws.repo.record_file', side_effect=OSError('fixture interrupted write')):
+            self.assertEqual(self.start()[0], 2)
+        code, out, err = self.run_ws('start', '--undo', '--yes')
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(subprocess.check_output(['git', 'status', '--porcelain']), before)
+        self.assertEqual((self.repo / 'CLAUDE.local.md').read_bytes(), b'mine\n'); self.assertEqual((self.repo / 'AGENTS.md').read_bytes(), kept)
+        self.assertFalse((self.repo / '.ws-start.json').exists()); self.assertFalse((self.repo / CODEX).exists())
+
+    def test_hook_file_problem_beats_a_pending_codex_manual_step_in_the_verdict(self):
+        self.full()
+        (self.repo / CLAUDE).unlink()
+        with mock.patch('ws.repo.codex_pending', return_value=[str(self.repo / '.codex/config.toml')]):
+            line = self.verdict()
+        self.assertIn(CLAUDE, line); self.assertNotIn('manual step', line.split('Next:')[0])
+
+    def test_doctor_exit_code_for_hook_file_problems_stays_zero(self):
+        self.full()
+        (self.repo / CODEX).write_text('{')
+        self.assertEqual(self.run_ws('doctor', '--text')[0], 0); self.assertEqual(self.run_ws('doctor', '--json')[0], 0)
+
+    def test_symlinked_hook_file_is_named_as_a_symlink_and_never_written_through(self):
+        self.full()
+        outside = Path(self.tmp.name) / 'outside.json'; outside.write_text('{"x": 1}')
+        for inside in (False, True):
+            target = self.repo / CODEX; target.unlink()
+            link_to = (self.repo / 'real.json') if inside else outside
+            if inside: link_to.write_text('{"x": 1}')
+            target.symlink_to(link_to)
+            line = self.verdict()
+            self.assertIn('symlink', line); self.assertNotIn('valid JSON', line); self.assertNotIn('declared roots', line)
+            self.assertIn('regular file', line)
+            code, out, err = self.start()
+            self.assertNotEqual(code, 0); self.assertIn('symlink', err); self.assertNotIn('declared roots', err)
+            self.assertEqual(link_to.read_text(), '{"x": 1}')
+            target.unlink()
+            (self.repo / 'real.json').unlink(missing_ok=True) if hasattr(Path, 'unlink') else None
+            self.start()
+
     def test_hooks_still_fail_open(self):
         self.full()
         for name in (CLAUDE, CODEX):
