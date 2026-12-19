@@ -265,7 +265,7 @@ class StartRepairTests(unittest.TestCase):
         root = Path(self.tmp.name) / 'ws-root'
         real = None
         for client in ('claude', 'codex'):
-            for event, entries in repo_module._generated_hooks(root, client, False)['hooks'].items():
+            for entries in repo_module._generated_hooks(root, client, False)['hooks'].values():
                 for entry in entries:
                     for hook in entry.get('hooks', [entry]):
                         self.assertTrue(repo_module._is_ws_hook(hook), hook['command'])
