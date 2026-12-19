@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.0 (2026-12-18)
+## 0.4.0 (2026-12-19)
 
 This release makes saved checks, handoffs and lesson suggestions easier to trust across sessions: `ws check` keeps passing evidence and says when it has gone stale, and `ws lesson suggest` proposes lessons without saving anything. Guards now also cover Gemini CLI and Codex rules, `ws validate` warns about outdated model ids, and many redaction, hook and error-message problems are fixed.
 
@@ -25,6 +25,7 @@ This release makes saved checks, handoffs and lesson suggestions easier to trust
 - `ws doctor` lists user-level allow rules that apply to every project (Codex always-allow lines and Claude permissions for git push, git clone, every git or shell command, or a one-off command), so a one-project approval does not silently stay global.
 - The managed `AGENTS.md` rules block ends with a pointer to a plain-words page, [docs/AGENT-RULES.md](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/AGENT-RULES.md), that spells out each shorthand line.
 - The digest pack hints when Claude re-reads an unchanged file in one session.
+- A guide, "Get better results with fewer tokens", with brief, review and end-of-session templates and a way to measure your own token use.
 
 ### Improved
 
@@ -43,6 +44,7 @@ This release makes saved checks, handoffs and lesson suggestions easier to trust
 - When watched files are both gone and changed, the stale-memory warning now says "Check what replaced <gone>" after "Re-read <changed>", instead of naming only the changed file.
 - `ws doctor --json`, `ws validate`, `ws lesson search` and `list`, `ws status`, `ws task list`, `ws task find`, `ws next`, `ws audit` and `ws check` now hide secrets and <private> text and cap long values in the task titles, claims, link targets, lesson lines, update notes and routing arguments they print. `ws check show`s child output line by line; a partial line appears when it ends (a carriage return counts) or the command exits. JSON output keeps full values, with secrets hidden.
 - `ws start` refusing `--workspace-root` now says the flag is the problem and to rerun without it, instead of telling you to run it inside the repo.
+- README leads with the offline demo, adds a when-to-skip row and a neutral feedback link; the feedback template asks how it went.
 
 ### Fixed
 
@@ -70,6 +72,8 @@ This release makes saved checks, handoffs and lesson suggestions easier to trust
 - `ws start` and `ws connect` (Codex, Cursor, VS Code, Antigravity) no longer add a second `ws nudge`, brief or paste reminder when your own hook is a wrapper (a command, or a script inside the repo) that already runs it; ws still adds its guard hook regardless, and `ws doctor` does not check wrappers.
 - `ws start` and `ws start --undo` no longer end in a RecursionError traceback when a client JSON file is nested too deeply; they name the file, exit 2 and change nothing. `ws doctor` names the file that is unreadable (for example .codex/config.toml) instead of workspace.json.
 - Stale-memory warnings no longer print a secret-shaped JSON key name (for example `sk_ant_api03_...`); it is shown as `[REDACTED]`.
+- `ws start` and `ws doctor` now say a client is "configured" when only its config files were written, say when its CLI is not found, and no longer mention assistants you did not select.
+- The tutorial shows the real `ws start` setup output ("configured", not "connected"), and the README lists the fewer-tokens guide.
 
 ## 0.3.0 (2026-12-12)
 
