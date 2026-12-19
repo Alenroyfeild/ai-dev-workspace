@@ -14,11 +14,11 @@ Plan limits and model names change. Check what your plan and machine actually of
 
 **d. Avoid duplicate exploration.** Record dead ends: `--note "Do not redo=<what failed and why>"`. Before re-investigating, run `ws search "<words>"` (saved memory), `ws sessions search "<words>"` (local transcripts) and read the lessons. `ws lesson suggest` is read-only and lists dead ends repeated across tasks. See [Stop retrying failed approaches](stop-retrying-failed-approaches.md).
 
-**e. Use deterministic checks before model judgement.** `ws check -- <test command>` runs it, saves the result as evidence, and says when that evidence has gone stale. It needs a claimed task with a saved next action (or `--next`); a passing check moves the task to review, a failing one leaves it in progress. `ws digest FILE` summarises a big log without a model; the costs page makes the same point about trimming test output before the model reads it. A passing test is the best done-when.
+**e. Use deterministic checks before model judgement.** `ws check -- <test command>` runs it, saves the result as evidence, and says when that evidence has gone stale. It needs a claimed task (pass `--task ID` if several are claimed) with a saved next action (or `--next`); a passing check moves the task to review, a failing one leaves it in progress. `ws digest FILE` summarises a big log without a model; the costs page makes the same point about trimming test output before the model reads it. A passing test is the best done-when.
 
 **f. Choose the model by availability and difficulty.** `ws doctor --text` has a Routes line showing which CLIs are on your PATH; `routing.json` maps roles (lead, worker, reviewer and others) to providers ([Advanced](../ADVANCED.md)). Use token-free tools first (they use no model tokens): tests, grep, `ws digest`, `ws search`. The costs page suggests Sonnet for well-scoped tasks and a lower `/effort` for simple ones; the Codex [best-practices guide](https://learn.chatgpt.com/guides/best-practices) likewise matches reasoning effort to the task. A local model counts only if `ws doctor` shows it available. Do not assume any tier is free: check your plan.
 
-**g. Scope evidence and batch checks.** Save the check result, not the whole log: `ws check --tail 20 -- <cmd>` prints the last 20 lines and keeps the full output in a file. Give the model `ws digest FILE`, not a pasted log. At the end of a step run lint and tests as one command, `ws check -- sh -c "<lint> && <test>"`, so one evidence record covers both and the model reads one result.
+**g. Scope evidence and batch checks.** Save the check result, not the whole log: `ws check --tail 20 -- <cmd>` prints the last 20 lines and writes the whole output, redacted, to a log file (capped at 64 MiB), so you can read more only if you need it. Give the model `ws digest FILE`, not a pasted log. At the end of a step run lint and tests as one command, `ws check -- sh -c "<lint> && <test>"`, so one evidence record covers both and the model reads one result.
 
 **h. Escalate only when useful.** Start with the smallest model and effort the task supports. Move to higher effort, a stronger model or a second reviewer only when a check keeps failing, or the change is design-heavy or hard to undo. Record why: `--note "Risks=<reason>"` or `ws remember "<decision>"`. The costs page says to start with Opus for complex work and use Sonnet for lighter, well-scoped tasks; it gives no rule beyond that.
 
@@ -67,7 +67,7 @@ End-of-session checklist:
 ```text
 [ ] ws checkpoint ID --status in_progress --next "<exact next step>"
 [ ] Dead ends saved: --note "Do not redo=<approach and why it failed>"
-[ ] Evidence saved: ws check -- <test command>   (needs a claimed task and a saved next action; a pass moves it to review; or ws task criteria ID pass N --evidence "...")
+[ ] Evidence saved: ws check -- <test command>   (needs a claimed task (pass `--task ID` if several are claimed) and a saved next action; a pass moves it to review; or ws task criteria ID pass N --evidence "...")
 [ ] Next action names a file or command, not "continue"
 ```
 
@@ -83,7 +83,7 @@ Task detail: not here. Run ws brief, or ws task show ID --start-here
 
 ## 3. Measure it yourself
 
-One synthetic workspace; your sizes will differ. On `dev` with PR #654 (2026-12-19), `ws brief` printed 697 characters (11 lines) for a task with 1 decision, 1 standing rule, 1 next action, 1 Do not redo and 1 criterion. The generated `AGENTS.override.md` was 747 bytes, `CLAUDE.local.md` 701 bytes and `GEMINI.md` 700 bytes. The sizes include the workspace path, so they vary with path length (one reviewer got 683 bytes where another got 828 for the same setup). Reproduce them in your repo:
+One synthetic workspace; your sizes will differ. On `dev` with PR #654 (2026-12-19), `ws brief` printed 697 characters (11 lines) for a task with 1 decision, 1 standing rule, 1 next action, 1 Do not redo and 1 criterion. The generated `AGENTS.override.md` was 747 bytes, `CLAUDE.local.md` 701 bytes and `GEMINI.md` 700 bytes. The sizes include the workspace path, so they vary with path length (for example 683 to 828 bytes for the same setup). Reproduce them in your repo:
 
 ```sh
 ws brief | wc -c
