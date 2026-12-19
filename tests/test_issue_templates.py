@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class IssueTemplateTests(unittest.TestCase):
     def test_fast_feedback_templates_have_short_prompts(self):
-        for filename, name in (('feedback.yml', 'Something confused me'),
+        for filename, name in (('feedback.yml', 'How did it go?'),
                                ('bug.yml', 'Something broke')):
             text = (ROOT / '.github' / 'ISSUE_TEMPLATE' / filename).read_text()
             self.assertIn(f'name: {name}', text)

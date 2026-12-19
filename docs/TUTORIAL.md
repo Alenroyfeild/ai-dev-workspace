@@ -79,7 +79,7 @@ Empty output. Your repo is still clean.
 
 ## 3. Session 1: save a decision and a next step
 
-In a real session you say "use argon2, not bcrypt" and the hooks save it. The manual equivalent:
+In a real session, tell the assistant "use argon2, not bcrypt" and ask it to save the decision. Then check that it appears in the next brief (`ws brief`). Hooks may also capture decisions from the chat, but that is best-effort; if it is missing, run `ws remember "..."`. The manual equivalent:
 
 ```bash
 ws remember "Use argon2 for password hashing, not bcrypt"
