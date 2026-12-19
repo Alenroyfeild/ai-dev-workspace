@@ -260,6 +260,29 @@ class StartRepairTests(unittest.TestCase):
             (self.repo / 'real.json').unlink(missing_ok=True) if hasattr(Path, 'unlink') else None
             self.start()
 
+    def test_ws_hook_detector_rejects_lookalikes_and_accepts_generated_commands(self):
+        import pathlib
+        root = Path(self.tmp.name) / 'ws-root'
+        real = None
+        for client in ('claude', 'codex'):
+            for event, entries in repo_module._generated_hooks(root, client, False)['hooks'].items():
+                for entry in entries:
+                    for hook in entry.get('hooks', [entry]):
+                        self.assertTrue(repo_module._is_ws_hook(hook), hook['command'])
+                        real = real or hook['command']
+        for fake in ('echo ws brief --hook --client codex', '# ws nudge --hook', 'sh -c "ws brief --hook"', "echo 'ws brief --hook'", 'true ws', 'echo ' + real):
+            with self.subTest(fake):
+                self.assertFalse(repo_module._is_ws_hook({'command': fake}))
+                data = {'hooks': {'SessionStart': [{'hooks': [{'type': 'command', 'command': fake}]}]}}
+                self.assertFalse(repo_module._has_every_ws_hook(data, repo_module._generated_hooks(root, 'codex', False), self.repo))
+        windows = '"C:\\Python39\\python.exe" "D:\\a\\kit\\bin\\ws" --workspace-root "D:\\w" brief --hook --client codex'
+        with mock.patch('ws.repo.core.WINDOWS', True), mock.patch('ws.repo.Path', pathlib.PureWindowsPath):
+            self.assertTrue(repo_module._is_ws_hook({'command': windows}))
+            self.assertFalse(repo_module._is_ws_hook({'command': 'echo ' + windows}))
+        self.full()
+        (self.repo / CODEX).write_text(json.dumps({'hooks': {'SessionStart': [{'hooks': [{'type': 'command', 'command': 'echo ' + real}]}]}}))
+        self.assertEqual(self.hook_states()['codex'], 'unwired')
+
     def test_hooks_still_fail_open(self):
         self.full()
         for name in (CLAUDE, CODEX):
