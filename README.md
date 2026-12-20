@@ -1,31 +1,31 @@
 # AI Dev Workspace
 **Handoffs you can verify.** When an assistant stops, a configured client can start from a handoff with what was done, what was decided, the evidence you recorded and what not to retry. No background AI; plain Markdown you own.
 
-When you restart a session or switch from Claude Code to Codex, `ws` keeps your next step, decisions and dead ends in local Markdown. Loading that brief at session start is best-effort. If your assistant misses it, run `ws brief` on the same branch and share the relevant parts. [Compare with built-in memory](#compared-with).
+Restarting Claude Code or switching to Codex mid-task? Save decisions, dead ends and the next step for each Git branch. If you reliably update and reopen a plain `HANDOFF.md`, that may be enough. [Compare options](#compared-with).
 
 [![PyPI version](https://img.shields.io/pypi/v/ai-dev-workspace)](https://pypi.org/project/ai-dev-workspace/) [![CI](https://github.com/Alenroyfeild/ai-dev-workspace/actions/workflows/test.yml/badge.svg)](https://github.com/Alenroyfeild/ai-dev-workspace/actions) [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) <!-- Demo GIF -->
 
-**Works with** Claude Code and Codex (tested live on macOS) · Cursor, Copilot, Gemini CLI and Antigravity (setup generated and tested in CI; not yet run live) · **Python 3.9+, no dependencies** · memory stays in local files · MIT
-## Quick start
-
+**Try the offline demo first.** On macOS or Linux, use Python 3.9+, Git and [pipx](https://pipx.pypa.io/stable/installation/) with its apps on PATH. Installation needs internet access. Already installed? Run just `ws demo`.
 ```bash
-python3 -m venv ~/.ws && ~/.ws/bin/pip install ai-dev-workspace
-export PATH="$HOME/.ws/bin:$PATH"   # add this line to ~/.zshrc or ~/.bashrc to keep it
-ws demo                                   # optional offline demo: saves, reads back, cleans up; no account
-cd ~/code/myapp && git switch -c my-first-task   # any git repo; the branch is the task
-ws start --dry-run                         # preview the files and private memory
-ws start --yes                             # approve and wire this repo
-ws remember "Use the retry wrapper, not raw requests"
-ws checkpoint --status in_progress --next "Add the retry test in tests/test_api.py"
-ws brief                                   # in a new terminal or AI session; it prints:
-# Task my-first-task: my-first-task
-# Decision: Use the retry wrapper, not raw requests
-# Next action: Add the retry test in tests/test_api.py
+pipx install ai-dev-workspace && ws demo
 ```
+## Quick start
+Look for “Store totals as integer cents.” and “Write the storage tests.” A fresh process reads both back, then the demo removes its workspace. No assistant starts. You can stop here.
 
-The branch is the task: create a branch first. Saves go to the branch you are on. On `main`, `ws start` creates and claims a task named `main`; on a branch with no task yet, `ws brief` says "No in-progress task". `ws start` without `--yes` previews every file and writes nothing until you confirm. Loading the brief at session start is best-effort: if a new session does not mention your task, run `ws brief` and paste its output. No repo to try it on? [The tutorial](docs/TUTORIAL.md) uses a throwaway one.
+**Try a real handoff.** Replace `~/code/myapp` with a [throwaway Git repo](docs/TUTORIAL.md). The branch is the task: create a branch first. This block creates it, previews Codex setup without importing memory and asks before applying setup and saving the example. Enter skips both and keeps the branch. For Claude Code, use `claude` instead of `codex` in both `ws start` lines.
+```bash
+cd ~/code/myapp && git switch -c my-first-task &&
+ws start --dry-run --assistants codex --no-import &&
+printf 'Apply Codex setup and save the example? [y/N] ' &&
+read -r answer && [ "$answer" = y ] &&
+ws start --yes --assistants codex --no-import &&
+ws remember "Use the retry wrapper, not raw requests" &&
+ws checkpoint --status in_progress --next "Add the retry test in tests/test_api.py" &&
+ws brief
+```
+In a fresh Codex session on this branch, ask “What did we decide, and which test comes next?” Expect the retry wrapper and retry test. Session-start loading is best-effort. If needed, run `ws brief` here and share only the relevant lines.
 
-Other installs: `pipx install ai-dev-workspace` (`brew install pipx` if you lack it) · `uv tool install ai-dev-workspace` (upgrade with `uv tool upgrade ai-dev-workspace`; not `uvx`: the hooks call `ws`, so it must stay installed) · Debian/Ubuntu: `sudo apt install python3-venv` first for the venv route above.
+Other installs: run `python -m pip install ai-dev-workspace` inside a fresh virtual environment or use `uv tool install ai-dev-workspace`. Keep `ws` on PATH for hooks. See [setup](docs/SETUP.md) and [client support](#compatibility).
 
 More: [5-minute tutorial](docs/TUTORIAL.md) · [CLI commands](docs/COMMANDS.md) · [Advanced usage](docs/ADVANCED.md).
 
