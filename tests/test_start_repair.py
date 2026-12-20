@@ -166,6 +166,132 @@ class StartRepairTests(unittest.TestCase):
         self.assertTrue((self.repo / CLAUDE).is_file()); self.assertEqual((self.repo / CODEX).read_text(), '{')
         self.assertIn('Claude: configured', out)
 
+    def test_failed_add_does_not_record_codex_and_retry_installs_all_files(self):
+        self.assertEqual(self.start('--assistants', 'claude')[0], 0)
+        record = self.repo / '.ws-start.json'
+        before = record.read_bytes()
+        local = self.repo / 'CLAUDE.local.md'
+        held = self.home / 'held'
+        local.rename(held)
+        code, out, err = self.start('--assistants', 'codex')
+        self.assertEqual(code, 2, out + err)
+        self.assertNotIn('Codex: configured', out)
+        self.assertEqual(record.read_bytes(), before)
+        held.rename(local)
+        self.assertEqual(self.start('--assistants', 'codex')[0], 0)
+        self.assertEqual(json.loads(record.read_text())['assistants'], ['claude', 'codex'])
+        for name in (CLAUDE, CODEX, 'AGENTS.override.md', '.codex/config.toml'):
+            self.assertTrue((self.repo / name).is_file(), name)
+        self.assertEqual(self.hook_states(), {'claude': 'ok', 'codex': 'ok'})
+
+    def test_doctor_retry_repairs_previously_recorded_but_unwritten_codex(self):
+        self.assertEqual(self.start('--assistants', 'claude')[0], 0)
+        record = self.repo / '.ws-start.json'
+        state = json.loads(record.read_text())
+        state['assistants'].append('codex')  # a failed addition on the previous version
+        record.write_text(json.dumps(state))
+        self.assertIn('ws start --yes --assistants claude,codex', self.verdict())
+        before = record.read_bytes()
+        code, out, err = self.run_ws('start', '--dry-run', '--assistants', 'claude,codex')
+        self.assertEqual(code, 0, err)
+        self.assertNotIn('Codex: configured', out)
+        self.assertEqual(record.read_bytes(), before)
+        self.assertFalse((self.repo / CODEX).exists())
+        self.full()
+        self.assertEqual(self.hook_states()['codex'], 'ok')
+        self.assertTrue((self.repo / 'AGENTS.override.md').is_file())
+        self.assertTrue((self.repo / '.codex/config.toml').is_file())
+        self.assertEqual(self.start('--undo')[0], 0)
+        self.assertFalse((self.repo / CODEX).exists())
+
+    def test_older_kit_cannot_record_a_new_client_without_installing_it(self):
+        self.assertEqual(self.start('--assistants', 'claude')[0], 0)
+        record = self.repo / '.ws-start.json'
+        state = json.loads(record.read_text())
+        state['kit_version'] = '99.0.0'
+        record.write_text(json.dumps(state))
+        before = record.read_bytes()
+        self.assertEqual(self.start('--assistants', 'codex')[0], 2)
+        self.assertEqual(record.read_bytes(), before)
+        self.assertFalse((self.repo / CODEX).exists())
+
+    def interrupted_custom_workspace(self):
+        root = self.home / 'my workspace'
+        args = ('--workspace', str(root), '--assistants', 'claude')
+        self.assertEqual(self.start(*args)[0], 0)
+        self.assertEqual(self.run_ws('remember', 'Use retry wrapper')[0], 0)
+        self.assertEqual(self.run_ws('checkpoint', '--status', 'in_progress', '--next', 'Add retry test',
+                                     '--note', 'Do not redo=Raw requests failed')[0], 0)
+        self.assertEqual(self.start('--undo')[0], 0)
+        blocker = self.repo / '.claude'
+        blocker.write_text('fixture')
+        self.assertEqual(self.start(*args)[0], 2)
+        blocker.unlink()
+        self.assertFalse(json.loads((self.repo / '.ws-start.json').read_text())['complete'])
+        return root.resolve()
+
+    def test_doctor_retry_preserves_custom_workspace_and_handoff(self):
+        root = self.interrupted_custom_workspace()
+        self.assertIn('ws start --yes --assistants claude', self.verdict())
+        self.assertEqual(self.start('--assistants', 'claude')[0], 0)
+        self.assertEqual(Path(json.loads((self.repo / '.ws-start.json').read_text())['workspace']), root)
+        self.assertFalse((self.home / '.ai-dev-workspace' / self.repo.name).exists())
+        code, brief, err = self.run_ws('brief')
+        self.assertEqual(code, 0, err)
+        for fact in ('Use retry wrapper', 'Add retry test', 'Raw requests failed'):
+            self.assertIn(fact, brief)
+
+    def test_conflicting_workspace_fails_before_undo(self):
+        root = self.interrupted_custom_workspace()
+        other = self.home / 'elsewhere'
+        files = [self.repo / n for n in ('.ws-start.json', '.git/info/exclude', 'CLAUDE.local.md')]
+        before = [f.read_bytes() for f in files]
+        for flag in ('--dry-run', '--yes'):
+            code, out, err = self.run_ws('start', flag, '--workspace', str(other))
+            self.assertEqual(code, 2, out + err)
+            self.assertIn('--workspace', err)
+            self.assertEqual([f.read_bytes() for f in files], before)
+            self.assertFalse(other.exists())
+        self.assertEqual(self.start('--workspace', str(root), '--assistants', 'claude,codex')[0], 0)
+        self.assertIn('Add retry test', self.run_ws('brief')[1])
+
+    def test_session_start_requires_hook_mode_and_keeps_other_user_hooks(self):
+        self.full()
+        path = self.repo / CODEX
+        data = json.loads(path.read_text())
+        entries = data['hooks']['SessionStart'][0]['hooks']
+        original = entries[0]['command']
+        if ' brief --hook' in original:
+            entries[0]['command'] = original.replace(' brief --hook', ' brief')
+        else:  # Windows paths with shell metacharacters use an encoded launcher.
+            args = repo_module.core.encoded_hook_args(original.split())
+            args.remove('--hook')
+            entries[0]['command'] = repo_module.core.encoded_hook_command(args)
+        entries.append({'type': 'command', 'command': 'echo mine'})
+        path.write_text(json.dumps(data))
+        self.assertEqual(self.hook_states()['codex'], 'unwired')
+        self.assertIn(CODEX, self.verdict())
+        before = path.read_bytes()
+        self.assertNotIn('Codex: configured', self.run_ws('start', '--dry-run')[1])
+        self.assertEqual(path.read_bytes(), before)
+        self.full()
+        commands = [h['command'] for g in json.loads(path.read_text())['hooks']['SessionStart'] for h in g['hooks']]
+        self.assertCountEqual(commands, [original, 'echo mine'])
+        self.assertEqual(self.hook_states()['codex'], 'ok')
+
+    def test_user_brief_wrapper_is_still_a_valid_session_start(self):
+        (self.repo / 'session.sh').write_text('exec ws brief --hook --client codex\n')
+        path = self.repo / CODEX
+        path.parent.mkdir()
+        groups = [{'hooks': [{'type': 'command', 'command': 'sh session.sh'}]}]
+        before = json.dumps({'hooks': {'SessionStart': groups}}).encode()
+        path.write_bytes(before)
+        self.full()
+        self.assertEqual(self.hook_states()['codex'], 'ok')
+        self.assertEqual(json.loads(path.read_text())['hooks']['SessionStart'], groups)
+        self.assertEqual(self.start('--undo')[0], 0)
+        self.assertEqual(path.read_bytes(), before)
+
     def test_healthy_rerun_changes_nothing(self):
         self.full()
         before = {n: (self.repo / n).read_bytes() for n in (CLAUDE, CODEX, '.ws-start.json', '.codex/config.toml')}

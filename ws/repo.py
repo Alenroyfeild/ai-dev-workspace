@@ -698,7 +698,10 @@ def _hook_subcommand(command):
     parts = _ws_hook_parts(command, diagnose=True) if isinstance(command, str) else None
     if not parts: return None
     at = parts.index('--workspace-root') + 2
-    return parts[at] if at < len(parts) else None
+    if at >= len(parts): return None
+    # A plain brief prints text. SessionStart needs the hook response, even if the launcher is valid.
+    if parts[at] == 'brief' and '--hook' not in parts[at + 1:]: return None
+    return parts[at]
 
 
 def _has_every_ws_hook(data, generated, repo):
@@ -1135,6 +1138,8 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
         if remove:
             return _undo_and_delete_memory(repo, state, yes) if delete_memory else undo(repo, state)
         root = Path(state['workspace'])
+        if workspace is not None and Path(workspace).expanduser().resolve() != root.resolve():
+            raise core.WsError(f'This repo is linked to {root}. Retry without --workspace, or undo setup before choosing another workspace.')
         listed = str(repo) in core.config(root).get('repos', [])
         # Listed but the record still names another exclude file: an interrupted relink; finish it (rehome only ever writes this repo's own path).
         if not listed or Path(state['exclude']).resolve() != own_exclude(repo).resolve():
@@ -1149,7 +1154,7 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
             undone = undo(repo, state)
             if undone.get('partial'):
                 print('Setup is incomplete or local files changed; review them, then ws start --undo before retrying.', file=sys.stderr); return undone
-            return start(True, False, workspace, False, memory_dir, no_import, assistants=','.join(dict.fromkeys(previous_clients + (selected or []))), diff=diff)
+            return start(True, False, root, False, memory_dir, no_import, assistants=','.join(dict.fromkeys(previous_clients + (selected or []))), diff=diff)
         task = branch_task(root, repo, current)
         if not core.task_path(root, task).exists(): task = ''
         plugin_now = claude_plugin_enabled(repo, state.get('claude_config_dir', ''))
@@ -1157,10 +1162,13 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
         blocked_why = {}
         repairs, blocked = [], {}  # recorded hook files that are gone or no longer ws-wired; and ones ws will not touch because it cannot read them
         for client, name in HOOK_TABLE:
-            if client not in wanted or name not in state['files']: continue
+            # Older failed additions can list the client without ever recording its files.
+            if client not in wanted or (client not in previous_clients and name not in state['files']): continue
             where, detail = hook_file_state(repo, root, client, plugin_now)
-            if where in ('missing', 'unwired') and not detail: repairs.append(name)
-            elif where in ('unreadable', 'unwired'): blocked[client] = name; blocked_why[client] = detail
+            if where == 'unreadable' or (where == 'unwired' and detail):
+                blocked[client] = name; blocked_why[client] = detail
+            elif where in ('missing', 'unwired') or (client == 'codex' and 'AGENTS.override.md' not in state['files']):
+                repairs.append(name)
         for client, name in blocked.items():
             if blocked_why.get(client) == 'symlink':
                 print(f'{name} is a symlink (or sits under one), and ws will not write through a symlink, so {client} is not wired. Replace it with a regular file or remove it, then run ws start --yes again.', file=sys.stderr); continue
@@ -1183,6 +1191,8 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
             print('Plugin mode kept: checked the Claude config dir saved at the last ws start (' + state['claude_config_dir'] + ') because CLAUDE_CONFIG_DIR is unset here. To leave plugin mode, disable the plugin there.', file=sys.stderr)
         # Files the user edited are kept; the rest still refresh, so one edited file does not leave hooks stale.
         additions = [client for client in (selected or []) if client not in previous_clients]
+        if additions and (incomplete or newer):  # no refresh below, so do not commit a selection we cannot install
+            raise core.WsError(f"Could not add {', '.join(additions)}. Resolve the setup warning above and retry with --assistants {','.join(selected)}.")
         refresh_for = [c for c in wanted if c not in blocked] if blocked else selected  # a client whose file ws cannot read is left out of the merge
         refreshed = refresh(repo, root, state, yes, dry_run, keep=edited, current=intact, selected=refresh_for, diff=diff) if not incomplete and not newer and (repairs or state.get('kit_version') != core.kit_meta()['version'] or state.get('hook_packs', []) != hook_packs(root) or state.get('plugin', False) != claude_plugin_enabled(repo, state.get('claude_config_dir', '')) or (claude_dir() and state.get('claude_config_dir', '') != claude_dir()) or customized or additions or _stale_here(root, repo)) else []
         if refreshed is None: return None
@@ -1191,9 +1201,10 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
             core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
         if not partial and not newer and (selected is None or 'codex' in selected) and ('codex' in state.get('assistants', ['claude', 'codex']) or 'codex' in additions) and '.codex/config.toml' not in state['files']:  # a newer setup is never changed
             if not upgrade_codex(repo, root, state, yes, dry_run): return None
-        unconfigured = {}  # a client counts as configured only when its hook file checks out after this run
-        for client, name in HOOK_TABLE:  # on --dry-run too, for files ws would refuse to touch
-            if client in wanted and (name in state['files'] or client in blocked) and (not dry_run or client in blocked):  # a dry run still repairs what a real run would fix
+        if dry_run and repairs and not partial: return None  # a preview is not a completed repair
+        unconfigured = {}  # check expected hooks even when a previous run never recorded the file
+        for client, name in HOOK_TABLE:
+            if client in wanted and (not dry_run or client in blocked or name in repairs):
                 where, _ = hook_file_state(repo, root, client, claude_plugin_enabled(repo, state.get('claude_config_dir', '')))
                 if where in ('missing', 'unreadable', 'unwired'): unconfigured[client] = name
         partial = partial or bool(unconfigured)
