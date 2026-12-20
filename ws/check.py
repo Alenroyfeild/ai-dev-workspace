@@ -16,6 +16,7 @@ MAX_OUTPUT = 64 * 1024
 _BREAK_RE = re.compile(rb'[\r\n]')
 _CHUNK = 8192
 CHECK_LINE = '- Check passed (exit 0): '
+FAIL_LINE = '- Check failed (exit '
 MAX_CHECK_LINES = 10
 KEEP_CHECK_LOGS = 5
 
@@ -312,6 +313,14 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
     core.refuse_placeholder_next(core.plain_text(next_action))  # before anything runs
 
     log_ref = None
+    repo = core._task_repo(root, task_id)
+    before = None
+    if repo is not None:  # the tested files: fingerprint them before the command can change anything
+        try:
+            same = os.path.realpath(core._git_out(Path.cwd(), 'rev-parse', '--show-toplevel')) == os.path.realpath(core._git_out(repo, 'rev-parse', '--show-toplevel'))
+        except (OSError, subprocess.SubprocessError):
+            same = False  # the command does not run in the task's repo, so nothing here says what it tested
+        before = core.tree_fingerprint(root, repo, budget=120) if same else None
     try:
         if tail is None:
             code = _stream(command)
@@ -332,16 +341,20 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         if after.get('conflicted'):
             raise core.WsError(core.conflict_hint(task_id))
         sha = expected_sha if expected_sha is not None else after['sha']
+        detail = " ".join(core.redact(core.strip_private(shlex.join(command))).splitlines())[:160]
+        head = core._task_git(root, task_id, 'rev-parse', 'HEAD').strip()
+        stamp = core.now().replace('+00:00', 'Z')
         if code == 0:
-            detail = " ".join(core.redact(core.strip_private(shlex.join(command))).splitlines())[:160]
-            head = core._task_git(root, task_id, 'rev-parse', 'HEAD').strip()
-            stamp = core.now().replace('+00:00', 'Z')
-            line = f'{CHECK_LINE}{detail} at {head[:7] or "no-git"} on {stamp}'
-            if log_ref: line += f' (full output: {log_ref})'
-            lines = [*after['sections']['Evidence'].splitlines(), line]
-            ours = [n for n, i in enumerate(lines) if i.startswith(CHECK_LINE)]
-            drop = set(ours[:-MAX_CHECK_LINES])  # only ws check's own oldest lines; every other line stays as written
-            note_values['Evidence'] = '\n'.join(i for n, i in enumerate(lines) if n not in drop).strip('\n')
+            tag = core.check_fingerprint_tag(root, task_id, before, core.tree_fingerprint(root, repo, budget=120) if before else None)
+            line = f'{CHECK_LINE}{detail} at {head[:7] or "no-git"} on {stamp}{tag}'
+        else:
+            line = f'{FAIL_LINE}{code}): {detail} at {head[:7] or "no-git"} on {stamp}'
+        if log_ref: line += f' (full output: {log_ref})'
+        lines = [*after['sections']['Evidence'].splitlines(), line]
+        ours = [n for n, i in enumerate(lines) if i.startswith((CHECK_LINE, FAIL_LINE))]
+        drop = set(ours[:-MAX_CHECK_LINES])  # only ws check's own oldest lines; every other line stays as written
+        note_values['Evidence'] = '\n'.join(i for n, i in enumerate(lines) if n not in drop).strip('\n')
+        if code == 0:
             status = 'done' if after['meta'].get('status') == 'done' else 'review'
         core.checkpoint(root, task_id, status, next_action, sha, worker, token, note_values)
         print(f'ws check: checkpoint saved with status {status}.', file=sys.stderr)

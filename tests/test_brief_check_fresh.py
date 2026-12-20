@@ -23,6 +23,8 @@ class BriefCheckFreshTests(Base):
         core.task_new(self.root, 'CF-1', 'Publish daily output', repo=str(repo))
         core.claim(self.root, 'CF-1', 'synthetic')
         line = f'- Check passed (exit 0): python -m unittest at {(sha or head)[:7]} on 2026-12-15T10:00:00Z'
+        if sha is None:  # a record as `ws check` writes it now: it names the files it tested
+            line += core.check_fingerprint_tag(self.root, 'CF-1', *[core.tree_fingerprint(self.root, repo)] * 2)
         core.checkpoint(self.root, 'CF-1', 'in_progress', 'Finish a.py output.', notes={'Evidence': line} if evidence else None)
         return repo
 

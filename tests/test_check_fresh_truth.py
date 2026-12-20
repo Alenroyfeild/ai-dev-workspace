@@ -1,0 +1,171 @@
+"""A passing `ws check` is "still current" only when the files it tested equal the files now."""
+import subprocess
+import sys
+from unittest import mock
+
+from test_ws import Base
+from testutil import run_ws
+from ws import core, resume
+
+READ = "import sys; sys.exit(0 if open('state.txt').read().strip() == sys.argv[1] else 1)"
+FAKE = 'Last passing check: '
+
+
+class CheckFreshTruthTests(Base):
+    def setUp(self):
+        super().setUp()
+        patch = mock.patch('ws.core.shutil.which', return_value=None)  # no host claude or codex may shape the output
+        patch.start(); self.addCleanup(patch.stop)
+        self.repo = self.root / 'fixture'
+        self.repo.mkdir()
+        self.git('init', '-q')
+        self.write('state.txt', 'old\n')
+        self.git('add', '.'); self.git('commit', '-qm', 'first')
+        core.task_new(self.root, 'CF-1', 'Publish daily output', repo=str(self.repo))
+        core.claim(self.root, 'CF-1', 'synthetic')
+        core.checkpoint(self.root, 'CF-1', 'in_progress', 'Finish state.txt output.')
+
+    def git(self, *args, cwd=None):
+        cmd = ['git', '-C', str(cwd or self.repo), '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid', '-c', 'core.hooksPath=', *args]
+        return subprocess.run(cmd, check=True, capture_output=True, text=True).stdout.strip()
+
+    def write(self, name, body):
+        (self.repo / name).write_bytes(body.encode('utf-8'))
+
+    def check(self, *command, tail=None, code=0, cwd=None):
+        extra = ['--tail', str(tail)] if tail else []
+        result = run_ws('--workspace-root', self.root, 'check', '--task', 'CF-1', *extra, '--', *command, cwd=cwd or self.repo)
+        self.assertEqual(result.returncode, code, result.stderr)
+
+    def reads(self, value):
+        return (sys.executable, '-c', READ, value)
+
+    def evidence(self):
+        return core.task_read(self.root, 'CF-1', ['Evidence'])['sections']['Evidence']
+
+    def lines(self):
+        """The freshness line as brief, resume and the hook-style brief each show it: all must agree."""
+        brief = [l for l in core.brief(self.root).splitlines() if l.startswith((FAKE, "Last passing check's"))]
+        full = [l for l in resume.build(self.root).splitlines() if l.startswith((FAKE, "Last passing check's"))]
+        self.assertEqual(brief, full)
+        return brief
+
+    def one(self):
+        found = self.lines()
+        self.assertEqual(len(found), 1, found)
+        return found[0]
+
+    def test_edited_pass_then_restored_tree_is_not_current(self):
+        self.write('state.txt', 'new\n')
+        self.check(*self.reads('new'))
+        self.write('state.txt', 'old\n')
+        self.assertEqual(self.git('status', '--porcelain'), '')
+        line = self.one()
+        self.assertNotIn('still current', line)
+        self.assertIn('rerun before relying on it', line)
+
+    def test_clean_pass_unchanged_is_current(self):
+        self.check(*self.reads('old'))
+        self.assertTrue(self.one().endswith(', still current.'), self.one())
+
+    def test_dirty_pass_with_same_dirty_state_is_current(self):
+        self.write('state.txt', 'new\n')
+        self.write('extra.txt', 'untracked\n')
+        self.check(*self.reads('new'))
+        self.assertIn('still current', self.one())
+        self.write('state.txt', 'newer\n')
+        self.assertNotIn('still current', self.one())
+
+    def test_committing_the_tested_edits_keeps_it_current(self):
+        self.write('state.txt', 'new\n')
+        self.check(*self.reads('new'))
+        self.git('commit', '-qam', 'ship it')
+        self.assertIn('still current', self.one())
+
+    def test_ignored_files_do_not_matter(self):
+        self.write('.gitignore', 'junk.log\n')
+        self.git('add', '.'); self.git('commit', '-qm', 'ignore')
+        self.check(*self.reads('old'))
+        self.write('junk.log', 'noise\n')
+        self.assertIn('still current', self.one())
+
+    def test_tailed_pass_is_still_reported(self):
+        self.check(*self.reads('old'), tail=1)
+        self.assertIn('(full output:', self.evidence())
+        self.assertIn('still current', self.one())
+
+    def test_tailed_pass_after_plain_pass_is_the_one_named(self):
+        self.check(*self.reads('old'))
+        self.write('state.txt', 'new\n')
+        self.check(*self.reads('new'), tail=1)  # the older plain pass tested other files: only the newer one can be current
+        self.assertIn('still current', self.one())
+        self.write('state.txt', 'old\n')
+        self.assertNotIn('still current', self.one())  # the tailed pass is the one named, and it no longer matches
+
+    def test_later_failing_check_is_flagged(self):
+        self.check(*self.reads('old'))
+        self.check(*self.reads('missing'), code=1)
+        line = self.one()
+        self.assertIn('a later check failed', line)
+        self.assertIn('Rerun it', line)
+
+    def test_pass_after_failure_is_not_flagged(self):
+        self.check(*self.reads('missing'), code=1)
+        self.check(*self.reads('old'))
+        self.assertNotIn('failed', self.one())
+
+    def test_record_from_another_worktree_is_unknown(self):
+        other = self.root / 'other-worktree'
+        self.git('worktree', 'add', '-q', '--detach', str(other))
+        self.check(*self.reads('old'), cwd=other)  # the command did not run in the task's checkout
+        line = self.one()
+        self.assertIn('freshness unknown', line)
+        self.assertNotIn('still current', line)
+
+    def test_record_with_another_checkout_id_is_unknown(self):
+        self.check(*self.reads('old'))
+        path = core.task_path(self.root, 'CF-1')
+        text = path.read_text(encoding='utf-8')
+        marker = ' checkout '
+        start = text.index(marker) + len(marker)
+        path.write_text(text[:start] + '0' * 12 + text[start + 12:], encoding='utf-8')
+        self.assertIn('freshness unknown (it ran in another checkout)', self.one())
+
+    def test_old_format_record_is_unknown_never_current(self):
+        head = self.git('rev-parse', 'HEAD')
+        old = f'- Check passed (exit 0): python -m unittest at {head[:7]} on 2026-12-15T10:00:00Z'
+        core.checkpoint(self.root, 'CF-1', 'in_progress', 'Finish state.txt output.', notes={'Evidence': old})
+        line = self.one()
+        self.assertIn('freshness unknown', line)
+        self.assertIn('rerun before relying on it', line)
+        self.assertNotIn('still current', line)
+
+    def test_old_format_record_with_log_suffix_still_parses(self):
+        head = self.git('rev-parse', 'HEAD')
+        old = f'- Check passed (exit 0): python -m unittest at {head[:7]} on 2026-12-15T10:00:00Z (full output: vault/Tasks/logs/x.txt)'
+        core.checkpoint(self.root, 'CF-1', 'in_progress', 'Finish state.txt output.', notes={'Evidence': old})
+        self.assertIn('freshness unknown', self.one())
+
+    def test_command_that_edits_a_tracked_file_is_unknown(self):
+        edit = "open('state.txt', 'w').write('mutated\\n')"
+        self.check(sys.executable, '-c', edit)
+        self.git('checkout', '--', 'state.txt')
+        line = self.one()
+        self.assertIn('freshness unknown (files changed while it ran)', line)
+        self.assertNotIn('still current', line)
+
+    def test_git_failure_is_unknown_not_a_crash(self):
+        self.check(*self.reads('old'))
+        with mock.patch('ws.core.tree_fingerprint', return_value=None):
+            self.assertIn('freshness unknown (git could not compare)', self.one())
+
+    def test_moved_head_still_counts_commits_and_files(self):
+        self.check(*self.reads('old'))
+        self.write('state.txt', 'second\n')
+        self.git('commit', '-qam', 'next')
+        self.assertIn('1 commit and 1 file changed since; rerun before relying on it', self.one())
+
+    def test_checkpoint_in_a_vault_inside_the_repo_does_not_spoil_it(self):
+        self.check(*self.reads('old'))
+        core.checkpoint(self.root, 'CF-1', 'in_progress', 'Finish state.txt output.', notes={'Handoff': 'more notes'})
+        self.assertIn('still current', self.one())

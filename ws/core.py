@@ -2822,37 +2822,113 @@ def _memory_check(root, task_id, meta, next_action, handoff=''):
     return warning
 
 
-_CHECK_EVIDENCE_RE = re.compile(r'^- Check passed \(exit 0\): (.+) at (no repo|no-git|[0-9a-f]{7,64}) on \S+$')
+_CHECK_EVIDENCE_RE = re.compile(
+    r'^- Check (?P<kind>passed|failed) \(exit (?P<code>\d+)\): (?P<cmd>.+) at (?P<sha>no repo|no-git|[0-9a-f]{7,64}) on \S+'
+    r'(?: \[tree (?P<tree>changed|[0-9a-f]{40,64}) checkout (?P<co>[0-9a-f]{12})\])?(?: \(full output: [^()]+\))?$')
+
+
+def _task_repo(root, task_id):
+    """The task's declared repository path inside the read roots, or None."""
+    try:
+        repo = task_read(root, task_id, ['Objective'])['meta'].get('repo')
+        return inside(repo_path(root, repo), read_roots(root)) if repo else None
+    except (WsError, OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def _git_out(path, *args, env=None, timeout=None):
+    result = subprocess.run(['git', '-C', str(path), *args], capture_output=True, encoding='utf-8', errors='replace',
+                            timeout=timeout or git_timeout(), env=env)
+    if result.returncode: raise OSError(f'git {args[0]} failed')
+    return result.stdout.strip()
+
+
+def tree_fingerprint(root, repo, budget=4):
+    """(tree id, checkout id) of the files in the repo's working tree now, or None when git cannot say.
+
+    Seeds a throwaway index from the real one (so only changed or new files are re-hashed), runs `git add -A` on it and
+    `git write-tree`. The real index and the repo are never touched; .gitignore and .git/info/exclude apply. The
+    workspace vault and ws's own native files are left out: a checkpoint writes them after every check.
+    `budget` seconds bound each heavy git step (the brief reads under a hook timeout; a timeout reads as unknown)."""
+    try:
+        top = Path(_git_out(repo, 'rev-parse', '--show-toplevel'))
+        index = Path(_git_out(repo, 'rev-parse', '--path-format=absolute', '--git-path', 'index'))
+        skip = []
+        for path in [vault(root), *(Path(root) / n for n in NATIVE_FILES)]:
+            try: skip.append(Path(os.path.realpath(path)).relative_to(os.path.realpath(top)).as_posix())
+            except ValueError: pass
+        with tempfile.TemporaryDirectory(prefix='ws-fp-') as tmp:
+            scratch = Path(tmp) / 'index'
+            if index.is_file(): shutil.copy2(index, scratch)  # keep its mtime: git's racy-timestamp check compares entries with the index file's time
+            env = {**os.environ, 'GIT_INDEX_FILE': str(scratch), 'GIT_OPTIONAL_LOCKS': '0'}
+            specs = ['.', *(f':(exclude,literal){n}' for n in skip)]
+            if skip:  # a tracked copy would keep its committed bytes in the seeded index: drop it so both sides leave it out
+                _git_out(top, 'rm', '-r', '--cached', '--ignore-unmatch', '-q', '--', *(f':(literal){n}' for n in skip), env=env, timeout=budget)
+            _git_out(top, 'add', '-A', '--', *specs, env=env, timeout=budget)
+            tree = _git_out(top, 'write-tree', env=env, timeout=budget)
+        if not re.fullmatch(r'[0-9a-f]{40,64}', tree): return None
+        return tree, hashlib.sha1(os.path.normcase(os.path.realpath(top)).encode('utf-8', 'replace')).hexdigest()[:12]
+    except (WsError, OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def check_fingerprint_tag(root, task_id, before, after):
+    """The ` [tree <id> checkout <id>]` suffix for a passing check's Evidence line; '' when the tested state is unknown."""
+    if not before or not after or before[1] != after[1]: return ''
+    return f' [tree {before[0] if before[0] == after[0] else "changed"} checkout {before[1]}]'
 
 
 def _check_freshness(root, task_id, evidence, ignore_workspace=False):
-    """One line saying whether the newest passing `ws check` still holds; '' when there is no such line or git cannot say."""
+    """One line saying whether the newest passing `ws check` still holds; '' when there is no such line or no repo to compare.
+
+    Says "still current" only when the working-tree fingerprint now equals the one taken before that check ran, in the
+    same checkout. Anything ws cannot establish (older record, other checkout, tree edited during the check, git error)
+    reads as unknown. Never runs a saved command."""
     try:
-        found = [m for m in map(_CHECK_EVIDENCE_RE.match, (l.strip() for l in evidence.splitlines())) if m]
-        if not found: return ''
-        command, sha = found[-1].groups()
-        head = _task_git(root, task_id, 'rev-parse', 'HEAD').strip()
-        if not head: return ''  # no repo or git failed: nothing reliable to compare
-        known = sha not in ('no repo', 'no-git') and _task_git(root, task_id, 'rev-parse', '--verify', '--quiet', sha + '^{commit}').strip()
-        if not known: return "Last passing check's commit is not in this repo; rerun it."
-        short = _task_git(root, task_id, 'rev-parse', '--short', known).strip() or sha[:7]
-        count = _task_git(root, task_id, 'rev-list', '--count', f'{known}..{head}').strip()
-        if not count.isdigit(): return ''
-        status = _task_git(root, task_id, 'status', '--porcelain', '--untracked-files=normal')
-        files = {l for l in _task_git(root, task_id, 'diff', '--no-ext-diff', '--name-only', known, '--').splitlines() if l}
-        files |= {l[3:] for l in status.splitlines() if len(l) > 3}
-        if ignore_workspace:  # the task file and native files saved by the checkpoint itself are not code changes
-            top = Path(_task_git(root, task_id, 'rev-parse', '--show-toplevel').strip())
-            real = lambda p: Path(os.path.realpath(p))  # unlike Path.resolve, never raises on a symlink loop (Python 3.9): a looping file just counts as changed
-            own = [real(root / n) for n in NATIVE_FILES]
-            mine = lambda n: real(top / n) in own or real(vault(root)) in real(top / n).parents
-            files = {n for n in files if not mine(n)}
-            status = '\n'.join(l for l in status.splitlines() if len(l) > 3 and not mine(l[3:]))
+        records = [m for m in map(_CHECK_EVIDENCE_RE.match, (l.strip() for l in evidence.splitlines())) if m]
+        passes = [n for n, m in enumerate(records) if m['kind'] == 'passed']
+        if not passes: return ''
+        last = records[passes[-1]]
+        later_fail = next((m for m in records[passes[-1] + 1:] if m['kind'] == 'failed'), None)
+        repo = _task_repo(root, task_id)
+        if repo is None: return ''
+        command, sha = last['cmd'], last['sha']
         label = _clean_command(command)
-        if (ignore_workspace or int(count) == 0) and not files and not status.strip():
-            return f'Last passing check: {label} at {short}, still current.'
-        return (f'Last passing check: {label} at {short}, {count} commit{"" if int(count) == 1 else "s"} and {len(files)} file{"" if len(files) == 1 else "s"} changed since; '
-                'rerun before relying on it.')
+        tail = f"; a later check failed: {_clean_command(later_fail['cmd'])}. Rerun it." if later_fail else '.'
+        head = git_read(repo, 'rev-parse', 'HEAD').strip()
+        if not head:
+            return f'Last passing check: {label}, freshness unknown (git could not compare); rerun before relying on it{tail}'
+        known = sha not in ('no repo', 'no-git') and git_read(repo, 'rev-parse', '--verify', '--quiet', sha + '^{commit}').strip()
+        if not known: return "Last passing check's commit is not in this repo; rerun it."
+        short = git_read(repo, 'rev-parse', '--short', known).strip() or sha[:7]
+        count = git_read(repo, 'rev-list', '--count', f'{known}..{head}').strip()
+        if not count.isdigit(): return ''
+        recorded = (last['tree'], last['co']) if last['tree'] else None
+        now = tree_fingerprint(root, repo) if recorded else None
+        unknown = lambda why: f'Last passing check: {label} at {short}, freshness unknown ({why}); rerun before relying on it{tail}'
+        counts = lambda n, f: (f'Last passing check: {label} at {short}, {n} commit{"" if n == 1 else "s"} and {len(f)} file{"" if len(f) == 1 else "s"} changed since'
+                               f'; rerun before relying on it{tail}')
+        comparable = bool(recorded and now and recorded[1] == now[1] and recorded[0] != 'changed')
+        if comparable and recorded[0] == now[0]:
+            return f'Last passing check: {label} at {short}, still current{tail}'
+        files = set()
+        if not recorded or comparable:  # a definite difference: say what moved
+            status = git_read(repo, 'status', '--porcelain', '--untracked-files=normal')
+            files = {l for l in git_read(repo, 'diff', '--no-ext-diff', '--name-only', known, '--').splitlines() if l}
+            files |= {l[3:] for l in status.splitlines() if len(l) > 3}
+            top = Path(git_read(repo, 'rev-parse', '--show-toplevel').strip())
+            real = lambda p: Path(os.path.realpath(p))  # unlike Path.resolve, never raises on a symlink loop (Python 3.9): a looping file just counts as changed
+            own = [real(Path(root) / n) for n in NATIVE_FILES]
+            mine = lambda n: real(top / n) in own or real(vault(root)) in real(top / n).parents
+            files = {n for n in files if not mine(n)}  # the task file and native files saved by the checkpoint itself are not code changes
+        if comparable:
+            if int(count) or files: return counts(int(count), files)
+            return f'Last passing check: {label} at {short}, the files now differ from the ones it tested; rerun before relying on it{tail}'
+        if not recorded:  # older record: it can say "changed", never "current"
+            return counts(int(count), files) if int(count) or files else unknown('older record without the tested files')
+        if not now: return unknown('git could not compare')
+        if recorded[1] != now[1]: return unknown('it ran in another checkout')
+        return unknown('files changed while it ran')
     except (WsError, OSError, ValueError, subprocess.SubprocessError):
         return ''
 
