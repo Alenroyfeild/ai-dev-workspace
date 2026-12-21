@@ -15,6 +15,10 @@ CLI = ROOT / 'bin/ws'
 SHELLS = [s for s in ('bash', 'sh', 'dash', 'zsh') if any((Path(d) / s).exists() for d in ('/usr/bin', '/bin'))]
 GUIDES = (('docs/guides/keep-decisions-without-background-ai.md', '## Try the explicit way', 'Next action: Add the rate limit to /login'),
           ('docs/guides/stop-retrying-failed-approaches.md', '## Try it safely', 'Do not redo: Tried X; it fails'))
+STEP_ONE = ('docs/TUTORIAL.md', 'Now make a fresh demo repo')
+# every setting the recipes' `unset` line clears
+CLEARED = ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+           'GIT_COMMON_DIR', 'GIT_NAMESPACE', 'GIT_CEILING_DIRECTORIES', 'WS_ROOT')
 
 
 def fenced(rel, anchor, lang='sh'):
@@ -100,6 +104,52 @@ class RecipeIsolationTests(unittest.TestCase):
                         self.assertEqual(before, self.snapshot(repo, workspace), f'sentinel changed under {shell} ({kind})\n{detail}')
                         self.assertEqual(result.returncode, 0, detail)
                         self.assertIn(expected, result.stdout, detail)
+
+    def test_guide_blocks_leave_the_starting_home_empty(self):
+        for rel, anchor, _ in GUIDES:
+            for shell in SHELLS:
+                with self.subTest(guide=Path(rel).name, shell=shell):
+                    result = self.run_shell(shell, fenced(rel, anchor))
+                    detail = f'{shell} rc={result.returncode}\nstdout={result.stdout}\nstderr={result.stderr}'
+                    self.assertEqual(result.returncode, 0, detail)
+                    self.assertEqual([p.name for p in self.home.iterdir()], [], f'the block used the reader HOME\n{detail}')
+
+    def recording_shims(self, git_dir_answer=None):
+        """`git` and `ws` shims that log their calls and which cleared settings they can see."""
+        git_log, ws_log, seen = self.tmp / 'git-calls', self.tmp / 'ws-calls', self.tmp / 'seen'
+        for log in (git_log, ws_log, seen): log.unlink(missing_ok=True)
+        look = ''.join(f'[ -z "${{{name}+x}}" ] || echo {name} >> "{seen}"\n' for name in CLEARED)
+        fake = (f'if [ "$1 $2" = "rev-parse --git-dir" ]; then echo "{git_dir_answer}"; exit 0; fi\n'
+                if git_dir_answer else '')
+        script(self.bin / 'git', f'{look}echo "$*" >> "{git_log}"\n{fake}exec "{shutil.which("git")}" "$@"\n')
+        script(self.bin / 'ws', f'{look}echo "$*" >> "{ws_log}"\n')
+        return git_log, ws_log, seen
+
+    def test_recipes_stop_when_git_uses_another_repository(self):
+        for rel, anchor in (STEP_ONE, *(guide[:2] for guide in GUIDES)):
+            for shell in SHELLS:
+                with self.subTest(doc=Path(rel).name, shell=shell):
+                    git_log, ws_log, _ = self.recording_shims(git_dir_answer=self.tmp / 'another' / '.git')
+                    result = self.run_shell(shell, fenced(rel, anchor))
+                    detail = f'{shell} rc={result.returncode}\nstdout={result.stdout}\nstderr={result.stderr}'
+                    self.assertNotEqual(result.returncode, 0, detail)
+                    self.assertIn('Stop', result.stderr, detail)
+                    self.assertNotIn(' commit ', git_log.read_text(), detail)
+                    self.assertFalse(ws_log.exists(), f'ws ran\n{detail}')
+
+    def test_recipes_clear_every_inherited_setting(self):
+        inherited = {name: str(self.tmp / 'elsewhere' / name) for name in CLEARED}
+        for rel, anchor in (STEP_ONE, *(guide[:2] for guide in GUIDES)):
+            for shell in SHELLS:
+                with self.subTest(doc=Path(rel).name, shell=shell):
+                    git_log, ws_log, seen = self.recording_shims()
+                    result = self.run_shell(shell, fenced(rel, anchor), inherited)
+                    detail = f'{shell} rc={result.returncode}\nstdout={result.stdout}\nstderr={result.stderr}'
+                    visible = sorted(set(seen.read_text().split())) if seen.exists() else []
+                    self.assertEqual(visible, [], detail)
+                    self.assertEqual(result.returncode, 0, detail)
+                    self.assertTrue(git_log.exists(), detail)
+                    self.assertEqual(ws_log.exists(), (rel, anchor) != STEP_ONE, detail)
 
     def break_mktemp(self):
         script(self.bin / 'mktemp', 'echo "mktemp: cannot create a temp folder" >&2\nexit 1\n')
