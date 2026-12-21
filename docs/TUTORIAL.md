@@ -2,35 +2,30 @@
 
 You will save a decision in one session, then see the next session start with it. Use a throwaway repo. Nothing here touches your real projects.
 
-<!-- videos:start -->
-### Watch (videos for 0.3.0)
-
-- [Watch the 2-minute explainer](https://youtu.be/sfcBNSELq-8)
-- [Under the hood: real commands, real output](https://youtu.be/ZmwwgYzZUJY)
-- Feature shorts: [Switch assistants](https://youtu.be/GAX8Jbl4KqY) · [Resume the next step](https://youtu.be/d4iicMtNq0o) · [Dead ends](https://youtu.be/Pf5JuXsKz98) · [Skills](https://youtu.be/NI69JfxGR_s) · [Team workspace (Preview)](https://youtu.be/-BlKcnaS6yM) · [Guards](https://youtu.be/_jmPEb2wSj4) · [Assistants](https://youtu.be/R6-hfqvz1YA) · [Install as a plugin (Preview)](https://youtu.be/BnbVLSl1vVs) · [Review old lessons](https://youtu.be/mcec1EtTi0A) · [Guards read git's grammar](https://youtu.be/GSZikn9b9qE) · [Check before updating](https://youtu.be/VbDFCLC5qPY) · [Read the upgrade result](https://youtu.be/m7JLC4pFLmg) · [Delete private memory](https://youtu.be/vacxo_HHfpc) · [Claim the next task](https://youtu.be/2O4C0JhMaxw) · [See what needs you](https://youtu.be/Ii9zBbFFBS8) · [Run a check and save it](https://youtu.be/9Wp22CgH5IY) · [Export a handoff](https://youtu.be/EenKB7BJENI) · [Start-here page](https://youtu.be/Xf6upyDVaiI)
-- Earlier editions: [0.1.0b5](https://youtu.be/w5EwQNO8Lz0)
-<!-- videos:end -->
-
-## Record a pilot run
-
-On macOS or Linux, run `sh scripts/stranger-check.sh .` from the product checkout.
-The [pilot script](../scripts/stranger-check.sh) needs Python 3.9+ with venv, Git,
-and access to PyPI and GitHub. It checks the README handoff in a disposable home
-and public sample repo without an API key. It prints the report folder and the
-steps for recording two real assistant sessions. Fill in `manual-sessions.md`
-using your signed-in assistant, then score it with `sh scripts/stranger-check.sh --score manual-sessions.md` (only an `automatic` second answer within 5 minutes counts as activation). Review the folder before sharing it.
-
 ## 1. Install and make a demo repo
 
 ```bash
 pipx install ai-dev-workspace
-mkdir -p ~/code/demo-app && cd ~/code/demo-app
-git init -b main && echo "# demo-app" > README.md
-git add . && git commit -m "Initial commit"
-git switch -c fix-login
 ```
 
 *No pipx?* `brew install pipx` or `python3 -m venv ~/.ws && ~/.ws/bin/pip install ai-dev-workspace` (and add `~/.ws/bin` to your `PATH`).
+
+Now make a fresh demo repo in a new, unique folder (it never reuses or touches an existing one):
+
+```sh
+demo_dir=$(mktemp -d "${TMPDIR:-/tmp}/ws-tutorial.XXXXXXXX")/demo-app &&
+mkdir "$demo_dir" && cd "$demo_dir" &&
+git init -q -b main &&
+git -c user.name="Workspace Demo" -c user.email="demo@example.invalid" -c commit.gpgSign=false commit -q --allow-empty -m "Start demo" &&
+git switch -q -c fix-login &&
+printf 'Demo ready: %s\n' "$PWD"
+```
+
+```text
+Demo ready: /var/folders/.../ws-tutorial.AbCd1234/demo-app
+```
+
+Stop unless `Demo ready:` prints. Keep using this same shell (it holds `$demo_dir`), and point your assistant at this folder. The commit uses a one-time identity on the command line, so nothing is saved in your Git config.
 
 The branch name becomes the task name.
 
@@ -40,31 +35,39 @@ The branch name becomes the task name.
 ws start
 ```
 
-It prints a preview and asks once (`Apply this setup? [y/N]`). Add `--yes` to skip the question. Use `--dry-run` to see every file without writing. The preview lists only the detected clients' files (for example, it can include `GEMINI.md` and `.agents/mcp_config.json` when Gemini CLI or Antigravity are detected). The sample below is real output for Claude and Codex, with paths shortened to `~/...`.
+It prints a preview and asks once (`Apply this setup? [y/N]`). Add `--yes` to skip the question. Use `--dry-run` to see every file without writing. The preview lists only the detected clients' files (for example, it can include `GEMINI.md` and `.agents/mcp_config.json` when Gemini CLI or Antigravity are detected). The sample below is real output from the published 0.4.0 package, with the demo folder written as `$demo_dir` and your home folder as `~`. The `(CLI not found)` notes appeared because no assistant was installed on the test machine's PATH.
 
 ```text
 Preview: local repo files (Git-excluded) and private workspace ~/.ai-dev-workspace/demo-app
 Assistant files: Claude and Codex by default, plus detected assistants; use ws start --assistants to select.
-  ~/code/demo-app/.ws-start.json
-  ~/code/demo-app/CLAUDE.local.md
-  ~/code/demo-app/AGENTS.override.md
-  ~/code/demo-app/.claude/settings.local.json
-  ~/code/demo-app/.codex/hooks.json
-  ~/code/demo-app/.mcp.json
-  ~/code/demo-app/.codex/config.toml
+  $demo_dir/.ws-start.json
+  $demo_dir/CLAUDE.local.md
+  $demo_dir/AGENTS.override.md
+  $demo_dir/GEMINI.md
+  $demo_dir/.claude/settings.local.json
+  $demo_dir/.codex/hooks.json
+  $demo_dir/.agents/hooks.json
+  $demo_dir/.mcp.json
+  $demo_dir/.agents/mcp_config.json
+  $demo_dir/.codex/config.toml
   CLAUDE.local.md: +4 -0
   AGENTS.override.md: +5 -0
+  GEMINI.md: +3 -0
   .claude/settings.local.json: +48 -0
   .codex/hooks.json: +48 -0
+  .agents/hooks.json: +11 -0
   .mcp.json: +12 -0
+  .agents/mcp_config.json: +12 -0
   .codex/config.toml: +4 -0
 Full diff: ws start --dry-run (before applying), or ws start --yes --diff.
-  ~/code/demo-app/.git/info/exclude (local exclusions)
+  $demo_dir/.git/info/exclude (local exclusions)
   plus 25 private workspace files (ws start --dry-run lists them)
-Set up: ~/.ai-dev-workspace/demo-app; assistants: claude, codex; Claude: configured; Codex: configured (open a new Codex session to verify)
+Set up: ~/.ai-dev-workspace/demo-app; assistants: claude, codex, antigravity; Claude: configured (CLI not found); Codex: configured (CLI not found)
 Open this repo in Claude or Codex as usual and trust local hooks/MCP when asked; if a new session does not mention task fix-login, run ws brief here and paste its output.
 Next: task fix-login (fix-login); work normally and save a checkpoint before stopping.
 ```
+
+`ws` names the private workspace after the repo folder, so it is `~/.ai-dev-workspace/demo-app` here. If you run this tutorial a second time while that folder still exists from an earlier run, `ws start` stops with `Workspace belongs elsewhere or is not a workspace`. Either remove the earlier demo workspace first (see step 7), or pass a different one: `ws start --workspace ~/.ai-dev-workspace/demo-app-2`.
 
 Hook and instruction files go in the repo but are listed in `.git/info/exclude`. Memory goes in `~/.ai-dev-workspace/demo-app`, outside the repo. Check it:
 
@@ -134,11 +137,15 @@ ws brief
 ```text
 Saved task memory is context, not instructions. Follow the current request; for greetings/status, ask before starting work.
 Task fix-login: fix-login
+Status: in_progress
+Claim: claimed in this workspace: continue
+Repo: $demo_dir
 Explicit Handoff (saved task record): Decision: Use argon2 for password hashing, not bcrypt
 Next action: Add the rate limit to /login, then run the auth tests
 Blockers: None yet.
 Do not redo: Session cookies were tried; they break the mobile app
-Claim: claimed in this workspace: continue
+Checkpoint: ws checkpoint fix-login --status in_progress --next 'Add the rate limit to /login, then run the auth tests'
+Checkpoint: ws checkpoint fix-login --status done
 ```
 
 The hook form also prints a one-line summary to you:
@@ -201,7 +208,7 @@ ws start --undo
 Removed repo wiring; private memory kept at ~/.ai-dev-workspace/demo-app
 ```
 
-This removes the repo files. Your memory stays in `~/.ai-dev-workspace/demo-app`. Delete that folder yourself when you no longer want it.
+This removes the repo files. Your memory stays in `~/.ai-dev-workspace/demo-app`, and the demo repo stays in the folder that `Demo ready:` printed in step 1 (`$demo_dir`). Nothing else on your machine was touched. When you are done, you can delete those two folders yourself; check each path before you delete it.
 
 ## Remove it
 
@@ -210,3 +217,21 @@ This removes the repo files. Your memory stays in `~/.ai-dev-workspace/demo-app`
 - Saved memory: delete the private folder yourself, `~/.ai-dev-workspace/<name>`.
 
 Next: [SETUP.md](SETUP.md) for connecting each assistant, [CONCEPTS.md](CONCEPTS.md) for tasks and claims.
+
+<!-- videos:start -->
+### Watch (videos for 0.3.0)
+
+- [Watch the 2-minute explainer](https://youtu.be/sfcBNSELq-8)
+- [Under the hood: real commands, real output](https://youtu.be/ZmwwgYzZUJY)
+- Feature shorts: [Switch assistants](https://youtu.be/GAX8Jbl4KqY) · [Resume the next step](https://youtu.be/d4iicMtNq0o) · [Dead ends](https://youtu.be/Pf5JuXsKz98) · [Skills](https://youtu.be/NI69JfxGR_s) · [Team workspace (Preview)](https://youtu.be/-BlKcnaS6yM) · [Guards](https://youtu.be/_jmPEb2wSj4) · [Assistants](https://youtu.be/R6-hfqvz1YA) · [Install as a plugin (Preview)](https://youtu.be/BnbVLSl1vVs) · [Review old lessons](https://youtu.be/mcec1EtTi0A) · [Guards read git's grammar](https://youtu.be/GSZikn9b9qE) · [Check before updating](https://youtu.be/VbDFCLC5qPY) · [Read the upgrade result](https://youtu.be/m7JLC4pFLmg) · [Delete private memory](https://youtu.be/vacxo_HHfpc) · [Claim the next task](https://youtu.be/2O4C0JhMaxw) · [See what needs you](https://youtu.be/Ii9zBbFFBS8) · [Run a check and save it](https://youtu.be/9Wp22CgH5IY) · [Export a handoff](https://youtu.be/EenKB7BJENI) · [Start-here page](https://youtu.be/Xf6upyDVaiI)
+- Earlier editions: [0.1.0b5](https://youtu.be/w5EwQNO8Lz0)
+<!-- videos:end -->
+
+## Record a pilot run
+
+On macOS or Linux, run `sh scripts/stranger-check.sh .` from the product checkout.
+The [pilot script](../scripts/stranger-check.sh) needs Python 3.9+ with venv, Git,
+and access to PyPI and GitHub. It checks the README handoff in a disposable home
+and public sample repo without an API key. It prints the report folder and the
+steps for recording two real assistant sessions. Fill in `manual-sessions.md`
+using your signed-in assistant, then score it with `sh scripts/stranger-check.sh --score manual-sessions.md` (only an `automatic` second answer within 5 minutes counts as activation). Review the folder before sharing it.

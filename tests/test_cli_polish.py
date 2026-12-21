@@ -45,15 +45,22 @@ class CliPolishTests(unittest.TestCase):
                         'route', 'tools', 'delegate', 'feedback', 'upgrade'):
             self.assertIn('    ' + command, full.stdout)
 
+    def test_tutorial_uses_a_fresh_temp_demo_folder(self):
+        tutorial = (ROOT / 'docs/TUTORIAL.md').read_text()
+        self.assertIn('mktemp -d', tutorial)
+        for unsafe in ('~/code/demo-app', 'git add .', '> README.md'):
+            self.assertNotIn(unsafe, tutorial)
+        self.assertLess(tutorial.index('mktemp -d'), tutorial.index('## 2. Connect the repo'))
+        self.assertLess(tutorial.index('## 7. Clean up'), tutorial.index('<!-- videos:start -->'))
+
     def test_readme_is_short_and_points_to_extended_docs(self):
         readme = (ROOT / 'README.md').read_text()
         experimental = (ROOT / 'docs/EXPERIMENTAL.md').read_text()
         lines = readme.splitlines()
         self.assertLessEqual(len(lines), 180)
         first_12 = '\n'.join(lines[:12])
-        self.assertIn('**Handoffs you can verify.** When an assistant stops, a configured client can start from a handoff '
-                      'with what was done, what was decided, the evidence you recorded and what not to retry. '
-                      'No background AI; plain Markdown you own.', first_12)
+        self.assertIn('**Restart or switch AI coding assistants and reopen the right Git task:** its decisions, next step '
+                      'and what not to retry. No background AI; local Markdown you control.', first_12)
         self.assertIn('## Quick start', first_12)
         self.assertIn('<!-- Demo GIF -->', readme)
         sections = ('## Quick start', '## The 5 commands', '## Results', '## Compatibility', '## Example', '## Features',

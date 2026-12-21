@@ -7,7 +7,7 @@
     {
       "name": "ai-dev-workspace",
       "source": "./",
-      "description": "Local Markdown memory that Claude Code and Codex share; Cursor is fixture-tested (CI) in preview: a short brief at session start, saved decisions and dead ends, checkpoints, search and opt-in safety guards. Inactive until you run ws start in a repo.",
+      "description": "Recover Git task decisions, next steps, and dead ends from local Markdown. Cursor adapter Preview; fixture-tested only. Requires the ws CLI and ws start.",
       "version": "0.4.0",
       "category": "Productivity",
       "tags": [

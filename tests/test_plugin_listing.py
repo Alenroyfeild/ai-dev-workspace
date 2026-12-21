@@ -19,25 +19,18 @@ EXPECTED_KEYWORDS = [
 ]
 
 SHARED_DISPLAY_NAME = 'AI Dev Workspace'
-SHARED_SHORT_DESC = 'Memory your AI agents share'
+SHARED_SHORT_DESC = 'Resume the right Git task'
 DEVELOPER_NAME = 'Alenroyfeild'
 CATEGORY = 'Productivity'
 BRAND_COLOR = '#4F46E5'
 BRAND_COLOR_DARK = '#6366F1'
 
-CLAUDE_CODEX_LONG_DESC = (
-    'Local Markdown memory that Claude Code and Codex share: a short brief at session start, '
-    'saved decisions and dead ends, checkpoints, search and opt-in safety guards. '
-    'Inactive until you run ws start in a repo.'
-)
+CLAUDE_CODEX_LONG_DESC = 'Restart Claude Code without re-explaining the task. Recover branch decisions, next steps, and dead ends from local Markdown. Repo-marketplace Preview; requires the ws CLI and ws start.'
+CODEX_LONG_DESC = 'Recover decisions, the next step, and rejected approaches when you reopen a Git task in Codex. Local marketplace Preview; install the ws CLI, run ws start, and review hooks. Use repo setup for MCP.'
 
-CURSOR_LONG_DESC = (
-    'Local Markdown memory that Claude Code and Codex share; Cursor is fixture-tested (CI) in preview: a short brief at session start, '
-    'saved decisions and dead ends, checkpoints, search and opt-in safety guards. '
-    'Inactive until you run ws start in a repo.'
-)
+CURSOR_LONG_DESC = 'Recover Git task decisions, next steps, and dead ends from local Markdown. Cursor adapter Preview; fixture-tested only. Requires the ws CLI and ws start.'
 
-SERVER_JSON_DESC = 'Local Markdown task memory shared by Claude Code and Codex over stdio MCP.'
+SERVER_JSON_DESC = 'Local stdio MCP for Git task notes: saved decisions, next steps, and dead ends.'
 
 
 def load(rel):
@@ -61,13 +54,13 @@ class PluginListingTests(unittest.TestCase):
 
     def test_codex_manifest_and_interface(self):
         manifest = load('.codex-plugin/plugin.json')
-        self.assertEqual(manifest['description'], CLAUDE_CODEX_LONG_DESC)
+        self.assertEqual(manifest['description'], CODEX_LONG_DESC)
         self.assertEqual(manifest['author']['name'], DEVELOPER_NAME)
 
         interface = manifest['interface']
         self.assertEqual(interface['displayName'], SHARED_DISPLAY_NAME)
         self.assertEqual(interface['shortDescription'], SHARED_SHORT_DESC)
-        self.assertEqual(interface['longDescription'], CLAUDE_CODEX_LONG_DESC)
+        self.assertEqual(interface['longDescription'], CODEX_LONG_DESC)
         self.assertEqual(interface['developerName'], DEVELOPER_NAME)
         self.assertEqual(interface['category'], CATEGORY)
         self.assertEqual(interface['capabilities'], [])
@@ -109,7 +102,7 @@ class PluginListingTests(unittest.TestCase):
         call = next(n for n in ast.walk(tree) if isinstance(n, ast.Call)
                     and isinstance(n.func, ast.Name) and n.func.id == 'setup')
         meta = {kw.arg: kw.value for kw in call.keywords}
-        self.assertEqual(ast.literal_eval(meta['description']), 'Local Markdown memory your AI coding agents share: Claude Code, Codex, Cursor (preview) and more')
+        self.assertEqual(ast.literal_eval(meta['description']), 'Local Markdown handoffs for Claude Code and Codex: resume the right Git task with decisions, the next step, and what not to retry.')
         keywords = set(ast.literal_eval(meta['keywords']).split())
         self.assertTrue({'session-memory', 'decisions', 'dead-ends', 'markdown', 'guards'} <= keywords)
 
