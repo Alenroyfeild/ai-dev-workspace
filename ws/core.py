@@ -2843,12 +2843,16 @@ def _git_out(path, *args, env=None, timeout=None):
     return result.stdout.strip()
 
 
-def tree_fingerprint(root, repo, budget=4):
+def tree_fingerprint(root, repo, budget=4, why=None):
     """Versioned snapshot of raw visible file bytes; never stage files or write Git objects.
 
     Git supplies paths and index types, not file contents. Gitlinks, unresolved
     entries, unsupported filesystem types, and incomplete scans are unknown.
+    When `why` is a list, the short reason for an unknown result is appended to it.
     """
+    def unknown(reason):
+        if why is not None: why.append(reason)
+        return None
     env = {**os.environ, 'GIT_OPTIONAL_LOCKS': '0'}
     deadline = time.monotonic() + budget
     try:
@@ -2875,26 +2879,39 @@ def tree_fingerprint(root, repo, budget=4):
                 continue
             mode, _, stage = info.split()
             if stage != b'0' or mode == b'160000':
-                return None
+                return unknown('unmerged file' if stage != b'0' else 'nested repo or submodule')
             names.add(name)
         names.update(n for n in inventory('--others', '--exclude-standard') if included(n))
         digest = hashlib.sha256(b'ws raw files v1')
         total = 0
         parents = set()
         base = os.fspath(top)
-        def version(st):
+        def version(st):  # lstat against lstat: the same API, so every field is comparable
             return (st.st_dev, st.st_ino, st.st_mode, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+        def same_file(st, lst):
+            # fstat against lstat: Windows (Python 3.12+) reports a different st_ino, st_dev and ctime
+            # for the same unchanged file, so compare only what both report alike everywhere.
+            return (stat.S_IFMT(st.st_mode), st.st_size, st.st_mtime_ns) == (stat.S_IFMT(lst.st_mode), lst.st_size, lst.st_mtime_ns)
+        def linked(directory):
+            # A symlink or junction anywhere from the checkout root down; no realpath, which 8.3 names and slashes confuse.
+            isjunction = getattr(os.path, 'isjunction', lambda p: False)
+            current = os.path.normpath(base)
+            for part in os.path.relpath(directory, current).split(os.sep):
+                if part in ('', os.curdir): continue
+                current = os.path.join(current, part)
+                if os.path.islink(current) or isjunction(current): return True
+            return False
         if len(names) > 100_000:
-            return None
+            return unknown('too many files')
         for name in sorted(names):
             if time.monotonic() >= deadline:
-                return None
+                return unknown('time budget')
             path = os.path.join(base, os.fsdecode(name))
             parent = os.path.dirname(path)
             if parent not in parents:
                 # Never read file contents through a symlinked parent.
-                if os.path.normcase(os.path.realpath(parent)) != os.path.normcase(os.path.normpath(parent)):
-                    return None
+                if linked(parent):
+                    return unknown('symlinked parent')
                 parents.add(parent)
             try:
                 meta = os.lstat(path)
@@ -2910,23 +2927,23 @@ def tree_fingerprint(root, repo, budget=4):
                 with os.fdopen(os.open(path, flags), 'rb') as handle:
                     start = os.fstat(handle.fileno())
                     initial = version(meta)
-                    if version(start) != initial:
-                        return None
+                    if not same_file(start, meta):
+                        return unknown('changed while reading')
                     while chunk := handle.read(1 << 20):
                         h.update(chunk)
                         total += len(chunk)
-                        if total > 256 * (1 << 20) or time.monotonic() >= deadline:
-                            return None
+                        if total > 256 * (1 << 20): return unknown('too large')
+                        if time.monotonic() >= deadline: return unknown('time budget')
                     if version(os.lstat(path)) != initial:
-                        return None
+                        return unknown('changed while reading')
                 value = h.digest()
             else:
-                return None
+                return unknown('nested repo or submodule' if stat.S_ISDIR(mode) else 'unsupported file type')
             digest.update(len(name).to_bytes(8, 'big') + name + kind + value)
         checkout = hashlib.sha256(os.fsencode(os.path.normcase(os.path.realpath(top)))).hexdigest()[:12]
         return digest.hexdigest(), checkout
     except (WsError, OSError, ValueError, subprocess.SubprocessError):
-        return None
+        return unknown('git error')
 
 
 def check_fingerprint_tag(root, task_id, before, after):
@@ -2969,8 +2986,11 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False):
         if not count.isdigit(): return unknown('git could not compare')
         recorded = (last['tree'], last['co']) if last['format'] == 'files-v1' else None
         if last['unrec']:  # a new record whose tested files ws could not read (submodule, nested repo, huge repo, other checkout)
-            return f'Last passing check: {label} at {short}, freshness unknown (the tested files could not be recorded); rerun before relying on it{tail}'
-        now = tree_fingerprint(root, repo) if recorded else None
+            why = []  # the reason is not stored in the record; a persistent one (nested repo, too large) shows again now
+            tree_fingerprint(root, repo, why=why)
+            return f'Last passing check: {label} at {short}, freshness unknown (the tested files could not be recorded{": " + why[0] if why else ""}); rerun before relying on it{tail}'
+        why = []
+        now = tree_fingerprint(root, repo, why=why) if recorded else None
         unknown = lambda why: f'Last passing check: {label} at {short}, freshness unknown ({why}); rerun before relying on it{tail}'
         counts = lambda n, f: (f'Last passing check: {label} at {short}, {n} commit{"" if n == 1 else "s"} and {len(f)} file{"" if len(f) == 1 else "s"} changed since'
                                f'; rerun before relying on it{tail}')
@@ -2993,7 +3013,7 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False):
             return f'Last passing check: {label} at {short}, the files now differ from the ones it tested; rerun before relying on it{tail}'
         if not recorded:
             return counts(int(count), files) if int(count) else unknown('older record without the tested files')
-        if not now: return unknown('git could not compare')
+        if not now: return unknown('could not read the files now: ' + why[0] if why else 'git could not compare')
         if recorded[1] != now[1]: return unknown('it ran in another checkout')
         return unknown('files changed while it ran')
     except (WsError, OSError, ValueError, subprocess.SubprocessError):

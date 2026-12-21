@@ -1,6 +1,7 @@
 import os
 """A passing `ws check` is "still current" only when the files it tested equal the files now."""
 import subprocess
+import types
 import sys
 from unittest import mock
 
@@ -202,7 +203,7 @@ class CheckFreshTruthTests(Base):
         self.git('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', str(source), 'sub')
         self.git('commit', '-qm', 'add submodule')
         self.check(*self.reads('old'))
-        self.assertIn('freshness unknown (the tested files could not be recorded)', self.assert_not_current(self.one()))
+        self.assertIn('freshness unknown (the tested files could not be recorded: nested repo or submodule)', self.assert_not_current(self.one()))
         (self.repo / 'sub' / 'lib.txt').write_bytes(b'two\n')
         self.assertIn('freshness unknown', self.assert_not_current(self.one()))
 
@@ -213,9 +214,47 @@ class CheckFreshTruthTests(Base):
         (nest / 'n.txt').write_bytes(b'one\n')
         self.git('add', '.', cwd=nest); self.git('commit', '-qm', 'n', cwd=nest)
         self.check(*self.reads('old'))
-        self.assertIn('freshness unknown (the tested files could not be recorded)', self.assert_not_current(self.one()))
+        self.assertIn('freshness unknown (the tested files could not be recorded: nested repo or submodule)', self.assert_not_current(self.one()))
         (nest / 'n.txt').write_bytes(b'two\n')
         self.assertIn('freshness unknown', self.assert_not_current(self.one()))
+
+    def windows_fstat(self, **override):
+        """os.fstat as Windows with Python 3.12 reports it: another st_ino, st_dev and ctime for the same unchanged file."""
+        real = os.fstat
+        def fake(fd):
+            st = real(fd)
+            fields = {n: getattr(st, n) for n in dir(st) if n.startswith('st_')}
+            fields.update(st_ino=st.st_ino + 7, st_dev=st.st_dev + 3, st_ctime_ns=st.st_ctime_ns + 5_000_000_000)
+            fields.update(override)
+            return types.SimpleNamespace(**fields)
+        return mock.patch('ws.core.os.fstat', fake)
+
+    def test_fstat_reporting_other_ino_dev_ctime_is_still_current(self):
+        self.check(*self.reads('old'))  # the check runs in a subprocess; the reader below sees Windows-style fstat values
+        self.assertNotIn('unrecorded', self.evidence())
+        with self.windows_fstat():
+            self.assertIn('still current', self.one())
+
+    def test_file_whose_size_or_mtime_changes_between_lstat_and_fstat_is_unknown(self):
+        self.check(*self.reads('old'))
+        for change in ({'st_size': 999}, {'st_mtime_ns': 1}):
+            with self.windows_fstat(**change):
+                line = self.assert_not_current(self.one())
+                self.assertIn('freshness unknown (could not read the files now: changed while reading)', line)
+
+    def test_directory_replaced_by_a_symlink_is_unknown_and_named(self):
+        (self.repo / 'sub').mkdir()
+        self.write('sub/f.txt', 'one\n')
+        self.git('add', '.'); self.git('commit', '-qm', 'sub')
+        self.check(*self.reads('old'))
+        self.assertIn('still current', self.one())
+        outside = self.root / 'elsewhere'
+        outside.mkdir()
+        (outside / 'f.txt').write_bytes(b'one\n')
+        import shutil
+        shutil.rmtree(self.repo / 'sub')
+        os.symlink(outside, self.repo / 'sub')
+        self.assertIn('freshness unknown (could not read the files now: symlinked parent)', self.assert_not_current(self.one()))
 
     def test_eol_filtered_rewrite_is_changed(self):
         self.write('.gitattributes', '* text eol=lf\n')

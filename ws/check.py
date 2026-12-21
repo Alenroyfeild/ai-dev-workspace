@@ -320,7 +320,9 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
             same = os.path.realpath(core._git_out(Path.cwd(), 'rev-parse', '--show-toplevel')) == os.path.realpath(core._git_out(repo, 'rev-parse', '--show-toplevel'))
         except (OSError, subprocess.SubprocessError):
             same = False  # the command does not run in the task's repo, so nothing here says what it tested
-        before = core.tree_fingerprint(root, repo, budget=120) if same else None
+        why = []
+        before = core.tree_fingerprint(root, repo, budget=120, why=why) if same else None
+        if same and before is None and why: print(f'ws check: the tested files cannot be recorded ({why[0]}); freshness will read as unknown.', file=sys.stderr)
     try:
         if tail is None:
             code = _stream(command)
