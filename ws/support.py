@@ -76,7 +76,7 @@ def release_mention(repository, number, closed_at, fetch):
 _VERSION = re.compile(r'[0-9]{1,8}(?:\.[0-9]{1,8}){2}(?:-(?:alpha|beta|rc)\.[0-9]{1,8})?')
 _CLIENTS = ('claude', 'codex', 'cursor', 'vscode', 'gemini', 'antigravity')
 _FINDINGS = ('conflicted', 'stale_hooks', 'unwired_hooks', 'skill_duplicates', 'claude_plugin_missing',
-             'claude_plugin_duplicates', 'claude_hooks_off', 'codex_manual_pending')
+             'claude_plugin_duplicates', 'codex_manual_pending')
 
 
 def _version(value):
