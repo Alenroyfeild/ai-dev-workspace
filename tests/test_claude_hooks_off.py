@@ -53,6 +53,22 @@ class ClaudeHooksOffTests(Base):
         self.put(self.user(), True)
         self.assertEqual(repo_setup.claude_hooks_off(root), [])
 
+    def test_plugin_mode_repo_is_reported(self):
+        repo, root = self.started_repo(assistants='codex')
+        record = repo / repo_setup.LINK
+        state = json.loads(record.read_text()); state['plugin'] = True
+        record.write_text(json.dumps(state))
+        self.assertEqual(repo_setup.claude_hooks_off(root), [], 'no setting yet')
+        file = self.put(self.user(), True)
+        self.assertEqual(repo_setup.claude_hooks_off(root), [{'repo': str(repo.resolve()), 'file': file}])
+
+    def test_corrupt_start_record_does_not_crash_doctor(self):
+        repo, root = self.started_repo()
+        self.put(self.user(), True)
+        (repo / repo_setup.LINK).write_text('{')
+        self.assertEqual(repo_setup.claude_hooks_off(root), [])
+        self.assertEqual(core.doctor(root)['claude_hooks_off'], [])
+
     def test_local_false_overrides_user_true(self):
         repo, root = self.started_repo()
         self.put(self.user(), True); self.put(repo / '.claude/settings.local.json', False)
