@@ -52,6 +52,9 @@ class CliPolishTests(unittest.TestCase):
             self.assertNotIn(unsafe, tutorial)
         self.assertLess(tutorial.index('mktemp -d'), tutorial.index('## 2. Connect the repo'))
         self.assertLess(tutorial.index('## 7. Clean up'), tutorial.index('<!-- videos:start -->'))
+        self.assertNotIn('remove the earlier demo workspace', tutorial)  # never steer readers to delete an older workspace
+        self.assertIn('Leave any earlier demo workspace alone', tutorial)
+        self.assertIn('private memory kept at` line names for this run', tutorial)
 
     def test_readme_is_short_and_points_to_extended_docs(self):
         readme = (ROOT / 'README.md').read_text()

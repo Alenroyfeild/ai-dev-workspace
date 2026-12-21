@@ -61,7 +61,7 @@ Open this repo in Claude or Codex as usual and trust local hooks/MCP when asked;
 Next: task fix-login (fix-login); work normally and save a checkpoint before stopping.
 ```
 
-`ws` names the private workspace after the repo folder, so it is `~/.ai-dev-workspace/demo-app` here. If you run this tutorial a second time while that folder still exists from an earlier run, `ws start` stops with `Workspace belongs elsewhere or is not a workspace`. Either remove the earlier demo workspace first (see step 7), or pass a different one: `ws start --workspace ~/.ai-dev-workspace/demo-app-2`.
+`ws` names the private workspace after the repo folder, so it is `~/.ai-dev-workspace/demo-app` here. If you ran this tutorial before and that folder still exists, `ws start` stops with `Workspace belongs elsewhere or is not a workspace`. Leave the earlier folder alone and pick a new one: `ws start --workspace ~/.ai-dev-workspace/demo-app-2`. The `Set up:` line then names your folder; wherever later steps show `~/.ai-dev-workspace/demo-app`, use the folder it printed.
 
 Hook and instruction files go in the repo but are listed in `.git/info/exclude`. Memory goes in `~/.ai-dev-workspace/demo-app`, outside the repo. Check it:
 
@@ -202,7 +202,7 @@ ws start --undo
 Removed repo wiring; private memory kept at ~/.ai-dev-workspace/demo-app
 ```
 
-This removes the repo files. Your memory stays in `~/.ai-dev-workspace/demo-app`, and the demo repo stays in the folder that `Demo ready:` printed in step 1 (`$demo_dir`). `ws` wrote nothing else in your home folder. When you are done, you can delete those two folders yourself; check each path before you delete it.
+This removes the repo files. Your memory stays in the folder that the `private memory kept at` line names for this run (`~/.ai-dev-workspace/demo-app` above, or the folder you passed with `--workspace`), and the demo repo stays in the folder that `Demo ready:` printed in step 1 (`$demo_dir`). `ws` wrote nothing else in your home folder. When you are done, you can delete those two folders, and only those. Leave any earlier demo workspace alone; if you are not sure a folder came from this run, keep it.
 
 ## Remove it
 
