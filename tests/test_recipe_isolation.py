@@ -16,9 +16,10 @@ SHELLS = [s for s in ('bash', 'sh', 'dash', 'zsh') if any((Path(d) / s).exists()
 GUIDES = (('docs/guides/keep-decisions-without-background-ai.md', '## Try the explicit way', 'Next action: Add the rate limit to /login'),
           ('docs/guides/stop-retrying-failed-approaches.md', '## Try it safely', 'Do not redo: Tried X; it fails'))
 STEP_ONE = ('docs/TUTORIAL.md', 'Now make a fresh demo repo')
-# every setting the recipes' `unset` line clears
+# Settings the shims look for. The recipes clear every GIT_ variable by rule, so the last name is invented on purpose.
 CLEARED = ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES',
-           'GIT_COMMON_DIR', 'GIT_NAMESPACE', 'GIT_CEILING_DIRECTORIES', 'WS_ROOT')
+           'GIT_COMMON_DIR', 'GIT_NAMESPACE', 'GIT_CEILING_DIRECTORIES', 'WS_ROOT', 'GIT_REFERENCE_BACKEND',
+           'GIT_SOME_FUTURE_SETTING')
 
 
 def fenced(rel, anchor, lang='sh'):
@@ -90,14 +91,18 @@ class RecipeIsolationTests(unittest.TestCase):
         env = {'PATH': self.path, 'HOME': str(self.home), 'TMPDIR': str(self.tmp), 'LANG': 'C.UTF-8', **(env_extra or {})}
         return subprocess.run([shell, '-c', code], cwd=cwd or self.work, env=env, text=True, capture_output=True)
 
-    def test_guide_blocks_ignore_inherited_git_and_ws_root(self):
-        for rel, anchor, expected in GUIDES:
+    def test_recipes_ignore_inherited_git_and_ws_root(self):
+        for rel, anchor, expected in ((*STEP_ONE, 'Demo ready: '), *GUIDES):
             for shell in SHELLS:
-                for kind in ('git', 'ws_root'):
-                    with self.subTest(guide=Path(rel).name, shell=shell, inherited=kind):
+                for kind in ('git', 'ws_root', 'reftable', 'files'):
+                    with self.subTest(doc=Path(rel).name, shell=shell, inherited=kind):
                         repo, workspace = self.sentinels()
-                        extra = ({'GIT_DIR': str(repo / '.git'), 'GIT_WORK_TREE': str(repo), 'GIT_INDEX_FILE': str(repo / '.git/index')}
-                                 if kind == 'git' else {'WS_ROOT': str(workspace)})
+                        if kind == 'git':
+                            extra = {'GIT_DIR': str(repo / '.git'), 'GIT_WORK_TREE': str(repo), 'GIT_INDEX_FILE': str(repo / '.git/index')}
+                        elif kind == 'ws_root':
+                            extra = {'WS_ROOT': str(workspace)}
+                        else:  # an older Git ignores this one; the sentinel must be unchanged either way
+                            extra = {'GIT_REFERENCE_BACKEND': f'{kind}://{repo / ".git"}'}
                         before = self.snapshot(repo, workspace)
                         result = self.run_shell(shell, fenced(rel, anchor), extra)
                         detail = f'{shell} rc={result.returncode}\nstdout={result.stdout}\nstderr={result.stderr}'
@@ -139,6 +144,7 @@ class RecipeIsolationTests(unittest.TestCase):
 
     def test_recipes_clear_every_inherited_setting(self):
         inherited = {name: str(self.tmp / 'elsewhere' / name) for name in CLEARED}
+        inherited['MULTI_LINE_SETTING'] = 'first line\nGIT_NOT_A_VAR=1'  # looks like a variable to `env | grep`
         for rel, anchor in (STEP_ONE, *(guide[:2] for guide in GUIDES)):
             for shell in SHELLS:
                 with self.subTest(doc=Path(rel).name, shell=shell):
@@ -153,7 +159,7 @@ class RecipeIsolationTests(unittest.TestCase):
 
     def test_recipes_ignore_the_readers_git_template(self):
         """A template can point the new repo at another one while `rev-parse --git-dir` still prints .git."""
-        template, global_config = self.tmp / 'template', self.tmp / 'global-config'
+        template = self.tmp / 'template'
         for rel, anchor in (STEP_ONE, *(guide[:2] for guide in GUIDES)):
             for shell in SHELLS:
                 for kind in ('commondir', 'core.worktree', 'init.templateDir'):
@@ -163,9 +169,9 @@ class RecipeIsolationTests(unittest.TestCase):
                         template.mkdir()
                         if kind == 'commondir': (template / 'commondir').write_text(f'{repo / ".git"}\n')
                         else: (template / 'config').write_text(f'[core]\n\tworktree = {repo}\n')
-                        if kind == 'init.templateDir':
-                            global_config.write_text(f'[init]\n\ttemplateDir = {template}\n')
-                            extra = {'GIT_CONFIG_GLOBAL': str(global_config)}
+                        if kind == 'init.templateDir':  # in ~/.gitconfig, which clearing variables cannot reach
+                            (self.home / '.gitconfig').write_text(f'[init]\n\ttemplateDir = {template}\n')
+                            extra = {}
                         else:
                             extra = {'GIT_TEMPLATE_DIR': str(template)}
                         code = fenced(rel, anchor)

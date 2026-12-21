@@ -17,10 +17,10 @@ else python3 -m venv ~/.ws && ~/.ws/bin/pip install ai-dev-workspace; fi
 
 If you made `~/.ws` with this command before, upgrade it with `~/.ws/bin/pip install --upgrade ai-dev-workspace`; if it is something else, use another folder name in the command.
 
-Now make a fresh demo repo in a new, unique folder (it never reuses or touches an existing one). The first line clears the inherited settings that point Git or ws at another repo or workspace (such as `GIT_DIR` and `WS_ROOT`), in this terminal only. The demo repo is created without your Git template, and the check after `git init` stops if the demo is not its own Git repo. The folder is made under your temp directory (`$TMPDIR`, else `/tmp`); if that directory is inside another Git checkout, the demo appears there as an untracked folder, so run this from a terminal whose temp directory is outside your projects:
+Now make a fresh demo repo in a new, unique folder (it never reuses or touches an existing one). The first line clears every inherited `GIT_` variable and `WS_ROOT`, in this terminal only; open a new terminal afterwards to get them back. The demo repo is created without your Git template, and the check after `git init` stops if the demo is not its own Git repo. The folder is made under your temp directory (`$TMPDIR`, else `/tmp`); if that directory is inside another Git checkout, the demo appears there as an untracked folder, so run this from a terminal whose temp directory is outside your projects:
 
 ```sh
-unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE GIT_CEILING_DIRECTORIES WS_ROOT &&
+unset WS_ROOT $(env | grep -o "^GIT_[A-Z0-9_]*") &&
 demo_dir=$(mktemp -d "${TMPDIR:-/tmp}/ws-tutorial.XXXXXXXX")/demo-app &&
 mkdir "$demo_dir" && cd "$demo_dir" &&
 git init -q --template= -b main &&
