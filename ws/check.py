@@ -346,6 +346,7 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         stamp = core.now().replace('+00:00', 'Z')
         if code == 0:
             tag = core.check_fingerprint_tag(root, task_id, before, core.tree_fingerprint(root, repo, budget=120) if before else None)
+            if not tag and repo is not None and head: tag = ' [files-v1 unrecorded]'  # a new record, but the tested files could not be read
             line = f'{CHECK_LINE}{detail} at {head[:7] or "no-git"} on {stamp}{tag}'
         else:
             line = f'{FAIL_LINE}{code}): {detail} at {head[:7] or "no-git"} on {stamp}'

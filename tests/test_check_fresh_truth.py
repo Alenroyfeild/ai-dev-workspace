@@ -172,3 +172,84 @@ class CheckFreshTruthTests(Base):
         self.check(*self.reads('old'))
         core.checkpoint(self.root, 'CF-1', 'in_progress', 'Finish state.txt output.', notes={'Handoff': 'more notes'})
         self.assertIn('still current', self.one())
+
+    def assert_not_current(self, line):
+        self.assertNotIn('still current', line)
+        return line
+
+    def test_assume_unchanged_edit_is_changed(self):
+        self.git('update-index', '--assume-unchanged', 'state.txt')
+        self.check(*self.reads('old'))
+        self.write('state.txt', 'new\n')
+        self.assertEqual(self.git('status', '--porcelain'), '')  # git itself no longer sees the edit
+        line = self.assert_not_current(self.one())
+        self.assertIn('the files now differ from the ones it tested', line)
+
+    def test_skip_worktree_edit_is_changed(self):
+        self.git('update-index', '--skip-worktree', 'state.txt')
+        self.check(*self.reads('old'))
+        self.write('state.txt', 'new\n')
+        self.assertEqual(self.git('status', '--porcelain'), '')
+        line = self.assert_not_current(self.one())
+        self.assertIn('the files now differ from the ones it tested', line)
+
+    def test_submodule_edit_is_unknown(self):
+        source = self.root / 'sub-source'
+        source.mkdir()
+        self.git('init', '-q', cwd=source)
+        (source / 'lib.txt').write_bytes(b'one\n')
+        self.git('add', '.', cwd=source); self.git('commit', '-qm', 'lib', cwd=source)
+        self.git('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', str(source), 'sub')
+        self.git('commit', '-qm', 'add submodule')
+        self.check(*self.reads('old'))
+        self.assertIn('freshness unknown (the tested files could not be recorded)', self.assert_not_current(self.one()))
+        (self.repo / 'sub' / 'lib.txt').write_bytes(b'two\n')
+        self.assertIn('freshness unknown', self.assert_not_current(self.one()))
+
+    def test_nested_repo_edit_is_unknown(self):
+        nest = self.repo / 'nest'
+        nest.mkdir()
+        self.git('init', '-q', cwd=nest)
+        (nest / 'n.txt').write_bytes(b'one\n')
+        self.git('add', '.', cwd=nest); self.git('commit', '-qm', 'n', cwd=nest)
+        self.check(*self.reads('old'))
+        self.assertIn('freshness unknown (the tested files could not be recorded)', self.assert_not_current(self.one()))
+        (nest / 'n.txt').write_bytes(b'two\n')
+        self.assertIn('freshness unknown', self.assert_not_current(self.one()))
+
+    def test_eol_filtered_rewrite_is_changed(self):
+        self.write('.gitattributes', '* text eol=lf\n')
+        self.git('add', '.gitattributes'); self.git('commit', '-qm', 'attrs')
+        (self.repo / 'crlf.txt').write_bytes(b'a\r\nb\r\n')
+        self.git('add', 'crlf.txt'); self.git('commit', '-qm', 'crlf')
+        (self.repo / 'crlf.txt').write_bytes(b'a\r\nb\r\n')
+        self.check(*self.reads('old'))
+        self.assertIn('still current', self.one())
+        (self.repo / 'crlf.txt').write_bytes(b'a\nb\n')  # same text after the filter, different bytes
+        line = self.assert_not_current(self.one())
+        self.assertIn('the files now differ from the ones it tested', line)
+
+    def test_reading_from_a_second_worktree_is_unknown(self):
+        other = self.root / 'second-checkout'
+        self.git('worktree', 'add', '-q', '--detach', str(other))
+        self.check(*self.reads('old'))
+        os.chdir(other)  # the reader runs in another checkout at the same commit
+        line = self.assert_not_current(self.one())
+        self.assertIn('freshness unknown (another checkout)', line)
+
+    def test_reading_never_writes_to_the_repo(self):
+        self.write('loose.txt', 'untracked\n')
+        oid = self.git('hash-object', 'loose.txt')  # no -w: nothing is stored
+        absent = lambda: subprocess.run(['git', '-C', str(self.repo), 'cat-file', '-e', oid], capture_output=True).returncode != 0
+        self.assertTrue(absent())
+        self.check(*self.reads('old'))
+        self.assertIn('still current', self.one())
+        self.assertTrue(absent())
+
+    def test_new_record_without_tested_files_is_not_called_old(self):
+        with mock.patch('ws.check.core.tree_fingerprint', return_value=None):
+            self.check(*self.reads('old'))
+        self.assertIn('[files-v1 unrecorded]', self.evidence())
+        line = self.one()
+        self.assertIn('the tested files could not be recorded', line)
+        self.assertNotIn('older record', line)

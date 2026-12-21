@@ -2824,7 +2824,7 @@ def _memory_check(root, task_id, meta, next_action, handoff=''):
 
 _CHECK_EVIDENCE_RE = re.compile(
     r'^- Check (?P<kind>passed|failed) \(exit (?P<code>\d+)\): (?P<cmd>.+) at (?P<sha>no repo|no-git|[0-9a-f]{7,64}) on \S+'
-    r'(?: \[(?P<format>tree|files-v1) (?P<tree>changed|[0-9a-f]{40,64}) checkout (?P<co>[0-9a-f]{12})\])?(?: \(full output: [^()]+\))?$')
+    r'(?: \[(?:(?P<format>tree|files-v1) (?P<tree>changed|[0-9a-f]{40,64}) checkout (?P<co>[0-9a-f]{12})|(?P<unrec>files-v1 unrecorded))\])?(?: \(full output: [^()]+\))?$')
 
 
 def _task_repo(root, task_id):
@@ -2968,6 +2968,8 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False):
         count = git_read(repo, 'rev-list', '--count', f'{known}..{head}').strip()
         if not count.isdigit(): return unknown('git could not compare')
         recorded = (last['tree'], last['co']) if last['format'] == 'files-v1' else None
+        if last['unrec']:  # a new record whose tested files ws could not read (submodule, nested repo, huge repo, other checkout)
+            return f'Last passing check: {label} at {short}, freshness unknown (the tested files could not be recorded); rerun before relying on it{tail}'
         now = tree_fingerprint(root, repo) if recorded else None
         unknown = lambda why: f'Last passing check: {label} at {short}, freshness unknown ({why}); rerun before relying on it{tail}'
         counts = lambda n, f: (f'Last passing check: {label} at {short}, {n} commit{"" if n == 1 else "s"} and {len(f)} file{"" if len(f) == 1 else "s"} changed since'
