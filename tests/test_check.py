@@ -91,8 +91,18 @@ class CheckFuseTests(Base):
         core.release(self.root, 'T-1', None, None)
         result = run_ws('--workspace-root', self.root, 'check', '--next', 'n', '--', sys.executable, '-c', 'pass')
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('`ws check --task <id> -- <command>`', result.stderr)  # ws check takes no positional ID
+        self.assertIn('`ws task new <id> "<title>"`', result.stderr)
+        self.assertIn('`ws check --task <id> --next "<exact next action>" -- <command>`', result.stderr)
         self.assertNotIn('`ws check <id>', result.stderr)
+
+        create = run_ws('--workspace-root', self.root, 'task', 'new', 'T-2', 'First check')
+        self.assertEqual(create.returncode, 0, create.stderr)
+        recovered = run_ws('--workspace-root', self.root, 'check', '--task', 'T-2', '--next',
+                           'Review the check result.', '--', sys.executable, '-c', 'print("first check passed")')
+        self.assertEqual(recovered.returncode, 0, recovered.stderr)
+        self.assertIn('first check passed', recovered.stdout)
+        self.assertEqual(core.task_read(self.root, 'T-2', ['Next action'])['sections']['Next action'],
+                         'Review the check result.')
 
     def test_no_command_behaves_like_plain_checkpoint(self):
         result = run_ws('--workspace-root', self.root, 'check', '--task', 'T-1', '--status', 'done')

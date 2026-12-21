@@ -1213,7 +1213,9 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
     root = Path(workspace).expanduser().resolve() if workspace else (Path.home() / '.ai-dev-workspace' / repo.name).resolve()
     if root == repo or repo in root.parents: raise core.WsError('Choose a workspace outside the repo with ws start --workspace <dir>.')
     if root.exists() and (not (root / 'workspace.json').is_file() or str(repo) not in core.config(root).get('repos', [])):
-        raise core.WsError('Workspace belongs elsewhere or is not a workspace; choose ws start --workspace <dir>.')
+        raise core.WsError(
+            'Workspace belongs elsewhere or is not a workspace. Leave it unchanged and retry with '
+            '`ws start --workspace "NEW-WORKSPACE-PATH"`, replacing NEW-WORKSPACE-PATH with an unused path outside this repo.')
     task = branch_task(root, repo, current)
     clients = ['claude', 'codex'] + [d['assistant'] for d in setup.detect() if d['assistant'] in ('cursor', 'copilot', 'gemini', 'antigravity') and (d['cli_available'] or d['apps'])]
     if selected is not None: clients = selected

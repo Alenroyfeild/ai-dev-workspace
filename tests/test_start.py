@@ -673,6 +673,24 @@ class StartTests(unittest.TestCase):
         original = (workspace / 'workspace.json').read_bytes()
         self.assertEqual(self.start('--yes')[0], 2); self.assertEqual((workspace / 'workspace.json').read_bytes(), original)
 
+    def test_collision_names_a_safe_retry_and_preserves_existing_workspace(self):
+        old = self.home / '.ai-dev-workspace/repo'
+        old.mkdir(parents=True)
+        sentinel = old / 'keep.txt'
+        sentinel.write_bytes(b'Existing data!')
+        code, _, err = self.start('--yes', '--assistants', 'claude')
+        self.assertEqual(code, 2)
+        self.assertIn('ws start --workspace "NEW-WORKSPACE-PATH"', err)
+        self.assertIn('an unused path outside this repo', err)
+        self.assertFalse((self.repo / '.ws-start.json').exists())
+        self.assertEqual(sorted(p.name for p in old.iterdir()), ['keep.txt'])
+
+        alternative = self.home / 'new private memory'
+        self.start_ok('--yes', '--assistants', 'claude', '--workspace', str(alternative))
+        self.assertEqual(core.find_root(self.repo), alternative.resolve())
+        self.assertEqual(sentinel.read_bytes(), b'Existing data!')
+        self.assertEqual(sorted(p.name for p in old.iterdir()), ['keep.txt'])
+
     def test_workspace_override_and_undo_preserves_modified_local_file(self):
         workspace = self.home / 'private memory'
         self.assertEqual(self.start('--yes', '--workspace', str(workspace))[0], 0)
