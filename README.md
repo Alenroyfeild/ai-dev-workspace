@@ -23,7 +23,7 @@ ws remember "Use the retry wrapper, not raw requests" &&
 ws checkpoint --status in_progress --next "Add the retry test in tests/test_api.py" &&
 ws brief
 ```
-In a fresh Codex session on this branch, ask “What did we decide, and which test comes next?” Expect the retry wrapper and retry test. Session-start loading is best-effort. If needed, run `ws brief` here and share only the relevant lines.
+In a fresh Codex session on this branch, ask “What did we decide, and which test comes next?” Expect the retry wrapper and retry test. Session-start loading is best-effort. If needed, run `ws brief` here and share only the relevant lines. **Did your first restart recover the decision and next step?** [Tell us](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) in one sentence, even if it worked. The form is public: leave out private repo names and session text.
 
 Other installs: run `python -m pip install ai-dev-workspace` inside a fresh virtual environment or use `uv tool install ai-dev-workspace`. Keep `ws` on PATH for hooks. See [setup](docs/SETUP.md) and [client support](#compatibility).
 
