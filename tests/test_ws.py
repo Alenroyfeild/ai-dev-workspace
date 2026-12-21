@@ -64,12 +64,15 @@ class Base(unittest.TestCase):
         patch = mock.patch.object(assist, 'cost_data', return_value=({}, {}))
         patch.start(); self.addCleanup(patch.stop)
         self.tmp = tempfile.TemporaryDirectory()
+        self.start_cwd = os.getcwd()
         isolate_home(self, self.tmp.name)  # no test may touch the real home on any OS
         self.root = Path(self.tmp.name) / 'w'
         core.init(self.root, 'demo', ['ios'])
         core.task_new(self.root, 'T-1', 'Fix crash', 'Crash on empty email')
 
     def tearDown(self):
+        os.chdir(self.start_cwd)  # tearDown runs before addCleanup: Windows cannot delete a directory that is the cwd
+        self.assertFalse(os.getcwd().startswith(self.tmp.name))
         rmtree_owned(self.tmp.name, self.tmp.name)  # read-only git objects fail plain cleanup on Windows
         self.tmp.cleanup()
 

@@ -29,8 +29,8 @@ body:
   - type: textarea
     id: text
     attributes:
-      label: Anything confusing? (optional)
-      description: One sentence is enough. Redact secrets and private data. Do not paste a transcript or a repository URL.
+      label: What were you trying to do, and what happened? (optional)
+      description: One sentence is enough, even if it worked. This is public. Redact secrets and private data; do not paste a transcript or repository URL.
       placeholder: I tried …, but …
     validations:
       required: false

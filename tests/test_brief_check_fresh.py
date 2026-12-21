@@ -1,3 +1,4 @@
+import os
 import subprocess
 from unittest import mock
 
@@ -23,7 +24,11 @@ class BriefCheckFreshTests(Base):
         core.task_new(self.root, 'CF-1', 'Publish daily output', repo=str(repo))
         core.claim(self.root, 'CF-1', 'synthetic')
         line = f'- Check passed (exit 0): python -m unittest at {(sha or head)[:7]} on 2026-12-15T10:00:00Z'
+        if sha is None:  # a record as `ws check` writes it now: it names the files it tested
+            line += core.check_fingerprint_tag(self.root, 'CF-1', *[core.tree_fingerprint(self.root, repo)] * 2)
         core.checkpoint(self.root, 'CF-1', 'in_progress', 'Finish a.py output.', notes={'Evidence': line} if evidence else None)
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(repo)
         return repo
 
     def lines(self):
@@ -51,7 +56,7 @@ class BriefCheckFreshTests(Base):
         (repo / 'a.py').write_text('edited\n')
         (repo / 'new.py').write_text('x\n')
         line = self.lines()[0]
-        self.assertIn('0 commits and 2 files changed since; rerun before relying on it.', line)
+        self.assertIn('the files now differ from the ones it tested; rerun before relying on it.', line)
         self.assertNotIn('still current', line)
 
     def test_unknown_sha(self):
@@ -72,19 +77,20 @@ class BriefCheckFreshTests(Base):
                 repo = self.root / label
                 seeded_repo(repo, 'main', {'example.txt': 'fixture'})
                 path.write_text(core.set_meta(record, {'repo': label}), encoding='utf-8')
-                self.assertEqual(self.lines(), ["Last passing check's commit is not in this repo; rerun it."])
+                with mock.patch.object(core.Path, 'cwd', return_value=repo):
+                    self.assertEqual(self.lines(), ["Last passing check's commit is not in this repo; rerun it."])
 
     def test_no_evidence_line_prints_nothing(self):
         self.setup_task(evidence=False)
         self.assertEqual(self.lines(), [])
         self.assertNotIn('Last passing check', resume.build(self.root))
 
-    def test_git_failure_leaves_line_out_and_does_not_raise(self):
+    def test_git_failure_is_visible_and_does_not_raise(self):
         self.setup_task()
         for failure in (subprocess.TimeoutExpired('git', 2), OSError('no git')):
             with mock.patch.object(core, 'git_read', side_effect=failure):
-                self.assertEqual(self.lines(), [])
-                self.assertNotIn('Last passing check', resume.build(self.root))
+                self.assertIn('freshness unknown', self.lines()[0])
+                self.assertIn('freshness unknown', resume.build(self.root))
 
     def test_resume_shows_line_and_budget_drops_it_whole(self):
         repo = self.setup_task()
