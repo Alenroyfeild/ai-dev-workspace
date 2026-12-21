@@ -2824,7 +2824,7 @@ def _memory_check(root, task_id, meta, next_action, handoff=''):
 
 _CHECK_EVIDENCE_RE = re.compile(
     r'^- Check (?P<kind>passed|failed) \(exit (?P<code>\d+)\): (?P<cmd>.+) at (?P<sha>no repo|no-git|[0-9a-f]{7,64}) on \S+'
-    r'(?: \[tree (?P<tree>changed|[0-9a-f]{40,64}) checkout (?P<co>[0-9a-f]{12})\])?(?: \(full output: [^()]+\))?$')
+    r'(?: \[(?P<format>tree|files-v1) (?P<tree>changed|[0-9a-f]{40,64}) checkout (?P<co>[0-9a-f]{12})\])?(?: \(full output: [^()]+\))?$')
 
 
 def _task_repo(root, task_id):
@@ -2844,45 +2844,102 @@ def _git_out(path, *args, env=None, timeout=None):
 
 
 def tree_fingerprint(root, repo, budget=4):
-    """(tree id, checkout id) of the files in the repo's working tree now, or None when git cannot say.
+    """Versioned snapshot of raw visible file bytes; never stage files or write Git objects.
 
-    Seeds a throwaway index from the real one (so only changed or new files are re-hashed), runs `git add -A` on it and
-    `git write-tree`. The real index and the repo are never touched; .gitignore and .git/info/exclude apply. The
-    workspace vault and ws's own native files are left out: a checkpoint writes them after every check.
-    `budget` seconds bound each heavy git step (the brief reads under a hook timeout; a timeout reads as unknown)."""
+    Git supplies paths and index types, not file contents. Gitlinks, unresolved
+    entries, unsupported filesystem types, and incomplete scans are unknown.
+    """
+    env = {**os.environ, 'GIT_OPTIONAL_LOCKS': '0'}
+    deadline = time.monotonic() + budget
     try:
-        top = Path(_git_out(repo, 'rev-parse', '--show-toplevel'))
-        index = Path(_git_out(repo, 'rev-parse', '--path-format=absolute', '--git-path', 'index'))
+        top = Path(_git_out(repo, 'rev-parse', '--show-toplevel', env=env))
         skip = []
         for path in [vault(root), *(Path(root) / n for n in NATIVE_FILES)]:
-            try: skip.append(Path(os.path.realpath(path)).relative_to(os.path.realpath(top)).as_posix())
+            try: skip.append(os.fsencode(Path(os.path.realpath(path)).relative_to(os.path.realpath(top)).as_posix()))
             except ValueError: pass
-        with tempfile.TemporaryDirectory(prefix='ws-fp-') as tmp:
-            scratch = Path(tmp) / 'index'
-            if index.is_file(): shutil.copy2(index, scratch)  # keep its mtime: git's racy-timestamp check compares entries with the index file's time
-            env = {**os.environ, 'GIT_INDEX_FILE': str(scratch), 'GIT_OPTIONAL_LOCKS': '0'}
-            specs = ['.', *(f':(exclude,literal){n}' for n in skip)]
-            if skip:  # a tracked copy would keep its committed bytes in the seeded index: drop it so both sides leave it out
-                _git_out(top, 'rm', '-r', '--cached', '--ignore-unmatch', '-q', '--', *(f':(literal){n}' for n in skip), env=env, timeout=budget)
-            _git_out(top, 'add', '-A', '--', *specs, env=env, timeout=budget)
-            tree = _git_out(top, 'write-tree', env=env, timeout=budget)
-        if not re.fullmatch(r'[0-9a-f]{40,64}', tree): return None
-        return tree, hashlib.sha1(os.path.normcase(os.path.realpath(top)).encode('utf-8', 'replace')).hexdigest()[:12]
+        def inventory(*args):
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError
+            return subprocess.run(['git', '-C', str(top), '-c', 'core.fsmonitor=false', 'ls-files', '-z', *args], env=env,
+                                  capture_output=True, check=True, timeout=left).stdout.split(bytes(1))
+        def included(name):
+            return bool(name and not any(name == n or name.startswith(n + b'/') for n in skip))
+
+        names = set()
+        for entry in inventory('--stage'):
+            if not entry:
+                continue
+            info, name = entry.split(b'	', 1)
+            if not included(name):
+                continue
+            mode, _, stage = info.split()
+            if stage != b'0' or mode == b'160000':
+                return None
+            names.add(name)
+        names.update(n for n in inventory('--others', '--exclude-standard') if included(n))
+        digest = hashlib.sha256(b'ws raw files v1')
+        total = 0
+        parents = set()
+        base = os.fspath(top)
+        def version(st):
+            return (st.st_dev, st.st_ino, st.st_mode, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+        if len(names) > 100_000:
+            return None
+        for name in sorted(names):
+            if time.monotonic() >= deadline:
+                return None
+            path = os.path.join(base, os.fsdecode(name))
+            parent = os.path.dirname(path)
+            if parent not in parents:
+                # Never read file contents through a symlinked parent.
+                if os.path.normcase(os.path.realpath(parent)) != os.path.normcase(os.path.normpath(parent)):
+                    return None
+                parents.add(parent)
+            try:
+                meta = os.lstat(path)
+            except FileNotFoundError:
+                continue
+            mode = meta.st_mode
+            if stat.S_ISLNK(mode):
+                kind, value = b'L', hashlib.sha256(os.fsencode(os.readlink(path))).digest()
+            elif stat.S_ISREG(mode):
+                kind = b'X' if mode & stat.S_IXUSR else b'F'
+                h = hashlib.sha256()
+                flags = os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
+                with os.fdopen(os.open(path, flags), 'rb') as handle:
+                    start = os.fstat(handle.fileno())
+                    initial = version(meta)
+                    if version(start) != initial:
+                        return None
+                    while chunk := handle.read(1 << 20):
+                        h.update(chunk)
+                        total += len(chunk)
+                        if total > 256 * (1 << 20) or time.monotonic() >= deadline:
+                            return None
+                    if version(os.lstat(path)) != initial:
+                        return None
+                value = h.digest()
+            else:
+                return None
+            digest.update(len(name).to_bytes(8, 'big') + name + kind + value)
+        checkout = hashlib.sha256(os.fsencode(os.path.normcase(os.path.realpath(top)))).hexdigest()[:12]
+        return digest.hexdigest(), checkout
     except (WsError, OSError, ValueError, subprocess.SubprocessError):
         return None
 
 
 def check_fingerprint_tag(root, task_id, before, after):
-    """The ` [tree <id> checkout <id>]` suffix for a passing check's Evidence line; '' when the tested state is unknown."""
+    """The ` [files-v1 <id> checkout <id>]` suffix for a passing check's Evidence line; '' when the tested state is unknown."""
     if not before or not after or before[1] != after[1]: return ''
-    return f' [tree {before[0] if before[0] == after[0] else "changed"} checkout {before[1]}]'
+    return f' [files-v1 {before[0] if before[0] == after[0] else "changed"} checkout {before[1]}]'
 
 
 def _check_freshness(root, task_id, evidence, ignore_workspace=False):
     """One line saying whether the newest passing `ws check` still holds; '' when there is no such line or no repo to compare.
 
-    Says "still current" only when the working-tree fingerprint now equals the one taken before that check ran, in the
-    same checkout. Anything ws cannot establish (older record, other checkout, tree edited during the check, git error)
+    Says "still current" only when the guarded raw-file snapshot matches the one
+    taken before that check ran and the caller uses the same checkout. Anything ws cannot establish (older record, other checkout, tree edited during the check, git error)
     reads as unknown. Never runs a saved command."""
     try:
         records = [m for m in map(_CHECK_EVIDENCE_RE.match, (l.strip() for l in evidence.splitlines())) if m]
@@ -2891,19 +2948,26 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False):
         last = records[passes[-1]]
         later_fail = next((m for m in records[passes[-1] + 1:] if m['kind'] == 'failed'), None)
         repo = _task_repo(root, task_id)
-        if repo is None: return ''
         command, sha = last['cmd'], last['sha']
         label = _clean_command(command)
         tail = f"; a later check failed: {_clean_command(later_fail['cmd'])}. Rerun it." if later_fail else '.'
-        head = git_read(repo, 'rev-parse', 'HEAD').strip()
+        unknown = lambda why: f'Last passing check: {label}, freshness unknown ({why}); rerun before relying on it{tail}'
+        if repo is None:
+            return ''
+        try:
+            if not ignore_workspace and os.path.normcase(os.path.realpath(_git_out(Path.cwd(), 'rev-parse', '--show-toplevel'))) != os.path.normcase(os.path.realpath(_git_out(repo, 'rev-parse', '--show-toplevel'))):
+                return unknown('another checkout')
+            head = git_read(repo, 'rev-parse', 'HEAD').strip()
+        except (OSError, subprocess.SubprocessError):
+            return unknown('git could not compare')
         if not head:
-            return f'Last passing check: {label}, freshness unknown (git could not compare); rerun before relying on it{tail}'
+            return unknown('git could not compare')
         known = sha not in ('no repo', 'no-git') and git_read(repo, 'rev-parse', '--verify', '--quiet', sha + '^{commit}').strip()
         if not known: return "Last passing check's commit is not in this repo; rerun it."
         short = git_read(repo, 'rev-parse', '--short', known).strip() or sha[:7]
         count = git_read(repo, 'rev-list', '--count', f'{known}..{head}').strip()
-        if not count.isdigit(): return ''
-        recorded = (last['tree'], last['co']) if last['tree'] else None
+        if not count.isdigit(): return unknown('git could not compare')
+        recorded = (last['tree'], last['co']) if last['format'] == 'files-v1' else None
         now = tree_fingerprint(root, repo) if recorded else None
         unknown = lambda why: f'Last passing check: {label} at {short}, freshness unknown ({why}); rerun before relying on it{tail}'
         counts = lambda n, f: (f'Last passing check: {label} at {short}, {n} commit{"" if n == 1 else "s"} and {len(f)} file{"" if len(f) == 1 else "s"} changed since'
@@ -2912,20 +2976,21 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False):
         if comparable and recorded[0] == now[0]:
             return f'Last passing check: {label} at {short}, still current{tail}'
         files = set()
-        if not recorded or comparable:  # a definite difference: say what moved
-            status = git_read(repo, 'status', '--porcelain', '--untracked-files=normal')
-            files = {l for l in git_read(repo, 'diff', '--no-ext-diff', '--name-only', known, '--').splitlines() if l}
-            files |= {l[3:] for l in status.splitlines() if len(l) > 3}
+        if int(count) and (not recorded or comparable):
+            # Compare committed trees only. `git status` can invoke repo-specific
+            # clean filters, even with optional index writes disabled.
+            files = {l for l in git_read(repo, 'diff', '--no-ext-diff', '--no-textconv', '--name-only',
+                                         known, head, '--').splitlines() if l}
             top = Path(git_read(repo, 'rev-parse', '--show-toplevel').strip())
-            real = lambda p: Path(os.path.realpath(p))  # unlike Path.resolve, never raises on a symlink loop (Python 3.9): a looping file just counts as changed
+            real = lambda p: Path(os.path.realpath(p))
             own = [real(Path(root) / n) for n in NATIVE_FILES]
             mine = lambda n: real(top / n) in own or real(vault(root)) in real(top / n).parents
-            files = {n for n in files if not mine(n)}  # the task file and native files saved by the checkpoint itself are not code changes
+            files = {n for n in files if not mine(n)}
         if comparable:
-            if int(count) or files: return counts(int(count), files)
+            if int(count): return counts(int(count), files)
             return f'Last passing check: {label} at {short}, the files now differ from the ones it tested; rerun before relying on it{tail}'
-        if not recorded:  # older record: it can say "changed", never "current"
-            return counts(int(count), files) if int(count) or files else unknown('older record without the tested files')
+        if not recorded:
+            return counts(int(count), files) if int(count) else unknown('older record without the tested files')
         if not now: return unknown('git could not compare')
         if recorded[1] != now[1]: return unknown('it ran in another checkout')
         return unknown('files changed while it ran')

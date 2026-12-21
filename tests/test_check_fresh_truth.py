@@ -1,3 +1,4 @@
+import os
 """A passing `ws check` is "still current" only when the files it tested equal the files now."""
 import subprocess
 import sys
@@ -18,6 +19,8 @@ class CheckFreshTruthTests(Base):
         patch.start(); self.addCleanup(patch.stop)
         self.repo = self.root / 'fixture'
         self.repo.mkdir()
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.repo)
         self.git('init', '-q')
         self.write('state.txt', 'old\n')
         self.git('add', '.'); self.git('commit', '-qm', 'first')

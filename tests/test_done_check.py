@@ -100,11 +100,11 @@ class SelfRepoDoneCheckTests(DoneCheckTests):
         self.setup_self()
         self.assertNotIn('warning', core.checkpoint(self.root, 'CF-1', 'done'))
 
-    def test_self_repo_code_edit_warns_with_one_file(self):
+    def test_self_repo_uncommitted_code_edit_warns_without_guessing_count(self):
         self.setup_self()
         (self.root / 'code.py').write_text('x\n')
         self.git(self.root, 'add', 'code.py')
-        self.assertIn('1 file changed since', core.checkpoint(self.root, 'CF-1', 'done')['warning'])
+        self.assertIn('the files now differ from the ones it tested', core.checkpoint(self.root, 'CF-1', 'done')['warning'])
 
     def test_self_repo_task_only_commit_no_warning(self):
         self.setup_self()
