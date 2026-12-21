@@ -2822,37 +2822,199 @@ def _memory_check(root, task_id, meta, next_action, handoff=''):
     return warning
 
 
-_CHECK_EVIDENCE_RE = re.compile(r'^- Check passed \(exit 0\): (.+) at (no repo|no-git|[0-9a-f]{7,64}) on \S+$')
+_CHECK_EVIDENCE_RE = re.compile(
+    r'^- Check (?P<kind>passed|failed) \(exit (?P<code>\d+)\): (?P<cmd>.+) at (?P<sha>no repo|no-git|[0-9a-f]{7,64}) on \S+'
+    r'(?: \[(?:(?P<format>tree|files-v1) (?P<tree>changed|[0-9a-f]{40,64}) checkout (?P<co>[0-9a-f]{12})|(?P<unrec>files-v1 unrecorded))\])?(?: \(full output: [^()]+\))?$')
+
+
+def _task_repo(root, task_id):
+    """The task's declared repository path inside the read roots, or None."""
+    try:
+        repo = task_read(root, task_id, ['Objective'])['meta'].get('repo')
+        return inside(repo_path(root, repo), read_roots(root)) if repo else None
+    except (WsError, OSError, ValueError, subprocess.SubprocessError):
+        return None
+
+
+def _git_out(path, *args, env=None, timeout=None):
+    result = subprocess.run(['git', '-C', str(path), *args], capture_output=True, encoding='utf-8', errors='replace',
+                            timeout=timeout or git_timeout(), env=env)
+    if result.returncode: raise OSError(f'git {args[0]} failed')
+    return result.stdout.strip()
+
+
+def tree_fingerprint(root, repo, budget=4, why=None):
+    """Versioned snapshot of raw visible file bytes; never stage files or write Git objects.
+
+    Git supplies paths and index types, not file contents. Gitlinks, unresolved
+    entries, unsupported filesystem types, and incomplete scans are unknown.
+    When `why` is a list, the short reason for an unknown result is appended to it.
+    """
+    def unknown(reason):  # returns None, the unknown result, after noting why
+        if why is not None: why.append(reason)
+    env = {**os.environ, 'GIT_OPTIONAL_LOCKS': '0'}
+    deadline = time.monotonic() + budget
+    try:
+        top = Path(_git_out(repo, 'rev-parse', '--show-toplevel', env=env))
+        skip = []
+        for path in [vault(root), *(Path(root) / n for n in NATIVE_FILES)]:
+            try: skip.append(os.fsencode(Path(os.path.realpath(path)).relative_to(os.path.realpath(top)).as_posix()))
+            except ValueError: pass
+        def inventory(*args):
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise TimeoutError
+            return subprocess.run(['git', '-C', str(top), '-c', 'core.fsmonitor=false', 'ls-files', '-z', *args], env=env,
+                                  capture_output=True, check=True, timeout=left).stdout.split(bytes(1))
+        def included(name):
+            return bool(name and not any(name == n or name.startswith(n + b'/') for n in skip))
+
+        names = set()
+        for entry in inventory('--stage'):
+            if not entry:
+                continue
+            info, name = entry.split(b'	', 1)
+            if not included(name):
+                continue
+            mode, _, stage = info.split()
+            if stage != b'0' or mode == b'160000':
+                return unknown('unmerged file' if stage != b'0' else 'nested repo or submodule')
+            names.add(name)
+        names.update(n for n in inventory('--others', '--exclude-standard') if included(n))
+        digest = hashlib.sha256(b'ws raw files v1')
+        total = 0
+        parents = set()
+        base = os.fspath(top)
+        def version(st):  # lstat against lstat: the same API, so every field is comparable
+            return (st.st_dev, st.st_ino, st.st_mode, st.st_size, st.st_mtime_ns, st.st_ctime_ns)
+        def same_file(st, lst):
+            # fstat against lstat: Windows (Python 3.12+) reports a different st_ino, st_dev and ctime
+            # for the same unchanged file, so compare only what both report alike everywhere.
+            return (stat.S_IFMT(st.st_mode), st.st_size, st.st_mtime_ns) == (stat.S_IFMT(lst.st_mode), lst.st_size, lst.st_mtime_ns)
+        def linked(directory):
+            # A symlink or junction anywhere from the checkout root down; no realpath, which 8.3 names and slashes confuse.
+            isjunction = getattr(os.path, 'isjunction', lambda p: False)
+            current = os.path.normpath(base)
+            for part in os.path.relpath(directory, current).split(os.sep):
+                if part in ('', os.curdir): continue
+                current = os.path.join(current, part)
+                if os.path.islink(current) or isjunction(current): return True
+            return False
+        if len(names) > 100_000:
+            return unknown('too many files')
+        for name in sorted(names):
+            if time.monotonic() >= deadline:
+                return unknown('time budget')
+            path = os.path.join(base, os.fsdecode(name))
+            parent = os.path.dirname(path)
+            if parent not in parents:
+                # Never read file contents through a symlinked parent.
+                if linked(parent):
+                    return unknown('symlinked parent')
+                parents.add(parent)
+            try:
+                meta = os.lstat(path)
+            except FileNotFoundError:
+                continue
+            mode = meta.st_mode
+            if stat.S_ISLNK(mode):
+                kind, value = b'L', hashlib.sha256(os.fsencode(os.readlink(path))).digest()
+            elif stat.S_ISREG(mode):
+                kind = b'X' if mode & stat.S_IXUSR else b'F'
+                h = hashlib.sha256()
+                flags = os.O_RDONLY | getattr(os, 'O_BINARY', 0) | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
+                with os.fdopen(os.open(path, flags), 'rb') as handle:
+                    start = os.fstat(handle.fileno())
+                    initial = version(meta)
+                    if not same_file(start, meta):
+                        return unknown('changed while reading')
+                    while chunk := handle.read(1 << 20):
+                        h.update(chunk)
+                        total += len(chunk)
+                        if total > 256 * (1 << 20): return unknown('too large')
+                        if time.monotonic() >= deadline: return unknown('time budget')
+                    if version(os.lstat(path)) != initial:
+                        return unknown('changed while reading')
+                value = h.digest()
+            else:
+                return unknown('nested repo or submodule' if stat.S_ISDIR(mode) else 'unsupported file type')
+            digest.update(len(name).to_bytes(8, 'big') + name + kind + value)
+        checkout = hashlib.sha256(os.fsencode(os.path.normcase(os.path.realpath(top)))).hexdigest()[:12]
+        return digest.hexdigest(), checkout
+    except (WsError, OSError, ValueError, subprocess.SubprocessError):
+        return unknown('git error')
+
+
+def check_fingerprint_tag(root, task_id, before, after):
+    """The ` [files-v1 <id> checkout <id>]` suffix for a passing check's Evidence line; '' when the tested state is unknown."""
+    if not before or not after or before[1] != after[1]: return ''
+    return f' [files-v1 {before[0] if before[0] == after[0] else "changed"} checkout {before[1]}]'
 
 
 def _check_freshness(root, task_id, evidence, ignore_workspace=False):
-    """One line saying whether the newest passing `ws check` still holds; '' when there is no such line or git cannot say."""
+    """One line saying whether the newest passing `ws check` still holds; '' when there is no such line or no repo to compare.
+
+    Says "still current" only when the guarded raw-file snapshot matches the one
+    taken before that check ran and the caller uses the same checkout. Anything ws cannot establish (older record, other checkout, tree edited during the check, git error)
+    reads as unknown. Never runs a saved command."""
     try:
-        found = [m for m in map(_CHECK_EVIDENCE_RE.match, (l.strip() for l in evidence.splitlines())) if m]
-        if not found: return ''
-        command, sha = found[-1].groups()
-        head = _task_git(root, task_id, 'rev-parse', 'HEAD').strip()
-        if not head: return ''  # no repo or git failed: nothing reliable to compare
-        known = sha not in ('no repo', 'no-git') and _task_git(root, task_id, 'rev-parse', '--verify', '--quiet', sha + '^{commit}').strip()
+        records = [m for m in map(_CHECK_EVIDENCE_RE.match, (l.strip() for l in evidence.splitlines())) if m]
+        passes = [n for n, m in enumerate(records) if m['kind'] == 'passed']
+        if not passes: return ''
+        last = records[passes[-1]]
+        later_fail = next((m for m in records[passes[-1] + 1:] if m['kind'] == 'failed'), None)
+        repo = _task_repo(root, task_id)
+        command, sha = last['cmd'], last['sha']
+        label = _clean_command(command)
+        tail = f"; a later check failed: {_clean_command(later_fail['cmd'])}. Rerun it." if later_fail else '.'
+        unknown = lambda why: f'Last passing check: {label}, freshness unknown ({why}); rerun before relying on it{tail}'
+        if repo is None:
+            return ''
+        try:
+            if not ignore_workspace and os.path.normcase(os.path.realpath(_git_out(Path.cwd(), 'rev-parse', '--show-toplevel'))) != os.path.normcase(os.path.realpath(_git_out(repo, 'rev-parse', '--show-toplevel'))):
+                return unknown('another checkout')
+            head = git_read(repo, 'rev-parse', 'HEAD').strip()
+        except (OSError, subprocess.SubprocessError):
+            return unknown('git could not compare')
+        if not head:
+            return unknown('git could not compare')
+        known = sha not in ('no repo', 'no-git') and git_read(repo, 'rev-parse', '--verify', '--quiet', sha + '^{commit}').strip()
         if not known: return "Last passing check's commit is not in this repo; rerun it."
-        short = _task_git(root, task_id, 'rev-parse', '--short', known).strip() or sha[:7]
-        count = _task_git(root, task_id, 'rev-list', '--count', f'{known}..{head}').strip()
-        if not count.isdigit(): return ''
-        status = _task_git(root, task_id, 'status', '--porcelain', '--untracked-files=normal')
-        files = {l for l in _task_git(root, task_id, 'diff', '--no-ext-diff', '--name-only', known, '--').splitlines() if l}
-        files |= {l[3:] for l in status.splitlines() if len(l) > 3}
-        if ignore_workspace:  # the task file and native files saved by the checkpoint itself are not code changes
-            top = Path(_task_git(root, task_id, 'rev-parse', '--show-toplevel').strip())
-            real = lambda p: Path(os.path.realpath(p))  # unlike Path.resolve, never raises on a symlink loop (Python 3.9): a looping file just counts as changed
-            own = [real(root / n) for n in NATIVE_FILES]
+        short = git_read(repo, 'rev-parse', '--short', known).strip() or sha[:7]
+        count = git_read(repo, 'rev-list', '--count', f'{known}..{head}').strip()
+        if not count.isdigit(): return unknown('git could not compare')
+        recorded = (last['tree'], last['co']) if last['format'] == 'files-v1' else None
+        if last['unrec']:  # a new record whose tested files ws could not read (submodule, nested repo, huge repo, other checkout)
+            why = []  # the reason is not stored in the record; a persistent one (nested repo, too large) shows again now
+            tree_fingerprint(root, repo, why=why)
+            return f'Last passing check: {label} at {short}, freshness unknown (the tested files could not be recorded{": " + why[0] if why else ""}); rerun before relying on it{tail}'
+        why = []
+        now = tree_fingerprint(root, repo, why=why) if recorded else None
+        unknown = lambda why: f'Last passing check: {label} at {short}, freshness unknown ({why}); rerun before relying on it{tail}'
+        counts = lambda n, f: (f'Last passing check: {label} at {short}, {n} commit{"" if n == 1 else "s"} and {len(f)} file{"" if len(f) == 1 else "s"} changed since'
+                               f'; rerun before relying on it{tail}')
+        comparable = bool(recorded and now and recorded[1] == now[1] and recorded[0] != 'changed')
+        if comparable and recorded[0] == now[0]:
+            return f'Last passing check: {label} at {short}, still current{tail}'
+        files = set()
+        if int(count) and (not recorded or comparable):
+            # Compare committed trees only. `git status` can invoke repo-specific
+            # clean filters, even with optional index writes disabled.
+            files = {l for l in git_read(repo, 'diff', '--no-ext-diff', '--no-textconv', '--name-only',
+                                         known, head, '--').splitlines() if l}
+            top = Path(git_read(repo, 'rev-parse', '--show-toplevel').strip())
+            real = lambda p: Path(os.path.realpath(p))
+            own = [real(Path(root) / n) for n in NATIVE_FILES]
             mine = lambda n: real(top / n) in own or real(vault(root)) in real(top / n).parents
             files = {n for n in files if not mine(n)}
-            status = '\n'.join(l for l in status.splitlines() if len(l) > 3 and not mine(l[3:]))
-        label = _clean_command(command)
-        if (ignore_workspace or int(count) == 0) and not files and not status.strip():
-            return f'Last passing check: {label} at {short}, still current.'
-        return (f'Last passing check: {label} at {short}, {count} commit{"" if int(count) == 1 else "s"} and {len(files)} file{"" if len(files) == 1 else "s"} changed since; '
-                'rerun before relying on it.')
+        if comparable:
+            if int(count): return counts(int(count), files)
+            return f'Last passing check: {label} at {short}, the files now differ from the ones it tested; rerun before relying on it{tail}'
+        if not recorded:
+            return counts(int(count), files) if int(count) else unknown('older record without the tested files')
+        if not now: return unknown('could not read the files now: ' + why[0] if why else 'git could not compare')
+        if recorded[1] != now[1]: return unknown('it ran in another checkout')
+        return unknown('files changed while it ran')
     except (WsError, OSError, ValueError, subprocess.SubprocessError):
         return ''
 

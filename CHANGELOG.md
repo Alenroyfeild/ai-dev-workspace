@@ -1,12 +1,12 @@
 # Changelog
 
-## 0.4.0 (2026-12-19)
+## 0.4.0 (2026-12-21)
 
 This release makes saved checks, handoffs and lesson suggestions easier to trust across sessions: `ws check` keeps passing evidence and says when it has gone stale, and `ws lesson suggest` proposes lessons without saving anything. Guards now also cover Gemini CLI and Codex rules, `ws validate` warns about outdated model ids, and many redaction, hook and error-message problems are fixed.
 
 ### New
 
-- `ws check` saves passing evidence, reports whether it is still current in briefs and `ws resume`, and supports `--tail N` with full redacted output retained in bounded task logs; `ws checkpoint --status done` also warns, without blocking the save, when the newest passing check no longer matches the repo (new commits or edits since).
+- `ws check` saves passing evidence, records a fingerprint of the files it tested, so briefs and `ws resume` call the newest passing check "still current" only when the raw bytes of the tracked and untracked files (files ignored by `.gitignore` excluded) match it, in the same checkout, even for files hidden from `git status` (`assume-unchanged`, `skip-worktree`) or rewritten under a line-ending filter; if the files changed, or ws cannot tell (an older record, another checkout, a submodule or nested repo, a repo over 100,000 files or 256 MB, files edited while the check ran, a git error), the line says so and asks you to rerun, and a failing check after the pass is named. A symlink is compared by its link text, not by the files it points to, and reading never writes to the repo. `ws check` also supports `--tail N` with full redacted output retained in bounded task logs; `ws checkpoint --status done` also warns, without blocking the save, when the newest passing check no longer matches the repo (new commits or edits since).
 - `ws lesson suggest [--json]` lists repeated dead ends, near-duplicate lessons and lessons with stale paths; it is read-only and also available through the `ws.lesson_suggest` module.
 - `ws validate` warns (never fails) when `routing.json` `models_checked` is missing or older than this ws's model list date, or a managed model id is not one the kit lists; `ws upgrade` refreshes the date.
 - With the guards pack enabled, Codex and Gemini receive client-native safeguards for risky shell commands, secret writes and edits that weaken their guard configuration.
