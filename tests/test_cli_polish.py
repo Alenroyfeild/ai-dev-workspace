@@ -119,13 +119,15 @@ class CliPolishTests(unittest.TestCase):
                 self.assertTrue(list((home / '.ai-dev-workspace').glob('demo-app*/workspace.json')), detail)
 
     def test_tutorial_step_one_ignores_inherited_git_variables(self):
-        for shell in ('bash', 'sh', 'dash', 'zsh'):
-            if not any((Path(d) / shell).exists() for d in ('/usr/bin', '/bin')): continue
+        shells = [s for s in ('bash', 'sh', 'dash', 'zsh') if any((Path(d) / s).exists() for d in ('/usr/bin', '/bin'))]
+        if not shells: self.skipTest('no POSIX shell found')
+        for shell in shells:
             with self.subTest(shell=shell): self._isolation_run(shell, with_ws=False)
 
     def test_tutorial_ws_steps_ignore_inherited_ws_root(self):
-        for shell in ('bash', 'sh', 'dash', 'zsh'):
-            if not any((Path(d) / shell).exists() for d in ('/usr/bin', '/bin')): continue
+        shells = [s for s in ('bash', 'sh', 'dash', 'zsh') if any((Path(d) / s).exists() for d in ('/usr/bin', '/bin'))]
+        if not shells: self.skipTest('no POSIX shell found')
+        for shell in shells:
             with self.subTest(shell=shell): self._isolation_run(shell, with_ws=True)
 
     def test_readme_is_short_and_points_to_extended_docs(self):

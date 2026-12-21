@@ -17,7 +17,7 @@ unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OB
 demo_dir=$(mktemp -d "${TMPDIR:-/tmp}/ws-tutorial.XXXXXXXX")/demo-app &&
 mkdir "$demo_dir" && cd "$demo_dir" &&
 git init -q -b main &&
-{ [ "$(git rev-parse --show-toplevel)" = "$(pwd -P)" ] || { printf 'Stop: Git is not using the demo folder %s; open a new terminal and retry.\n' "$PWD" >&2; false; }; } &&
+{ [ "$(git rev-parse --git-dir)" = .git ] || { printf 'Stop: Git is not using the demo folder %s; open a new terminal and retry.\n' "$PWD" >&2; false; }; } &&
 git -c user.name="Workspace Demo" -c user.email="demo@example.invalid" -c commit.gpgSign=false commit -q --allow-empty -m "Start demo" &&
 git switch -q -c fix-login &&
 printf 'Demo ready: %s\n' "$PWD"
