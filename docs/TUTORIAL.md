@@ -69,6 +69,8 @@ Open this repo in Claude or Codex as usual and trust local hooks/MCP when asked;
 Next: task fix-login (fix-login); work normally and save a checkpoint before stopping.
 ```
 
+If setup reports `configured (CLI not found)` for an assistant, its repo files are in place but its executable was not found on PATH, so continue with the manual `ws` commands below.
+
 `ws` names the private workspace after the repo folder, so it is `~/.ai-dev-workspace/demo-app` here. If you ran this tutorial before and that folder still exists, `ws start` stops with `Workspace belongs elsewhere or is not a workspace`. Leave the earlier folder alone and pick a new one: `ws start --workspace ~/.ai-dev-workspace/demo-app-2`. The `Set up:` line then names your folder; wherever later steps show `~/.ai-dev-workspace/demo-app`, use the folder it printed.
 
 Hook and instruction files go in the repo but are listed in `.git/info/exclude`. Memory goes in `~/.ai-dev-workspace/demo-app`, outside the repo. Check it:

@@ -56,6 +56,12 @@ class CliPolishTests(unittest.TestCase):
         self.assertIn('Leave any earlier demo workspace alone', tutorial)
         self.assertIn('private memory kept at` line names for this run', tutorial)
 
+    def test_tutorial_explains_setup_without_an_assistant_cli(self):
+        tutorial = (ROOT / 'docs/TUTORIAL.md').read_text()
+        connect = tutorial.split('## 2. Connect the repo', 1)[1].split('## 3.', 1)[0]
+        self.assertIn('`configured (CLI not found)`', connect)
+        self.assertIn('continue with the manual `ws` commands', connect)
+
     @staticmethod
     def _tutorial_step_one():
         text = (ROOT / 'docs/TUTORIAL.md').read_text()
