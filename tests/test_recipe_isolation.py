@@ -39,11 +39,15 @@ def script(path, body):
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
 
 
-def no_pipx_recipe():
-    """The command the tutorial offers readers without pipx: its shell block (or the inline command it replaced)."""
-    text = (ROOT / 'docs/TUTORIAL.md').read_text()
-    section = text[text.index('*No pipx?*'):text.index('Now make a fresh demo repo')]
-    if '```sh\n' in section: return fenced('docs/TUTORIAL.md', '*No pipx?*')
+NO_PIPX = (('docs/TUTORIAL.md', '*No pipx?*', 'Now make a fresh demo repo'),
+           ('docs/guides/share-memory-claude-code-codex.md', '*Without pipx:*', '`ws start` previews'))
+
+
+def no_pipx_recipe(rel, marker, end):
+    """The command a doc offers readers without pipx: its shell block (or the inline command it replaced)."""
+    text = (ROOT / rel).read_text()
+    section = text[text.index(marker):text.index(end)]
+    if '```sh\n' in section: return fenced(rel, marker)
     return next(part for part in section.split('`') if part.startswith('python3 -m venv')) + '\n'
 
 
@@ -126,67 +130,54 @@ class RecipeIsolationTests(unittest.TestCase):
                 self.assert_nothing_written(result, detail)
                 self.assertEqual([l for l in result.stderr.splitlines() if 'mktemp' not in l], [], detail)
 
-    def test_no_pipx_venv_line_never_touches_an_unrelated_dot_ws(self):
-        block = no_pipx_recipe()
-        calls = self.tmp / 'calls'
-        script(self.bin / 'python3', f'echo "python3 $*" >> "{calls}"\nexit 0\n')
-        unrelated = self.home / '.ws'
-        unrelated.mkdir()
-        (unrelated / 'pyvenv.cfg').write_text('home = /somewhere/else\n')
-        before = tree_hashes(self.home)
-        for shell in SHELLS:
-            with self.subTest(shell=shell):
-                result = self.run_shell(shell, block)
-                detail = f'{shell} rc={result.returncode}\nstdout={result.stdout}\nstderr={result.stderr}'
-                self.assertNotEqual(result.returncode, 0, detail)
-                self.assertEqual(before, tree_hashes(self.home), detail)
-                self.assertFalse(calls.exists(), detail)
-                self.assertIn('Stop', result.stderr, detail)
+    def existing_dot_ws(self, state, calls):
+        """Put one kind of existing ~/.ws in the test HOME; its pip records every call."""
+        shutil.rmtree(self.home)
+        self.home.mkdir()
+        dot = self.home / '.ws'
+        if state == 'plain file': return dot.write_text('mine\n')
+        if state == 'dangling symlink': return dot.symlink_to(self.tmp / 'nowhere')
+        (dot / 'bin').mkdir(parents=True)
+        (dot / 'pyvenv.cfg').write_text('home = /somewhere/else\n')
+        if state == 'unrelated venv': return
+        if state != 'pip show succeeds': script(dot / 'bin/ws', 'exit 0\n')
+        if state == 'own bin/ws': script(dot / 'bin/pip', f'echo "pip $*" >> "{calls}"\n[ "$1" != show ]\n')
+        # the package is visible to this pip, whether installed here or somewhere else on its search path
+        else: script(dot / 'bin/pip', f'echo "pip $*" >> "{calls}"\n')
 
-    def test_no_pipx_venv_line_stops_on_an_unrelated_environment_with_its_own_ws(self):
+    def test_no_pipx_block_changes_nothing_when_dot_ws_exists(self):
         calls = self.tmp / 'calls'
-        (self.home / '.ws/bin').mkdir(parents=True)
-        script(self.home / '.ws/bin/ws', 'exit 0\n')
-        script(self.home / '.ws/bin/pip', f'[ "$1" = show ] && exit 1\necho "pip $*" >> "{calls}"\n')
         script(self.bin / 'python3', f'echo "python3 $*" >> "{calls}"\n')
-        before = tree_hashes(self.home)
-        for shell in SHELLS:
-            with self.subTest(shell=shell):
-                result = self.run_shell(shell, no_pipx_recipe())
-                detail = f'{shell} rc={result.returncode}\nstdout={result.stdout}\nstderr={result.stderr}'
-                self.assertFalse(calls.exists(), f'something was installed\n{detail}')
-                self.assertNotEqual(result.returncode, 0, detail)
-                self.assertEqual(before, tree_hashes(self.home), detail)
-                self.assertIn('Stop', result.stderr, detail)
+        states = ('unrelated venv', 'own bin/ws', 'pip show succeeds', 'earlier install', 'plain file', 'dangling symlink')
+        for doc in NO_PIPX:
+            for state in states:
+                for shell in SHELLS:
+                    with self.subTest(doc=Path(doc[0]).name, state=state, shell=shell):
+                        calls.unlink(missing_ok=True)
+                        self.existing_dot_ws(state, calls)
+                        before = tree_hashes(self.home)
+                        result = self.run_shell(shell, no_pipx_recipe(*doc))
+                        detail = f'{shell} rc={result.returncode}\nstdout={result.stdout}\nstderr={result.stderr}'
+                        self.assertFalse(calls.exists(), f'python3 or pip ran for: {state}\n{detail}')
+                        self.assertNotEqual(result.returncode, 0, detail)
+                        self.assertEqual(before, tree_hashes(self.home), detail)
+                        self.assertEqual((self.home / '.ws').is_symlink(), state == 'dangling symlink', detail)
+                        self.assertFalse((self.tmp / 'nowhere').exists(), detail)
+                        self.assertIn('Stop', result.stderr, detail)
 
-    def test_no_pipx_venv_line_stops_on_a_dangling_dot_ws_symlink(self):
-        calls, target = self.tmp / 'calls', self.tmp / 'nowhere'
-        (self.home / '.ws').symlink_to(target)
-        script(self.bin / 'python3', f'echo "python3 $*" >> "{calls}"\n')
-        for shell in SHELLS:
-            with self.subTest(shell=shell):
-                result = self.run_shell(shell, no_pipx_recipe())
-                detail = f'{shell} rc={result.returncode}\nstdout={result.stdout}\nstderr={result.stderr}'
-                self.assertFalse(calls.exists(), f'a venv was created through the link\n{detail}')
-                self.assertNotEqual(result.returncode, 0, detail)
-                self.assertTrue((self.home / '.ws').is_symlink(), detail)
-                self.assertFalse(target.exists(), detail)
-                self.assertIn('Stop', result.stderr, detail)
-
-    def test_no_pipx_venv_line_reuses_and_creates(self):
-        block = no_pipx_recipe()
+    def test_no_pipx_block_creates_and_installs_when_nothing_exists(self):
         calls = self.tmp / 'calls'
-        script(self.bin / 'python3', f'echo "python3 $*" >> "{calls}"\nmkdir -p "$3/bin"\nprintf "#!/bin/sh\\necho pip \\"\\$@\\" >> {calls}\\n" > "$3/bin/pip"\nchmod +x "$3/bin/pip"\n')
-        result = self.run_shell(SHELLS[0], block)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('python3 -m venv', calls.read_text())
-        self.assertIn('pip install ai-dev-workspace', calls.read_text())
-        calls.unlink()
-        (self.home / '.ws/bin').mkdir(parents=True, exist_ok=True)
-        script(self.home / '.ws/bin/pip', f'[ "$1" = show ] && exit 0\necho "pip $*" >> "{calls}"\n')
-        result = self.run_shell(SHELLS[0], block)
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(calls.read_text().strip(), 'pip install --upgrade ai-dev-workspace')
+        script(self.bin / 'python3', f'echo "python3 $*" >> "{calls}"\nmkdir -p "$3/bin"\n'
+               f'printf \'#!/bin/sh\\necho "pip $*" >> "{calls}"\\n\' > "$3/bin/pip"\nchmod +x "$3/bin/pip"\n')
+        for doc in NO_PIPX:
+            for shell in SHELLS:
+                with self.subTest(doc=Path(doc[0]).name, shell=shell):
+                    calls.unlink(missing_ok=True)
+                    shutil.rmtree(self.home / '.ws', ignore_errors=True)
+                    result = self.run_shell(shell, no_pipx_recipe(*doc))
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(calls.read_text().splitlines(),
+                                     [f'python3 -m venv {self.home}/.ws', 'pip install ai-dev-workspace'])
 
 
 if __name__ == '__main__':

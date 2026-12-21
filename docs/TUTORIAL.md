@@ -8,13 +8,14 @@ You will save a decision in one session, then see the next session start with it
 pipx install ai-dev-workspace
 ```
 
-*No pipx?* `brew install pipx`, or use a private environment in `~/.ws`. This reuses and upgrades an earlier ai-dev-workspace environment there, stops if `~/.ws` is anything else (so it never changes another environment), and otherwise creates it. Add `~/.ws/bin` to your `PATH` afterwards.
+*No pipx?* `brew install pipx`, or create a private environment in `~/.ws`. This stops without changing anything if `~/.ws` already exists. Add `~/.ws/bin` to your `PATH` afterwards.
 
 ```sh
-if ~/.ws/bin/pip show ai-dev-workspace >/dev/null 2>&1; then ~/.ws/bin/pip install --upgrade ai-dev-workspace
-elif [ -e ~/.ws ] || [ -L ~/.ws ]; then echo "Stop: ~/.ws exists but is not an ai-dev-workspace environment; leave it alone and use another folder." >&2; false
+if [ -e ~/.ws ] || [ -L ~/.ws ]; then echo "Stop: ~/.ws already exists, so nothing was changed." >&2; false
 else python3 -m venv ~/.ws && ~/.ws/bin/pip install ai-dev-workspace; fi
 ```
+
+If you made `~/.ws` with this command before, upgrade it with `~/.ws/bin/pip install --upgrade ai-dev-workspace`; if it is something else, use another folder name in the command.
 
 Now make a fresh demo repo in a new, unique folder (it never reuses or touches an existing one). The first line clears settings that could point Git or ws at another repo or workspace, in this terminal only; the check after `git init` stops if the demo is not its own Git repo. The folder is made under your temp directory (`$TMPDIR`, else `/tmp`); if that directory is inside another Git checkout, the demo appears there as an untracked folder, so run this from a terminal whose temp directory is outside your projects:
 

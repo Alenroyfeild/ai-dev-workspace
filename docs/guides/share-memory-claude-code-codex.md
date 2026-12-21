@@ -14,7 +14,14 @@ cd ~/code/myproject && git switch -c fix-auth-refresh   # the branch is the task
 ws start
 ```
 
-*Without pipx:* `python3 -m venv ~/.ws && ~/.ws/bin/pip install ai-dev-workspace` and add `~/.ws/bin` to your `PATH`.
+*Without pipx:* create a private environment in `~/.ws`. This stops without changing anything if `~/.ws` already exists. Add `~/.ws/bin` to your `PATH` afterwards.
+
+```sh
+if [ -e ~/.ws ] || [ -L ~/.ws ]; then echo "Stop: ~/.ws already exists, so nothing was changed." >&2; false
+else python3 -m venv ~/.ws && ~/.ws/bin/pip install ai-dev-workspace; fi
+```
+
+If you made `~/.ws` with this command before, upgrade it with `~/.ws/bin/pip install --upgrade ai-dev-workspace`; if it is something else, use another folder name in the command.
 
 `ws start` previews changes and prompts before writing. It creates a private memory vault outside your repo at `~/.ai-dev-workspace/<repo-name>` and configures non-invasive hooks for detected assistants. It modifies no git-tracked files in your repo.
 
