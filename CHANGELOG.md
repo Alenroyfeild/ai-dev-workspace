@@ -2,12 +2,12 @@
 
 ## 0.4.1 (Unreleased)
 
-This release makes the tutorial safe to run and says more plainly what Claude Code is doing. The tutorial now builds its demo in a fresh temporary folder and never touches an existing repo, and `ws doctor` says when Claude Code hooks are switched off instead of reporting OK. On Windows, readers retry briefly while another `ws` process saves the same task. The README, install guide and listing copy are clearer: see the [install-by-client guide](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/INSTALL-BY-CLIENT.md).
+This release makes the tutorial safe to run, makes `ws doctor` report Claude Code hooks that are switched off, and says more plainly what `ws` does. The tutorial now builds its demo in a fresh temporary folder and never touches an existing repo, and `ws doctor` says when Claude Code hooks are switched off instead of reporting OK. On Windows, readers retry briefly while another `ws` process saves the same task. The README, install guide and listing copy are clearer: see the [install-by-client guide](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/INSTALL-BY-CLIENT.md).
 
 ### Fixed
 
 - `ws doctor` says when Claude Code hooks are off (`disableAllHooks` in user, project or local settings) instead of reporting OK.
-- The tutorial now creates its demo repo in a fresh temporary folder instead of an existing one and shows the real `ws start` setup output ("configured", not "connected"). The README opening, plugin and package descriptions and a new [install-by-client guide](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/INSTALL-BY-CLIENT.md) say more plainly what 0.4.0 does and where it is verified, and the README lists the fewer-tokens guide.
+- The tutorial now creates its demo repo in a fresh temporary folder instead of an existing one and shows the real `ws start` setup output ("configured", not "connected"). The README opening, plugin and package descriptions and a new [install-by-client guide](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/INSTALL-BY-CLIENT.md) say more plainly what `ws` does and where it is verified, and the README lists the fewer-tokens guide.
 - On Windows, `ws remember` and other workspace readers retry briefly while another `ws` process saves the same task.
 
 ## 0.4.0 (2026-12-21)
