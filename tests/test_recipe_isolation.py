@@ -151,6 +151,31 @@ class RecipeIsolationTests(unittest.TestCase):
                     self.assertTrue(git_log.exists(), detail)
                     self.assertEqual(ws_log.exists(), (rel, anchor) != STEP_ONE, detail)
 
+    def test_recipes_ignore_the_readers_git_template(self):
+        """A template can point the new repo at another one while `rev-parse --git-dir` still prints .git."""
+        template, global_config = self.tmp / 'template', self.tmp / 'global-config'
+        for rel, anchor in (STEP_ONE, *(guide[:2] for guide in GUIDES)):
+            for shell in SHELLS:
+                for kind in ('commondir', 'core.worktree', 'init.templateDir'):
+                    with self.subTest(doc=Path(rel).name, shell=shell, template=kind):
+                        repo, workspace = self.sentinels()
+                        shutil.rmtree(template, ignore_errors=True)
+                        template.mkdir()
+                        if kind == 'commondir': (template / 'commondir').write_text(f'{repo / ".git"}\n')
+                        else: (template / 'config').write_text(f'[core]\n\tworktree = {repo}\n')
+                        if kind == 'init.templateDir':
+                            global_config.write_text(f'[init]\n\ttemplateDir = {template}\n')
+                            extra = {'GIT_CONFIG_GLOBAL': str(global_config)}
+                        else:
+                            extra = {'GIT_TEMPLATE_DIR': str(template)}
+                        code = fenced(rel, anchor)
+                        if (rel, anchor) == STEP_ONE: code += 'ws start --yes\n'  # where a moved work tree shows
+                        before = self.snapshot(repo, workspace)
+                        result = self.run_shell(shell, code, extra)
+                        detail = f'{shell} rc={result.returncode}\nstdout={result.stdout}\nstderr={result.stderr}'
+                        self.assertEqual(before, self.snapshot(repo, workspace), f'sentinel changed ({kind})\n{detail}')
+                        self.assertEqual(result.returncode, 0, detail)
+
     def break_mktemp(self):
         script(self.bin / 'mktemp', 'echo "mktemp: cannot create a temp folder" >&2\nexit 1\n')
 

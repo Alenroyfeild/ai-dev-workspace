@@ -47,7 +47,7 @@ Remove a pack with `ws pack remove <name>`, or everything with `ws start --undo`
 
 ```sh
 sh -c 'unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE GIT_CEILING_DIRECTORIES WS_ROOT &&
-h=$(mktemp -d) && r=$(mktemp -d) && cd "$r" && git init -q &&
+h=$(mktemp -d) && r=$(mktemp -d) && cd "$r" && git init -q --template= &&
 { [ "$(git rev-parse --git-dir)" = .git ] || { echo "Stop: Git is not using the new demo folder; open a new terminal and retry." >&2; false; }; } &&
 HOME="$h" && export HOME &&
 ws start --yes &&
