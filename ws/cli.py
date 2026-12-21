@@ -191,7 +191,6 @@ def doctor_verdict(report):
             return 'Needs attention: repo hook command is malformed. Next: edit it by hand in that repo.'
         return 'Needs attention: repo hooks point to something missing. Next: run ws start again in that repo.'
     if report.get('unwired_hooks'): return 'Needs attention: a repo hook file is not wired (' + report['unwired_hooks'][0]['file'] + '). Next: fix it by hand, or ws start --undo then ws start.'
-    if report.get('claude_hooks_off'): return 'Needs attention: Claude hooks are switched off (disableAllHooks in ' + report['claude_hooks_off'][0]['file'] + '). Next: remove it, or set "disableAllHooks": false in that repo\'s .claude/settings.local.json.'
     if not connected: return 'Needs attention: no assistant connected. Next: run ws start in your repo, or ws connect claude.'
     found = report.get('cli_found', {})
     labels = {names.get(c, c): c for c in report.get('configured_clients', {})}
@@ -221,8 +220,6 @@ def text_doctor(report):
         lines.append(f"Hooks not wired — {item['repo']}/{item['file']}: {item['problem']}, so no hook runs; fix it by hand (ws leaves the file untouched)")
     for path in report.get('claude_plugin_duplicates', []): lines.append('Claude: plugin and ws start hooks both active (two briefs per session) — ' + path + '; disable one')
     for path in report.get('claude_plugin_missing', []): lines.append('Claude: the plugin was enabled when ws start ran but is not now, so Claude has no memory hooks — ' + path + '; run ws start to restore Claude hooks')
-    for item in report.get('claude_hooks_off', []):
-        lines.append(f"Claude: hooks are off for {item['repo']} — disableAllHooks is true in {item['file']}, so no ws hook (brief, capture, guards) runs; remove it or set it false in .claude/settings.local.json")
     if report.get('half_migrated'): lines.append('Half-migrated store: pending .ws-new proposals await review; review them and run ws upgrade')
     clients = report.get('configured_clients', {})
     if clients:
