@@ -11,8 +11,8 @@ pipx install ai-dev-workspace
 *No pipx?* `brew install pipx`, or use a private environment in `~/.ws`. This reuses and upgrades an earlier ai-dev-workspace environment there, stops if `~/.ws` is anything else (so it never changes another environment), and otherwise creates it. Add `~/.ws/bin` to your `PATH` afterwards.
 
 ```sh
-if [ -x ~/.ws/bin/ws ]; then ~/.ws/bin/pip install --upgrade ai-dev-workspace
-elif [ -e ~/.ws ]; then echo "Stop: ~/.ws exists but is not an ai-dev-workspace environment; leave it alone and use another folder." >&2; false
+if ~/.ws/bin/pip show ai-dev-workspace >/dev/null 2>&1; then ~/.ws/bin/pip install --upgrade ai-dev-workspace
+elif [ -e ~/.ws ] || [ -L ~/.ws ]; then echo "Stop: ~/.ws exists but is not an ai-dev-workspace environment; leave it alone and use another folder." >&2; false
 else python3 -m venv ~/.ws && ~/.ws/bin/pip install ai-dev-workspace; fi
 ```
 

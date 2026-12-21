@@ -143,6 +143,36 @@ class RecipeIsolationTests(unittest.TestCase):
                 self.assertFalse(calls.exists(), detail)
                 self.assertIn('Stop', result.stderr, detail)
 
+    def test_no_pipx_venv_line_stops_on_an_unrelated_environment_with_its_own_ws(self):
+        calls = self.tmp / 'calls'
+        (self.home / '.ws/bin').mkdir(parents=True)
+        script(self.home / '.ws/bin/ws', 'exit 0\n')
+        script(self.home / '.ws/bin/pip', f'[ "$1" = show ] && exit 1\necho "pip $*" >> "{calls}"\n')
+        script(self.bin / 'python3', f'echo "python3 $*" >> "{calls}"\n')
+        before = tree_hashes(self.home)
+        for shell in SHELLS:
+            with self.subTest(shell=shell):
+                result = self.run_shell(shell, no_pipx_recipe())
+                detail = f'{shell} rc={result.returncode}\nstdout={result.stdout}\nstderr={result.stderr}'
+                self.assertFalse(calls.exists(), f'something was installed\n{detail}')
+                self.assertNotEqual(result.returncode, 0, detail)
+                self.assertEqual(before, tree_hashes(self.home), detail)
+                self.assertIn('Stop', result.stderr, detail)
+
+    def test_no_pipx_venv_line_stops_on_a_dangling_dot_ws_symlink(self):
+        calls, target = self.tmp / 'calls', self.tmp / 'nowhere'
+        (self.home / '.ws').symlink_to(target)
+        script(self.bin / 'python3', f'echo "python3 $*" >> "{calls}"\n')
+        for shell in SHELLS:
+            with self.subTest(shell=shell):
+                result = self.run_shell(shell, no_pipx_recipe())
+                detail = f'{shell} rc={result.returncode}\nstdout={result.stdout}\nstderr={result.stderr}'
+                self.assertFalse(calls.exists(), f'a venv was created through the link\n{detail}')
+                self.assertNotEqual(result.returncode, 0, detail)
+                self.assertTrue((self.home / '.ws').is_symlink(), detail)
+                self.assertFalse(target.exists(), detail)
+                self.assertIn('Stop', result.stderr, detail)
+
     def test_no_pipx_venv_line_reuses_and_creates(self):
         block = no_pipx_recipe()
         calls = self.tmp / 'calls'
@@ -152,7 +182,8 @@ class RecipeIsolationTests(unittest.TestCase):
         self.assertIn('python3 -m venv', calls.read_text())
         self.assertIn('pip install ai-dev-workspace', calls.read_text())
         calls.unlink()
-        script(self.home / '.ws/bin/ws', 'exit 0\n')
+        (self.home / '.ws/bin').mkdir(parents=True, exist_ok=True)
+        script(self.home / '.ws/bin/pip', f'[ "$1" = show ] && exit 0\necho "pip $*" >> "{calls}"\n')
         result = self.run_shell(SHELLS[0], block)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(calls.read_text().strip(), 'pip install --upgrade ai-dev-workspace')
