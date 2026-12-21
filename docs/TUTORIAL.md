@@ -35,7 +35,7 @@ The branch name becomes the task name.
 ws start
 ```
 
-It prints a preview and asks once (`Apply this setup? [y/N]`). Add `--yes` to skip the question. Use `--dry-run` to see every file without writing. The preview lists only the detected clients' files (for example, it can include `GEMINI.md` and `.agents/mcp_config.json` when Gemini CLI or Antigravity are detected). The sample below is real output from the published 0.4.0 package, with the demo folder written as `$demo_dir` and your home folder as `~`. The `(CLI not found)` notes appeared because no assistant was installed on the test machine's PATH.
+It prints a preview and asks once (`Apply this setup? [y/N]`). Add `--yes` to skip the question. Use `--dry-run` to see every file without writing. The preview lists only the detected clients' files (for example, it can include `GEMINI.md` and `.agents/mcp_config.json` when Gemini CLI or Antigravity are detected). The sample below is real output from the published 0.4.0 package on a Mac with Claude Code and Codex installed, with the demo folder written as `$demo_dir` and your home folder as `~`.
 
 ```text
 Preview: local repo files (Git-excluded) and private workspace ~/.ai-dev-workspace/demo-app
@@ -43,26 +43,20 @@ Assistant files: Claude and Codex by default, plus detected assistants; use ws s
   $demo_dir/.ws-start.json
   $demo_dir/CLAUDE.local.md
   $demo_dir/AGENTS.override.md
-  $demo_dir/GEMINI.md
   $demo_dir/.claude/settings.local.json
   $demo_dir/.codex/hooks.json
-  $demo_dir/.agents/hooks.json
   $demo_dir/.mcp.json
-  $demo_dir/.agents/mcp_config.json
   $demo_dir/.codex/config.toml
   CLAUDE.local.md: +4 -0
   AGENTS.override.md: +5 -0
-  GEMINI.md: +3 -0
   .claude/settings.local.json: +48 -0
   .codex/hooks.json: +48 -0
-  .agents/hooks.json: +11 -0
   .mcp.json: +12 -0
-  .agents/mcp_config.json: +12 -0
   .codex/config.toml: +4 -0
 Full diff: ws start --dry-run (before applying), or ws start --yes --diff.
   $demo_dir/.git/info/exclude (local exclusions)
   plus 25 private workspace files (ws start --dry-run lists them)
-Set up: ~/.ai-dev-workspace/demo-app; assistants: claude, codex, antigravity; Claude: configured (CLI not found); Codex: configured (CLI not found)
+Set up: ~/.ai-dev-workspace/demo-app; assistants: claude, codex; Claude: configured; Codex: configured (open a new Codex session to verify)
 Open this repo in Claude or Codex as usual and trust local hooks/MCP when asked; if a new session does not mention task fix-login, run ws brief here and paste its output.
 Next: task fix-login (fix-login); work normally and save a checkpoint before stopping.
 ```
@@ -208,7 +202,7 @@ ws start --undo
 Removed repo wiring; private memory kept at ~/.ai-dev-workspace/demo-app
 ```
 
-This removes the repo files. Your memory stays in `~/.ai-dev-workspace/demo-app`, and the demo repo stays in the folder that `Demo ready:` printed in step 1 (`$demo_dir`). Nothing else on your machine was touched. When you are done, you can delete those two folders yourself; check each path before you delete it.
+This removes the repo files. Your memory stays in `~/.ai-dev-workspace/demo-app`, and the demo repo stays in the folder that `Demo ready:` printed in step 1 (`$demo_dir`). `ws` wrote nothing else in your home folder. When you are done, you can delete those two folders yourself; check each path before you delete it.
 
 ## Remove it
 
