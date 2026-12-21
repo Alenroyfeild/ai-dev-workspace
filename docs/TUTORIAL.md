@@ -10,12 +10,14 @@ pipx install ai-dev-workspace
 
 *No pipx?* `brew install pipx` or `python3 -m venv ~/.ws && ~/.ws/bin/pip install ai-dev-workspace` (and add `~/.ws/bin` to your `PATH`).
 
-Now make a fresh demo repo in a new, unique folder (it never reuses or touches an existing one):
+Now make a fresh demo repo in a new, unique folder (it never reuses or touches an existing one). The first line clears settings that could point Git or ws at another repo or workspace, in this terminal only; the check after `git init` stops if the demo is not its own Git repo:
 
 ```sh
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE GIT_CEILING_DIRECTORIES WS_ROOT &&
 demo_dir=$(mktemp -d "${TMPDIR:-/tmp}/ws-tutorial.XXXXXXXX")/demo-app &&
 mkdir "$demo_dir" && cd "$demo_dir" &&
 git init -q -b main &&
+{ [ "$(git rev-parse --show-toplevel)" = "$(pwd -P)" ] || { printf 'Stop: Git is not using the demo folder %s; open a new terminal and retry.\n' "$PWD" >&2; false; }; } &&
 git -c user.name="Workspace Demo" -c user.email="demo@example.invalid" -c commit.gpgSign=false commit -q --allow-empty -m "Start demo" &&
 git switch -q -c fix-login &&
 printf 'Demo ready: %s\n' "$PWD"

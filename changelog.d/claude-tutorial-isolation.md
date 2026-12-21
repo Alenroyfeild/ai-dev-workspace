@@ -1,0 +1,1 @@
+Fixed: The tutorial's first step clears Git and ws settings inherited from your shell (such as GIT_DIR and WS_ROOT) and checks the demo repo's location, so it cannot write into another repo or workspace.
