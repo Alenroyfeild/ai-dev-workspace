@@ -180,6 +180,8 @@ Use the plugin or the repo connection from `ws start`, not both: with both, ever
 
 With the plugin enabled (`enabledPlugins` at user, project or local scope), `ws start` leaves Claude to it: no Claude hooks or `.mcp.json` entry, other assistants as usual. For a repo started before you enabled the plugin, `ws start` and `ws doctor` warn; run `ws start --undo` and `ws start` again. `ws start` saves the Claude config dir (`CLAUDE_CONFIG_DIR`) it checked and uses it when a later shell leaves the variable unset, so plugin mode is not dropped by accident. If you later disable the plugin, `ws doctor` says so and `ws start` puts Claude's hooks and MCP entry back. `ws start` regenerates the entries it wrote (its hooks and the `ai-dev-workspace` MCP server) on every refresh and removes them on undo, so put your own settings beside them, not inside them.
 
+If `disableAllHooks` is true for a started repo (project or user settings; `.claude/settings.local.json` wins over both), no Claude hook runs. `ws doctor` names the file. Remove the key, or set it to false in the repo's `.claude/settings.local.json`.
+
 ### Codex plugin (preview)
 
 **Preview, released in beta.6: hooks require a trusted manual desktop install; no MCP server in this plugin, and hooks are not live-tested.** The same marketplace also installs a Codex plugin (`.codex-plugin/`): the handoff, pickup, lesson and thinkbeforeact skills, plus hooks for SessionStart, PreCompact, Stop and UserPromptSubmit (the same four as `ws start`) and PreToolUse, all through `bin/ws-plugin`. It stays inactive until `ws start` has run in a repo, so `ws` itself is still needed.

@@ -290,6 +290,18 @@ def claude_plugin_enabled(repo, recorded=''):
     return value is True
 
 
+def claude_hooks_off_file(repo, recorded=''):
+    """The settings file that makes disableAllHooks true for this repo, or ''. Later wins: project, user, local
+    (Claude Code 2.1.353+: user beats project, but not settings.local.json)."""
+    found = ''
+    user = Path(os.environ.get('CLAUDE_CONFIG_DIR') or recorded or Path.home() / '.claude')
+    for settings in (repo / '.claude/settings.json', user / 'settings.json', repo / '.claude/settings.local.json'):
+        try: value = core.json_loads(settings.read_text(encoding='utf-8-sig')).get('disableAllHooks')  # -sig: PowerShell 5 writes a BOM
+        except (OSError, ValueError, AttributeError, RecursionError): continue
+        if isinstance(value, bool): found = str(settings) if value else ''
+    return found
+
+
 def plugin_state(p):
     try: return load(p).get('plugin', False)
     except (OSError, ValueError, core.WsError): return False
@@ -318,6 +330,20 @@ def plugin_duplicates(root, only=None):
 def plugin_missing(root):
     """Started repos whose record says the plugin brings Claude's hooks, but the plugin is no longer enabled."""
     return [str(p) for p in core.read_roots(root)[1:] if (p / LINK).is_file() and plugin_state(p) and not plugin_on(p)]
+
+
+def claude_hooks_off(root):
+    """Started repos where disableAllHooks switches every Claude Code hook off, with the file that says so."""
+    result = []
+    for p in core.read_roots(root)[1:]:
+        if not (p / LINK).is_file(): continue
+        try: state = load(p)
+        except (OSError, ValueError, core.WsError): state = {}  # a corrupt start record must not crash doctor
+        if '.claude/settings.local.json' not in state.get('files', {}) and not state.get('plugin'): continue  # Claude not wired here
+        recorded = state.get('claude_config_dir', '')
+        file = claude_hooks_off_file(p, recorded)
+        if file: result.append({'repo': str(p), 'file': file})
+    return result
 
 
 def wiring_status(root):
