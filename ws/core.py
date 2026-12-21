@@ -2850,9 +2850,8 @@ def tree_fingerprint(root, repo, budget=4, why=None):
     entries, unsupported filesystem types, and incomplete scans are unknown.
     When `why` is a list, the short reason for an unknown result is appended to it.
     """
-    def unknown(reason):
+    def unknown(reason):  # returns None, the unknown result, after noting why
         if why is not None: why.append(reason)
-        return None
     env = {**os.environ, 'GIT_OPTIONAL_LOCKS': '0'}
     deadline = time.monotonic() + budget
     try:
