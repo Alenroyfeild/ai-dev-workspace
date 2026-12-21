@@ -1,12 +1,12 @@
 # Changelog
 
-## 0.4.0 (2026-12-18)
+## 0.4.0 (2026-12-21)
 
 This release makes saved checks, handoffs and lesson suggestions easier to trust across sessions: `ws check` keeps passing evidence and says when it has gone stale, and `ws lesson suggest` proposes lessons without saving anything. Guards now also cover Gemini CLI and Codex rules, `ws validate` warns about outdated model ids, and many redaction, hook and error-message problems are fixed.
 
 ### New
 
-- `ws check` saves passing evidence, reports whether it is still current in briefs and `ws resume`, and supports `--tail N` with full redacted output retained in bounded task logs; `ws checkpoint --status done` also warns, without blocking the save, when the newest passing check no longer matches the repo (new commits or edits since).
+- `ws check` saves passing evidence, records a fingerprint of the files it tested, so briefs and `ws resume` call the newest passing check "still current" only when the raw bytes of the tracked and untracked files (files ignored by `.gitignore` excluded) match it, in the same checkout, even for files hidden from `git status` (`assume-unchanged`, `skip-worktree`) or rewritten under a line-ending filter; if the files changed, or ws cannot tell (an older record, another checkout, a submodule or nested repo, a repo over 100,000 files or 256 MB, files edited while the check ran, a git error), the line says so and asks you to rerun, and a failing check after the pass is named. A symlink is compared by its link text, not by the files it points to, and reading never writes to the repo. `ws check` also supports `--tail N` with full redacted output retained in bounded task logs; `ws checkpoint --status done` also warns, without blocking the save, when the newest passing check no longer matches the repo (new commits or edits since).
 - `ws lesson suggest [--json]` lists repeated dead ends, near-duplicate lessons and lessons with stale paths; it is read-only and also available through the `ws.lesson_suggest` module.
 - `ws validate` warns (never fails) when `routing.json` `models_checked` is missing or older than this ws's model list date, or a managed model id is not one the kit lists; `ws upgrade` refreshes the date.
 - With the guards pack enabled, Codex and Gemini receive client-native safeguards for risky shell commands, secret writes and edits that weaken their guard configuration.
@@ -25,6 +25,7 @@ This release makes saved checks, handoffs and lesson suggestions easier to trust
 - `ws doctor` lists user-level allow rules that apply to every project (Codex always-allow lines and Claude permissions for git push, git clone, every git or shell command, or a one-off command), so a one-project approval does not silently stay global.
 - The managed `AGENTS.md` rules block ends with a pointer to a plain-words page, [docs/AGENT-RULES.md](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/AGENT-RULES.md), that spells out each shorthand line.
 - The digest pack hints when Claude re-reads an unchanged file in one session.
+- A guide, "Get better results with fewer tokens", with brief, review and end-of-session templates and a way to measure your own token use.
 
 ### Improved
 
@@ -43,6 +44,7 @@ This release makes saved checks, handoffs and lesson suggestions easier to trust
 - When watched files are both gone and changed, the stale-memory warning now says "Check what replaced <gone>" after "Re-read <changed>", instead of naming only the changed file.
 - `ws doctor --json`, `ws validate`, `ws lesson search` and `list`, `ws status`, `ws task list`, `ws task find`, `ws next`, `ws audit` and `ws check` now hide secrets and <private> text and cap long values in the task titles, claims, link targets, lesson lines, update notes and routing arguments they print. `ws check show`s child output line by line; a partial line appears when it ends (a carriage return counts) or the command exits. JSON output keeps full values, with secrets hidden.
 - `ws start` refusing `--workspace-root` now says the flag is the problem and to rerun without it, instead of telling you to run it inside the repo.
+- README leads with the offline demo, adds a when-to-skip row and a neutral feedback link; the feedback template asks how it went.
 
 ### Fixed
 
@@ -50,6 +52,9 @@ This release makes saved checks, handoffs and lesson suggestions easier to trust
 - A UTF-8 BOM at the start of a file `ws` reads (routing.json, a Codex config.toml, notes) no longer makes `ws upgrade` forget the routing preset or hides a line-1 `[mcp_servers...]` table, `ws start` keeps every leading BOM of a JSON client file it merges into (a doubled BOM keeps its exact bytes), and `ws task show` and the task sha (`ws task sha`, `--expected-sha`) ignore a BOM in a task file; the user's file is never rewritten just to drop it.
 - The Cursor plugin stop hook finds bin/ws-python through CURSOR_PLUGIN_ROOT, because stop hooks run from the workspace root, not the plugin folder; it no longer relies on double-quoted `${CURSOR_PLUGIN_ROOT:-.}` expansion, which PowerShell on Windows does not perform (one single-quoted `sh -c` word that `sh` expands itself), and a plugin folder with spaces still works.
 - A `ws` hook file whose `hooks` is text, or whose event is not a list, is now treated like any other damaged file: `ws start` stops with "Partial setup" (exit 2) and names it, `ws start --undo` keeps it byte-identical, and `ws doctor` reports it as "Hooks not wired" (new `unwired_hooks` field) instead of "Already set up" and OK.
+- `ws doctor` now checks the repo-local hook files setup writes (`.claude/settings.local.json`, `.codex/hooks.json` and the other clients' hook files), not only the recorded setup: a missing, unreadable (including a symlink, which ws never writes through), partly removed or no-longer-wired file gives "Needs attention", names the client and file and the `ws start --yes --assistants ...` step that restores it (new `repo_hook_files` field with ok, missing, unreadable or unwired per client). Claude set up through the plugin is not flagged.
+- Retrying an interrupted setup keeps the recorded workspace and rejects a conflicting `--workspace`. If setup cannot add an assistant, retrying creates its missing files. `ws doctor` flags a session-start brief missing `--hook`.
+- Rerunning `ws start` repairs a setup instead of reporting it as done: a missing, partly removed or no-longer-wired hook file is rewritten with your own entries kept (`--dry-run` also reports a file it would leave untouched as not configured), an interrupted first setup is redone from the start, and adding Codex after a blocked step finishes like a clean run. A hook file that cannot be parsed is left untouched, the run exits 2, and the client is reported "NOT configured" rather than "configured".
 - Parallel hook processes no longer lose updates in the per-session discipline state file (read counts, repeated-failure counts, denial streak); each update now holds a small lock on a sibling `.lock` file and is skipped if the lock cannot be taken in time.
 - `docs/COMMANDS.md` now documents `ws start --diff` and `--assistants` and `ws check --expected-sha`, `--worker`, `--token` and `--note`. A test fails when a `ws` option is missing from the reference, unless it is listed as a known gap with a reason.
 - `ws doctor` now shows the short SQLite error when the Codex goals file is unreadable, and says "CLI not on PATH" instead of "unavailable" for routes whose assistant CLI is not installed on PATH.
@@ -70,6 +75,8 @@ This release makes saved checks, handoffs and lesson suggestions easier to trust
 - `ws start` and `ws connect` (Codex, Cursor, VS Code, Antigravity) no longer add a second `ws nudge`, brief or paste reminder when your own hook is a wrapper (a command, or a script inside the repo) that already runs it; ws still adds its guard hook regardless, and `ws doctor` does not check wrappers.
 - `ws start` and `ws start --undo` no longer end in a RecursionError traceback when a client JSON file is nested too deeply; they name the file, exit 2 and change nothing. `ws doctor` names the file that is unreadable (for example .codex/config.toml) instead of workspace.json.
 - Stale-memory warnings no longer print a secret-shaped JSON key name (for example `sk_ant_api03_...`); it is shown as `[REDACTED]`.
+- `ws start` and `ws doctor` now say a client is "configured" when only its config files were written, say when its CLI is not found, and no longer mention assistants you did not select.
+- The tutorial shows the real `ws start` setup output ("configured", not "connected"), and the README lists the fewer-tokens guide.
 
 ## 0.3.0 (2026-12-12)
 

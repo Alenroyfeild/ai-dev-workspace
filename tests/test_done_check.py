@@ -17,6 +17,11 @@ class DoneCheckTests(Base):
         self.git(repo, 'add', '.'); self.git(repo, 'commit', '-qm', name + body)
         return self.git(repo, 'rev-parse', 'HEAD')
 
+    def record(self, head, repo):
+        """An Evidence line as `ws check` writes it now, naming the files it tested."""
+        fingerprint = core.tree_fingerprint(self.root, repo)
+        return f'- Check passed (exit 0): python -m unittest at {head[:7]} on 2026-12-15T10:00:00Z' + core.check_fingerprint_tag(self.root, 'CF-1', fingerprint, fingerprint)
+
     def setup_task(self, criteria=(), check=True):
         repo = self.root / 'fixture'; repo.mkdir()
         self.git(repo, 'init', '-q')
@@ -24,7 +29,7 @@ class DoneCheckTests(Base):
         core.task_new(self.root, 'CF-1', 'Publish daily output', repo=str(repo))
         core.claim(self.root, 'CF-1', 'synthetic')
         for text in criteria: core.task_criteria(self.root, 'CF-1', 'add', text)
-        notes = {'Evidence': f'- Check passed (exit 0): python -m unittest at {head[:7]} on 2026-12-15T10:00:00Z'} if check else None
+        notes = {'Evidence': self.record(head, repo)} if check else None
         core.checkpoint(self.root, 'CF-1', 'in_progress', 'Finish a.py output.', notes=notes)
         return repo
 
@@ -88,18 +93,18 @@ class SelfRepoDoneCheckTests(DoneCheckTests):
         self.git(self.root, 'init', '-q')
         self.git(self.root, 'add', '-A'); self.git(self.root, 'commit', '-qm', 'task')
         head = self.git(self.root, 'rev-parse', 'HEAD')
-        note = {'Evidence': f'- Check passed (exit 0): python -m unittest at {head[:7]} on 2026-12-15T10:00:00Z'}
+        note = {'Evidence': self.record(head, self.root)}
         core.checkpoint(self.root, 'CF-1', 'in_progress', 'x', notes=note)
 
     def test_self_repo_done_no_warning(self):
         self.setup_self()
         self.assertNotIn('warning', core.checkpoint(self.root, 'CF-1', 'done'))
 
-    def test_self_repo_code_edit_warns_with_one_file(self):
+    def test_self_repo_uncommitted_code_edit_warns_without_guessing_count(self):
         self.setup_self()
         (self.root / 'code.py').write_text('x\n')
         self.git(self.root, 'add', 'code.py')
-        self.assertIn('1 file changed since', core.checkpoint(self.root, 'CF-1', 'done')['warning'])
+        self.assertIn('the files now differ from the ones it tested', core.checkpoint(self.root, 'CF-1', 'done')['warning'])
 
     def test_self_repo_task_only_commit_no_warning(self):
         self.setup_self()
