@@ -32,6 +32,15 @@ Commands beyond the core list are Experimental and may change or be removed. Exp
 - Codex plugin and Cursor plugin (Preview), MCP plugin roots discovery (Preview), Codex SessionStart catch-up (Preview).
 - Cursor, Copilot (VS Code), Gemini CLI and Antigravity: fixture-tested (CI); [live reports welcome](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml).
 
+## Released in 0.4.1
+
+Labels in the release sections below are as published in that release; the current split between the 1.0 promise and Experimental is in the sections above.
+
+- The tutorial builds its demo repo in a fresh temporary folder and never touches an existing repo; it shows the real `ws start` setup output.
+- `ws doctor` says when Claude Code hooks are switched off (`disableAllHooks` in user, project or local settings) instead of reporting OK.
+- On Windows, `ws remember` and other workspace readers retry briefly while another `ws` process saves the same task.
+- Docs: clearer README opening, plugin and package descriptions, and an install-by-client guide. Full list: [CHANGELOG](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/CHANGELOG.md).
+
 ## Released in 0.4.0
 
 Labels in the release sections below are as published in that release; the current split between the 1.0 promise and Experimental is in the sections above.

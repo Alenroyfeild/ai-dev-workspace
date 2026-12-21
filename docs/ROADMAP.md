@@ -3,6 +3,15 @@
 The pre-1.0 tool is usable for personal session memory and consent-based team sharing.
 Compatibility claims stay limited to tested behavior; see the [client table](CLIENT-VERIFICATION.md).
 
+## 0.4.1 (in release candidate)
+
+See [the 0.4.1 changelog](../CHANGELOG.md#041-unreleased) for the full release and its limits.
+
+- [x] The tutorial runs in a fresh temporary folder and never touches an existing repo.
+- [x] `ws doctor` says when Claude Code hooks are switched off.
+- [x] Windows workspace readers retry while another `ws` process saves.
+- [x] Clearer README, plugin and package copy, plus an [install-by-client guide](INSTALL-BY-CLIENT.md).
+
 ## 0.4.0 (released)
 
 See [the 0.4.0 changelog](../CHANGELOG.md#040-2026-12-21) for the full release and its limits.
