@@ -18,8 +18,9 @@ class CodexPluginTests(Base):
         manifest = load('.codex-plugin/plugin.json')
         claude = load('.claude-plugin/plugin.json')
         self.assertEqual(manifest['version'], core.kit_meta()['version'])  # a release bump must not miss the Codex manifest
-        for key in ('name', 'description', 'homepage', 'repository', 'license', 'author'):
+        for key in ('name', 'homepage', 'repository', 'license', 'author'):
             self.assertEqual(manifest[key], claude[key], key)
+        self.assertIn('Codex', manifest['description'])
         self.assertEqual(manifest['skills'], './skills/')
         self.assertTrue((KIT / 'skills/handoff/SKILL.md').is_file())
 

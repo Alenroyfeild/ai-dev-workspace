@@ -1,0 +1,1 @@
+Fixed: The tutorial now creates its demo repo in a fresh temporary folder instead of an existing one, and the README opening, plugin and package descriptions and a new install-by-client guide say more plainly what 0.4.0 does and where it is verified.
