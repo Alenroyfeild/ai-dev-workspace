@@ -11,10 +11,15 @@ Each new Claude Code session starts without the last one's decisions. Two tools 
 ## Try the explicit way
 
 ```sh
-HOME=$(mktemp -d) sh -c 'cd $(mktemp -d) && git init -q && ws start --yes && ws remember "Prices are integer cents" && ws checkpoint --status in_progress --next "Add the rate limit to /login" && ws brief'
+sh -c 'unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES GIT_COMMON_DIR GIT_NAMESPACE GIT_CEILING_DIRECTORIES WS_ROOT &&
+h=$(mktemp -d) && r=$(mktemp -d) && cd "$r" && git init -q &&
+{ [ "$(git rev-parse --git-dir)" = .git ] || { echo "Stop: Git is not using the new demo folder; open a new terminal and retry." >&2; false; }; } &&
+HOME="$h" && export HOME &&
+ws start --yes && ws remember "Prices are integer cents" &&
+ws checkpoint --status in_progress --next "Add the rate limit to /login" && ws brief'
 ```
 
-This uses a throwaway HOME and repo. In your own repo run `ws start` (it previews first), then the `remember`, `checkpoint` and `brief` lines. The next session, in any connected assistant, starts with the brief:
+This uses a throwaway HOME and repo, clears inherited Git and `WS_ROOT` settings, and stops if a temp folder cannot be made. In your own repo run `ws start` (it previews first), then the `remember`, `checkpoint` and `brief` lines. The next session, in any connected assistant, starts with the brief:
 
 ```text
 Explicit Handoff (saved task record): Decision: Prices are integer cents
