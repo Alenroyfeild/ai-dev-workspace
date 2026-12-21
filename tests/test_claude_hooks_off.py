@@ -65,7 +65,8 @@ class ClaudeHooksOffTests(Base):
 
     def test_project_true_alone_is_reported(self):
         repo, root = self.started_repo()
-        file = self.put(repo / '.claude/settings.json', True)
+        self.put(repo / '.claude/settings.json', True)
+        file = str(repo.resolve() / '.claude/settings.json')  # doctor walks resolved roots (macOS: /var -> /private/var)
         self.assertEqual(repo_setup.claude_hooks_off(root), [{'repo': str(repo.resolve()), 'file': file}])
 
     def test_local_true_beats_user_false(self):
