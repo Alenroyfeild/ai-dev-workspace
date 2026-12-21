@@ -35,7 +35,7 @@ The branch name becomes the task name.
 ws start
 ```
 
-It prints a preview and asks once (`Apply this setup? [y/N]`). Add `--yes` to skip the question. Use `--dry-run` to see every file without writing. The preview lists only the detected clients' files (for example, it can include `GEMINI.md` and `.agents/mcp_config.json` when Gemini CLI or Antigravity are detected). The sample below is real output from the published 0.4.0 package on a Mac with Claude Code and Codex installed, with the demo folder written as `$demo_dir` and your home folder as `~`.
+It prints a preview and asks once (`Apply this setup? [y/N]`). Add `--yes` to skip the question. Use `--dry-run` to see every file without writing. The preview lists only the detected clients' files (for example, it can include `GEMINI.md` and `.agents/mcp_config.json` when Gemini CLI or Antigravity are detected). Plain `ws start` first prints the full diff of every file it will write, then asks. The sample below is the shorter summary that `ws start --yes` prints instead; after you answer `y`, the last three lines (from `Set up:`) are the same. It is real output from the published 0.4.0 package on a Mac with Claude Code and Codex installed, with the demo folder written as `$demo_dir` and your home folder as `~`.
 
 ```text
 Preview: local repo files (Git-excluded) and private workspace ~/.ai-dev-workspace/demo-app
