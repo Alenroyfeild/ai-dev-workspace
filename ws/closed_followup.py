@@ -187,9 +187,10 @@ def recent(root, repo=None, *, ignore_task=None):
             repo = next((r for r in repos if r == cwd or r in cwd.parents), repos[0] if len(repos) == 1 else None)
             if len(repos) > 1 and repo is None: return None
         except (core.WsError, OSError, ValueError, TypeError): return None
-    tasks = core.task_list(root)
+    metas, elsewhere = {}, core._Elsewhere(root)
+    tasks = core.task_list(root, metas)
     for task in tasks:
-        if task['id'] == ignore_task or task['status'] != 'in_progress' or not core._on_current_branch(root, task): continue
+        if task['id'] == ignore_task or task['status'] != 'in_progress' or not core._on_current_branch(root, task, elsewhere, metas.get(task['id'])): continue
         meta = core.task_read(root, task['id'], ['Objective'])['meta']
         if repo is None or meta.get('repo') and core.repo_path(root, meta['repo']).resolve() == repo.resolve(): return None
     found = []
@@ -200,7 +201,7 @@ def recent(root, repo=None, *, ignore_task=None):
             record = core.task_read(root, task['id'], [SECTION, 'Evidence'])
             meta = record['meta']
             if repo is not None and (not meta.get('repo') or core.repo_path(root, meta['repo']).resolve() != repo.resolve()): continue
-            if meta.get('branch') and not core._on_current_branch(root, task): continue
+            if meta.get('branch') and not core._on_current_branch(root, task, elsewhere, meta): continue
             state = _state(root, task['id'], meta)
             if not state or not 0 <= _age(state['followup_at']) <= 86400: continue
             followup = record['sections'][SECTION]

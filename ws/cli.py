@@ -420,8 +420,14 @@ class _CleanStream:
 def main(argv=None):
     stderr = sys.stderr
     if stderr is not None: sys.stderr = _CleanStream(stderr)  # fd 2 closed: sys.stderr is None and print() skips it
+    try: folder = os.getcwd()
+    except OSError: folder = None
     try: return _main(argv)
-    finally: sys.stderr = stderr
+    finally:
+        sys.stderr = stderr
+        if folder:  # a hook may have moved to the folder its payload names
+            try: os.chdir(folder)
+            except OSError: pass
 
 
 def _main(argv=None):
@@ -870,6 +876,9 @@ def _main(argv=None):
             if a.cmd != 'pack' or not str(exc).startswith('No workspace.json found'): raise
             name = a.name or '<name>'  # a pack needs a workspace, which `ws start` creates
             raise core.WsError(f'No workspace.json found here or above. In a git repo run `ws start` first, then `ws pack {a.action} {name}` and `ws start` again to wire it; otherwise `ws init <dir>`, or set WS_ROOT.')
+        explicit = (getattr(a, 'task', None) if a.cmd in ('remember', 'export') else
+                    getattr(a, 'id', None) if a.cmd in ('checkpoint', 'check', 'resume', 'pr-notes', 'release', 'claim') or a.cmd == 'task' and getattr(a, 'action', None) == 'show' else None)
+        if explicit and (note := core.other_repository_note(root, explicit)): print(note, file=sys.stderr)
         def brief_with_commands(task_id):
             from . import resume
             message, summary = core.brief_and_summary(root, task_id, hint=True)
@@ -1056,6 +1065,10 @@ def _main(argv=None):
             branch_task = None
             if not isinstance(payload, dict):
                 raise core.WsError('Hook input must be a JSON object; check the client hook config (ws connect).')
+            cwd = payload.get('cwd')  # a client may start the hook elsewhere: answer for the folder it names
+            if isinstance(cwd, str) and os.path.isabs(cwd) and core.several_repositories(root):
+                try: os.chdir(cwd)
+                except OSError: pass
             if a.cmd == 'nudge' and (a.pause or a.resume):
                 if a.hook and not payload.get('session_id'):
                     raise core.WsError('--pause/--resume --hook requires a non-empty session_id; check the client hook config (ws connect).')

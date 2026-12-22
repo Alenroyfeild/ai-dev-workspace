@@ -228,7 +228,9 @@ def _memory_deletion_details(repo, state):
             blocker = 'Another listed repo is inside this workspace; memory was kept.'
             break
         if not other.is_dir():
-            blocker = 'Another listed repo cannot be inspected; memory was kept.'
+            blocker = (f'Another listed repo cannot be inspected; memory was kept. The folder {other} is missing or unreadable. '
+                       f'If you removed it (git worktree remove), delete its entry from "repos" in {root / "workspace.json"}, '
+                       'then run ws start --undo --delete-memory again.')
             break
         link = other / LINK
         if core.is_link(link):
@@ -724,12 +726,7 @@ def rehome(repo, root, state, yes, dry_run):
 
 def branch_task(root, repo, branch):
     matches, has_memory = [], not empty_folder(root) and root.exists()
-    for task in core.task_list(root) if has_memory else []:
-        if task['branch'] != branch: continue
-        value = core.task_read(root, task['id'], ['Next action'])['meta'].get('repo', '')
-        location = Path(value)
-        if not location.is_absolute(): location = root / location
-        if location.resolve() == repo: matches.append(task['id'])
+    if has_memory: matches = [task['id'] for task in core.branch_matches(root, repo, branch, core.task_list(root))]
     if len(matches) > 1: raise core.WsError('Several tasks match this repo and branch; resolve them before ws start.')
     if matches: return matches[0]
     name = (re.sub(r'[^A-Za-z0-9._-]+', '-', branch).strip('._-') or 'branch')[:80].rstrip('._-')
@@ -1348,6 +1345,24 @@ def empty_folder(folder):
     except OSError: return False
 
 
+def _lists(root, repo):
+    """True when the workspace at root already names this checkout."""
+    try: return str(repo) in core.config(root).get('repos', [])
+    except (OSError, ValueError, AttributeError, TypeError, RecursionError): return False
+
+
+def own_workspace_note(repo, own, dry_run=False):
+    """Says so, with the commands to switch, when this linked worktree keeps a workspace other than the one its repository shares."""
+    if not (repo / '.git').is_file(): return
+    found, _ = core.repository_setups(repo)
+    if not found or any(root == own for root, _ in found): return
+    shared, other = found[0]
+    undo_first = ['ws start --undo'] if (repo / LINK).exists() or not dry_run else []  # this run wires it unless it is a preview
+    commands = [setup_command(['cd', str(repo)]), *undo_first, setup_command(['ws', 'start', '--workspace', str(shared)])]
+    print(f'This worktree keeps its own memory in {own}; {other} uses {shared}. Nothing was merged. To switch:\n'
+          + '\n'.join('  ' + command for command in commands), file=sys.stderr)
+
+
 def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=None, no_import=False, delete_memory=False, assistants=None, diff=False):
     if delete_memory and not remove: raise core.WsError('Use --delete-memory only with --undo.')
     if remove and dry_run: raise core.WsError('Use --undo or --dry-run separately.')
@@ -1371,6 +1386,7 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
         except (OSError, RuntimeError): same = False
         if not same:
             raise core.WsError(f'This repo is linked to {root}. Retry without --workspace, or undo setup before choosing another workspace.')
+        own_workspace_note(repo, root.resolve(), dry_run)
         listed = str(repo) in core.config(root).get('repos', [])
         # Listed but the record still names another exclude file: an interrupted relink; finish it (rehome only ever writes this repo's own path).
         if not listed or Path(state['exclude']).resolve() != own_exclude(repo).resolve():
@@ -1444,8 +1460,20 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
         return dict(root=str(root), repo=str(repo), already=True, partial=partial, unconfigured=unconfigured, refreshed=refreshed, assistants=state.get('assistants', ['claude', 'codex']), task=task, branch=current, codex_status=state.get('codex_status', 'connected'), cli_found=core.cli_found())
     if remove: raise core.WsError('No repo setup to undo; run ws start first.')
     root = workspace_path(workspace or Path.home() / '.ai-dev-workspace' / repo.name)
+    shared = None  # the checkout whose workspace this worktree joins
+    found, problem = core.repository_setups(repo)
+    if workspace:
+        shared = next((other for used, other in found if used == root), None)
+    elif (repo / '.git').is_file() and _lists(root, repo):
+        own_workspace_note(repo, root, dry_run)  # an older version gave this worktree its own memory
+    elif found or problem:
+        root, shared = core.repository_workspace(repo)
     if root == repo or repo in root.parents: raise core.WsError('Choose a workspace outside the repo with ws start --workspace <dir>.')
     fresh = not root.exists() or empty_folder(root)  # an empty folder holds no memory, so it is set up like a missing one
+    if not shared and (found or problem) and (repo / '.git').is_file() and empty_folder(root):
+        if not found: raise core.WsError(problem)
+        raise core.WsError(f'This repository already has memory in {found[0][0]}, so the empty folder {root} was not set up. '
+                           'Run ws start without --workspace to join it.')
     if not fresh:
         config_file = root / 'workspace.json'
         if config_file.is_file():
@@ -1460,7 +1488,7 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
                     'or choose an unused location with `ws start --workspace "NEW-WORKSPACE-PATH"`.') from exc
         else:
             repos = []
-        if str(repo) not in repos:
+        if str(repo) not in repos and not shared:
             raise core.WsError(
                 'Workspace belongs elsewhere or is not a workspace. Leave it unchanged and retry with '
                 '`ws start --workspace "NEW-WORKSPACE-PATH"`, replacing NEW-WORKSPACE-PATH with an unused path outside this repo.')
@@ -1477,6 +1505,7 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
     block = ('\n# ws:start:' + core.digest_text(str(repo))[:12] + '\n' + '\n'.join('/' + n for n in (LINK, *desired, '.claude/worktrees/')) + '\n# /ws:start\n').encode()  # Claude Code's linked worktrees live under .claude/worktrees/
     before = {n: path(repo, n).read_bytes() if path(repo, n).exists() else None for n in desired}
     print('Preview: local repo files (Git-excluded) and private workspace ' + str(root), file=sys.stderr)
+    if shared: print(f'Another worktree of this repository ({shared}) uses this workspace; this folder joins it and shares its memory.', file=sys.stderr)
     emptied = fresh and root.exists()  # a disconnected disk can leave an empty folder where saved memory was expected
     if emptied: print(f'{root} is empty: this creates a NEW memory. {EMPTY_CHECK}', file=sys.stderr)
     print('Assistant files: Claude and Codex by default, plus detected assistants; use ws start --assistants to select.', file=sys.stderr)
@@ -1508,7 +1537,7 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
     if tracked: raise core.WsError('Start will not change tracked local files: ' + tracked.replace('\n', ', '))
     previous_exclude = exclude.read_bytes() if exclude.exists() else b''
     leftover = _without_stale_block(previous_exclude, core.digest_text(str(repo))[:12], exclude)  # refuses before anything is written
-    if not root.exists() or empty_folder(root):
+    if not shared and (not root.exists() or empty_folder(root)):  # a joined workspace is never created here
         try: core.init(root, repo.name, repos=[str(repo)], clients=[])
         except OSError as exc:
             if not isinstance(exc, PermissionError) and exc.errno != errno.EROFS:
@@ -1519,6 +1548,13 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
     directories = {p.relative_to(repo).as_posix() for n in desired for p in (repo / n).parents if repo in p.parents and not p.exists()}
     if leftover != previous_exclude: core.atomic_write(exclude, leftover); previous_exclude = leftover
     state = dict(kit_version=core.kit_meta()['version'], hook_packs=hook_packs(root), plugin=plugin, claude_config_dir=claude_dir(), codex_status='connected' if '.codex/config.toml' in desired else 'connected via global config' if core.client_connected(root, 'codex', global_only=True) else 'manual step pending', workspace=str(root), files=owned, complete=False, exclude_previous='', exclude_before=base64.b64encode(previous_exclude).decode(), assistants=clients, directories=sorted(directories, key=lambda n: n.count('/'), reverse=True), exclude=str(exclude), exclude_block=base64.b64encode(block).decode())
+    if shared:  # list this checkout, after confirmation, if the other one still vouches for it
+        if (root, shared) not in core.repository_setups(repo)[0]: raise core.WsError('The other worktree setup changed during setup; review it before retrying ws start.')
+        with core.lock(root):
+            cfg = core.config(root)
+            if str(repo) not in cfg['repos']:
+                cfg['repos'].append(str(repo))
+                core.atomic_write(root / 'workspace.json', json.dumps(cfg, indent=2) + '\n')
     registration = safe_delete.guard(root) if os.name == 'nt' else core.lock(root)
     with registration:
         if not (root / 'workspace.json').is_file() or str(repo) not in core.config(root).get('repos', []):
