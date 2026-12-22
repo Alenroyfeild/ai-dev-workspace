@@ -7,9 +7,14 @@ Compatibility claims stay limited to tested behavior; see the [client table](CLI
 
 See [the 0.4.1 changelog](../CHANGELOG.md#041-unreleased) for the full release and its limits.
 
-- [x] The tutorial runs in a fresh temporary folder and never touches an existing repo.
-- [x] `ws doctor` says when Claude Code hooks are switched off.
+- [x] The tutorial runs in a fresh temporary folder instead of an existing one.
+- [x] The tutorial's first step and two guides' try-it blocks clear inherited `GIT_` variables and `WS_ROOT` and stop unless Git is using the new demo repo.
+- [x] The guides and the framework example stop if a temp folder cannot be made.
+- [x] The no-pipx install stops without changing anything if `~/.ws` already exists.
+- [x] The tutorial explains the `configured (CLI not found)` report.
 - [x] Windows workspace readers retry while another `ws` process saves.
+- [x] The first `ws check` with no claimed task shows a retry command that works.
+- [x] `ws start` explains how to retry when the default workspace folder belongs to something else.
 - [x] Clearer README, plugin and package copy, plus an [install-by-client guide](INSTALL-BY-CLIENT.md).
 
 ## 0.4.0 (released)

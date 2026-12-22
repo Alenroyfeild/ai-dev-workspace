@@ -2,13 +2,17 @@
 
 ## 0.4.1 (Unreleased)
 
-This release makes the tutorial safe to run, makes `ws doctor` report Claude Code hooks that are switched off, and says more plainly what `ws` does. The tutorial now builds its demo in a fresh temporary folder and never touches an existing repo, and `ws doctor` says when Claude Code hooks are switched off instead of reporting OK. On Windows, readers retry briefly while another `ws` process saves the same task. The README, install guide and listing copy are clearer: see the [install-by-client guide](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/INSTALL-BY-CLIENT.md).
+This release makes the tutorial safer to run and says more plainly what `ws` does. The tutorial now builds its demo in a fresh temporary folder instead of an existing one, and its first step clears every inherited `GIT_` variable and `WS_ROOT` and stops unless Git is using the new demo repo. On Windows, readers retry briefly while another `ws` process saves the same task. Two first-run errors, from `ws check` with no claimed task and `ws start` with a taken default workspace folder, now say more clearly how to retry. The README, install guide and listing copy are clearer: see the [install-by-client guide](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/INSTALL-BY-CLIENT.md).
 
 ### Fixed
 
-- `ws doctor` says when Claude Code hooks are off (`disableAllHooks` in user, project or local settings) instead of reporting OK.
 - The tutorial now creates its demo repo in a fresh temporary folder instead of an existing one and shows the real `ws start` setup output ("configured", not "connected"). The README opening, plugin and package descriptions and a new [install-by-client guide](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/INSTALL-BY-CLIENT.md) say more plainly what `ws` does and where it is verified, and the README lists the fewer-tokens guide.
+- The tutorial's first step and the try-it blocks in two guides clear every inherited `GIT_` variable and `WS_ROOT`, and stop unless Git is using the new demo repo; the guides and the framework example stop if a temp folder cannot be made.
+- The no-pipx install stops without changing anything if `~/.ws` already exists.
+- The tutorial explains what to do when `ws start` reports `configured (CLI not found)` for an assistant.
 - On Windows, `ws remember` and other workspace readers retry briefly while another `ws` process saves the same task.
+- The first `ws check` with no claimed task shows a retry command that works, including the next action a new task needs.
+- When the default workspace folder already belongs to something else, `ws start` says to leave it unchanged and how to retry with a new path.
 
 ## 0.4.0 (2026-12-21)
 
