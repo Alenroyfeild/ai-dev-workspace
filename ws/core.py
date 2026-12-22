@@ -2170,10 +2170,20 @@ def _dead_end_bullets(text):
     for i in range(0, len(parts), 2):
         value = parts[i].strip()
         if value.lower().rstrip('.') not in ('none', 'none yet'):
-            parts[i] = '\n'.join('- ' + item for item in _list_items(value))
+            lines = []
+            for raw in value.splitlines():
+                if raw[:1] in (' ', '\t') and raw.strip() and lines: lines.append(raw.rstrip())  # continues the item above
+                else: lines += ['- ' + item for item in _list_items(raw)]
+            parts[i] = '\n'.join(lines)
         else:
             parts[i] = value
     return '\n'.join(p.strip() for p in parts if p.strip())
+
+
+def _shown_dead_ends(text):
+    """A lone one-line entry reads without its list marker; several entries keep theirs so each stays separate."""
+    if len([line for line in text.splitlines() if line.strip()]) != 1: return text
+    return next(iter(_list_items(text)), text)
 
 
 def _drop_captured(text):
@@ -3374,7 +3384,7 @@ def _dead_ends(sections, template):
             bodies.append(body)
             lines += [l.strip().lstrip('-* ').strip() for l in body.splitlines() if l.strip()]
     if sum(len(body.split()) for body in bodies) <= 24:
-        return '\n\n'.join(bodies)
+        return _shown_dead_ends('\n\n'.join(bodies))
     kept, words = [], 0
     for line in lines:  # whole items only, so a dead end is never cut mid-sentence; one too long for the budget is counted
         if words + len(line.split()) <= 24: kept.append(line); words += len(line.split())

@@ -135,7 +135,7 @@ Repo: $demo_dir
 Explicit Handoff (saved task record): Decision: Use the retry wrapper, not raw requests
 Next action: Add the retry test in tests/test_api.py
 Blockers: None yet.
-Do not redo: - Raw requests were tried; they duplicate writes
+Do not redo: Raw requests were tried; they duplicate writes
 Checkpoint: ws checkpoint my-first-task --status in_progress --next 'Add the retry test in tests/test_api.py'
 Checkpoint: ws checkpoint my-first-task --status done
 ```

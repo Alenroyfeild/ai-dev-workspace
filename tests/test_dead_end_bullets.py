@@ -1,5 +1,5 @@
 from test_ws import Base
-from ws import core
+from ws import core, portable_export
 
 
 class DeadEndBulletTests(Base):
@@ -35,3 +35,27 @@ class DeadEndBulletTests(Base):
         text=core.task_read(self.root,'T-1',['Do not redo'])['sections']['Do not redo']
         self.assertEqual(text,'- Known dead end.')
         self.assertNotIn('PRIVATE_FIXTURE',text+core.brief(self.root,'T-1'))
+
+    def shown(self):
+        return core.brief(self.root, 'T-1'), portable_export.render_handoff(self.root, 'T-1')
+
+    def test_a_single_dead_end_is_displayed_without_its_marker(self):
+        core.checkpoint(self.root, 'T-1', 'in_progress', 'Retry later.', notes={'Do not redo': 'Tried X; it fails'})
+        self.assertEqual(core.task_read(self.root, 'T-1', ['Do not redo'])['sections']['Do not redo'], '- Tried X; it fails')
+        brief, export = self.shown()
+        self.assertIn('Do not redo: Tried X; it fails\n', brief + '\n')
+        self.assertIn('Tried X; it fails', export)
+        self.assertNotIn('- Tried X', brief + export)
+
+    def test_several_dead_ends_stay_separate_items(self):
+        for note in ('Raw polling hits quota.', '--unsafe flag: fails too.'):
+            core.checkpoint(self.root, 'T-1', 'in_progress', 'Retry later.', notes={'Do not redo': note})
+        for text in self.shown():
+            self.assertIn('- Raw polling hits quota.\n', text)
+            self.assertIn('- --unsafe flag: fails too.', text)
+
+    def test_continuation_lines_stay_with_their_item(self):
+        note = '- Skip the global retry.\n  It repeats the failing request.'
+        core.checkpoint(self.root, 'T-1', 'in_progress', 'Retry later.', notes={'Do not redo': note})
+        self.assertEqual(core.task_read(self.root, 'T-1', ['Do not redo'])['sections']['Do not redo'], note)
+        self.assertIn('Do not redo:\n' + note, core.brief(self.root, 'T-1'))
