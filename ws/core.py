@@ -3003,8 +3003,10 @@ def _unproven(root, at=None):
             if kind := _link_problem(home, top, notes): return kind, top
         else:
             if _moved_here(home, here): return None
-            mine = _repository_of(here)
-            same = [top for repo, top in zip(repos, tops) if _repository_of(repo) == mine]
+            try:
+                mine = _repository_of(here)
+                same = [top for repo, top in zip(repos, tops) if _repository_of(repo) == mine]
+            except (OSError, ValueError, subprocess.SubprocessError): same = []  # Git is missing or too slow: not proven
             if not same: return 'unlisted', here
             own = _link_problem(home, here, notes)
             if own == 'broken': return own, here
@@ -3025,7 +3027,7 @@ def unlisted_repository(root, at=None):
     found = _unproven(root, at)
     if not found: return ''
     try: return _repository_of(found[1]) if found[0] == 'unlisted' else '\0' + found[0]
-    except (OSError, ValueError, subprocess.SubprocessError): return ''
+    except (OSError, ValueError, subprocess.SubprocessError): return '\0' + found[0]
 
 
 UNLISTED = ('This Git repository is not in the workspace {root}, so no task was picked and nothing was read or saved. '

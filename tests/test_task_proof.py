@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 from pathlib import Path
 
 KIT = Path(__file__).resolve().parents[1]
@@ -201,6 +202,17 @@ class TaskProofTests(unittest.TestCase):
         self.git(self.a, 'worktree', 'add', '-q', str(self.tmp / 'wt'), 'fix')
         self.refused(self.tmp / 'wt', 'is missing')
 
+    def test_without_git_an_unlisted_repository_is_still_refused(self):
+        b = self.repo('b'); before = self.records()
+        for name, folder in (('unlisted', b), ('own', self.a)):
+            with self.subTest(name), unittest.mock.patch.dict(self.env, PATH=str(self.tmp / 'home')):
+                brief, save = self.ws(folder, 'brief'), self.ws(folder, 'remember', 'Wrong place')
+                if name == 'own': self.assertIn(TEXT, brief.stdout); continue
+                self.assertNotIn(TEXT, brief.stdout + brief.stderr)
+                self.assertNotEqual(save.returncode, 0)
+                self.assertIn('is not in the workspace', save.stderr)
+                self.assertEqual(self.records(), before)
+
     def test_a_deleted_listed_folder_does_not_open_other_repositories(self):
         config = self.mem / 'workspace.json'
         data = json.loads(config.read_text(encoding='utf-8'))
@@ -208,7 +220,7 @@ class TaskProofTests(unittest.TestCase):
         data['repos'] += [str(gone), str(linked)]
         config.write_text(json.dumps(data), encoding='utf-8')
         (linked / '.ws-start.json').write_text(json.dumps({'workspace': str(self.mem)}), encoding='utf-8')
-        shutil.rmtree(gone)
+        gone.rename(self.tmp / 'gone-away')  # not deleted: Git's files are read-only on Windows
         before = self.records()
         self.assertNotIn(TEXT, self.ok(self.ws(other, 'brief')))
         self.assertEqual(self.ws(other, 'remember', 'Other rule').returncode, 2)
