@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.4.1 (Unreleased)
+
+This release makes the tutorial safer to run and says more plainly what `ws` does. The tutorial now builds its demo in a fresh temporary folder instead of an existing one, and its first step clears every inherited `GIT_` variable and `WS_ROOT` and stops unless Git is using the new demo repo. On Windows, readers retry briefly while another `ws` process saves the same task. Two first-run errors, from `ws check` with no claimed task and `ws start` with a taken default workspace folder, now say more clearly how to retry. The README, install guide and listing copy are clearer: see the [install-by-client guide](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/INSTALL-BY-CLIENT.md).
+
+### Fixed
+
+- The tutorial now creates its demo repo in a fresh temporary folder instead of an existing one. The README opening, plugin and package descriptions and a new [install-by-client guide](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/INSTALL-BY-CLIENT.md) say more plainly what `ws` does and where it is verified.
+- The tutorial's first step and the try-it blocks in two guides clear every inherited `GIT_` variable and `WS_ROOT`, and stop unless Git is using the new demo repo; the guides and the framework example stop if a temp folder cannot be made.
+- The no-pipx install stops without changing anything if `~/.ws` already exists.
+- The tutorial explains what to do when `ws start` reports `configured (CLI not found)` for an assistant.
+- On Windows, `ws remember` and other workspace readers retry briefly while another `ws` process saves the same task.
+- The first `ws check` with no claimed task shows a retry command that works, including the next action a new task needs.
+- When the default workspace folder already belongs to something else, `ws start` says to leave it unchanged and how to retry with a new path.
+
 ## 0.4.0 (2026-12-21)
 
 This release makes saved checks, handoffs and lesson suggestions easier to trust across sessions: `ws check` keeps passing evidence and says when it has gone stale, and `ws lesson suggest` proposes lessons without saving anything. Guards now also cover Gemini CLI and Codex rules, `ws validate` warns about outdated model ids, and many redaction, hook and error-message problems are fixed.
