@@ -62,8 +62,39 @@ class FinishNudgeTests(Base):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         return json.loads(proc.stdout)
 
-    def test_stop_is_quiet_while_waiting_after_a_recent_save(self):
+    def save(self):
         core.claim(self.root, 'T-1', 'synthetic')
+        with mock.patch.dict('os.environ', USER='synthetic'):
+            core.checkpoint(self.root, 'T-1', 'in_progress', 'Run the synthetic check.')
+
+    def test_a_claim_is_not_a_save_while_waiting(self):
+        core.claim(self.root, 'T-1', 'synthetic')
+        result = self.stop_hook(background_tasks=[SHELL])
+        self.assertEqual(result['decision'], 'block')
+        self.assertEqual(self.stop_hook(background_tasks=[SHELL], stop_hook_active=True), {})
+        self.assertEqual(core.nudge(self.root), '')  # a fresh claim alone still does not count as stale
+
+    def test_an_old_checkpoint_with_a_fresh_claim_is_not_a_fresh_save(self):
+        self.save()
+        path = core.task_path(self.root, 'T-1')
+        stamp = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=31)).isoformat()
+        path.write_text(core.set_meta(path.read_text(), {'checkpoint_at': stamp}))
+        self.assertEqual(self.stop_hook(background_tasks=[SHELL])['decision'], 'block')
+        self.assertEqual(core.nudge(self.root), '')  # as before: the claim is what keeps the plain nudge quiet
+
+    def test_the_automatic_first_checkpoint_of_a_branch_task_is_not_a_save(self):
+        core.claim(self.root, 'T-1', 'synthetic')
+        with mock.patch.dict('os.environ', USER='synthetic'):
+            core.checkpoint(self.root, 'T-1', 'in_progress', core.BRANCH_NEXT)
+        self.assertEqual(self.stop_hook(background_tasks=[SHELL])['decision'], 'block')
+
+    def test_remember_is_a_save_while_waiting(self):
+        core.claim(self.root, 'T-1', 'synthetic')
+        core.remember(self.root, 'keep the synthetic cache', 'T-1')
+        self.assertEqual(self.stop_hook(background_tasks=[SHELL]), {})
+
+    def test_stop_is_quiet_while_waiting_after_a_recent_save(self):
+        self.save()
         self.assertEqual(self.stop_hook()['decision'], 'block')  # without waiting, these edits are asked about
         for extra in ({'background_tasks': [SHELL], 'session_crons': []}, {'session_crons': [ONCE]},
                       {'session_crons': [DAILY, ONCE]}):
@@ -79,14 +110,13 @@ class FinishNudgeTests(Base):
                 self.assertIn('T-1', result['reason'])
 
     def test_a_recurring_cron_alone_is_not_waiting(self):
-        core.claim(self.root, 'T-1', 'synthetic')
+        self.save()
         self.assertEqual(self.stop_hook(session_crons=[DAILY])['decision'], 'block')
 
     def test_waiting_without_a_readable_save_time_asks_as_before(self):
-        core.claim(self.root, 'T-1', 'synthetic')
+        self.save()
         path = core.task_path(self.root, 'T-1')
-        text = path.read_text()
-        path.write_text(text.replace('claimed_at: ' + core.parse_meta(text)['claimed_at'], 'claimed_at: soon'))
+        path.write_text(core.set_meta(path.read_text(), {'checkpoint_at': 'soon'}))
         self.assertEqual(self.stop_hook(background_tasks=[SHELL])['decision'], 'block')
 
     def test_stop_asks_as_before_when_nothing_is_waiting_or_fields_are_odd(self):
