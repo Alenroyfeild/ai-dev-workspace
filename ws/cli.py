@@ -1103,13 +1103,21 @@ def _main(argv=None):
                 core.nudge_pause(root, payload.get('session_id'), paused=False)
             elif a.hook and a.cmd == 'nudge':
                 core.nudge_pause(root, payload.get('session_id'))
+            notice = ''
+            def capture(client):
+                nonlocal notice
+                reasons = []
+                core.capture_decisions(root, payload.get('transcript_path'), client,
+                                       assist.session_task(root, payload.get('session_id')), payload.get('session_id'), _reasons=reasons)
+                # Only a Stop reply reaches the user; PreCompact stdout steers the compaction summary.
+                if payload.get('hook_event_name') == 'Stop' and client in ('claude', 'codex') and reasons:
+                    notice = core.capture_notice(root, reasons[0], payload.get('session_id') or payload.get('transcript_path'))
             if a.hook and a.client != 'claude':
                 if a.client == 'codex' and a.cmd == 'brief' and payload.get('hook_event_name') == 'SessionStart':
                     core.codex_catchup(root, branch_task or assist.session_task(root, payload.get('session_id')),
                                        session_selected=bool(branch_task))
                 if a.cmd == 'nudge' and payload.get('hook_event_name') in ('PreCompact', 'Stop', 'preCompact', 'stop', 'sessionEnd', 'PreCompress', 'AfterAgent', 'SessionEnd'):
-                    core.capture_decisions(root, payload.get('transcript_path'), a.client,
-                                           assist.session_task(root, payload.get('session_id')), payload.get('session_id'))
+                    capture(a.client)
                 message, summary = brief_with_commands(branch_task) if a.cmd == 'brief' else ('', '')
                 if a.client == 'antigravity':
                     out({'injectSteps': [{'systemMessage': {'systemMessage': message}}]} if message else {})
@@ -1120,11 +1128,11 @@ def _main(argv=None):
                     message = (message + '\n\n' if message else '') + repo_setup.repo_instructions(root, at_start=False)  # the brief is right above
                 out({'additional_context': message} if a.client == 'cursor' and message else
                     {'systemMessage': summary, 'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': message}} if summary else
-                    {'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': message}} if message else {})
+                    {'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': message}} if message else
+                    {'systemMessage': notice} if notice else {})
                 return 0
             if a.hook and a.cmd == 'nudge' and payload.get('hook_event_name') in ('PreCompact', 'Stop', 'SessionEnd'):
-                core.capture_decisions(root, payload.get('transcript_path'), 'claude',
-                                       assist.session_task(root, payload.get('session_id')), payload.get('session_id'))
+                capture('claude')
             if a.cmd == 'brief' and a.refresh: core.refresh_native(root)
             message, summary = brief_with_commands(branch_task) if a.cmd == 'brief' else (core.nudge(root, payload.get('session_id') if a.hook else None), '')
             if a.hook and a.cmd == 'nudge':
@@ -1134,7 +1142,8 @@ def _main(argv=None):
                     if waiting_on_background(payload) and core.saved_recently(root, core.sole_local_claim(root)):
                         message = core.repeat_guard(root)  # not done yet and saved lately: ask at a later stop
                     else: message = message or unrecorded_work(root, uses or [])
-                    out({'decision': 'block', 'reason': message} if message and not payload.get('stop_hook_active') and not idle else {})
+                    reply = {'decision': 'block', 'reason': message} if message and not payload.get('stop_hook_active') and not idle else {}
+                    out({**reply, 'systemMessage': notice} if notice else reply)
                 elif payload.get('hook_event_name') == 'PreCompact' and message:
                     stale = re.fullmatch(r'Please checkpoint (' + core.ID_RE.pattern + r') with its current progress and exact next action before stopping\.', message)
                     suffix = (f' After compaction, run `ws checkpoint {stale.group(1)} --status in_progress --next "<exact next step>"`.'

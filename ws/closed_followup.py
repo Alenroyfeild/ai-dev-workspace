@@ -1,6 +1,5 @@
 """Quarantined, session-bound corrections after done; never reopen or claim work."""
 import datetime
-import hashlib
 import html
 import json
 import os
@@ -63,7 +62,7 @@ def checkpointed(root, task, meta):
         source = transcripts.codex_session(sid)
         if not source: return
         state = dict(client='codex', session=sid, checkpoint=meta['checkpoint_at'], count=meta['checkpoint_count'],
-                     token=core.digest_text(meta['claim_token']), repo=meta.get('repo', ''), branch=meta.get('branch', ''), size=len(source[1]), prefix=hashlib.sha256(source[1]).hexdigest())
+                     token=core.digest_text(meta['claim_token']), repo=meta.get('repo', ''), branch=meta.get('branch', ''), size=transcripts.size(source[1]), prefix=transcripts.sha(source[1]))
         core.atomic_write(path, json.dumps(state) + '\n')
     except (core.WsError, OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
         return  # Missing/ambiguous identity must never grant capture authority.
@@ -82,7 +81,7 @@ def claim_claude(root, task, meta, sid, source):
         if not size: return
         state = dict(client='claude', session=sid, checkpoint=meta['checkpoint_at'], count=meta['checkpoint_count'],
                      token=core.digest_text(meta['claim_token']), repo=meta.get('repo', ''), branch=meta.get('branch', ''),
-                     size=size, prefix=hashlib.sha256(source[1][:size]).hexdigest(), transcript=str(source[0]))
+                     size=size, prefix=transcripts.sha(source[1], size), transcript=str(source[0]))
         core.atomic_write(path, json.dumps(state) + '\n')
     except (core.WsError, OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
         return
@@ -101,14 +100,14 @@ def authorize(root, task, meta, client, sid, source):
     state = _state(root, task, meta, capture=True)
     if not state or client != state['client'] or sid != state['session'] or source is None: return None
     if client == 'claude' and state.get('transcript') != str(source[0]): return None
-    from . import assist
+    from . import assist, transcripts
     if assist.session_task(root, sid) != task: return None
-    size = state['size']
-    if type(size) is not int or size <= 0 or len(source[1]) <= size: return None
-    if hashlib.sha256(source[1][:size]).hexdigest() != state['prefix']: return None
+    size, length = state['size'], transcripts.size(source[1])
+    if type(size) is not int or size <= 0 or length <= size: return None
+    if transcripts.sha(source[1], size) != state['prefix']: return None
     seen = state.get('source_size', size)
-    if type(seen) is not int or seen < size or len(source[1]) < seen: return None
-    if 'source_sha' in state and hashlib.sha256(source[1][:seen]).hexdigest() != state['source_sha']: return None
+    if type(seen) is not int or seen < size or length < seen: return None
+    if 'source_sha' in state and transcripts.sha(source[1], seen) != state['source_sha']: return None
     return state
 
 
@@ -147,10 +146,13 @@ def store(root, task, original, body, state, source):
     if data == '> ' + STORE_OMITTED: return False  # never overwrite a good earlier record with the omitted text
     same = core.section(original, SECTION) == data
     if same and state.get('followup_sha') == core.digest_text(data): return False
+    from . import transcripts
+    try: seen = dict(source_size=transcripts.size(source[1]), source_sha=transcripts.sha(source[1]))
+    except OSError: return False  # a large log moved on while it was read; the next stop retries
     text = original if same else core.set_section(original, SECTION, data)
     if text != original: core.atomic_write(core.task_path(root, task), text)
     state = {**state, 'followup_at': core.now(), 'followup_sha': core.digest_text(core.section(text, SECTION)),
-             'source_size': len(source[1]), 'source_sha': hashlib.sha256(source[1]).hexdigest()}
+             **seen}
     core.atomic_write(_path(root, task), json.dumps(state) + '\n')
     return True
 

@@ -12,6 +12,7 @@ import datetime
 import errno
 import fnmatch
 import hashlib
+import html
 import json
 import os
 import posixpath
@@ -3462,6 +3463,26 @@ def _capture_constraint_order(clauses, limit, *, multiline=False, clip=True, as_
     return '; '.join(selected)
 
 
+def _merge_constraints(earlier, decisions, quoted=False):
+    """Saved constraints first, without the ones the new text repeats. Both sides are compared as stored:
+    a block escapes `<!--`; a quoted follow-up also decodes entities and is read back split at ` - `."""
+    if quoted: stored = lambda text: plain_text(html.unescape(text))
+    else: stored = lambda text: text.replace('<!--', '&lt;!--')
+    new = [text for text in decisions if text.strip()]
+    if quoted: new += [part for text in new for part in re.split(r'(?:^| )- ', ' '.join(text.split())) if part]
+    kept = [old for old in earlier
+            if not any(stored(stored(_capture_words(text, len(old.split())))) == stored(old) for text in new)]
+    return kept + decisions
+
+
+def _quoted_constraints(stored):
+    """The constraint lines of a follow-up this session stored as one quoted line."""
+    text = html.unescape(stored.removeprefix('> '))
+    if not text.startswith(CAPTURE_CONSTRAINT_LABEL): return []
+    items = re.split(r'(?:^| )- ', text[len(CAPTURE_CONSTRAINT_LABEL):].strip())
+    return [item for item in items if item and not item.startswith('[…]')]  # not the stub of a clipped line
+
+
 def _captured_step(summary):
     latest = ''
     for match in re.finditer(r'\bnext (?:step|action)\s*[*_`]*(?::|\bis\b|\bwill be\b|,)\s*[*_`]*\s*(?:-\s+)?', summary, re.I):
@@ -4067,7 +4088,7 @@ def _codex_cursor(root, task_id, value=None):
     fields = {'client', 'session_id', 'size', 'sha256'}
     if (not isinstance(value, dict) or set(value) not in (fields, fields | {'started'})
             or value['client'] != 'codex' or not isinstance(value['session_id'], str)
-            or type(value['size']) is not int or not 0 < value['size'] <= 50 * 1024 * 1024
+            or type(value['size']) is not int or value['size'] <= 0
             or not isinstance(value['sha256'], str) or not re.fullmatch('[0-9a-f]{64}', value['sha256'])):
         raise WsError('Invalid capture state in .ws/codex-capture; run ws doctor.')
     if 'started' in value:
@@ -4088,19 +4109,47 @@ def codex_catchup(root, task_id, *, session_selected=False):
         source = codex_session(previous['session_id'])
         if not source: return
         path, data, _ = source
+        from . import transcripts
         size = previous['size']
-        if len(data) <= size or hashlib.sha256(data[:size]).hexdigest() != previous['sha256']: return
+        if transcripts.size(data) <= size or transcripts.sha(data, size) != previous['sha256']: return
         capture_decisions(root, str(path), 'codex', task_id, previous['session_id'], _source=source)
     except (WsError, OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError):
         pass  # Optional catch-up must never hide the brief or authorize another source.
 
 
-def capture_decisions(root, transcript_path, client='claude', task_id=None, session_id=None, *, _source=None):
+# Skips the user can act on; the quiet ones (no work, disabled, no claim) are never announced.
+CAPTURE_SKIP_NOTICES = {
+    'transcript_too_large': 'the log is over 50 MB and its last 20 MB holds no readable message',
+    'unreadable_transcript': 'the session log could not be read',
+    'unsupported_transcript': 'the session log format is not supported',
+}
+
+
+def capture_notice(root, reason, session):
+    """The message about a skipped capture, the first time this session meets this reason."""
+    if reason not in CAPTURE_SKIP_NOTICES: return ''
+    message = f'ws did not capture this session: {CAPTURE_SKIP_NOTICES[reason]}. Save what matters with `ws checkpoint`.'
+    try:
+        key = digest_text(f'{session}\0{reason}')
+        with lock(root):
+            path = inside(root / '.ws/capture-told.json', [root])
+            try: told = json.loads(read_text(path, [root])) if path.exists() else []
+            except (WsError, ValueError): told = []
+            if not isinstance(told, list): told = []
+            if key in told: return ''
+            atomic_write(path, json.dumps(told[-199:] + [key]) + '\n')
+    except (WsError, OSError, ValueError, TypeError, RecursionError):
+        pass  # Telling twice is better than not at all, and the hook must not fail.
+    return message
+
+
+def capture_decisions(root, transcript_path, client='claude', task_id=None, session_id=None, *, _source=None, _reasons=None):
     """Capture bounded, unverified transcript memory to a locally owned task."""
     with lock(root):
         options = {'_source': _source} if _source is not None else {}
         warning = []
         reason = _capture_decisions(root, transcript_path, client, task_id, session_id, _warnings=warning, **options)
+        if _reasons is not None: _reasons.append(reason)
         outcome = reason if reason in ('captured', 'unchanged') else 'skipped'
         health = {'date': now(), 'client': client if client in ('claude', 'codex', 'cursor', 'gemini', 'vscode') else 'unsupported',
                   'outcome': outcome, 'reason': reason, 'spaces_removed_warning': bool(warning and warning[0])}
@@ -4131,24 +4180,33 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
                 source = _source if _source is not None else codex_session(session_id)
                 if source and (unsafe(path) or path.resolve() != source[0].resolve()): source = None
             except (OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError): pass
+        from . import transcripts
         if client == 'claude' and session_id is not None:
             from .transcripts import claude_session
             source = claude_session(session_id, path)
         meta = task_read(root, task_id, ['Objective'])['meta'] if task_id else None
         closed = bool(meta and meta.get('status') == 'done')
         if closed and source is None: return 'no_local_claim'
-        if path.stat().st_size > 50 * 1024 * 1024:
-            return 'transcript_too_large'
-        # ponytail: scan at most 50 MB per hook; add incremental reads if sessions outgrow this.
-        data = source[1].decode('utf-8') if source else read_text(path, errors='strict')
+        large = path.stat().st_size > transcripts.LIMIT
+        # ponytail: above the limit only the newest 20 MB; add incremental reads if that misses decisions.
+        if large: data = source[1] if source else transcripts.tail(path)
+        else: data = source[1].decode('utf-8') if source else read_text(path, errors='strict')
+        clipped = large  # earlier text of this session is unread, so what it saved must be carried over
         if closed:
             from . import closed_followup
             if client == 'claude':
                 closed_followup.claim_claude(root, task_id, meta, session_id, source)
             followup = closed_followup.authorize(root, task_id, meta, client, session_id, source)
             if not followup: return 'no_local_claim'
-            data = source[1][followup['size']:].decode('utf-8')
-        with io.StringIO(data) as stream:
+            if large:
+                clipped = data.start > followup['size']
+                data = data[max(0, followup['size'] - data.start):]
+            else: data = source[1][followup['size']:].decode('utf-8')
+        if large:  # decode line by line; a half-written line is skipped like any unparsable one
+            if client == 'vscode' and getattr(data, 'start', 0) and b'"session.start"' in data.head: data = data.head + data
+            stream = io.TextIOWrapper(io.BytesIO(data), encoding='utf-8', errors='replace', newline='\n')
+        else: stream = io.StringIO(data)
+        with stream:
             from .transcripts import records
             for line in stream if client == 'claude' else records(stream, client):
                 try:
@@ -4186,18 +4244,21 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
     except (OSError, UnicodeError, ValueError, TypeError, AttributeError, KeyError, RecursionError):
         return 'unreadable_transcript'
     if not recognized:
-        return 'unsupported_transcript'
+        return 'transcript_too_large' if large else 'unsupported_transcript'
+    worked |= clipped and not followup  # a log this size is not an idle session
     if (followup and not decisions) or (not worked and not (followup and decisions)) or not (decisions or summary):
         return 'no_work_or_memory'
-    # Newest corrections get the budget first, but stored clauses remain chronological and explicit about overrides.
-    body = CAPTURE_CONSTRAINT_LABEL + '\n' + _capture_constraint_order(decisions, 95, multiline=True)
-    # A closed task's follow-up keeps only the user's words; the assistant paraphrase has altered exact identifiers.
-    if not followup: body += '\nLast assistant summary / next step: ' + _capture_words(_captured_step(summary) or summary, CAPTURED_STEP_WORDS)
-    if _warnings is not None: _warnings.append(warn_if_spaces_look_removed(body, emit=False))
-    body = body.replace('<!--', '&lt;!--')
+    def compose(earlier=()):
+        # Newest corrections get the budget first, but stored clauses remain chronological and explicit about overrides.
+        body = CAPTURE_CONSTRAINT_LABEL + '\n' + _capture_constraint_order(_merge_constraints(earlier, decisions, quoted=bool(followup)), 95, multiline=True)
+        # A closed task's follow-up keeps only the user's words; the assistant paraphrase has altered exact identifiers.
+        if not followup: body += '\nLast assistant summary / next step: ' + _capture_words(_captured_step(summary) or summary, CAPTURED_STEP_WORDS)
+        if _warnings is not None: _warnings[:] = [warn_if_spaces_look_removed(body, emit=False)]
+        return body.replace('<!--', '&lt;!--')
+    body = compose()
     # Keyed by session: the Stop hook fires every turn, so a session updates its own block instead of adding more.
     marker = '<!-- ws:captured:' + digest_text(str(Path(transcript_path).resolve()))[:16] + ' -->'
-    block = marker + '\n### Captured ' + now()[:10] + ' (unverified transcript)\n' + body + '\n<!-- /ws:captured -->\n'
+    def block_of(body): return marker + '\n### Captured ' + now()[:10] + ' (unverified transcript)\n' + body + '\n<!-- /ws:captured -->\n'
     owned = []
     for task in task_list(root):
         if task_id is not None:
@@ -4224,12 +4285,15 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
             if previous and source is None: return 'unchanged'  # Legacy callbacks cannot displace a tracked session.
             if previous:
                 if previous['session_id'] == session_id:
-                    if (len(source[1]) <= previous['size'] or
-                            hashlib.sha256(source[1][:previous['size']]).hexdigest() != previous['sha256']): return 'unchanged'
+                    if (transcripts.size(source[1]) <= previous['size'] or
+                            transcripts.sha(source[1], previous['size']) != previous['sha256']): return 'unchanged'
                 elif 'started' in previous:
                     if source[2] <= datetime.datetime.fromisoformat(previous['started'].replace('Z', '+00:00')): return 'unchanged'
         except (WsError, OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError): return 'unchanged'
     if followup:
+        stored = section(original, closed_followup.SECTION)
+        ours = clipped and followup.get('followup_sha') == digest_text(stored)
+        if ours: body = compose(_quoted_constraints(stored))
         changed = closed_followup.store(root, path.stem, original, body, followup, source)
         return 'captured' if changed else 'unchanged'
     text = original
@@ -4238,6 +4302,9 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
         return 'missing_handoff'
     section_text = match.group()
     own = re.search(re.escape(marker) + r'.*?<!-- /ws:captured -->\n?', section_text, re.S)
+    earlier = [line[2:] for line in own.group().splitlines() if line.startswith('- ')] if own and clipped else []
+    block = block_of(compose(earlier) if earlier else body)
+    if own and clipped and own.group().split('\n')[2:] == block.split('\n')[2:]: block = own.group()  # only the date would move
     if own:
         section_text = section_text[:own.start()] + block + section_text[own.end():]
     else:
@@ -4247,7 +4314,7 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
     if source and client == 'codex':
         try:
             _codex_cursor(root, path.stem, {'client': 'codex', 'session_id': session_id,
-                                          'size': len(source[1]), 'sha256': hashlib.sha256(source[1]).hexdigest(),
+                                          'size': transcripts.size(source[1]), 'sha256': transcripts.sha(source[1]),
                                           'started': source[2].isoformat()})
         except (WsError, OSError): pass
     return 'captured' if text != original else 'unchanged'
