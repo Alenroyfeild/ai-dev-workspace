@@ -10,7 +10,10 @@ New task IDs use a portable, shortened branch name, with a hash suffix only on c
 
 Claude gets .claude/rules/ai-dev-workspace.md, settings.local.json and a project
 .mcp.json; Codex gets project hooks. Git's local info/exclude keeps all repo
-additions private. Tracked target files and symlinks are refused.
+additions private. Setup stops if a target file is tracked or is a symlink. Only the
+instruction files are skipped instead, with a message: the Claude rules file, and an
+old CLAUDE.local.md or AGENTS.override.md. Without the rules file, Claude gets the
+rules from the session-start hook.
 
 Your AGENTS.md keeps loading as before: ws writes no CLAUDE.local.md or
 AGENTS.override.md, because either one stops its client from reading AGENTS.md.
