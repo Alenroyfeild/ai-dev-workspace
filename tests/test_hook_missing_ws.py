@@ -53,12 +53,32 @@ class HookLauncherTests(unittest.TestCase):
                 base = Path('/kit/bin/ws')
                 self.assertEqual(hooks, [f'python3 {base} --workspace-root {root} {sub} --client {client}' for sub in subs])
 
+    def test_windows_hooks_have_no_posix_tail_and_are_not_reported_as_old(self):
+        repo = self.base / 'app'; (repo / '.claude').mkdir(parents=True)
+        settings = repo / '.claude/settings.local.json'
+        (repo / repo_setup.LINK).write_text(json.dumps({'files': {'.claude/settings.local.json': {}}}))
+        for windows in (True, False):
+            with self.subTest(windows=windows), mock.patch.object(core, 'WINDOWS', windows):
+                data = core.memory_hooks(self.root, 'claude')
+                data['hooks'].update(core.pack_hooks(self.root, 'claude'))
+                for command in commands(data):
+                    self.assertEqual(bool(core.MISSING_WS_GUARD.search(command)), not windows, command)
+                    self.assertEqual('||' in command, not windows, command)
+                    self.assertIsNotNone(repo_setup._ws_hook_parts(command), command)
+                settings.write_text(json.dumps(data))
+                self.assertFalse(repo_setup._outdated_here(repo))  # what ws writes now is never "old"
+
     def test_guarded_command_is_still_recognized_as_ws_own(self):
-        for command in self.generated('claude', core.KIT):
+        with mock.patch.object(core, 'WINDOWS', False):
+            hooks = self.generated('claude', core.KIT)
+            self.check_recognized(hooks)
+
+    def check_recognized(self, hooks):
+        for command in hooks:
             self.assertIsNotNone(repo_setup._ws_hook_parts(command), command)
             if 'discipline' not in command and 'digest-hint' not in command and ' guard ' not in command:
                 self.assertTrue(upgrade.managed_command(command), command)
-        self.assertFalse(upgrade.managed_command(self.generated('claude', core.KIT)[0] + ' && echo mine'))
+        self.assertFalse(upgrade.managed_command(hooks[0] + ' && echo mine'))
 
 
 class OldHookRefreshTests(Base):
@@ -72,16 +92,34 @@ class OldHookRefreshTests(Base):
     def test_ws_start_rewrites_an_old_claude_hook_and_leaves_codex_bytes(self):
         repo = self.root.parent / 'app'; repo.mkdir()
         subprocess.run(['git', '-C', str(repo), 'init', '-q'], check=True)
-        with mock.patch.object(core, 'hook_command', lambda arguments, suffix, client: core.command_line(arguments + suffix)):
+        with mock.patch.object(core, 'hook_command', lambda arguments, suffix, client: core.command_line(arguments) + ' ' + ' '.join(suffix)):
             self.start(repo)  # what an older ws wrote: the same command without the guard, same kit version
         claude, codex = repo / '.claude/settings.local.json', repo / '.codex/hooks.json'
         self.assertNotIn('exit 1', claude.read_text())
-        before = codex.read_bytes()
+        before, old = codex.read_bytes(), claude.read_bytes()
         self.start(repo)
-        for command in commands(json.loads(claude.read_text())):
-            self.assertRegex(command, core.MISSING_WS_GUARD)
+        if core.WINDOWS:  # Windows never gets the tail, so the old hook is already the current one
+            self.assertEqual(claude.read_bytes(), old)
+        else:
+            for command in commands(json.loads(claude.read_text())):
+                self.assertRegex(command, core.MISSING_WS_GUARD)
         self.assertEqual(len(commands(json.loads(claude.read_text()))), 4)  # replaced, not added beside the old ones
         self.assertEqual(codex.read_bytes(), before)
         after = claude.read_bytes()
         self.start(repo)
         self.assertEqual(claude.read_bytes(), after)
+
+
+@unittest.skipUnless(os.name == 'nt', 'needs Windows PowerShell')
+class PowerShellHookTests(Base):
+    def test_session_start_hook_starts_in_powershell_and_prints_the_brief(self):
+        python = core.python_command()
+        if ' ' in python: self.skipTest('a quoted program path cannot start in PowerShell')
+        command = core.memory_hooks(self.root, 'claude')['hooks']['SessionStart'][0]['hooks'][0]['command']
+        # ws quotes the program path and PowerShell only runs a bare one there (also true of 0.4.1).
+        command = command.replace(f'"{python}"', python, 1)
+        payload = json.dumps({'hook_event_name': 'SessionStart', 'cwd': str(self.root)})
+        run = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', command],
+                             input=payload, capture_output=True, text=True, timeout=60)
+        self.assertEqual(run.returncode, 0, command + '\n' + run.stdout + run.stderr)
+        self.assertIn('No in-progress task', run.stdout)

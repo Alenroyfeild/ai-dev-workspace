@@ -994,10 +994,11 @@ MISSING_WS_GUARD = re.compile(r' \|\| \{ r=\$\?; \[ -f .+ \] \|\| exit 1; exit \
 
 
 def hook_command(arguments, suffix, client):
-    """One hook command line. A removed ws makes python exit 2, which blocks Claude Code; the tail turns that into a warning (1)."""
+    """One hook command line. A removed ws makes python exit 2, which blocks Claude Code; the tail turns that into a warning (1).
+    Not on Windows: without Git Bash, Claude Code runs hooks in PowerShell, which cannot parse the tail."""
     if needs_encoded_launcher(arguments): return encoded_hook_command(arguments + suffix)
     command = command_line(arguments) + ' ' + ' '.join(suffix)
-    return command + ' || { r=$?; [ -f ' + command_line(arguments[1:2]) + ' ] || exit 1; exit $r; }' if client == 'claude' else command
+    return command + ' || { r=$?; [ -f ' + command_line(arguments[1:2]) + ' ] || exit 1; exit $r; }' if client == 'claude' and not WINDOWS else command
 
 
 def memory_hooks(root, client='claude'):

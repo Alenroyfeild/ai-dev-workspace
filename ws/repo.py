@@ -678,7 +678,7 @@ def _stale_here(root, repo):
 
 def _outdated_here(repo):
     """This repo's ws-written hooks run another installed copy (for example pipx, then uv tool), or are a Claude hook
-    exactly as an older ws wrote it, without the missing-ws guard: ws start rewrites them."""
+    exactly as an older ws wrote it, without the missing-ws guard: ws start rewrites them (not on Windows, which gets no guard)."""
     try: names = [n for n in load(repo)['files'] if n in HOOK_FILES]
     except (OSError, ValueError, core.WsError): return False
     mine = (core.KIT / 'bin/ws').resolve()
@@ -688,7 +688,7 @@ def _outdated_here(repo):
         for command in _strings(data.get('hooks') if isinstance(data, dict) else None):
             parts = _ws_hook_parts(command)
             if parts and Path(parts[1]).name == 'ws' and Path(parts[1]).exists() and Path(parts[1]).resolve() != mine: return True
-            if parts and name == '.claude/settings.local.json' and command.endswith(('--hook', '--client claude', '--client "claude"')): return True
+            if parts and not core.WINDOWS and name == '.claude/settings.local.json' and command.endswith(('--hook', '--client claude', '--client "claude"')): return True
     return False
 
 
