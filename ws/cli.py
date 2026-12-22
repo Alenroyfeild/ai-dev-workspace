@@ -174,6 +174,11 @@ def hook_files_verdict(item, names):
     return f"Needs attention: {label} hook file {item['file']} {what} in {item['repo']}, so {label} gets no automatic memory. Next: " + fix + ' Until then, run `ws brief` in that repo on the same branch.'
 
 
+def instruction_file_verdict(item):
+    what, fix = {'missing': 'is missing', 'no_block': 'is empty or has lost the ws block', 'unreadable': 'cannot be read'}[item['state']], f"run `{item['command']}`" if item['command'] else item['note']
+    return f"Needs attention: {item['client'].title()} instruction file {item['file']} {what} in {item['repo']}. Next: {fix}"
+
+
 def claude_connected(report):
     return bool(report.get('configured_clients', {}).get('claude') or report.get('claude_selected'))
 
@@ -190,7 +195,9 @@ def doctor_verdict(report):
     if not report.get('valid'): return 'Needs attention: workspace invalid. Next: run ws validate.'
     if report.get('upgrade_due'): return 'Needs attention: workspace was written by an older kit. Next: ws upgrade --dry-run to preview, then ws upgrade.'
     bad_files = [i for i in report.get('repo_hook_files', []) if i['state'] != 'ok']
-    if bad_files: return hook_files_verdict(bad_files[0], names)
+    damaged = report.get('repo_instruction_files', [])
+    if bad_files and (not damaged or any(i['state'] == 'unreadable' or i.get('detail') for i in bad_files)): return hook_files_verdict(bad_files[0], names)
+    if damaged: return instruction_file_verdict(damaged[0])
     if report.get('codex_manual_pending'): return 'Needs attention: Codex needs a manual step. Next: paste the printed Codex config block (see below).'
     if report.get('stale_hooks'):
         if any(i.get('missing') == '--workspace-root' for i in report['stale_hooks']):
@@ -225,6 +232,7 @@ def text_doctor(report):
         else:
             lines.append(f"Hooks point to a missing kit or workspace — {item['repo']}/{item['file']}: {item['missing']}; run ws start again in that repo (review any local edits first)")
     for item in (i for i in report.get('repo_hook_files', []) if i['state'] != 'ok'): lines.append(hook_files_verdict(item, {'claude': 'Claude', 'codex': 'Codex'}).replace('Needs attention: ', 'Hook file: ', 1))
+    for item in report.get('repo_instruction_files', []): lines.append(instruction_file_verdict(item).replace('Needs attention: ', 'Instruction file: ', 1))
     for item in report.get('unwired_hooks', []):
         from . import repo
         lines.append(f"Hooks not wired — {item['repo']}/{item['file']}: {item['problem']}, so no hook runs; fix it by hand (ws leaves the file untouched)")
@@ -1296,7 +1304,9 @@ def _main(argv=None):
             if result['status'] == 'done' and (hint := native.goal_hint(root, a.id)): print(hint, file=sys.stderr)  # stderr keeps stdout JSON clean
         elif a.cmd == 'remember':
             result = core.remember(root, a.text, a.task, a.replaces)
-            out(f"Remembered in {result['task']}: {result['remembered']}" + (f" (replaced: {result['replaced']})" if 'replaced' in result else '') if human() else result)
+            said = ('Already saved in' if 'already_saved' in result else 'Remembered in') + f" {result['task']}: {result['remembered']}"
+            said += f" (replaced: {result['replaced']})" if 'replaced' in result else ' (nothing changed)' if 'already_saved' in result else ''
+            out(said if human() else result)
             if not a.task and (note := core.other_task_note(root, result['task'], 'ws remember "<decision>" --task {id}')): print(note, file=sys.stderr)
             if a.team:
                 from . import sharing

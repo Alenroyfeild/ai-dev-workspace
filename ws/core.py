@@ -1622,7 +1622,7 @@ def task_new(root, task_id, title, objective='', branch='', repo=''):
         raise WsError(f'Task {task_id} already exists: {path.relative_to(root)}; use ws claim {task_id}, or choose another ID.')
     template = (vault(root) / 'Templates' / 'Task.md').read_text(encoding='utf-8')
     text = template.replace('{{id}}', task_id).replace('{{title}}', title).replace('{{date}}', now()[:10])
-    text = set_meta(text, {'format': TASK_FORMAT, 'branch': branch, 'repo': repo, 'scope': 'private'})
+    text = set_meta(text, {'id': task_id, 'format': TASK_FORMAT, 'branch': branch, 'repo': repo, 'scope': 'private'})
     if objective:
         text = set_section(text, 'Objective', plain_text(objective))
     with lock(root):
@@ -1701,16 +1701,17 @@ def task_list(root, metas=None):
         bad = conflicted(text)
         if bad: text = keep_ours(text)
         meta = parse_meta(text)
-        if not ID_RE.fullmatch(meta.get('id', path.stem)): continue  # a stray or hand-edited file must not break every brief
+        tid = path.stem  # commands find a record by its file name; a wrong id line is for ws validate, not a reason to fail
+        if not ID_RE.fullmatch(tid) or not ID_RE.fullmatch(meta.get('id', tid)): continue  # a stray or hand-edited file must not break every brief
         title = re.search(r'^# (.+)$', text, re.M)
-        if metas is not None and meta.get('id', path.stem) == path.stem: metas[path.stem] = meta
-        out.append({'id': meta.get('id', path.stem), 'title': title.group(1) if title else path.stem,
+        if metas is not None and meta.get('id', tid) == tid: metas[tid] = meta
+        out.append({'id': tid, 'title': title.group(1) if title else path.stem,
                     'status': 'conflicted' if bad else meta.get('status', 'unknown'),
                     'claimed_by': '' if bad else meta.get('claimed_by', ''),
-                    'claim': '' if bad else claim_note(root, meta.get('id', path.stem), meta),
+                    'claim': '' if bad else claim_note(root, tid, meta),
                     'branch': meta.get('branch', ''), 'next': section(text, 'Next action')[:200],
                     'depends_on': _deps(meta),
-                    **({'format_warning': newer_format_message(f"Task {meta.get('id', path.stem)}", task_format(meta)) + ' Shown read-only.'}
+                    **({'format_warning': newer_format_message(f'Task {tid}', task_format(meta)) + ' Shown read-only.'}
                        if task_format(meta) > TASK_FORMAT else {})})
     return out
 
@@ -2274,6 +2275,32 @@ def drop_replaced(text):
     return '\n'.join(l for l in text.splitlines() if not l.startswith('Replaced '))
 
 
+def _decision_texts(body):
+    """Full text of each explicit `Decision:` entry: indented lines continue it, a `Reason:` line does not."""
+    texts, continuing = [], False
+    for raw in _drop_captured(strip_private(body, '')).splitlines():
+        line = raw.strip()
+        if line.startswith('Decision:'): texts.append(line[len('Decision:'):]); continuing = True
+        elif line and (raw[:1] not in ' \t' or line.startswith('Reason:')): continuing = False
+        elif line and continuing: texts[-1] += ' ' + line
+    return [' '.join(t.split()) for t in texts]
+
+
+def _as_newest_decision(head, decision):
+    """Put the decision last, where readers look for the newest: one already saved moves there with its own lines, a new one is added."""
+    lines, texts = head.split('\n'), _decision_texts(head)
+    if texts[-1:] == [decision]: return head  # already the newest: later notes stay where they are
+    for i in reversed([i for i, l in enumerate(lines) if l.strip().startswith('Decision:')] if decision in texts else []):
+        end = i + 1
+        while end < len(lines) and (not lines[end].strip() or lines[end][:1] in ' \t' or lines[end].startswith('Reason:')): end += 1
+        while not lines[end - 1].strip(): end -= 1
+        entry, rest = lines[i:end], lines[:i] + lines[end:]
+        # The second check keeps a private or captured line with the same words where it is.
+        if _decision_texts('\n'.join(entry)) == [decision] and sorted(_decision_texts('\n'.join(rest)) + [decision]) == sorted(texts):
+            return '\n'.join(rest + entry).strip() if any(l.strip() for l in lines[end:]) else head
+    return '\n'.join(filter(None, (head, f'Decision: {decision}')))
+
+
 def _replace_decision(head, replaces, decision):
     """Rewrite the one matched `Decision:` line as a `Replaced` line (readers skip it); returns (head, old text)."""
     lines = head.split('\n')
@@ -2286,6 +2313,7 @@ def _replace_decision(head, replaces, decision):
         listing = ' '.join(f'{found.index(f) + 1}. {f[1]}' for f in shown[:10]) or '(the task has no decisions)'
         raise WsError(f'replaces (CLI: --replaces) {replaces!r} {"matches several decisions" if hits else "matches no decision"}; nothing saved. Use a number or longer text. Decisions: {listing}')
     i, old = hits[0]
+    if _decision_texts('\n'.join(lines[i:]))[:1] == [decision]: return head, None  # replaced by itself
     lines[i] = f'Replaced {now()[:10]} by: {decision[:60]} | was: {old}'
     return '\n'.join(lines), old
 
@@ -2323,10 +2351,15 @@ def remember(root, text, task_id=None, replaces=None):
         head, tail = _split_handoff(original)
         old = None
         if replaces and replaces.strip(): head, old = _replace_decision(head, replaces, decision)
-        text = set_section(original, 'Handoff', '\n'.join(filter(None, (head, f'Decision: {decision}'))) + ('\n\n' + tail if tail else ''))
-        atomic_write(path, set_meta(text, {'updated': now(), 'remembered_at': now()}))
-        refresh_native(root, locked=True)
-    return {'task': task_id, 'remembered': decision, **({'replaced': old} if old is not None else {})}
+        body = head + ('\n\n' + tail if tail else '')
+        # Decisions written by hand after a captured block are the newest ones, so the whole Handoff is reordered then.
+        new = _as_newest_decision(body, decision) if _decision_texts(tail) else _as_newest_decision(head, decision) + ('\n\n' + tail if tail else '')
+        saved = new == body
+        if old is not None or not saved:
+            text = set_section(original, 'Handoff', new)
+            atomic_write(path, set_meta(text, {'updated': now(), 'remembered_at': now()}))
+        refresh_native(root, locked=True)  # also when unchanged: it repairs a stale client file and writes only differences
+    return {'task': task_id, 'remembered': decision, **({'replaced': old} if old is not None else {}), **({'already_saved': True} if saved and old is None else {})}
 
 
 PROJECT_URL = 'https://github.com/Alenroyfeild/ai-dev-workspace'
@@ -5296,6 +5329,46 @@ def _team_checks(root):
         return None
 
 
+def instruction_file_report(root):
+    """Instruction files ws start recorded that a chosen assistant can no longer load, with the repair command or what to check first. Read-only."""
+    from . import codex_rules, repo, setup
+    found, mine = [], os.path.normcase(os.path.realpath(root))
+    def state_of(project, name):
+        try: data = repo.path(project, name).read_bytes().replace(repo.BOM, b'')  # path() refuses symlinks
+        except FileNotFoundError: return 'missing'
+        except (OSError, WsError): return 'unreadable'
+        if name == codex_rules.NAME: ok = codex_rules.SOURCE.encode() in data and b'prefix_rule(' in data
+        else: ok = any(os.path.normcase(os.path.realpath(line[len(repo.RULES_MARK):].decode('utf-8', 'replace').strip())) == mine for line in data.splitlines() if line.startswith(repo.RULES_MARK))
+        return '' if ok else 'no_block'
+    def kept(project, name, entry):  # ws start --undo keeps such a file, and the ws start after it cannot finish
+        try:
+            target = repo.path(project, name)
+            if not target.exists(): return False
+            return repo.stripped(name, target.read_bytes()) is None if name in repo.JSON_FILES else hashlib.sha256(target.read_bytes()).hexdigest() != entry['sha']
+        except (OSError, WsError): return True
+    def startable(project, branch):  # ws start stops at a done task, and at a branch with several tasks
+        try: task = repo.branch_task(root, project, branch)
+        except WsError: return False
+        return not any(t['id'] == task and t['status'] == 'done' for t in task_list(root))
+    for project in read_roots(root)[1:]:
+        try:
+            if not (project / repo.LINK).is_file(): continue
+            state = repo.load(project)
+            if state.get('complete') is False or os.path.normcase(os.path.realpath(state['workspace'])) != mine: continue
+            clients = state.get('assistants', ['claude', 'codex'])
+            for name, users in ((repo.CLAUDE_RULE, ('claude',)), (codex_rules.NAME, ('codex',)), ('.cursor/rules/ws-current-task.mdc', ('cursor',)), ('.github/copilot-instructions.md', ('copilot',)), ('GEMINI.md', ('gemini', 'antigravity'))):
+                if not (client := next((c for c in users if c in clients), None)) or name not in state['files'] or name == codex_rules.NAME and not codex_rules.wanted(repo.hook_packs(root), clients): continue
+                kind = state_of(project, name)
+                if not kind or name == repo.CLAUDE_RULE and not state_of(project, 'CLAUDE.local.md') or _git(project, 'ls-files', '--', name).stdout.strip(): continue  # CLAUDE.local.md: moved there
+                look = [n for n, entry in state['files'].items() if kept(project, n, entry)] + _git(project, 'ls-files', '--', *state['files']).stdout.split()
+                commands = repo.reconnect_commands(project, state) if not look and (branch := setup.branch(project)) and startable(project, branch) else []
+                command = ('; ' if WINDOWS else ' && ').join(commands) + ' --yes' if commands else ''
+                note = '' if command else f"look at {', '.join(dict.fromkeys(look))} first (changed, tracked or unreadable), so ws cannot safely redo the setup." if look else 'check the branch, its task (one per branch, reopen a done one) and .ws-start.json in that repo first.'
+                found.append(dict(repo=str(project), client=client, file=name, state=kind, command=command, note=note))
+        except (OSError, ValueError, TypeError, KeyError, WsError, subprocess.SubprocessError): continue  # a corrupt record must not crash doctor; ws start reports it
+    return found
+
+
 def doctor(root=None, mcp=False):
     """What is installed, what each plugged pack still needs, and recommended extras."""
     report = {'core': {'python3': True, 'git': bool(shutil.which('git'))}, 'packs': [], 'recommended': [],
@@ -5361,6 +5434,7 @@ def doctor(root=None, mcp=False):
         if report['codex_manual_pending']: report['codex_status'] = 'manual step pending'
         report['stale_hooks'] = repo.stale_hooks(root)
         report['unwired_hooks'] = repo.unwired_hooks(root)
+        report['repo_instruction_files'] = instruction_file_report(root)
         report['repo_hook_files'] = repo.hook_file_report(root)  # per started repo and client: ok, missing, unreadable or unwired
         report['claude_selected'] = repo.claude_selected(root)
         report['cli_found'] = cli_found()
