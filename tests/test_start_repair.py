@@ -255,6 +255,67 @@ class StartRepairTests(unittest.TestCase):
         self.assertEqual(self.start('--workspace', str(root), '--assistants', 'claude,codex')[0], 0)
         self.assertIn('Add retry test', self.run_ws('brief')[1])
 
+    def broken_setup(self, *args):
+        """A first setup that stopped before it imported anything."""
+        with mock.patch('ws.repo.memory_import.apply', side_effect=OSError('fixture interrupted import')):
+            self.assertEqual(self.start('--assistants', 'codex', *args)[0], 2)
+
+    def imported(self):
+        root = Path(json.loads((self.repo / '.ws-start.json').read_text(encoding='utf-8'))['workspace'])
+        return list((root / 'vault/Knowledge').glob('import-*.md'))
+
+    def answer(self, *replies, args=()):
+        seen, out, err = [], io.StringIO(), io.StringIO()
+        queue = list(replies)
+        def reply(*_):
+            seen.append(err.getvalue()); return queue.pop(0)
+        with mock.patch('builtins.input', reply), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(['start', *args])
+        return code, out.getvalue() + err.getvalue(), seen
+
+    def snapshot(self):
+        return {p.relative_to(self.repo).as_posix(): p.read_bytes() for p in self.repo.rglob('*') if p.is_file()}
+
+    def test_a_repair_keeps_no_import(self):
+        for drop in (False, True):  # a record from an older version has no import choice
+            with self.subTest(drop=drop):
+                self.broken_setup('--no-import')
+                if drop:
+                    record = json.loads((self.repo / '.ws-start.json').read_text(encoding='utf-8')); record.pop('import_memory', None)
+                    (self.repo / '.ws-start.json').write_text(json.dumps(record), encoding='utf-8')
+                code, output, seen = self.answer('y', 'y', 'y')
+                self.assertEqual((code, len(seen)), (0, 1), output)
+                self.assertEqual(self.imported(), [], output)
+                self.assertEqual(self.start('--undo')[0], 0)
+
+    def test_a_repair_asks_separately_before_importing(self):
+        question = 'Also import these files into private memory? The repair works without it. [y/N] '
+        for replies, wanted in ((('y', 'n'), False), (('y', ''), False), (('y', 'y'), True)):
+            with self.subTest(replies=replies):
+                self.broken_setup()
+                code, output, seen = self.answer(*replies)
+                self.assertEqual((code, len(seen)), (0, 2), output)
+                self.assertIn('AGENTS.md', seen[1]); self.assertIn(question, output)
+                self.assertEqual(bool(self.imported()), wanted, output)
+                for path in self.imported(): path.unlink()
+                self.assertEqual(self.start('--undo')[0], 0)
+        self.broken_setup()
+        code, out, err = self.start()
+        self.assertEqual(code, 0, out + err)
+        self.assertIn('This repair imports no memory; to import it, run `ws start --undo`, then `ws start`.', err)
+        self.assertEqual(self.imported(), [])
+
+    def test_a_repair_shows_its_plan_before_it_asks_or_changes_anything(self):
+        self.broken_setup()
+        (self.repo / CODEX).unlink()
+        before = self.snapshot()
+        code, out, err = self.run_ws('start', '--dry-run')
+        self.assertEqual((code, self.snapshot()), (0, before), out + err)
+        self.assertIn(CODEX, err); self.assertIn('+++ ', err)
+        code, output, seen = self.answer('n', args=('--diff',))
+        self.assertEqual(self.snapshot(), before, output)
+        self.assertEqual(len(seen), 1); self.assertIn('+++ ', seen[0]); self.assertIn(CODEX, seen[0])
+
     def test_session_start_requires_hook_mode_and_keeps_other_user_hooks(self):
         self.full()
         path = self.repo / CODEX

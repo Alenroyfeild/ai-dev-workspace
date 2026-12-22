@@ -1,0 +1,1 @@
+Fixed: repairing an interrupted `ws start` no longer imports memory on its own (it keeps `--no-import`, and asks separately when the first setup was going to import), and it shows its plan, with `--dry-run` and `--diff` too, before it asks or changes anything.
