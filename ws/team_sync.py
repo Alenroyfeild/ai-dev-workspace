@@ -7,6 +7,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 from . import cards, core, knowledge, sharing, team
@@ -14,19 +15,41 @@ from . import cards, core, knowledge, sharing, team
 AUTO_DEADLINE = contextvars.ContextVar('team_auto_deadline', default=None)
 
 HINT = 'Resolve manually in .ws/team, retain local files, then preview ws sync again; never reset/force-push.'
+RUNNING = 'Team folder is still being updated; Git keeps running in the background. Run ws sync --pull-only later.'
+LOCKED = ('Team folder is still being updated, or an earlier update was stopped: .ws/team/.git/index.lock exists. '
+          'Run ws sync --pull-only later; remove that file only if no Git is running there.')
+
+
+class Updating(core.WsError):
+    """Another or an unfinished Git update holds the team folder."""
+
+
+def _finish(command, env, wait):
+    """Run a Git step that writes the team folder. It is never stopped: it has its own session and no pipe of ours,
+    and after `wait` seconds it is left running, so a hook can answer and no half-written update or stray lock remains."""
+    detach = {'creationflags': subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW} if os.name == 'nt' else {'start_new_session': True}
+    process = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, **detach)
+    reaper = threading.Thread(target=process.wait, daemon=True)  # reaps in long-lived processes; never delays exit
+    reaper.start(); reaper.join(wait)
+    if reaper.is_alive(): raise Updating(RUNNING)
+    if process.returncode: raise subprocess.CalledProcessError(process.returncode, command)
+    return ''
 
 
 def _git(clone, *args, data=None, index=None, finish=False):
-    """Run git in the clone. finish=True: the automatic deadline decides only whether this step starts; killing git while it writes leaves index.lock."""
+    """Run git in the clone. finish=True (no output): the automatic deadline decides whether this step starts and how long
+    we wait for it, never whether Git is stopped; killing git while it writes leaves index.lock."""
     deadline = AUTO_DEADLINE.get(); remaining = deadline-time.monotonic() if deadline is not None else 30
     if remaining <= 0: raise core.WsError('Automatic team pull timed out; run ws sync --pull-only manually.')
     env = dict(os.environ)
     for key in ('GIT_DIR','GIT_WORK_TREE','GIT_COMMON_DIR','GIT_INDEX_FILE','GIT_OBJECT_DIRECTORY','GIT_ALTERNATE_OBJECT_DIRECTORIES','GIT_NAMESPACE'): env.pop(key,None)
     env['GIT_OPTIONAL_LOCKS'] = '0'  # a status call that is cut short must not leave index.lock either
     if index: env['GIT_INDEX_FILE'] = str(index)
+    command = ['git','-c','core.hooksPath='+os.devnull,'-c','commit.gpgSign=false','-C',str(clone),*args]
     try:
-        return subprocess.run(['git','-c','core.hooksPath='+os.devnull,'-c','commit.gpgSign=false',
-            '-C',str(clone),*args], input=data.encode('utf-8') if data is not None else None, env=env, capture_output=True, check=True, timeout=30 if finish else min(30,remaining)).stdout.decode('utf-8')
+        # One second past the deadline at most: all Git steps of a session-start hook then fit well inside its 10 s.
+        if finish: return _finish(command, env, 30 if deadline is None else remaining+1)
+        return subprocess.run(command, input=data.encode('utf-8') if data is not None else None, env=env, capture_output=True, check=True, timeout=min(30,remaining)).stdout.decode('utf-8')
     except (OSError, UnicodeError, subprocess.SubprocessError): raise core.WsError('Team sync Git operation stopped. '+HINT)
 
 
@@ -50,6 +73,7 @@ def _pull(clone, head):
     index=clone/'INDEX.md'; saved=index.read_bytes() if index.is_file() else None
     dropped=_discard_index(clone)
     try: _git(clone,'merge','--ff-only','--no-edit','FETCH_HEAD',finish=True)
+    except Updating: raise  # Git is still writing: touch nothing
     except core.WsError:
         if dropped and saved is not None: index.write_bytes(saved)  # the failed pull must not lose the local index
         dirty={e[3:] for e in _git(clone,'status','--porcelain=v1','-z','--untracked-files=all').split('\0') if e}
@@ -77,6 +101,7 @@ def _view(root, pull, read_only=False):
     if not link or link.get('path')!='.ws/team': raise core.WsError('Link a team first: run `ws team link <private-repo>`, or `ws team init <private-repo>` to create one.')
     metadata=sharing._safe(root,clone/'.git')
     if not metadata.is_dir(): raise core.WsError('Team clone requires its own Git directory; retain files and link again.')
+    if (metadata/'index.lock').exists(): raise Updating(LOCKED)
     common=Path(_git(clone,'rev-parse','--git-common-dir').strip())
     if not common.is_absolute(): common=clone/common
     if common.resolve()!=metadata or Path(_git(clone,'rev-parse','--show-toplevel').strip()).resolve()!=clone:
