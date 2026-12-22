@@ -2953,7 +2953,7 @@ def _link_problem(root, checkout, notes):
     try:
         if link.is_symlink() or not link.is_file(): return 'broken'
         target = json.loads(retry_file_access(link.read_text, encoding='utf-8-sig'))['workspace']
-        if noted and Path(target).resolve() != root: return 'missing'
+        if noted and (there := Path(target).resolve()) != root and there.exists(): return 'missing'  # gone: the workspace was moved here
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, RecursionError): return 'broken'
     return ''
 

@@ -126,6 +126,17 @@ class TaskProofTests(unittest.TestCase):
         self.ok(self.ws(self.a, 'start', '--yes', '--no-import', '--workspace', str(self.mem)))
         self.assertIn(TEXT, self.ok(self.ws(self.a, 'brief')))
 
+    def test_a_moved_workspace_keeps_working_and_a_link_to_another_one_does_not(self):
+        moved = self.tmp / 'mem-moved'
+        self.mem.rename(moved)
+        self.mem, self.env['WS_ROOT'] = moved, str(moved)
+        self.assertIn(TEXT, self.ok(self.ws(self.a, 'brief')))
+        self.ok(self.ws(self.a, 'remember', 'After the move'))
+        self.check(self.a, True)
+        self.refused(self.repo('b'), 'is not in the workspace')
+        (self.tmp / 'mem').mkdir()  # a folder at the linked place again: this checkout belongs to that one
+        self.refused(self.a, 'is missing')
+
     def test_a_broken_link_is_refused_and_named(self):
         link = self.a / '.ws-start.json'
         link.write_text('{', encoding='utf-8')
