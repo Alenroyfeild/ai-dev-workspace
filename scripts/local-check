@@ -20,17 +20,36 @@ def git(*args, cwd=None):
 
 
 def prepare(folder):
-    """A clone that this script made; a folder that holds anything else is left alone."""
-    clone = folder / 'clone'
-    if not clone.exists():
-        folder.mkdir(parents=True, exist_ok=True)
+    """The clone and its lock. Only a clone that this script made here is used, because each run cleans it."""
+    clone, mark = folder / 'clone', folder / 'clone' / '.git' / 'made-by-local-check'
+    folder.mkdir(parents=True, exist_ok=True)
+    lock = only_one(folder)
+    if not os.path.lexists(clone):
         print('First run: cloning into', clone, flush=True)
         git('clone', '-q', '--no-checkout', URL, str(clone))
-    try: made_here = git('config', '--local', 'remote.origin.url', cwd=clone) == URL
-    except (RuntimeError, OSError): made_here = False
-    if not made_here: raise RuntimeError(f'{clone} is not a clone made by this script; choose another --folder.')
+        mark.write_text(str(clone), encoding='utf-8')
+    try: made_here = clone.resolve() == clone and mark.read_text(encoding='utf-8') == str(clone)
+    except (OSError, ValueError): made_here = False
+    if not made_here: raise RuntimeError(f'{clone} was not made by this script and stays as it is; choose another --folder.')
     (folder / 'results').mkdir(exist_ok=True)
-    return clone
+    return clone, lock
+
+
+def only_one(folder):
+    """Two runs in one folder would change each other's files. The system frees the lock when the program ends."""
+    lock = open(folder / 'lock', 'a+', encoding='utf-8')
+    try:
+        if os.name == 'nt':
+            import msvcrt
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        lock.close()
+        raise RuntimeError(f'another local-check is using {folder}; wait for it or choose another --folder.') from None
+    return lock
 
 
 def stay_awake(on):
@@ -77,7 +96,10 @@ def main():
     if os.name == 'nt': os.system('chcp 65001 >NUL')  # as on GitHub
     kind = f"{platform.system()}-{platform.machine()}-py{sys.version_info[0]}.{sys.version_info[1]}"
     print(f"{kind}, {git('--version')}, {args.j} at a time, branch {args.branch}", flush=True)
-    try: clone, seen, ok = prepare(args.folder.expanduser().resolve()), None, True
+    seen, ok = None, True
+    try:
+        for name in git('rev-parse', '--local-env-vars').split(): os.environ.pop(name, None)  # GIT_DIR of a caller, a hook for example
+        clone, lock = prepare(args.folder.expanduser().resolve())  # the lock is held until this program ends
     except (RuntimeError, OSError, subprocess.TimeoutExpired) as e: print('local-check:', e); return 2
     while True:
         try:
