@@ -14,9 +14,13 @@ class FrontDoorTests(unittest.TestCase):
         self.assertIsNotNone(more, 'add the More: link after the walkthrough')
         self.assertLessEqual(more + 1, 80)
         first = '\n'.join(lines[:more])
-        for command in ('pip install ai-dev-workspace', 'ws start --dry-run', 'ws start',
+        for command in ('pipx install ai-dev-workspace && ws demo', 'ws start --dry-run', 'ws start',
                         'ws remember', 'ws checkpoint', 'ws brief'):
             self.assertIn(command, first)
+        self.assertIn('docs/TUTORIAL.md#1-install-and-make-a-demo-repo', first)
+        tutorial = (ROOT / 'docs/TUTORIAL.md').read_text(encoding='utf-8')
+        self.assertIn('python3 -m venv', tutorial)
+        self.assertIn('pip install ai-dev-workspace', tutorial)
 
     def test_preview_and_experimental_table_rows_move_to_advanced(self):
         text = (ROOT / 'README.md').read_text(encoding='utf-8')
