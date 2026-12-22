@@ -1,13 +1,29 @@
 import json
 import unittest
 import test_start
-from ws import core
+from ws import core, repo
 
 
 class RefreshTests(unittest.TestCase):
     setUp = test_start.StartTests.setUp
     start = test_start.StartTests.start
     age_setup = test_start.StartTests.age_setup
+
+    def test_codex_session_start_limit_is_added_on_upgrade_and_both_forms_are_wired(self):
+        self.start('--yes')
+        target = self.repo / '.codex/hooks.json'
+        root = core.find_root()
+        state = lambda: repo.hook_file_state(self.repo.resolve(), root, 'codex', False)[0]
+        handler = lambda: json.loads(target.read_text(encoding='utf-8'))['hooks']['SessionStart'][0]['hooks'][0]
+        self.assertEqual(handler()['additionalContextLimit'], 10000)
+        self.assertEqual(state(), 'ok')
+        old = json.loads(target.read_text(encoding='utf-8'))
+        del old['hooks']['SessionStart'][0]['hooks'][0]['additionalContextLimit']
+        self.age_setup('.codex/hooks.json', (json.dumps(old, indent=2) + '\n').encode())
+        self.assertEqual(state(), 'ok')  # doctor accepts the form 0.4.1 wrote
+        self.assertEqual(self.start('--yes')[0], 0)
+        self.assertEqual(handler()['additionalContextLimit'], 10000)
+        self.assertEqual(state(), 'ok')
 
     def test_replaced_hooks_are_named_in_preview(self):
         self.start('--yes')
