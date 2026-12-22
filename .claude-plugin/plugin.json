@@ -1,7 +1,7 @@
 {
   "name": "ai-dev-workspace",
   "displayName": "AI Dev Workspace",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "Reopen your branch handoff in Claude Code. Recover branch decisions, next steps, and dead ends from local Markdown. Repo-marketplace Preview; requires the ws CLI and ws start.",
   "icon": "./assets/icon.png",
   "author": {

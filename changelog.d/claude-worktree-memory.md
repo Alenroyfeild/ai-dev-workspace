@@ -1,1 +1,0 @@
-Added: Git worktrees of one repository share one private workspace: `ws` works in a linked worktree without its own setup, `ws start` there joins the same memory, and a branch keeps its task when it moves to another worktree.

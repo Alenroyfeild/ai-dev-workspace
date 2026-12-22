@@ -1,1 +1,0 @@
-Fixed: `ws start --undo` now takes the `ws` hooks and MCP entry out of tracked JSON and Codex config files that only `ws` wrote, and where something of `ws` stays in a tracked file the last line names it instead of saying all wiring was removed.

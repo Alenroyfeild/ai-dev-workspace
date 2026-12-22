@@ -13,6 +13,13 @@ See [Experimental features](EXPERIMENTAL.md) for the full list and its limits.
 
 See [Long runs](LONG-RUNS.md) for using workspace checkpoints with the Claude Code Ralph Loop plugin.
 
+## Commands added in 0.4.2
+
+Reference for the 0.4.2 reports; full syntax is in [CLI commands](COMMANDS.md).
+
+- `ws status` and `ws doctor` show per assistant when a session hook last handed over the brief and for which task. This records that it was printed, not that the model read it.
+- `ws status --versions` reports local CLI, workspace and repo wiring versions without changing files or checking the network.
+
 ## Commands added in 0.4.0
 
 Reference for the 0.4.0 commands and options that are not in the five-command quick start; full syntax is in [CLI commands](COMMANDS.md).

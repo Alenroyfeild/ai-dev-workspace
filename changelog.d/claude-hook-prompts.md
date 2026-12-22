@@ -1,1 +1,0 @@
-Fixed: the Claude Code paste guard no longer blocks large subagent reports, reminders or messages from other sessions, and `Stop` no longer asks for a checkpoint while background work or a one-time wakeup is pending and the task had a `ws checkpoint` or `ws remember` in the last 30 minutes (a claim alone does not count).

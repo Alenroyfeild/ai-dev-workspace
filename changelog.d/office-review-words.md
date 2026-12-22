@@ -1,1 +1,0 @@
-Changed: the docs ask for what was ruled out after a restart, offer `ws start --undo --delete-memory` instead of deleting memory by hand, say "configured" for `ws doctor`, and the Claude plugin text and feedback form use plainer words.

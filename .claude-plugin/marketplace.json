@@ -9,7 +9,7 @@
       "name": "ai-dev-workspace",
       "source": "./",
       "description": "Reopen your branch handoff in Claude Code. Recover branch decisions, next steps, and dead ends from local Markdown. Repo-marketplace Preview; requires the ws CLI and ws start.",
-      "version": "0.4.1",
+      "version": "0.4.2",
       "category": "Productivity",
       "tags": [
         "memory",
