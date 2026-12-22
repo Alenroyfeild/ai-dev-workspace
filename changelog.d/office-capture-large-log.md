@@ -1,1 +1,1 @@
-Fixed: automatic capture keeps working on session logs above 50 MB by reading the last 20 MB, keeps what the session already saved, and tells you once (at Stop, Claude Code and Codex) when it had to skip.
+Fixed: automatic capture keeps working on session logs above 50 MB by taking text from the last 20 MB, keeps what the session already saved, and tells you once (at Stop, Claude Code and Codex) when it had to skip.
