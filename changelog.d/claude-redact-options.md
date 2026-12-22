@@ -1,0 +1,1 @@
+Fixed: `ws check` no longer saves or prints the value of secret options such as `--password VALUE`, `--token VALUE` or `curl -u name:VALUE`; free text in `--next` and `--note`, and the output of your command, are not covered by this.

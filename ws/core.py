@@ -363,23 +363,77 @@ def shown(text, limit=None):
     return text if limit is None or len(text) <= limit else text[:limit] + '...'
 
 
-SECRET_FLAG_RE = re.compile(r'(?i)key|token|secret|passw|auth|credential')
+SECRET_FLAG_RE = re.compile(r'(?i)key|token|secret|passw|auth(?!or(?!i[sz]))|credential')  # `--author` is not auth
+_NOT_A_SECRET_RE = re.compile(r'(?i)[-_](?:file|path|dir|type|name|stdin)$')  # names where the secret is, not the secret
+_COUNT_FLAG_RE = re.compile(r'(?i)^--?(?:max|min)[-_]|[-_](?:limit|length|size|count)$')  # hidden unless the value is a number
+_CURL_USER_RE = re.compile(r'^(?:--(?:proxy-)?user(?:=|$)|-[#012346aBfgGiIjJklLMnNOpqRsSvVZ]*[uU])')  # `-u`, `-sSu`, `-uNAME:PW`
+_MYSQL = {'mysql', 'mysqladmin', 'mysqldump', 'mariadb', 'mariadb-admin', 'mariadb-dump'}
+_SCRIPT_FLAG_RE = re.compile(r'(?i)^(?:-[a-z]*c|/c|-command)$')  # the next argument is a command line of its own
+
+
+def _hidden_script(text):
+    """`text`, a whole command line in one argument, with its secret option values hidden; unchanged when it has none."""
+    lex = shlex.shlex(text, posix=True, punctuation_chars=True)
+    lex.whitespace_split, lex.commenters = True, ''
+    try: words = list(lex)
+    except ValueError:  # unbalanced quotes: the values cannot be told apart
+        return '[REDACTED]' if SECRET_FLAG_RE.search(text) or re.search(r'(?:^|\s)(?:-[A-Za-z]*[uUp]|--(?:proxy-)?user)', text) else text
+    hidden = hide_argv(words)
+    return text if hidden == words else ' '.join(w if '[REDACTED]' in w or not w.strip('();<>|&') else shlex.quote(w) for w in hidden)
+
+
+def hide_argv(args):
+    """A command line with the values of its secret options replaced, everything else as given. Secret-named flags (a flag
+    whose name holds key, token, secret, passw, auth or credential) hide `--flag=VALUE`, and the next argument of
+    `--flag VALUE` unless it starts with `-` (that is another flag, not a value). After curl, `-u/-U/--user/--proxy-user`
+    hide the password of `name:password`; `docker login -p`, `sshpass -p` and `mysql -pVALUE` hide the value. A command
+    line in one argument (`sh -c "..."`) is read the same way."""
+    out, hide, programs, previous = [], '', set(), ''
+    password = lambda value: value.partition(':')[0] + ':[REDACTED]' if value.partition(':')[2] else value
+    for arg in args:
+        if not isinstance(arg, str):
+            out.append(arg); hide = previous = ''; continue
+        if arg and not arg.strip('();<>|&'): hide = ''  # a shell operator in a script ends the command
+        script = (len(args) == 1 or _SCRIPT_FLAG_RE.search(previous)) and any(c.isspace() for c in arg)
+        previous = arg
+        flag = arg.startswith('-')
+        if hide == 'user':
+            out.append(password(arg)); hide = ''; continue
+        if hide and not flag:
+            out.append('[REDACTED]'); hide = ''; continue
+        hide = ''
+        if script:
+            out.append(_hidden_script(arg)); continue
+        if not flag:
+            programs.add(re.split(r'[\\/]', arg)[-1].lower().removesuffix('.exe'))
+        takes_p = 'sshpass' in programs or {'docker', 'podman'} & programs and 'login' in programs
+        if 'curl' in programs and (user := _CURL_USER_RE.match(arg)):
+            value = arg[user.end():]
+            if value: out.append(user[0] + password(value))
+            else: out.append(arg); hide = '' if arg.endswith('=') else 'user'
+            continue
+        if arg.startswith('-p') and (takes_p or len(arg) > 2 and _MYSQL & programs):
+            if len(arg) > 2: out.append('-p[REDACTED]')
+            else: out.append(arg); hide = 'value'
+            continue
+        name, equals, value = arg.partition('=') if flag else ('', '', '')
+        secret = flag and bool(SECRET_FLAG_RE.search(name)) and not _NOT_A_SECRET_RE.search(name)
+        if secret and _COUNT_FLAG_RE.search(name):
+            following = value if equals else next(iter(args[len(out) + 1:]), '')
+            secret = not str(following).isdigit()
+        out.append(f'{name}=[REDACTED]' if secret and equals else arg)
+        if secret and not equals: hide = 'value'
+    return out
 
 
 def shown_argv(args, limit=200):
-    """`shown` for each argument of a command line. Secret-named flags (a flag whose name holds key, token, secret, passw,
-    auth or credential) hide their value: `--flag=VALUE` prints `--flag=[REDACTED]` whatever the length, and in `--flag VALUE`
-    the next argument is hidden unless it starts with `-` (that is another flag, not a value)."""
-    out, hide = [], False
-    for arg in args:
-        flag = isinstance(arg, str) and arg.startswith('-')
-        name, equals, _ = arg.partition('=') if flag else ('', '', '')
-        secret = flag and bool(SECRET_FLAG_RE.search(name))
-        if hide and isinstance(arg, str) and not flag: out.append('[REDACTED]')
-        elif secret and equals: out.append(f'{name}=[REDACTED]')
-        else: out.append(shown(arg, limit))
-        hide = secret and not equals
-    return out
+    """`shown` for each argument of a command line, after `hide_argv` has hidden the secret option values."""
+    return [shown(arg, limit) for arg in hide_argv(args)]
+
+
+def command_text(args):
+    """A command line as one string that may be saved or printed. Only for reading: never run it."""
+    return redact(strip_private(shlex.join(hide_argv(args))))
 
 
 def shown_tree(value, limit=500):

@@ -6,7 +6,6 @@ import functools
 import glob
 import os
 import re
-import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -370,13 +369,17 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         else:
             code, log_ref = _stream_tail(root, task_id, command, tail)
     except CommandNotStarted as exc:
-        detail = core.redact(str(exc.__cause__ or exc))
+        cause = exc.__cause__ or exc
+        if core.hide_argv(command[:1]) != command[:1]:  # one quoted command line: the error would repeat it, secret and all
+            detail = getattr(cause, 'strerror', None) or type(cause).__name__
+        else:
+            detail = core.redact(str(cause))
         hint = ' Pass the words unquoted after --.' if len(command) == 1 and any(c.isspace() for c in command[0]) else ''
         print(f'ws check: command did not start: {detail}; nothing ran and nothing was saved.{hint}', file=sys.stderr)
         return 127
     note_values = dict(notes or {})
     if code:
-        detail = core.redact(core.strip_private(shlex.join(command)))[:160]
+        detail = core.command_text(command)[:160]
         note_values['Failures'] = f'Check failed with exit code {code}: {detail}'
     status = 'in_progress'
     try:
@@ -384,7 +387,7 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         if after.get('conflicted'):
             raise core.WsError(core.conflict_hint(task_id))
         sha = expected_sha if expected_sha is not None else after['sha']
-        detail = " ".join(core.redact(core.strip_private(shlex.join(command))).splitlines())[:160]
+        detail = " ".join(core.command_text(command).splitlines())[:160]
         head = core._task_git(root, task_id, 'rev-parse', 'HEAD').strip()
         stamp = core.now().replace('+00:00', 'Z')
         if code == 0:
