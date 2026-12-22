@@ -2264,6 +2264,32 @@ def drop_replaced(text):
     return '\n'.join(l for l in text.splitlines() if not l.startswith('Replaced '))
 
 
+def _decision_texts(body):
+    """Full text of each explicit `Decision:` entry: indented lines continue it, a `Reason:` line does not."""
+    texts, continuing = [], False
+    for raw in _drop_captured(strip_private(body, '')).splitlines():
+        line = raw.strip()
+        if line.startswith('Decision:'): texts.append(line[len('Decision:'):]); continuing = True
+        elif line and (raw[:1] not in ' \t' or line.startswith('Reason:')): continuing = False
+        elif line and continuing: texts[-1] += ' ' + line
+    return [' '.join(t.split()) for t in texts]
+
+
+def _as_newest_decision(head, decision):
+    """Put the decision last, where readers look for the newest: one already saved moves there with its own lines, a new one is added."""
+    lines, texts = head.split('\n'), _decision_texts(head)
+    if texts[-1:] == [decision]: return head  # already the newest: later notes stay where they are
+    for i in reversed([i for i, l in enumerate(lines) if l.strip().startswith('Decision:')] if decision in texts else []):
+        end = i + 1
+        while end < len(lines) and (not lines[end].strip() or lines[end][:1] in ' \t' or lines[end].startswith('Reason:')): end += 1
+        while not lines[end - 1].strip(): end -= 1
+        entry, rest = lines[i:end], lines[:i] + lines[end:]
+        # The second check keeps a private or captured line with the same words where it is.
+        if _decision_texts('\n'.join(entry)) == [decision] and sorted(_decision_texts('\n'.join(rest)) + [decision]) == sorted(texts):
+            return '\n'.join(rest + entry).strip() if any(l.strip() for l in lines[end:]) else head
+    return '\n'.join(filter(None, (head, f'Decision: {decision}')))
+
+
 def _replace_decision(head, replaces, decision):
     """Rewrite the one matched `Decision:` line as a `Replaced` line (readers skip it); returns (head, old text)."""
     lines = head.split('\n')
@@ -2276,6 +2302,7 @@ def _replace_decision(head, replaces, decision):
         listing = ' '.join(f'{found.index(f) + 1}. {f[1]}' for f in shown[:10]) or '(the task has no decisions)'
         raise WsError(f'replaces (CLI: --replaces) {replaces!r} {"matches several decisions" if hits else "matches no decision"}; nothing saved. Use a number or longer text. Decisions: {listing}')
     i, old = hits[0]
+    if _decision_texts('\n'.join(lines[i:]))[:1] == [decision]: return head, None  # replaced by itself
     lines[i] = f'Replaced {now()[:10]} by: {decision[:60]} | was: {old}'
     return '\n'.join(lines), old
 
@@ -2313,10 +2340,15 @@ def remember(root, text, task_id=None, replaces=None):
         head, tail = _split_handoff(original)
         old = None
         if replaces and replaces.strip(): head, old = _replace_decision(head, replaces, decision)
-        text = set_section(original, 'Handoff', '\n'.join(filter(None, (head, f'Decision: {decision}'))) + ('\n\n' + tail if tail else ''))
-        atomic_write(path, set_meta(text, {'updated': now(), 'remembered_at': now()}))
-        refresh_native(root, locked=True)
-    return {'task': task_id, 'remembered': decision, **({'replaced': old} if old is not None else {})}
+        body = head + ('\n\n' + tail if tail else '')
+        # Decisions written by hand after a captured block are the newest ones, so the whole Handoff is reordered then.
+        new = _as_newest_decision(body, decision) if _decision_texts(tail) else _as_newest_decision(head, decision) + ('\n\n' + tail if tail else '')
+        saved = new == body
+        if old is not None or not saved:
+            text = set_section(original, 'Handoff', new)
+            atomic_write(path, set_meta(text, {'updated': now(), 'remembered_at': now()}))
+        refresh_native(root, locked=True)  # also when unchanged: it repairs a stale client file and writes only differences
+    return {'task': task_id, 'remembered': decision, **({'replaced': old} if old is not None else {}), **({'already_saved': True} if saved and old is None else {})}
 
 
 PROJECT_URL = 'https://github.com/Alenroyfeild/ai-dev-workspace'
