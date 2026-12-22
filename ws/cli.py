@@ -287,6 +287,24 @@ def claude_tool_calls(transcript_path):
     return None if uses is None else len(uses)
 
 
+# Claude Code also runs UserPromptSubmit for turns it starts itself, and the hook input names no source.
+HARNESS_TAG_RE = re.compile(r'<(task-notification|system-reminder|agent-message)(?=[\s>])')
+
+
+def harness_prompt(prompt):
+    """True for a prompt no person typed: a wrapper at the very start, with its closing tag, or another session's message."""
+    if prompt.startswith('Another Claude session sent a message'): return True
+    tag = HARNESS_TAG_RE.match(prompt)
+    return bool(tag) and f'</{tag.group(1)}>' in prompt
+
+
+def waiting_on_background(payload):
+    """True when Claude's Stop input lists a background task or a one-time wakeup; a recurring cron is not waiting."""
+    tasks, crons = payload.get('background_tasks'), payload.get('session_crons')
+    return (isinstance(tasks, list) and any(isinstance(entry, dict) for entry in tasks)
+            or isinstance(crons, list) and any(isinstance(entry, dict) and entry.get('recurring') is False for entry in crons))
+
+
 def claude_tool_uses(transcript_path):
     """Return Claude Code tool_use blocks, or None when the transcript is unusable."""
     if not isinstance(transcript_path, str) or not transcript_path:
@@ -1092,7 +1110,9 @@ def _main(argv=None):
                 if payload.get('hook_event_name') == 'Stop':
                     uses = claude_tool_uses(payload.get('transcript_path'))
                     idle = uses == []
-                    message = message or unrecorded_work(root, uses or [])
+                    if waiting_on_background(payload) and core.saved_recently(root, core.sole_local_claim(root)):
+                        message = core.repeat_guard(root)  # not done yet and saved lately: ask at a later stop
+                    else: message = message or unrecorded_work(root, uses or [])
                     out({'decision': 'block', 'reason': message} if message and not payload.get('stop_hook_active') and not idle else {})
                 elif payload.get('hook_event_name') == 'PreCompact' and message:
                     stale = re.fullmatch(r'Please checkpoint (' + core.ID_RE.pattern + r') with its current progress and exact next action before stopping\.', message)
@@ -1305,7 +1325,7 @@ def _main(argv=None):
                     out({}); return 0
                 prompt = payload.get('prompt', '')
                 lines = prompt.splitlines() if isinstance(prompt, str) else []
-                if not core.prompt_is_large(prompt) or lines and lines[0].strip() == '!raw':
+                if not core.prompt_is_large(prompt) or lines and lines[0].strip() == '!raw' or a.client == 'claude' and harness_prompt(prompt):
                     out({}); return 0
                 try:
                     path = core.paste_save(root, prompt)['path'].relative_to(root).as_posix()

@@ -4023,18 +4023,32 @@ def nudge(root, session_id=None):
     for task in task_list(root):
         if not task['claimed_by']:
             continue
-        meta = task_read(root, task['id'], ['Next action'])['meta']
-        dates = []
-        for value in (meta.get('claimed_at'), meta.get('checkpoint_at')):
-            try:
-                stamp = datetime.datetime.fromisoformat(value or '')
-                if stamp.tzinfo:
-                    dates.append(stamp)
-            except ValueError:
-                pass
-        if dates and (current - max(dates)).total_seconds() >= 1800:
+        saved = _last_save(task_read(root, task['id'], ['Next action'])['meta'])
+        if saved and (current - saved).total_seconds() >= SAVE_DUE_SECONDS:
             return f"Please checkpoint {task['id']} with its current progress and exact next action before stopping."
     return ''
+
+
+SAVE_DUE_SECONDS = 1800
+
+
+def _last_save(meta):
+    """The latest readable claim or checkpoint time of a task record, or None."""
+    dates = []
+    for value in (meta.get('claimed_at'), meta.get('checkpoint_at')):
+        try:
+            stamp = datetime.datetime.fromisoformat(value or '')
+            if stamp.tzinfo:
+                dates.append(stamp)
+        except ValueError:
+            pass
+    return max(dates, default=None)
+
+
+def saved_recently(root, task_id):
+    """True when the task was claimed or checkpointed within the last 30 minutes."""
+    saved = task_id and _last_save(task_read(root, task_id, ['Next action'])['meta'])
+    return bool(saved) and (datetime.datetime.fromisoformat(now()) - saved).total_seconds() < SAVE_DUE_SECONDS
 
 
 def feedback_add(root, text, kind='idea', source='user'):
