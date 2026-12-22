@@ -71,6 +71,24 @@ class LocalCheckTests(unittest.TestCase):
         except OSError: self.skipTest('no permission to make a link')
         self.keeps(self.tmp / 'linked')
 
+    def test_a_link_inside_its_folder_is_refused(self):
+        self.main()
+        clone, away = self.folder / 'clone', self.tmp / 'away'
+        clone.rename(away)
+        shutil.copytree(self.hub / 'tests', clone / 'tests')
+        try: (clone / '.git').symlink_to(away / '.git', target_is_directory=True)
+        except OSError: self.skipTest('no permission to make a link')
+        self.keeps(self.folder)
+
+    def test_results_never_go_through_a_link(self):
+        self.main()
+        shutil.rmtree(self.folder / 'results')
+        (self.tmp / 'mine').mkdir()
+        try: (self.folder / 'results').symlink_to(self.tmp / 'mine', target_is_directory=True)
+        except OSError: self.skipTest('no permission to make a link')
+        self.assertEqual(self.main()[0], 2)
+        self.assertEqual(list((self.tmp / 'mine').iterdir()), [])
+
     def keeps(self, folder):
         (folder / 'clone/tests/test_one.py').write_text('my change', encoding='utf-8')
         (folder / 'clone/new.txt').write_text('my note', encoding='utf-8')

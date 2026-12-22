@@ -28,8 +28,10 @@ def prepare(folder):
         print('First run: cloning into', clone, flush=True)
         git('clone', '-q', '--no-checkout', URL, str(clone))
         mark.write_text(str(clone), encoding='utf-8')
-    try: made_here = clone.resolve() == clone and mark.read_text(encoding='utf-8') == str(clone)
-    except (OSError, ValueError): made_here = False
+    try:  # no link or junction anywhere on the way: a link would lead the cleaning, or a result file, to another place
+        real = all(p.resolve() == p for p in (clone, mark.parent, mark, folder / 'results'))
+        made_here = real and mark.read_text(encoding='utf-8') == str(clone)
+    except (OSError, ValueError, RuntimeError): made_here = False
     if not made_here: raise RuntimeError(f'{clone} was not made by this script and stays as it is; choose another --folder.')
     (folder / 'results').mkdir(exist_ok=True)
     return clone, lock
