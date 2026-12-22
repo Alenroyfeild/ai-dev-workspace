@@ -2,7 +2,7 @@
 
 When you switch between Claude Code and Codex on the same project, each assistant starts fresh. Decisions made in one session get lost in the other, leading to repeated questions, conflicting approaches, or discarded conventions.
 
-`ai-dev-workspace` connects both tools to a shared, local Markdown memory vault. Both assistants receive the same task brief, remember saved decisions, and know what not to retry.
+`ai-dev-workspace` connects both tools to a shared, local Markdown memory vault. Both clients can read the same saved note: the task, saved decisions, the next action and what not to retry. Loading at startup is best-effort. If a session misses the note, check the branch and run `ws brief`.
 
 ## Quick start
 
@@ -81,11 +81,11 @@ Launch Codex in the same directory:
 codex
 ```
 
-Codex's startup hook injects the exact same brief from the vault. Codex sees:
+With its hooks trusted, Codex's startup hook builds a brief from the same saved task. It should show:
 - The active task and the saved token-renewal rule.
 - The next action left by Claude Code ("Implement token refresh in client.py").
 
-Both tools work against the same source of truth without copy-pasting notes or re-prompting.
+Both tools read the same saved task. If the note is missing, check the branch and run `ws brief`.
 
 ## 4. Inspect or remove
 
