@@ -190,7 +190,7 @@ def doctor_verdict(report):
         if any(i.get('missing') == '--workspace-root' for i in report['stale_hooks']):
             return 'Needs attention: repo hook command is malformed. Next: edit it by hand in that repo.'
         return 'Needs attention: repo hooks point to something missing. Next: run ws start again in that repo.'
-    if report.get('unwired_hooks'): return 'Needs attention: a repo hook file is not wired (' + report['unwired_hooks'][0]['file'] + '). Next: fix it by hand, or ws start --undo then ws start.'
+    if report.get('unwired_hooks'): return 'Needs attention: a repo hook file is not wired (' + report['unwired_hooks'][0]['file'] + '). Next: inspect the local hook file; see the repo guidance below.'
     if not connected: return 'Needs attention: no assistant connected. Next: run ws start in your repo, or ws connect claude.'
     settings = report.get('claude_settings', {})
     if settings.get('attention'):
@@ -217,10 +217,12 @@ def text_doctor(report):
         if item.get('missing') == '--workspace-root':
             lines.append(f"Hook command is malformed — {item['repo']}/{item['file']}: {item['missing']}; edit it by hand in that repo")
         else:
-            lines.append(f"Hooks point to a missing kit or workspace — {item['repo']}/{item['file']}: {item['missing']}; run ws start again in that repo (if you edited that file, ws start --undo then ws start)")
+            lines.append(f"Hooks point to a missing kit or workspace — {item['repo']}/{item['file']}: {item['missing']}; run ws start again in that repo (review any local edits first)")
     for item in (i for i in report.get('repo_hook_files', []) if i['state'] != 'ok'): lines.append(hook_files_verdict(item, {'claude': 'Claude', 'codex': 'Codex'}).replace('Needs attention: ', 'Hook file: ', 1))
     for item in report.get('unwired_hooks', []):
+        from . import repo
         lines.append(f"Hooks not wired — {item['repo']}/{item['file']}: {item['problem']}, so no hook runs; fix it by hand (ws leaves the file untouched)")
+        lines.append('After reviewing local edits, optional recovery:\n' + repo.reconnect_text(item['repo']))
     for path in report.get('claude_plugin_duplicates', []): lines.append('Claude: plugin and ws start hooks both active (two briefs per session) — ' + path + '; disable one')
     for path in report.get('claude_plugin_missing', []): lines.append('Claude: the plugin was enabled when ws start ran but is not now, so Claude has no memory hooks — ' + path + '; run ws start to restore Claude hooks')
     settings = report.get('claude_settings')
@@ -687,6 +689,13 @@ def _main(argv=None):
                 message = ('Kept edited repo wiring; ' if result.get('partial') else 'Removed repo wiring; ')
                 message += ('private memory deleted at ' if result.get('memory_deleted') else 'private memory kept at ') + result['root']
                 out(message)
+                if not result.get('memory_deleted'):
+                    commands = result.get('reconnect', [])
+                    if commands:
+                        out(('After reviewing kept wiring, complete undo before reconnecting:' if result.get('partial')
+                             else 'Reconnect this memory with:') + '\n' + '\n'.join('  ' + command for command in commands))
+                    else:
+                        out('Review the recorded workspace and assistant selection before reconnecting.')
                 return 2 if result.get('partial') else 0
             if result:
                 out(('Partial setup: ' if result.get('partial') else 'Already set up: ' if result['already'] else 'Set up: ') + result['root'] + '; assistants: ' + (', '.join(result['assistants']) or 'none detected') + start_summary(result))

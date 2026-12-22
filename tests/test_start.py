@@ -811,7 +811,8 @@ class StartTests(unittest.TestCase):
         self.start_ok('--yes')
         (self.repo / 'CLAUDE.local.md').unlink()
         code, _, err = self.start('--yes')
-        self.assertEqual(code, 2); self.assertIn('Setup is incomplete or local files changed; review them, then ws start --undo before retrying.', err)
+        self.assertEqual(code, 2); self.assertIn('Setup is incomplete or local files changed; review them before using this recovery:', err)
+        self.assertIn('ws start --undo', err); self.assertIn('ws start --workspace', err)
 
     def test_codex_write_installs_global_config_even_when_project_is_connected(self):
         self.start_ok('--yes')

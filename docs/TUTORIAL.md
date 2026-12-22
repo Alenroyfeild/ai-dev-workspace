@@ -51,7 +51,7 @@ The branch name becomes the task name.
 ws start
 ```
 
-It prints a summary and asks once (`Apply this setup? [y/N]`). Run `ws start --diff` for the full masked diff before answering, or `ws start --dry-run` for details without changing anything. Add `--yes` only when you intend to apply without the question. The preview lists files for the selected clients; detected assistants can add to the defaults. This example uses a Mac with Claude Code and Codex installed, with the demo and home folders shortened to `$demo_dir` and `~`. The preview appears before confirmation; the last three lines appear after you answer `y`.
+It prints a summary and asks once (`Apply this setup? [y/N]`). Run `ws start --diff` for the full masked diff before answering, or `ws start --dry-run` for details without changing anything. Add `--yes` only when you intend to apply without the question. Setup can add local hooks that run automatically once trusted in your assistant. The preview names existing local files that may have edits replaced; inspect the full diff before approving. The preview lists files for the selected clients; detected assistants can add to the defaults. This example uses a Mac with Claude Code and Codex installed, with the demo and home folders shortened to `$demo_dir` and `~`. The preview appears before confirmation; the last three lines appear after you answer `y`.
 
 ```text
 Preview: local repo files (Git-excluded) and private workspace ~/.ai-dev-workspace/demo-app
@@ -220,7 +220,7 @@ ws start --undo
 Removed repo wiring; private memory kept at ~/.ai-dev-workspace/demo-app
 ```
 
-This removes the repo files. Your memory stays in the folder that the `private memory kept at` line names for this run (`~/.ai-dev-workspace/demo-app` above, or the folder you passed with `--workspace`), and the demo repo stays in the folder that `Demo ready:` printed in step 1 (`$demo_dir`). `ws` wrote nothing else in your home folder. When you are done, you can delete those two folders, and only those. Leave any earlier demo workspace alone; if you are not sure a folder came from this run, keep it.
+This removes the repo files. If you want to reconnect later, use the exact commands printed after the undo; they name the saved workspace and selected assistants. Your memory stays in the folder that the `private memory kept at` line names for this run (`~/.ai-dev-workspace/demo-app` above, or the folder you passed with `--workspace`), and the demo repo stays in the folder that `Demo ready:` printed in step 1 (`$demo_dir`). `ws` wrote nothing else in your home folder. When you are done, you can delete those two folders, and only those. Leave any earlier demo workspace alone; if you are not sure a folder came from this run, keep it.
 
 ## Remove it
 

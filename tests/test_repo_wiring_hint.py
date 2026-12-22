@@ -1,6 +1,5 @@
 import hashlib
 import json
-import re
 import shlex
 from pathlib import Path
 import shutil
@@ -44,8 +43,9 @@ class RepoWiringHintTests(Base):
                                              current=False, blocked_by=['.codex/config.toml'] if edited else [],
                                              missing=[], started=True))
                 migration = upgrade.migration_result(self.root, {})
-                self.assertIn(f'Repo wiring for {self.project}: 0.1.0-beta.6 -> run: cd ', migration)
-                self.assertIn('&& ws start', migration)
+                self.assertIn(f'Repo wiring for {self.project}: 0.1.0-beta.6', migration)
+                self.assertIn('\n  cd ', migration)
+                self.assertIn('\n  ws start', migration)
                 if edited:
                     self.assertIn('first fix .codex/config.toml: ws connect codex prints the expected block', migration)
                 result = run_ws('--workspace-root', self.root, 'upgrade', '--yes')
@@ -57,7 +57,7 @@ class RepoWiringHintTests(Base):
                     result = run_ws('--workspace-root', self.root, *args)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     if '--text' in args:
-                        self.assertIn('&& ws start', result.stdout)
+                        self.assertIn('\n  ws start', result.stdout)
                         if edited:
                             self.assertIn('first fix .codex/config.toml', result.stdout)
                     else:
@@ -71,7 +71,7 @@ class RepoWiringHintTests(Base):
             state['kit_version'] = version
             path.write_text(json.dumps(state))
             text = upgrade.migration_result(self.root, {})
-            self.assertNotIn('-> run: cd ', text)
+            self.assertNotIn('\n  cd ', text)
 
     def test_customization_with_current_codex_block_is_not_a_blocker(self):
         (self.project / '.codex/config.toml').write_text(
@@ -122,7 +122,7 @@ class RepoWiringHintTests(Base):
         self.assertEqual(state['missing'], ['.codex/hooks.json'])
         self.assertNotIn('.codex/hooks.json', state['blocked_by'])
         hint = '\n'.join(repo.wiring_hints([state]))
-        self.assertIn('1 recorded file(s) missing; to restore them, run ws start --undo, then ws start', hint)
+        self.assertIn('1 recorded file(s) missing; review the local changes, then restore wiring', hint)
         self.assertNotIn('first fix .codex/hooks.json', hint)
 
 
@@ -146,10 +146,10 @@ class RepoWiringRestoreAdviceTests(unittest.TestCase):
                 link.write_text(json.dumps(record), encoding='utf-8')
                 target.unlink()
                 hint = '\n'.join(repo.wiring_hints(repo.wiring_status(root)))
-                commands = re.search(r'to restore them, run (ws start --undo), then (ws start)', hint)
-                self.assertIsNotNone(commands, hint)
-                for command in commands.groups():
-                    code, output, error = self.start(*shlex.split(command)[2:], '--yes', '--no-import')
+                commands = [line.strip() for line in hint.splitlines() if line.strip().startswith(('cd ', 'ws start'))]
+                self.assertEqual(len(commands), 3, hint)
+                for command in commands[1:]:
+                    code, output, error = self.start(*shlex.split(command)[2:], '--yes')
                     self.assertEqual(code, 0, output + error)
                 self.assertTrue(target.is_file(), name)
                 brief = run_ws('brief')

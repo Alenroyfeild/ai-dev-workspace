@@ -7,7 +7,7 @@ from . import core, repo
 
 _VERSION = re.compile(r'v?\d+\.\d+\.\d+(?:-beta\.\d+)?')
 _SIDECAR = re.compile(r'\.ws-new(?:\.\d+)?$')
-_LOCAL_ONLY = 'Local checks only. Latest release and running assistants were not checked.'
+_LOCAL_ONLY = 'Local checks only. Latest release and running assistants were not checked. Expected hook or guard activation is not verified; run ws doctor for wiring diagnostics.'
 
 
 def _relation(value, cli_version):
@@ -71,6 +71,8 @@ def _workspace(root, cli_version):
         item.update(state='behind', next='ws upgrade --dry-run')
     else:
         item['state'] = relation
+    if item.get('next') == 'ws upgrade --dry-run':
+        item['commands'] = [repo.setup_command(['cd', str(root)]), item['next']]
     return item, repos
 
 
@@ -98,21 +100,27 @@ def _repo_rows(root, declared, cli_version):
             state = 'needs_review'
         else:
             state = relation
-        action, then, reason = None, None, None
+        action, then, reason, commands = None, None, None, []
         if state == 'newer':
             action = 'ws update'
         elif state in ('behind', 'interrupted'):
             action = 'ws start'
+            commands = [repo.setup_command(['cd', directory]), action]
         elif state == 'not_started':
-            action = core.command_line(['ws', 'start', '--workspace', str(root)])
+            action = repo.setup_command(['ws', 'start', '--workspace', str(root)])
+            commands = [repo.setup_command(['cd', directory]), action]
         elif state == 'needs_review':
             if recorded['blocked_by']:
                 reason = 'Review the listed local edits before retrying; do not overwrite them.'
             elif recorded['missing']:
-                action, then = 'ws start --undo', 'ws start'
+                commands = repo.reconnect_commands(directory)
+                if commands:
+                    action, then = commands[1:]
+                else:
+                    reason = 'Review the recorded workspace and assistant selection before undoing setup.'
         rows.append({'repo': directory,
                      'version': version if isinstance(version, str) and _VERSION.fullmatch(version) else None,
-                     'state': state, 'version_relation': relation, 'next': action, 'then': then,
+                     'state': state, 'version_relation': relation, 'next': action, 'then': then, 'commands': commands,
                      'reason': reason, 'missing': recorded['missing'], 'blocked_by': recorded['blocked_by']})
     return rows, len(rows) == len(declared)
 
@@ -144,10 +152,10 @@ def text(report):
     def describe(label, item):
         detail = item['state'].replace('_', ' ')
         line = f"{label}: {item.get('version') or 'unknown'} ({detail})"
-        if item.get('next'):
+        if item.get('commands'):
+            line += '\n' + '\n'.join('  ' + command for command in item['commands'])
+        elif item.get('next'):
             line += f"; next: {item['next']}"
-        if item.get('then'):
-            line += f"; then: {item['then']}"
         if item.get('reason'):
             line += f"; {item['reason']}"
         return line

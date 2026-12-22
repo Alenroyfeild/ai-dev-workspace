@@ -2,7 +2,6 @@
 import contextlib
 import io
 import json
-import os
 import shlex
 from unittest import TestCase, mock
 
@@ -111,9 +110,7 @@ class StatusVersionsTests(TestCase):
         self.assertEqual(self.versions(root)['repos'][0]['state'], 'match')
 
     def follow_start(self, command):
-        args = shlex.split(command, posix=os.name != 'nt')[2:]
-        if os.name == 'nt':
-            args = [a.strip('"') for a in args]
+        args = shlex.split(command)[2:]
         with mock.patch('builtins.input', return_value='y'):
             code, output, error = self.start(*args)
         self.assertEqual(code, 0, output + error)

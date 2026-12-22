@@ -118,7 +118,45 @@ def restore_file(repo, state, name):
     return True
 
 
+def setup_command(arguments):
+    """Shell-copyable recovery commands; Windows examples are for PowerShell."""
+    if not core.WINDOWS:
+        return core.command_line(arguments)
+    return ' '.join(arg if i == 0 or (i == 1 and arguments[0] == 'ws') or arg.startswith('--') else "'" + arg.replace("'", "''") + "'"
+                    for i, arg in enumerate(arguments))
+
+
+def reconnect_commands(project, state=None):
+    """Keep the original checkout, private workspace and selected clients in the undo/reconnect plan."""
+    try:
+        project = Path(project).resolve()
+        state = load(project) if state is None else state
+        root = state.get('workspace')
+        clients = state.get('assistants', ['claude', 'codex'])
+        if (not isinstance(root, str) or not Path(root).is_absolute()
+                or core.LINE_BREAK_RE.search(root) or core.LINE_BREAK_RE.search(str(project))
+                or not isinstance(clients, list) or not clients
+                or any(not isinstance(c, str) or c not in setup.assistant_names() or c == 'ollama' for c in clients)
+                or not (Path(root) / 'workspace.json').is_file()):
+            return []
+        cfg = core.config(Path(root))
+        if not isinstance(cfg, dict) or str(project) not in cfg.get('repos', []):
+            return []
+        return [setup_command(['cd', str(project)]), 'ws start --undo',
+                setup_command(['ws', 'start', '--workspace', root, '--assistants', ','.join(clients), '--no-import'])]
+    except (OSError, ValueError, TypeError, RuntimeError, RecursionError):
+        return []
+
+
+def reconnect_text(project, state=None):
+    commands = reconnect_commands(project, state)
+    if not commands:
+        return 'Review the recorded workspace and assistant selection first; do not reconnect to a different workspace.'
+    return '\n'.join('  ' + command for command in commands)
+
+
 def undo(repo, state):
+    reconnect = reconnect_commands(repo, state)
     for name in state['files']:  # a file too deeply nested to read stops the undo before anything is removed
         if name in JSON_FILES and path(repo, name).is_file(): stripped(name, path(repo, name).read_bytes())
     exclude, block = exclusions(repo, state)
@@ -143,7 +181,7 @@ def undo(repo, state):
         for name in state.get('directories', []):
             directory = path(repo, name)
             if directory.exists() and not any(directory.iterdir()): directory.rmdir()
-    return dict(root=state['workspace'], already=True, assistants=[], task='', branch=setup.branch(repo), partial=bool(kept), undone=True)
+    return dict(root=state['workspace'], already=True, assistants=[], task='', branch=setup.branch(repo), partial=bool(kept), undone=True, reconnect=reconnect if kept else reconnect[::2])
 
 
 def _memory_deletion_details(repo, state):
@@ -388,13 +426,14 @@ def wiring_hints(states):
         project = state['repo']
         line = f'Repo wiring for {project}: {version}'
         missing = state.get('missing', [])
-        if not missing:
-            line += f' -> run: cd {core.command_line([project])} && ws start'
         for name in state['blocked_by']:
             fix = ': ws connect codex prints the expected block' if name == '.codex/config.toml' else ''
             line += f' (first fix {name}{fix})'
         if missing:
-            line += f" ({len(missing)} recorded file(s) missing; to restore them, run ws start --undo, then ws start)"
+            line += f" ({len(missing)} recorded file(s) missing; review the local changes, then restore wiring with these commands):"
+            line += '\n' + reconnect_text(project)
+        else:
+            line += '\n  ' + setup_command(['cd', project]) + '\n  ws start'
         lines.append(line)
     return lines
 
@@ -615,7 +654,7 @@ def relink_tasks(root, old, new):
 
 def rehome(repo, root, state, yes, dry_run):
     """The repo folder was moved or copied: link this path to its workspace (memory and hooks stay as they are)."""
-    if not (root / 'workspace.json').is_file(): raise core.WsError('Linked workspace is missing; run ws start --undo here, then ws start.')
+    if not (root / 'workspace.json').is_file(): raise core.WsError('Linked workspace is missing; restore the recorded workspace before retrying ws start.')
     old = moved(repo, state)  # '' when a retry finds the repo already listed
     exclude, _ = exclusions(repo, dict(state, exclude=str(own_exclude(repo))))
     print(f'This repo was moved or copied. Link {repo} to private workspace {root}:', file=sys.stderr)
@@ -916,6 +955,8 @@ QUIET_HINT = 'Full diff: ws start --diff (asks before applying), or ws start --d
 
 
 def show_wiring(name, old, new, quiet):
+    if quiet and old and old != new:
+        print(f'Local edits may be replaced: {name}; compare with ws start --diff before approving.', file=sys.stderr)
     print(wiring_summary(name, old, new) if quiet else wiring_diff(name, old, new), file=sys.stderr)
 
 
@@ -1064,7 +1105,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
             if data is not None: return _bom_run(basis[name]) + json.dumps(data).encode()
         return base64.b64decode(entry['before']) if entry.get('before') else None
     off = bool(state.get('plugin')) and not plugin  # the plugin was switched off since ws start: its Claude files must come back
-    hint = ' The Claude plugin is no longer enabled, so ws must restore its Claude hooks and MCP entry: enable the plugin again, or move your file aside (or run ws start --undo) and rerun ws start.'
+    hint = ' The Claude plugin is no longer enabled, so ws must restore its Claude hooks and MCP entry: enable the plugin again, or move your file aside and rerun ws start. If you need to undo and reconnect, use these commands:\n' + reconnect_text(repo, state)
     clients = selected if selected is not None else state.get('assistants', ['claude', 'codex'])
     try: desired = render(repo, root, clients, before, plugin)
     except core.WsError as exc: raise core.WsError(str(exc) + (hint if off else ''))
@@ -1172,7 +1213,7 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
             if dry_run or not confirm(yes, dry_run): return None
             undone = undo(repo, state)
             if undone.get('partial'):
-                print('Setup is incomplete or local files changed; review them, then ws start --undo before retrying.', file=sys.stderr); return undone
+                print('Setup is incomplete or local files changed; review them before using this recovery:\n' + reconnect_text(repo, state), file=sys.stderr); return undone
             return start(True, False, root, False, memory_dir, no_import, assistants=','.join(dict.fromkeys(previous_clients + (selected or []))), diff=diff)
         task = branch_task(root, repo, current)
         if not core.task_path(root, task).exists(): task = ''
@@ -1199,7 +1240,7 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
         intact = [n for n in edited if n == '.codex/config.toml' and codex_block_current(root, path(repo, n).read_bytes())]  # customized, but ws's own entry is intact
         customized = [n for n in edited if n not in intact and not (n == '.codex/config.toml' and codex_refresh(path(repo, n).read_bytes(), state['files'][n], root) is not None)]
         partial = incomplete or bool(customized) or bool(blocked)
-        if incomplete: print('Setup is incomplete or local files changed; review them, then ws start --undo before retrying.', file=sys.stderr)
+        if incomplete: print('Setup is incomplete or local files changed; review them before using this recovery:\n' + reconnect_text(repo, state), file=sys.stderr)
         for n in intact: print(f'{n}: kept your customization; its ai-dev-workspace entry is current; nothing to do.', file=sys.stderr)
         for n in customized:
             if n == '.codex/config.toml': print(f'{n}: kept your edits, but its ai-dev-workspace entry differs from this version (or the file cannot be read as TOML), so it was not changed and the repo setup stays pending. Run ws connect codex to print the expected block, then fix that entry by hand.', file=sys.stderr)
@@ -1268,6 +1309,8 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
     before = {n: path(repo, n).read_bytes() if path(repo, n).exists() else None for n in desired}
     print('Preview: local repo files (Git-excluded) and private workspace ' + str(root), file=sys.stderr)
     print('Assistant files: Claude and Codex by default, plus detected assistants; use ws start --assistants to select.', file=sys.stderr)
+    if set(desired) & set(HOOK_FILES):
+        print('Local hooks can run automatically after approval in a supported assistant; review ws start --diff before applying.', file=sys.stderr)
     if 'copilot' in clients: print('Copilot instructions are normally shared; these stay private for local VS Code. Cloud agents require a committed copy; ask before sharing.', file=sys.stderr)
     quiet = not dry_run and not diff
     for name in (LINK, *desired): print('  ' + str(repo / name), file=sys.stderr)
