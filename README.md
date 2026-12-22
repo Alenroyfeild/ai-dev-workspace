@@ -3,7 +3,7 @@
 
 Hit a usage limit, switch assistants, or lose context after compaction? Save a decision and the next step for the current Git branch, then recover them in Claude Code or Codex. If native resume or a maintained `HANDOFF.md` already works for you, keep doing that. [Compare options](#compared-with).
 
-[![PyPI version](https://img.shields.io/pypi/v/ai-dev-workspace)](https://pypi.org/project/ai-dev-workspace/) [![CI](https://github.com/Alenroyfeild/ai-dev-workspace/actions/workflows/test.yml/badge.svg)](https://github.com/Alenroyfeild/ai-dev-workspace/actions) [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) <!-- Demo GIF -->
+[![PyPI version](https://img.shields.io/badge/pypi-v0.4.1-blue)](https://pypi.org/project/ai-dev-workspace/) [![CI](https://github.com/Alenroyfeild/ai-dev-workspace/actions/workflows/test.yml/badge.svg)](https://github.com/Alenroyfeild/ai-dev-workspace/actions) [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) <!-- Demo GIF -->
 
 **Try the offline demo first.** On macOS or Linux, use Python 3.9+, Git and [pipx](https://pipx.pypa.io/stable/installation/) with its apps on PATH. Installation needs internet access. Already installed? Run just `ws demo`.
 ```bash

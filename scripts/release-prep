@@ -114,6 +114,14 @@ def prepare_rc(root, version):
     for template, count in PACKAGING_TEMPLATES:
         text = replace_exact(text, template.format(v=old_c), template.format(v=new_c), count, 'tests/test_packaging.py')
     writes['tests/test_packaging.py'] = text
+    coverage = root / 'docs/CLIENT-VERIFICATION.md'
+    if coverage.is_file():  # only the two plain version texts; the rest of the section is a person's call
+        text = coverage.read_text(encoding='utf-8')
+        old_label, new_label = release_label(kit), release_label(version)
+        moved = re.sub(rf'(?m)^## {re.escape(old_label)} release coverage$', f'## {new_label} release coverage', text)
+        if moved != text:
+            writes['docs/CLIENT-VERIFICATION.md'] = moved.replace(f'not repeated for {old_label}.',
+                                                                  f'not repeated for {new_label}.')
     notes = {rel: f'version {kit} -> {version}' for rel in writes}
     notes['CHANGELOG.md'] = f'{len(items)} fragments folded into ## {version} (Unreleased)'
     return writes, [path for path, _, _ in items], notes
@@ -149,7 +157,9 @@ def prepare_date(root, version, date):
         raise PrepError('changelog.d must hold only README.md; found ' + ', '.join(leftovers))
     old_c, new_c = package_version(old), package_version(version)
     writes = {'CHANGELOG.md': changelog.replace(f'## {version} (Unreleased)', f'## {version} ({date})', 1)}
-    writes['README.md'] = replace_exact(read(root, 'README.md'), f'v{old} on PyPI', f'v{version} on PyPI', 1, 'README.md')
+    readme = replace_exact(read(root, 'README.md'), f'v{old} on PyPI', f'v{version} on PyPI', 1, 'README.md')
+    writes['README.md'] = replace_exact(readme, f'/badge/pypi-v{old_c}-blue', f'/badge/pypi-v{new_c}-blue', 1,
+                                        'README.md')
     for name in ('llms.txt', 'llms-full.txt'):
         text = read(root, name)
         if f'published {old_c}' not in text:
@@ -165,8 +175,13 @@ def prepare_date(root, version, date):
     return writes, [], notes
 
 
+def release_label(version):
+    """How the docs name a kit version: beta.7 for 0.1.0-beta.7, 0.2.0 for a final release."""
+    return version.split('-', 1)[1] if '-beta.' in version else version
+
+
 def manual_steps(version):
-    label = version
+    label = release_label(version)
     return [
         'Write the 2-3 sentence summary under the new CHANGELOG heading, combine duplicate bullets and use '
         'absolute links (tests/test_release_sync.py, tests/test_changelog_fragments.py).',
@@ -175,12 +190,27 @@ def manual_steps(version):
         f'Add "## Released in {label}" to README.md, llms.txt and llms-full.txt and name every backticked '
         '`ws` command from New in README (tests/test_release_sync.py).',
         'Update docs/ROADMAP.md "Available in the beta" (tests/test_release_sync.py).',
-        f'Set docs/CLIENT-VERIFICATION.md to "## {label} release coverage" (tests/test_release_sync.py).',
-        f'Set the "Preview in" labels in docs/SETUP.md and docs/DISCOVERY.md to {label} '
-        '(tests/test_release_sync.py).',
+        f'Read the text under "## {label} release coverage" in docs/CLIENT-VERIFICATION.md (only the heading '
+        'and "not repeated for" are moved for you; tests/test_release_sync.py).',
+        f'Label preview features "Preview in {label}" in docs/SETUP.md and docs/DISCOVERY.md where this release '
+        'changes them (tests/test_release_sync.py).',
         'Video scripts under docs/video/ per the maintainer decision (scripts/make-video --release-check, '
         'tests/test_make_video.py).',
         'Run the full suite in a temp HOME and scripts/release-smoke on the built wheel (docs/MAINTAINING.md step 1).',
+    ]
+
+
+def after_tag_steps(version):
+    pypi = package_version(version)
+    return [
+        'Merge, tag, GitHub Release, PyPI and MCP Registry (docs/MAINTAINING.md steps 3-7).',
+        f'Run scripts/release-verify --wait 30m (it checks {pypi} once that is the latest GitHub release).',
+        'Record videos, add the edition to docs/video/videos.json and run scripts/make-video --links '
+        '(rewrites docs/video/README.md and docs/TUTORIAL.md).',
+        'Only after a live plugin check: update the "Live-checked on" labels in README.md, llms.txt, '
+        'llms-full.txt and docs/CLIENT-VERIFICATION.md.',
+        'For a final release: drop beta wording and move shipped items in docs/ROADMAP.md, then copy '
+        'README.md, llms.txt, llms-full.txt and the changed docs to main (docs/MAINTAINING.md step 11).',
     ]
 
 
@@ -230,10 +260,9 @@ def main(argv=None):
         print(f'  {path.relative_to(root).as_posix()} (deleted)')
     if args.date:
         print('\nNext: review the diff and open the dating PR (docs/MAINTAINING.md step 2).')
-    else:
-        print('\nManual steps that remain:')
-        for number, step in enumerate(manual_steps(args.version), 1):
-            print(f'  {number}. {step}')
+    print('\nManual steps that remain:')
+    for number, step in enumerate((after_tag_steps if args.date else manual_steps)(args.version), 1):
+        print(f'  {number}. {step}')
     return 0
 
 
