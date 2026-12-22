@@ -48,5 +48,55 @@ class WindowsPreflightTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout)
 
 
+    def test_raw_W004(self):
+        result = self.check('tests/test_fixture.py', "subprocess.run(['git','commit','-qm','fixture'])")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual('W004' in result.stdout, True)
+
+    def test_cwd_option_W004(self):
+        result = self.check('tests/test_fixture.py', "subprocess.run(['git','-C',repo,'commit','-qm','fixture'])")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual('W004' in result.stdout, True)
+
+    def test_identity_explicit_W004(self):
+        result = self.check('tests/test_fixture.py', "subprocess.run(['git','-c','user.name=Fixture','-c','user.email=f@example.invalid','commit','-qm','fixture'])")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual('W004' in result.stdout, False)
+
+    def test_partial_identity_W004(self):
+        result = self.check('tests/test_fixture.py', "subprocess.run(['git','-c','user.name=Fixture','commit','-qm','fixture'])")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual('W004' in result.stdout, True)
+
+    def test_unrelated_data_W004(self):
+        result = self.check('tests/test_fixture.py', "fixture = ['git','commit','-qm','fixture']")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual('W004' in result.stdout, False)
+
+    def test_different_subcommand_W004(self):
+        result = self.check('tests/test_fixture.py', "subprocess.run(['git','log','--grep','commit'])")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual('W004' in result.stdout, False)
+
+    def test_git_config_value_W004(self):
+        result = self.check('tests/test_fixture.py', "subprocess.run(['git','config','alias.fake','commit'])")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual('W004' in result.stdout, False)
+
+    def test_explicit_author_not_committer_W004(self):
+        result = self.check('tests/test_fixture.py', "subprocess.run(['git','commit','--author','Fixture <f@example.invalid>','-m','x'])")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual('W004' in result.stdout, True)
+
+    def test_documented_local_identity_W004(self):
+        result = self.check('tests/test_fixture.py', "# windows-preflight: allow W004 -- fixture deliberately supplies both env identities\nsubprocess.run(['git','commit'],env=env)")
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertEqual('W004' in result.stdout, False)
+
+    def test_missing_reason_W004(self):
+        result = self.check('tests/test_fixture.py', "# windows-preflight: allow W004 -- no\nsubprocess.run(['git','commit'])")
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertEqual('W004' in result.stdout, True)
+
 if __name__ == '__main__':
     unittest.main()
