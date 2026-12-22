@@ -2800,6 +2800,19 @@ def memo_git(on):
     _BRIEF_GIT.memo = {} if on else None
 
 
+CALLER_GIT = {}  # the names below, as the caller set them; the command of `ws check` gets them back
+
+
+def drop_caller_git():
+    """Git names its own repository to the hooks it runs (GIT_DIR), and `git -C <folder>` then answers with that one
+    for every folder. ws tells repositories apart, so it forgets these names; the folder it is called in decides."""
+    if not any(os.environ.get(name) for name in ('GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE')): return {}
+    found = {name: os.environ.pop(name) for name in ('GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_NAMESPACE',
+                                                     'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES') if name in os.environ}
+    CALLER_GIT.update(found)
+    return found
+
+
 def git_read(path, *args):
     """stdout of a read-only `git -C path ...` ('' on failure); memoised while memo_git is on."""
     memo = getattr(_BRIEF_GIT, 'memo', None)
@@ -3043,9 +3056,10 @@ def _unproven(root, at=None):
     try:
         cwd, home = Path(at or Path.cwd()).resolve(), root.resolve()
         here = checkout_top(cwd)
-        if not here or cwd == home or home in cwd.parents: return None
+        if not (here or CALLER_GIT) or cwd == home or home in cwd.parents: return None
         repos = [repo_path(root, r).resolve() for r in config(root).get('repos', [])]
         if not repos: return None
+        if not here: return None if any(_within(cwd, r) for r in repos) else ('unlisted', cwd)  # files of a repository kept elsewhere
         tops = [_top_of(r) or r for r in repos]
         notes = {os.path.normcase(p) for p in _linked_notes(home)}
         around = [folder for r in repos if (folder := _within(here, r))]

@@ -225,7 +225,7 @@ def _stream(command):
     A segment ends at a line break or a lone CR; a partial line shows when it ends or the command exits. A line over
     LINE_CAP is dropped whole (never part of a line redacted); memory stays bounded."""
     try:
-        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env={**os.environ, **core.CALLER_GIT})
     except OSError as exc:
         raise CommandNotStarted(exc) from exc
     output = getattr(sys.stdout, 'buffer', None)
@@ -289,7 +289,7 @@ def _stream_tail(root, task_id, command, tail):
     """Run the command; redact its output line by line into a log file (no raw output reaches disk) and print only
     the last `tail` lines and the path. Memory stays bounded however long the output is."""
     try:
-        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env={**os.environ, **core.CALLER_GIT})
     except OSError as exc:
         raise CommandNotStarted(exc) from exc
     path, log = _open_log(root, task_id)

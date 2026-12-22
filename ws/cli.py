@@ -434,9 +434,11 @@ def main(argv=None):
     if stderr is not None: sys.stderr = _CleanStream(stderr)  # fd 2 closed: sys.stderr is None and print() skips it
     try: folder = os.getcwd()
     except OSError: folder = None
+    caller_git = core.drop_caller_git()
     try: return _main(argv)
     finally:
         sys.stderr = stderr
+        if caller_git: os.environ.update(caller_git); core.CALLER_GIT.clear()
         if folder:  # a hook may have moved to the folder its payload names
             try: os.chdir(folder)
             except OSError: pass
