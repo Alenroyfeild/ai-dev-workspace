@@ -1612,7 +1612,7 @@ def task_new(root, task_id, title, objective='', branch='', repo=''):
         raise WsError(f'Task {task_id} already exists: {path.relative_to(root)}; use ws claim {task_id}, or choose another ID.')
     template = (vault(root) / 'Templates' / 'Task.md').read_text(encoding='utf-8')
     text = template.replace('{{id}}', task_id).replace('{{title}}', title).replace('{{date}}', now()[:10])
-    text = set_meta(text, {'format': TASK_FORMAT, 'branch': branch, 'repo': repo, 'scope': 'private'})
+    text = set_meta(text, {'id': task_id, 'format': TASK_FORMAT, 'branch': branch, 'repo': repo, 'scope': 'private'})
     if objective:
         text = set_section(text, 'Objective', plain_text(objective))
     with lock(root):
@@ -1691,16 +1691,17 @@ def task_list(root, metas=None):
         bad = conflicted(text)
         if bad: text = keep_ours(text)
         meta = parse_meta(text)
-        if not ID_RE.fullmatch(meta.get('id', path.stem)): continue  # a stray or hand-edited file must not break every brief
+        tid = path.stem  # commands find a record by its file name; a wrong id line is for ws validate, not a reason to fail
+        if not ID_RE.fullmatch(tid) or not ID_RE.fullmatch(meta.get('id', tid)): continue  # a stray or hand-edited file must not break every brief
         title = re.search(r'^# (.+)$', text, re.M)
-        if metas is not None and meta.get('id', path.stem) == path.stem: metas[path.stem] = meta
-        out.append({'id': meta.get('id', path.stem), 'title': title.group(1) if title else path.stem,
+        if metas is not None and meta.get('id', tid) == tid: metas[tid] = meta
+        out.append({'id': tid, 'title': title.group(1) if title else path.stem,
                     'status': 'conflicted' if bad else meta.get('status', 'unknown'),
                     'claimed_by': '' if bad else meta.get('claimed_by', ''),
-                    'claim': '' if bad else claim_note(root, meta.get('id', path.stem), meta),
+                    'claim': '' if bad else claim_note(root, tid, meta),
                     'branch': meta.get('branch', ''), 'next': section(text, 'Next action')[:200],
                     'depends_on': _deps(meta),
-                    **({'format_warning': newer_format_message(f"Task {meta.get('id', path.stem)}", task_format(meta)) + ' Shown read-only.'}
+                    **({'format_warning': newer_format_message(f'Task {tid}', task_format(meta)) + ' Shown read-only.'}
                        if task_format(meta) > TASK_FORMAT else {})})
     return out
 
