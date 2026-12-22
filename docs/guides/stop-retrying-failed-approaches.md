@@ -46,10 +46,15 @@ Remove a pack with `ws pack remove <name>`, or everything with `ws start --undo`
 ## Try it safely
 
 ```sh
-HOME=$(mktemp -d) sh -c 'cd $(mktemp -d) && git init -q && ws start --yes && ws checkpoint --status in_progress --next "Retry later" --note "Do not redo=Tried X; it fails" && ws brief'
+sh -c 'unset WS_ROOT $(command env | LC_ALL=C command sed -n "s/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p") &&
+h=$(mktemp -d) && r=$(mktemp -d) && cd "$r" && git init -q --template= &&
+{ [ "$(git rev-parse --git-dir)" = .git ] || { echo "Stop: Git is not using the new demo folder; open a new terminal and retry." >&2; false; }; } &&
+HOME="$h" && export HOME &&
+ws start --yes &&
+ws checkpoint --status in_progress --next "Retry later" --note "Do not redo=Tried X; it fails" && ws brief'
 ```
 
-The last line of output should include `Do not redo: Tried X; it fails`.
+The output should include `Do not redo: Tried X; it fails`.
 
 ## Limits
 

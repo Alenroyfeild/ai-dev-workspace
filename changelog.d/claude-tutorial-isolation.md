@@ -1,0 +1,1 @@
+Fixed: The tutorial's first step and the try-it blocks in two guides clear every inherited GIT_ variable and WS_ROOT, and stop unless Git is using the new demo repo; the guides and the framework example stop if a temp folder cannot be made; the no-pipx install stops without changing anything if ~/.ws already exists.
