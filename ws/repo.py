@@ -95,8 +95,9 @@ def exclusions(repo, state):
     return exclude, block
 
 
-def restore_file(repo, state, name):
-    """Put one recorded file back as it was before ws wrote it and drop it from the record; False if it was edited since."""
+def restore_file(repo, state, name, outside=False):
+    """Put one recorded file back as it was before ws wrote it and drop it from the record; False if it was edited since.
+    A file the user deleted stays deleted; its earlier text is backed up (`outside` the workspace when that is being deleted)."""
     entry = state['files'][name]
     if name in (CLAUDE_RULE, *RETIRED) and off_limits(repo, name).startswith('it is a symlink'):  # never write through a link
         if entry['before'] is not None: return False
@@ -105,7 +106,8 @@ def restore_file(repo, state, name):
     target = path(repo, name)
     old = base64.b64decode(entry['before']) if entry['before'] is not None else None
     current = target.read_bytes() if target.exists() else None
-    if name in JSON_FILES and current is None:  # the user deleted it: no ws entries are left to take out
+    if current is None:  # the user deleted it; their earlier text is never dropped
+        if old: print(f'{name}: you deleted it, so it stays deleted. Your text from before `ws start` is saved in {_backup(Path(state["workspace"]), name, old, outside)}', file=sys.stderr)
         del state['files'][name]
         return True
     if name in JSON_FILES:  # the sha cannot tell: refresh records merged bytes, so always take out only ws's entries
@@ -120,7 +122,7 @@ def restore_file(repo, state, name):
         else: core.atomic_write(target, _dump_json(rest, current))
         del state['files'][name]
         return True
-    if (current is None and old is not None) or (current is not None and current != old and hashlib.sha256(current).hexdigest() != entry['sha']): return False
+    if current != old and hashlib.sha256(current).hexdigest() != entry['sha']: return False
     if old is None: target.unlink(missing_ok=True)
     else: core.atomic_write(target, old)
     del state['files'][name]
@@ -164,7 +166,7 @@ def reconnect_text(project, state=None):
     return '\n'.join('  ' + command for command in commands)
 
 
-def undo(repo, state):
+def undo(repo, state, outside=False):
     reconnect = reconnect_commands(repo, state)
     for name in state['files']:  # a file too deeply nested to read stops the undo before anything is removed
         if name in JSON_FILES and path(repo, name).is_file(): stripped(name, path(repo, name).read_bytes())
@@ -176,10 +178,10 @@ def undo(repo, state):
         target = path(repo, '.codex/config.toml')
         old = base64.b64decode(config['before']) if config['before'] is not None else None
         current = target.read_bytes() if target.exists() else None
-        if current is None or (current != old and hashlib.sha256(current).hexdigest() != config['sha']):
+        if current is not None and current != old and hashlib.sha256(current).hexdigest() != config['sha']:
             kept.append(backup)
     for name in list(state['files']):
-        if name not in kept and not restore_file(repo, state, name): kept.append(name)
+        if name not in kept and not restore_file(repo, state, name, outside): kept.append(name)
     if kept:
         state['complete'] = False  # the files undo removed are gone: a later ws start must not say "Already set up"
         core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
@@ -278,7 +280,7 @@ def _undo_and_delete_memory(repo, state, yes):
     def checked_undo():
         if _memory_deletion_details(repo, state) != preview or core.retry_file_access(record_path.read_bytes) != recorded:
             raise core.WsError('Repo wiring or workspace changed; nothing was undone. Review both, then retry `ws start --undo --delete-memory`.')
-        return undo(repo, state)
+        return undo(repo, state, outside=True)
 
     with safe_delete.guard(root, protect_lock=True) as pinned:
         if os.name == 'nt':
@@ -1219,10 +1221,11 @@ def _claude_skips_agents(repo, local):
     return bool(texts) and not any(re.search(rb'(?m)^\s*(?:[-*]\s+)?@(?:\.{1,2}/)?AGENTS\.md[ \t\r]*$', text.removeprefix(BOM)) for text in texts)
 
 
-def _backup(root, name, data):
-    """Keep bytes ws can no longer restore in the workspace's private backups; returns the file."""
-    if any(core.is_link(p) for p in (root / '.ws', root / '.ws/backups')): raise core.WsError('Start refuses symlinked backups; replace the link, then run ws start again.')
-    target = root / '.ws/backups' / (core.now().replace(':', '').replace('+', '-') + '-' + core.uuid.uuid4().hex[:6]) / name
+def _backup(root, name, data, outside=False):
+    """Keep bytes ws can no longer restore in a private backup, beside the workspace when `outside`; returns the file."""
+    folder = root.parent / (root.name + '-kept-files') if outside else root / '.ws/backups'
+    if any(core.is_link(p) for p in ((folder,) if outside else (folder.parent, folder))): raise core.WsError('Start refuses symlinked backups; replace the link, then run ws start again.')
+    target = folder / (core.now().replace(':', '').replace('+', '-') + '-' + core.uuid.uuid4().hex[:6]) / name
     core.atomic_write(core.long_path(target), data)
     return target
 
@@ -1309,11 +1312,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
                 state['files'][name]['sha'] = hashlib.sha256(raw).hexdigest()
             record_file(repo, state, name, merged(name) if name in JSON_FILES else data)
         for name in gone:
-            if name in RETIRED and not path(repo, name).is_file():  # the user already removed it; their earlier text is never dropped
-                earlier = base64.b64decode(state['files'][name].get('before') or '')
-                if earlier: print(f'{name}: you deleted it, so it stays deleted. Your text from before `ws start` is saved in {_backup(root, name, earlier)}', file=sys.stderr)
-                del state['files'][name]
-            elif not restore_file(repo, state, name): raise core.WsError('Local file changed; review it before ws start: ' + name)
+            if not restore_file(repo, state, name): raise core.WsError('Local file changed; review it before ws start: ' + name)
             core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
         if gone: shrink_exclude(repo, state, gone)
     if dry_run: return sorted({*changes, *gone})

@@ -4,6 +4,7 @@ import io
 import json
 import os
 import subprocess
+import types
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -148,6 +149,51 @@ class EdgeTests(unittest.TestCase):
         self.assertEqual(context.count(RULES_TEXT), 1)
         self.assertIn(RULES_TEXT + mine + '\n', context)
         self.assertEqual((shared / 'ai-dev-workspace.md').read_text(encoding='utf-8').splitlines()[0], RULES_TEXT + other)
+
+    OWN = types.MappingProxyType({'CLAUDE.local.md': b'My Claude notes.\r\n', 'AGENTS.override.md': b'My Codex notes.\n',
+           '.claude/settings.local.json': b'{"env": {"MINE": "1"}}\n', '.codex/hooks.json': b'{"hooks": {}, "mine": true}\n',
+           '.mcp.json': b'{"mcpServers": {"mine": {"command": "x"}}}\n'})
+
+    def delete_recorded(self):
+        for name in self.OWN:
+            if name.startswith('.'): (self.repo / name).parent.mkdir(exist_ok=True)
+        self.old_setup(self.OWN)
+        names = list(self.record()['files'])
+        for name in names: (self.repo / name).unlink(missing_ok=True)
+        return names
+
+    def saved(self, folder):
+        return {p.relative_to(folder).as_posix().split('/', 1)[1]: p.read_bytes() for p in folder.rglob('*') if p.is_file()}
+
+    def test_undo_finishes_after_the_user_deleted_files_ws_wrote(self):
+        self.assertIn('.codex/config.toml', self.delete_recorded())
+        root = Path(self.workspace())
+        output = self.ws('start', '--undo')
+        self.assertNotIn('Kept edited', output)
+        self.assertFalse((self.repo / '.ws-start.json').exists())
+        saved = self.saved(root / '.ws/backups')
+        for name, text in self.OWN.items():
+            self.assertFalse((self.repo / name).exists(), name)
+            self.assertEqual(saved[name], text)
+            self.assertIn(f'{name}: you deleted it, so it stays deleted. Your text from before `ws start` is saved in {root / ".ws/backups"}', output)
+
+    def test_an_interrupted_setup_with_a_deleted_file_can_be_redone(self):
+        self.old_setup({'CLAUDE.local.md': b'My Claude notes.\n'})
+        state = self.record(); state['complete'] = False
+        (self.repo / '.ws-start.json').write_text(json.dumps(state), encoding='utf-8')
+        (self.repo / 'CLAUDE.local.md').unlink()
+        self.ws('start', '--yes', '--no-import')
+        self.assertFalse((self.repo / 'CLAUDE.local.md').exists())
+
+    def test_undo_with_delete_memory_keeps_the_earlier_text_outside_the_workspace(self):
+        self.delete_recorded()
+        root = Path(self.workspace())
+        kept = root.parent / (root.name + '-kept-files')
+        output = self.ws('start', '--undo', '--delete-memory', '--yes')
+        self.assertFalse(root.exists(), output)
+        saved = self.saved(kept)
+        for name, text in self.OWN.items(): self.assertEqual(saved[name], text)
+        self.assertIn(str(kept), output)
 
     def test_a_failed_record_write_during_upgrade_can_be_retried_and_undone(self):
         real = core.atomic_write
