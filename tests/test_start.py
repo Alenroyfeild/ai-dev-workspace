@@ -642,12 +642,38 @@ class StartTests(unittest.TestCase):
     def test_start_ends_with_a_recovery_line_naming_the_task(self):
         first = self.start('--yes')[1]; again = self.start('--yes')[1]
         task = core.task_list(core.find_root())[0]['id']
-        line = f'trust local hooks/MCP when asked; if a new session does not mention task {task}, run ws brief here and paste its output.'
+        line = f'trust local hooks/MCP when asked; if a new session does not mention task {task}, run ws brief here and paste only the lines the assistant needs.'
         self.assertEqual(task, 'feature-synthetic')
         for output in (first, again):
             self.assertIn(line, output.splitlines()[-2])
             self.assertTrue(output.splitlines()[-1].startswith(f'Next: task {task} '))
         self.assertIn('Already set up', again)
+
+    def test_partial_setup_names_the_failed_assistant_before_the_next_steps(self):
+        self.start_ok('--yes')
+        (self.repo / '.codex/hooks.json').write_text('{broken')
+        code, out, _ = self.start('--yes')
+        opening, following = out.splitlines()[-2:]
+        self.assertEqual(code, 2, out)
+        self.assertTrue(opening.startswith('Not set up: Codex (.codex/hooks.json); see the messages above. Open this repo in Claude as usual'), opening)
+        self.assertNotIn('Codex as usual', out); self.assertNotIn('or Codex', opening)
+        self.assertTrue(following.startswith('Next: fix Codex (.codex/hooks.json), then run ws start --yes; task feature-synthetic '), following)
+
+    def test_setup_where_only_an_extra_assistant_works_does_not_say_as_usual(self):
+        self.start_ok('--yes', '--assistants', 'claude,codex,cursor')
+        for name in ('.claude/settings.local.json', '.codex/hooks.json'): (self.repo / name).write_text('{broken')
+        code, out, _ = self.start('--yes')
+        self.assertEqual(code, 2, out)
+        self.assertNotIn('Open this repo', out)
+        self.assertIn('Until then, run ws brief here', out)
+
+    def test_setup_with_no_working_assistant_does_not_offer_to_open_one(self):
+        self.start_ok('--yes', '--assistants', 'codex')
+        (self.repo / '.codex/hooks.json').write_text('{broken')
+        code, out, _ = self.start('--yes')
+        self.assertEqual(code, 2, out)
+        self.assertNotIn('Open this repo', out)
+        self.assertIn('Not set up: Codex (.codex/hooks.json); see the messages above. Until then, run ws brief here', out)
 
     def test_concurrent_checkpoint_is_not_cleared_during_setup(self):
         original = core.claim

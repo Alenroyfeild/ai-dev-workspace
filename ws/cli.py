@@ -171,7 +171,7 @@ def hook_files_verdict(item, names):
         fix = 'replace it with a regular file or remove it, then rerun `ws start --yes` in that repo.'
     elif item['state'] == 'unreadable' or item.get('detail'): fix = 'fix or move that file by hand (ws will not overwrite it), then run `ws start --yes` in that repo.'
     else: fix = 'run `ws start --yes --assistants ' + ','.join(item.get('assistants') or [item['client']]) + '` in that repo.'
-    return f"Needs attention: {label} hook file {item['file']} {what} in {item['repo']}, so {label} gets no automatic memory. Next: " + fix
+    return f"Needs attention: {label} hook file {item['file']} {what} in {item['repo']}, so {label} gets no automatic memory. Next: " + fix + ' Until then, run `ws brief` in that repo on the same branch.'
 
 
 def claude_connected(report):
@@ -740,10 +740,21 @@ def _main(argv=None):
                 if result.get('new_memory'): out(f"{result['root']} was empty, so this is a NEW memory. {repo.EMPTY_CHECK}")
                 if result['already'] and a.assistants is None and not {'claude', 'codex'}.issubset(result['assistants']):
                     out('To add assistants, run ws start --assistants claude,codex (include the assistants you want).')
-                recover = f"; if a new session does not mention task {result['task']}, run ws brief here and paste its output" if result['task'] else ''
-                chosen = [n for n in ('Claude', 'Codex') if n.lower() in [c.split(' ')[0] for c in result['assistants']]]
-                out('Open this repo in ' + (' or '.join(chosen) or 'your assistant') + ' as usual and trust local hooks/MCP when asked' + recover + '.')
-                out('Next: ' + ('task ' + result['task'] if result['task'] else 'no saved task') + ' (' + result['branch'] + '); work normally and save a checkpoint before stopping.')
+                recover = f"; if a new session does not mention task {result['task']}, run ws brief here and paste only the lines the assistant needs" if result['task'] else ''
+                failed = result.get('unconfigured') or {}
+                ready = [c.split(' ')[0] for c in result['assistants'] if c.split(' ')[0] not in failed]
+                chosen = [n for n in ('Claude', 'Codex') if n.lower() in ready]
+                opening = 'Open this repo in ' + (' or '.join(chosen) or 'your assistant') + ' as usual and trust local hooks/MCP when asked' + recover + '.'
+                following = 'task ' + result['task'] if result['task'] else 'no saved task'
+                following += ' (' + result['branch'] + '); work normally and save a checkpoint before stopping.'
+                if failed:  # name what failed first, and offer only the assistants that are wired
+                    names = {'claude': 'Claude', 'codex': 'Codex', 'cursor': 'Cursor', 'vscode': 'VS Code', 'gemini': 'Gemini', 'antigravity': 'Antigravity'}
+                    broken = ', '.join(f'{names.get(c, c)} ({name})' for c, name in failed.items())
+                    if not chosen: opening = 'Until then, run ws brief here and give your assistant only the lines it needs.' if result['task'] else ''
+                    opening = f'Not set up: {broken}; see the messages above. {opening}'.rstrip()
+                    following = f'fix {broken}, then run ws start --yes; {following}'
+                out(opening)
+                out('Next: ' + following)
                 if result.get('starter'): out(f"Looks like {repo.STARTERS[result['starter']]}: ws pack add {result['starter']} adds a few starter rules (optional).")
                 if repo.plugin_duplicates(Path(result['root']), only=result.get('repo')):
                     print('Note: the ai-dev-workspace Claude Code plugin is also enabled, so Claude gets two briefs per session. Disable the plugin, or run ws start --undo here.', file=sys.stderr)

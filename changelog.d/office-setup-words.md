@@ -1,0 +1,1 @@
+Changed: after a partial `ws start` the closing lines name the assistant that was not set up first; a missing or broken hook warning in `ws doctor` names `ws brief`; and the recovery line asks to paste only the needed lines.
