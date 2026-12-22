@@ -1,0 +1,1 @@
+Fixed: Saving captured decisions at the end of a very long session no longer cleans every assistant message, only the one it keeps; a 50 MB transcript took about 47 seconds, past the 10-second hook limit, and now takes about 3.
