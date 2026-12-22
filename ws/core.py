@@ -2003,11 +2003,14 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
                 raise WsError(f'Unknown section {name}; use one of the valid note sections as a key in notes (CLI: --note "<section>=text"). Valid note sections: {", ".join(NOTE_SECTIONS)}.')
             if name in ('Do not redo', 'Failures'):
                 # Dead ends only accumulate: earlier ones the new text does not repeat are kept (edit the file to drop one).
-                present = {i.lower() for i in _list_items(body)}
-                old = re.sub(r'<!-- ws:captured:.*?<!-- /ws:captured -->', '', section(text, name), flags=re.S)
+                present = {i.lower() for i in _list_items(_drop_captured(strip_private(body)))}
+                old = _drop_captured(strip_private(section(text, name)))
+                kept = []
                 if old.strip() != section((KIT / 'template/vault/Templates/Task.md').read_text(encoding='utf-8'), name) and old.strip().lower().rstrip('.') not in ('none', 'none yet'):
                     kept = [i for i in _list_items(old) if i.lower() not in present]
-                    body = '\n'.join(['- ' + i for i in kept] + [body.strip()]) if kept else body
+                new = _dead_end_bullets(body)
+                if kept and new.lower().rstrip('.') in ('none', 'none yet'): new = ''
+                body = '\n'.join(['- ' + i for i in kept] + [new]).strip()
             if name == 'Handoff':
                 warn_if_spaces_look_removed(body)
                 # Decisions saved with `ws remember` outlive Handoff rewrites; editing the file is how to drop one.
@@ -2159,6 +2162,18 @@ def _list_items(text):
         if raw[:1] in ' \t' and items: items[-1] += ' ' + line
         else: items.append(line)
     return items
+
+
+def _dead_end_bullets(text):
+    """Normalize explicit list entries without rewriting unverified captured blocks."""
+    parts = re.split(r'(?s)(<!-- ws:captured:.*?(?:<!-- /ws:captured -->|\Z))', strip_private(text))
+    for i in range(0, len(parts), 2):
+        value = parts[i].strip()
+        if value.lower().rstrip('.') not in ('none', 'none yet'):
+            parts[i] = '\n'.join('- ' + item for item in _list_items(value))
+        else:
+            parts[i] = value
+    return '\n'.join(p.strip() for p in parts if p.strip())
 
 
 def _drop_captured(text):
