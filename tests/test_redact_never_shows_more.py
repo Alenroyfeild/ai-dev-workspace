@@ -4,7 +4,7 @@ import string
 import time
 import unittest
 
-from ws import core, guards
+from ws import core, feedback_privacy, guards
 
 ALNUM = string.ascii_letters + string.digits
 
@@ -91,11 +91,27 @@ class NeverShowsASecretTests(unittest.TestCase):
                     self.assertNotIn(secret[:12], core.redact(text))
 
 
+class NumberAfterTokenTests(unittest.TestCase):
+    def test_a_number_after_a_token_still_reaches_the_issue_text_detectors(self):
+        token = 'gh' + 'p_' + 'Ab1' * 12
+        card, iban = '4111 1111 1111 1111', 'GB82 WEST 1234 5698 7654 32'
+        for text, visible in ((token + '_' + card, '1111 1111'), (token + '-' + card.replace(' ', '.'), '1111.1111'),
+                              (token + '-' + iban, '1234 5698')):
+            with self.subTest(text):
+                self.assertNotIn(visible, feedback_privacy.issue_text(text))
+
+    def test_a_private_tag_after_a_token_still_hides_its_span(self):
+        text = 'gh' + 'p_' + 'Ab1' * 12 + '://u:<private>pw@h hidden words</private>'
+        self.assertNotIn('hidden words', core.shown(text))
+
+
 class LongIdentifierTests(unittest.TestCase):
     NAMES = ('h' + 'f_AutoModelForSequenceClassificationWrapper_v2 = load()', 'gh' + 'p_' + 'abcdefghij' * 3 + '_handler_name',
-             'np' + 'm_' + 'abcdefghij' * 5 + '_setting')
+             'np' + 'm_' + 'abcdefghij' * 5 + '_setting', 'h' + 'f_AutoModelForSequenceClassificationV2_wrapper',
+             'def task_' + 'test_ParseHTTP2ResponseHeaders_ok():', 'def risk_' + 'test_ParseHTTP2ResponseHeaders_rejects():',
+             'disk_' + 'live_ParseHTTP2ResponseHeaders_total = 1', 'def mask_' + 'test_ParseHTTP2ResponseHeaders_case():')
 
-    def test_letters_only_names_are_neither_hidden_nor_denied(self):
+    def test_identifiers_are_neither_hidden_nor_denied(self):
         for text in self.NAMES:
             with self.subTest(text):
                 self.assertEqual(core.redact(text), text)

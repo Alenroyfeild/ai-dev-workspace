@@ -151,20 +151,22 @@ _PROVIDER_TOKENS = (
     r'|\bsk-[A-Za-z0-9_-]{20,}'  # OpenAI-style; plain sk- keeps its word boundary (risk-, task-, disk-)
     r'|xox[abcdeprs]-[A-Za-z0-9-]{10,}'  # Slack
     r'|glpat-[A-Za-z0-9_-]{20,}'  # GitLab
-    r'|AIza[0-9A-Za-z_-]{35}'  # Google API key
-    r'|[prs]k_(?:live|test)_[A-Za-z0-9]{20,}')  # Stripe (pk_ is public but names the account: hidden like AIza)
+    r'|AIza[0-9A-Za-z_-]{35}')  # Google API key
 # The same tokens with more word characters or `-` glued after them, where SECRET_RE's end boundary fails or stops part way:
 # the token and the rest of the run are hidden. redact() only adds these spans to what the older patterns hide, never instead.
-# GitHub, npm and Hugging Face bodies are letters and digits, so `ghp_<words>_name` looks alike: here the body needs a digit or
-# the issued length (36; 34 for Hugging Face, whose tokens can be letters only). A random 36-character body has no digit
-# about twice in a thousand. PyPI is only here (inside SECRET_RE it would swallow a label glued after it): a macaroon, so the
+# GitHub and npm bodies are letters and digits, so `ghp_<words>_name` looks alike: here the body needs a digit or the issued
+# length, 36 (a random 36-character body has no digit about twice in a thousand). A Hugging Face body must have the issued
+# length, 34, so class names after `hf_` stay readable. Stripe needs a left boundary (or an escaped `\\n`) here: `task_test_...`
+# holds `sk_test_`. PyPI is only here (inside SECRET_RE it would swallow a label glued after it): a macaroon, so the
 # body starts `AgE`, which with the length keeps `pypi-publish-workflow` and other package names. An AWS ID followed by more
 # upper case or digits is a longer word, not a key, unless an AWS or Google key follows.
 TAILED_SECRET_RE = re.compile(
+    r'(?=[Aghnprsx])'  # every alternative starts with one of these: most positions of ordinary text are skipped at once
     r'(?:' + _PROVIDER_TOKENS +
     r'|gh[pousr]_(?:(?=[A-Za-z]*[0-9])[A-Za-z0-9]{30,}|[A-Za-z0-9]{36}(?![A-Za-z0-9]))'
     r'|npm_(?:(?=[A-Za-z]{0,35}[0-9])[A-Za-z0-9]{36}|[A-Za-z0-9]{36}(?![A-Za-z0-9]))'
-    r'|hf_(?:(?=[A-Za-z]*[0-9])[A-Za-z0-9]{30,}|[A-Za-z0-9]{34}(?![A-Za-z0-9]))'
+    r'|hf_[A-Za-z0-9]{34}(?![A-Za-z0-9])'
+    r'|(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))[prs]k_(?:live|test)_[A-Za-z0-9]{20,}'
     r'|pypi-AgE[A-Za-z0-9_-]{50,}'
     r'|A(?:KIA|SIA)[0-9A-Z]{16}(?:(?![0-9A-Z])|(?=A(?:KIA|SIA)[0-9A-Z]{16}|AIza)))[A-Za-z0-9_-]*')
 SECRET_RE = re.compile(
@@ -181,6 +183,7 @@ SECRET_RE = re.compile(
     r'|gh[pousr]_[A-Za-z0-9]{30,}'  # GitHub
     r'|npm_[A-Za-z0-9]{36}'  # npm
     r'|hf_[A-Za-z0-9]{30,}'  # Hugging Face
+    r'|[prs]k_(?:live|test)_[A-Za-z0-9]{20,}'  # Stripe (pk_ is public but names the account: hidden like AIza)
     r'|A(?:KIA|SIA)[0-9A-Z]{16})(?:\b|(?<=-))'  # AWS access key ID (AKIA) and temporary one (ASIA)
     r'|https://(?:(?i:hooks\.slack\.com)/(?:services|workflows|triggers)/[A-Za-z0-9/_-]{20,512}|(?i:discord(?:app)?\.com)/api/webhooks/[0-9]{1,25}/[A-Za-z0-9_-]{20,512})'  # Slack/Discord webhook URLs
     r'|(?<!claim_)(?i:(?:api[_-]?key|token|secret|password)(?:\\*["\'])?\s*[:=]\s*(?:\\*["\'])?)[A-Za-z0-9/+_.-]{12,}'
@@ -258,6 +261,13 @@ def _origin(marks, starts, at, end):
     return at - high + last
 
 
+def earlier_redact(text):
+    """The three passes of redact() without the added spans. `ws check` decides what a later line or CR segment continues from
+    this view, where no added span has taken the label away."""
+    text = SECRET_RE.sub('[REDACTED]', redact_private_keys(text))
+    return URL_CREDENTIALS_RE.sub(r'\1[REDACTED]@', SHORT_SECRET_RE.sub('[REDACTED]', text))
+
+
 def redact(text):
     text = redact_private_keys(text)
     spans, shown, marks = [], text, []
@@ -278,9 +288,17 @@ def redact(text):
     for match in SHORT_SECRET_RE.finditer(text):
         i = bisect.bisect_right(starts, match.start()) - 1
         if i >= 0 and match.start() < hidden[i][3]: spans.append(match.span())
-    spans += [(match.end(1), match.end() - 1) for match in URL_CREDENTIALS_RE.finditer(text)]
-    # Once more on the result: a marker can end the word that kept an AWS ID from matching.
-    return TAILED_SECRET_RE.sub('[REDACTED]', _render(text, spans)[0])
+    # Not across a <private> tag: shown() strips those spans after redaction and must still find the tag.
+    spans += [(match.end(1), match.end() - 1) for match in URL_CREDENTIALS_RE.finditer(text) if not PRIVATE_TAG_RE.search(match[0])]
+    # Once more on the result: a marker can end the word that kept a token in front of it from matching.
+    return TAILED_SECRET_RE.sub('[REDACTED]', SECRET_RE.sub('[REDACTED]', _render(text, spans)[0]))
+
+
+def redact_views(text):
+    """(earlier_redact(text), redact(text)), without computing the second when nothing at all is found."""
+    earlier = earlier_redact(text)
+    if earlier == text and not TAILED_SECRET_RE.search(text): return earlier, earlier
+    return earlier, redact(text)
 
 
 # Terminal control sequences: string types (OSC, DCS, SOS, PM, APC) end at BEL or ST on the same line, so an unterminated one

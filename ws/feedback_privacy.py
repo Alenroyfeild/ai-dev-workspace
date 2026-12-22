@@ -96,13 +96,34 @@ def _ibans(text):
     return ''.join(parts) + text[cursor:]
 
 
+def _shows_only(new, old):
+    """True when every visible stretch of `new` appears, in order, in the visible stretches of `old`."""
+    seen, at = '\x00'.join(old.split('[REDACTED]')), 0
+    for part in new.split('[REDACTED]'):
+        at = seen.find(part, at)
+        if at < 0: return False
+        at += len(part)
+    return True
+
+
 def issue_text(text):
     """Redact before title truncation and before either external submission route.
 
     Token heuristics require 40 suffix characters for Linear/Notion, 20 for
     Google/PyPI. Checksums do not prove an identifier is real; preview is required.
     """
-    text = _TOKEN.sub('[REDACTED]', core.redact(text))
+    redacted, earlier = core.redact(text), core.earlier_redact(text)
+    result = _filtered(redacted)
+    if redacted == earlier: return result
+    # The detectors below read what is left around a secret, and core's added spans can take the start of a number or token
+    # they would have found. If so, start from their result without those spans and hide the added ones afterwards.
+    older = _filtered(earlier)
+    return result if _shows_only(result, older) else core.redact(older)
+
+
+def _filtered(text):
+    """The issue-only detectors, over text core has already redacted."""
+    text = _TOKEN.sub('[REDACTED]', text)
     text = _ibans(text)
     text = _cards(text)
     # Account heuristics must not remove numeric URL paths; query values still count.
