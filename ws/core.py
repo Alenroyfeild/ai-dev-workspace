@@ -168,7 +168,9 @@ TAILED_SECRET_RE = re.compile(
     r'|hf_[A-Za-z0-9]{34}(?![A-Za-z0-9])'
     r'|(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))[prs]k_(?:live|test)_[A-Za-z0-9]{20,}'
     r'|pypi-AgE[A-Za-z0-9_-]{50,}'
-    r'|A(?:KIA|SIA)[0-9A-Z]{16}(?:(?![0-9A-Z])|(?=A(?:KIA|SIA)[0-9A-Z]{16}|AIza)))[A-Za-z0-9_-]*')
+    r'|A(?:KIA|SIA)[0-9A-Z]{16}(?:(?![0-9A-Z])|(?=A(?:KIA|SIA)[0-9A-Z]{16}|AIza)))[A-Za-z0-9_-]*'
+    # Never take the drive letter of a path glued on (`<token>-C:\\...`): callers localize paths after redact().
+    r'(?!(?<=[_-][A-Za-z]):[\\/])')
 SECRET_RE = re.compile(
     # Marker only: redact() splices whole key blocks (linear); this still locates a key for line numbers.
     r'-----BEGIN [^-]*PRIVATE KEY(?: BLOCK)?-----'
@@ -292,6 +294,30 @@ def redact(text):
     spans += [(match.end(1), match.end() - 1) for match in URL_CREDENTIALS_RE.finditer(text) if not PRIVATE_TAG_RE.search(match[0])]
     # Once more on the result: a marker can end the word that kept a token in front of it from matching.
     return TAILED_SECRET_RE.sub('[REDACTED]', SECRET_RE.sub('[REDACTED]', _render(text, spans)[0]))
+
+
+_HIDDEN_RE = re.compile(r'\[REDACTED\]|\[local path\]|~')  # what stands for hidden text, a localized path included
+
+
+def _shows_only(new, old):
+    """True when every visible stretch of `new` appears, in order, in the visible stretches of `old`."""
+    seen, at = '\x00'.join(_HIDDEN_RE.split(old)), 0
+    for part in _HIDDEN_RE.split(new):
+        at = seen.find(part, at)
+        if at < 0: return False
+        at += len(part)
+    return True
+
+
+def redact_then(text, finish):
+    """finish(redact(text)), for a `finish` that hides more by reading what is left around a secret (paths, numbers). core's
+    added spans can take the start of what it looks for; if the result then shows anything that the result without those
+    spans hid, start from that one instead and hide the added spans afterwards."""
+    redacted, earlier = redact(text), earlier_redact(text)
+    result = finish(redacted)
+    if redacted == earlier: return result
+    older = finish(earlier)
+    return result if _shows_only(result, older) else redact(older)
 
 
 def redact_views(text):
