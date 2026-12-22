@@ -161,6 +161,15 @@ class VideoTests(unittest.TestCase):
             self.assertIn('[Guards](' + url + ')', once)
             self.assertNotIn('old', once)
 
+    def test_links_rewrite_works_on_the_real_guides(self):
+        # The guide quoted the start marker in its own steps, so --links refused to run.
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'docs/video').mkdir(parents=True)
+            for name in self.video.LINKED:
+                (root / name).write_text((ROOT / name).read_text(encoding='utf-8'), encoding='utf-8')
+            self.video.write_links(self.video.load_videos(), root)
+
     def test_video_guide_and_tutorial_blocks_match_videos_json(self):
         data = self.video.load_videos()
         block = self.video.START + '\n' + self.video.links_block(data) + self.video.END
@@ -172,7 +181,32 @@ class VideoTests(unittest.TestCase):
             data = self.video.load_videos(self.videos(temp))
             problems = self.video.release_check(data, '9.9')
             self.assertTrue(any('explainer not uploaded' in p for p in problems))
-            self.assertTrue(any('latest is 9.9' in p for p in self.video.release_check(data, '10.0')))
+            self.assertTrue(any('latest is 9.9' in p for p in self.video.release_check(data, '9.8')))
+
+    def test_release_check_passes_with_videos_older_than_the_release(self):
+        data = {'latest': '0.3.0', 'releases': {'0.3.0': {'explainer': 'https://youtu.be/aaaaaaaaaaa'}}}
+        block = self.video.START + '\n' + self.video.links_block(data) + self.video.END
+        read = lambda name: block
+        for release in ('0.4.1', '0.10.0', '0.4.0b1'):
+            self.assertEqual(self.video.release_check(data, release, read=read), [], release)
+            self.assertEqual(self.video.video_note(data, release), 'newest videos: 0.3.0')
+        self.assertEqual(self.video.video_note(data, '0.3.0'), '')
+        self.assertTrue(self.video.release_check(data, '0.4.1', read=lambda name: 'old'))
+        for release in ('0.2.0', '0.3.0b1', 'nonsense'):  # videos newer than the release, or unknown
+            self.assertTrue(self.video.release_check(data, release, read=read), release)
+
+    def test_release_check_still_needs_an_edition_that_was_added_to_be_latest(self):
+        url = 'https://youtu.be/aaaaaaaaaaa'
+        data = {'latest': '0.3.0', 'releases': {'0.3.0': {'explainer': url}, '0.4.0': {'explainer': url}}}
+        block = self.video.START + '\n' + self.video.links_block(data) + self.video.END
+        self.assertTrue(any('latest is 0.3.0' in p for p in
+                            self.video.release_check(data, '0.4.0', read=lambda name: block)))
+
+    def test_links_block_heading_does_not_name_a_release(self):
+        data = {'latest': '0.3.0', 'releases': {'0.3.0': {'explainer': 'https://youtu.be/aaaaaaaaaaa'}}}
+        block = self.video.links_block(data)
+        self.assertTrue(block.startswith('### Watch\n\n'), block)
+        self.assertNotIn('videos for', block)
 
     def test_release_check_requires_explicit_earlier_explainer_reuse(self):
         previous = 'https://youtu.be/aaaaaaaaaaa'

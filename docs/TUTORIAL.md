@@ -214,7 +214,9 @@ This removes unchanged managed repo wiring. If you want to reconnect later, use 
 Next: [SETUP.md](SETUP.md) for connecting each assistant, [CONCEPTS.md](CONCEPTS.md) for tasks and claims.
 
 <!-- videos:start -->
-### Watch (videos for 0.3.0)
+### Watch
+
+A version in a video title is the release it was recorded with; titles without one are from earlier releases.
 
 - [Watch the 2-minute explainer](https://youtu.be/sfcBNSELq-8)
 - [Under the hood: real commands, real output](https://youtu.be/ZmwwgYzZUJY)
