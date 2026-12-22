@@ -117,6 +117,8 @@ def text_status(report):
                      f"current: {str(state['current']).lower()}; blocked_by: {blocked}"
                      + (f"; missing: {', '.join(state['missing'])}" if state.get('missing') else ''))
     lines.extend(repo.wiring_hints(report.get('repo_wiring', [])))
+    from . import handover
+    lines.extend(handover.lines(report.get('brief_handovers', {})))
     return '\n'.join(lines)
 
 
@@ -237,6 +239,8 @@ def text_doctor(report):
         lines.append(settings['note'])
         if settings.get('attention') and report.get('configured_clients') and not claude_connected(report):
             lines.append('Note: Claude settings files: ' + settings['attention'] + '. Claude is not connected to this workspace, so the first line does not count this.')
+    from . import handover
+    lines.extend(handover.lines(report.get('brief_handovers', {})))
     if report.get('half_migrated'): lines.append('Half-migrated store: pending .ws-new proposals await review; review them and run ws upgrade')
     clients = report.get('configured_clients', {})
     if clients:
@@ -1103,6 +1107,10 @@ def _main(argv=None):
                 core.nudge_pause(root, payload.get('session_id'), paused=False)
             elif a.hook and a.cmd == 'nudge':
                 core.nudge_pause(root, payload.get('session_id'))
+            def handed_over():
+                from . import handover
+                sys.stdout.flush()  # record only what really left the hook
+                handover.record(root, a.client, core.brief_task())
             notice = ''
             def capture(client):
                 nonlocal notice
@@ -1119,8 +1127,10 @@ def _main(argv=None):
                 if a.cmd == 'nudge' and payload.get('hook_event_name') in ('PreCompact', 'Stop', 'preCompact', 'stop', 'sessionEnd', 'PreCompress', 'AfterAgent', 'SessionEnd'):
                     capture(a.client)
                 message, summary = brief_with_commands(branch_task) if a.cmd == 'brief' else ('', '')
+                delivered = bool(message)
                 if a.client == 'antigravity':
                     out({'injectSteps': [{'systemMessage': {'systemMessage': message}}]} if message else {})
+                    if delivered: handed_over()
                     return 0
                 summary = summary if message and a.client == 'codex' else ''
                 if a.client == 'codex' and a.cmd == 'brief' and payload.get('hook_event_name') == 'SessionStart':
@@ -1130,6 +1140,7 @@ def _main(argv=None):
                     {'systemMessage': summary, 'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': message}} if summary else
                     {'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': message}} if message else
                     {'systemMessage': notice} if notice else {})
+                if delivered: handed_over()
                 return 0
             if a.hook and a.cmd == 'nudge' and payload.get('hook_event_name') in ('PreCompact', 'Stop', 'SessionEnd'):
                 capture('claude')
@@ -1158,6 +1169,7 @@ def _main(argv=None):
                     rules = repo_setup.claude_hook_rules(root, payload.get('cwd'))
                     if rules: message += '\n\n' + rules
                 out({'systemMessage': summary, 'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': message}} if a.client == 'claude' and summary else message)
+                if a.hook and a.cmd == 'brief': handed_over()
         elif a.cmd == 'connect':
             result = core.connect(root, a.client, a.write, skills=a.skills, verify=True)
             if a.client in ('claude', 'codex'):

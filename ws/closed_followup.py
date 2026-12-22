@@ -218,6 +218,7 @@ def recent(root, repo=None, *, ignore_task=None):
 
 def render(found, rules='', next_hint=False):
     task, record = found
+    core._BRIEF_GIT.task = task['id']  # the closed task's memory is what gets handed over
     followup = record['sections'][SECTION]
     visible = followup.lstrip('> ')
     summary_hint = ''

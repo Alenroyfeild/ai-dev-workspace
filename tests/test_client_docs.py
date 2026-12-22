@@ -35,6 +35,7 @@ class ClientDocShapeTests(unittest.TestCase):
             with mock.patch.object(core, 'find_root', return_value=ROOT), \
                     mock.patch.object(core, 'brief_and_summary', return_value=('Saved next action.', 'Remembered: 1 decision')), \
                     mock.patch.object(cli.assist, 'observe'), \
+                    mock.patch('ws.handover.record'), \
                     mock.patch('sys.stdin', io.StringIO('{"hook_event_name":"SessionStart"}')), \
                     mock.patch('sys.stdout', output):
                 self.assertEqual(cli.main(['brief', '--hook', '--client', client]), 0)

@@ -3716,6 +3716,11 @@ def brief(root, task_id=None):
     return _brief(root, task_id)[0]
 
 
+def brief_task():
+    """Task ID of the last brief built on this thread; '' when it had none."""
+    return getattr(_BRIEF_GIT, 'task', '')
+
+
 def brief_and_summary(root, task_id=None, hint=False):
     """Brief text and its one-line summary from one pass, so both describe the same task.
 
@@ -3771,6 +3776,7 @@ def _is_captured_decision_clause(clause):
 
 
 def _summary_line(task_id, count, next_action, saved_context=False, unverified_count=0):
+    _BRIEF_GIT.task = task_id  # both task paths of the brief end here; kept for the hand-over record
     lead, noun = 'Remembered: ', f"{count} decision{'s' * (count != 1)}" if count else ''
     if unverified_count and noun: noun += f' ({unverified_count} unverified)'
     next_text = ' '.join(redact(next_action).split())
@@ -3862,6 +3868,7 @@ def _branch_hint(root):
 
 def _brief(root, task_id=None, hint=False):
     from .answers import text_limit
+    _BRIEF_GIT.task = ''
     def answer():
         text, summary = _brief_once(root, task_id, hint)
         return text_limit(text, 'ws task show <ID> --section "Next action"'), summary
@@ -4992,7 +4999,8 @@ def status(root):
               'blocked': [f"{t['id']}: {shown(t['next'])}" for t in tasks if t['status'] == 'blocked'],
               'open_feedback': len(feedback_list(root)), 'lessons': len(lesson_search(root, '')),
               'runs': run_report(root), 'repo_wiring': repo.wiring_status(root)}
-    from . import native
+    from . import handover, native
+    report['brief_handovers'] = handover.report(root)
     goals = native.codex_goals(root)
     if 'skipped' not in goals:
         report['codex_goals'] = goals
@@ -5315,7 +5323,8 @@ def doctor(root=None, mcp=False):
                 try: knowledge._bases(root, 'team')
                 except (WsError, OSError, ValueError) as exc: report['team_workspace']['problem'] = str(exc)
         report['capture_health'] = capture_health(root)
-        from . import native
+        from . import handover, native
+        report['brief_handovers'] = handover.report(root)
         report['codex_goals'] = native.codex_goals(root)
         selftests = root / '.ws/delegate-selftests.json'
         report['delegate_selftests'] = shown_tree(json.loads(retry_file_access(selftests.read_text, encoding='utf-8'))) if selftests.exists() else {}
