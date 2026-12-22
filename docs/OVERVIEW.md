@@ -172,6 +172,8 @@ not submitted, with no verified install command. See [plugin limits](ADVANCED.md
 
 **Can a team share it?** The workspace is plain files: commit it to a private repo. Claims show who is working on which task. A team can also link a synced folder and read its shared notes, read-only (`ws team link /path/to/shared-folder --folder --attest-private`). See [docs/TEAM.md](TEAM.md).
 
+**Worktrees, `AGENTS.md` or a usage limit?** Short guides: [Git worktrees with one memory](guides/git-worktrees-claude-code-one-memory.md), [which assistant reads AGENTS.md](guides/which-assistant-reads-agents-md.md) and [moving a half-done task](guides/move-a-half-done-task-when-a-limit-hits.md).
+
 ## Optional packs
 
 | Pack | Adds | Needs |
