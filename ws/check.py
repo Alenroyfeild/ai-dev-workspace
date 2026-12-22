@@ -380,7 +380,10 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
     note_values = dict(notes or {})
     if code:
         detail = core.command_text(command)[:160]
-        note_values['Failures'] = f'Check failed with exit code {code}: {detail}'
+        failure = f'Check failed with exit code {code}: {detail}'
+        own = note_values.get('Failures', '').strip()  # the caller's own note stays, above the automatic entry
+        if own.lower().rstrip('.') in ('none', 'none yet'): own = ''
+        note_values['Failures'] = f'{own}\n{failure}' if own else failure
     status = 'in_progress'
     try:
         after = core.task_read(root, task_id, ['Next action', 'Evidence'])  # the check may have run long: use the task as it is now
