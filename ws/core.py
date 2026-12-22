@@ -2570,8 +2570,6 @@ def current_branch(repo):
 def _task_git(root, task_id, *args):
     """Read local git state only for the task's declared repository."""
     try:
-        repo = task_read(root, task_id, ['Objective'])['meta'].get('repo')
-        if not repo: return ''
         meta = task_read(root, task_id, ['Objective'])['meta']
         if not meta.get('repo'): return ''
         return git_read(inside(task_checkout(root, task_id, meta), read_roots(root)), *args)
@@ -2607,15 +2605,15 @@ def _task_common(root, task_id, declared):
 
 
 def task_checkout(root, task_id, meta, here=None):
-    """The checkout a task's git facts come from: its saved `repo`, unless its branch is now checked out in
-    another worktree of the same repository and that worktree is the one asking."""
+    """The checkout a task's git facts come from: the one asking, when it is a checkout of the same repository
+    on the task's branch; otherwise its saved `repo`. One branch is one task in every worktree."""
     declared = repo_path(root, meta['repo']).resolve()
     branch = meta.get('branch')
     if not branch: return declared
     try:
         top = checkout_top(here or Path.cwd())
         if top is None or top == declared or not _same_dir(_task_common(root, task_id, declared), _common_dir(top)): return declared
-        if current_branch(top) != branch or os.path.lexists(declared / '.git') and current_branch(declared) == branch: return declared
+        if current_branch(top) != branch: return declared
         return inside(top, read_roots(root)).resolve()
     except (WsError, OSError, ValueError, RuntimeError, subprocess.SubprocessError):
         return declared

@@ -1,6 +1,7 @@
 """All worktrees of one repository share one private workspace, and nothing else does."""
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -126,8 +127,8 @@ class SharedMemory(unittest.TestCase):
             self.assertEqual(len(line), 1, out)
             self.assertIn(str(own), line[0])
             self.assertIn(str(self.root), line[0])
-            self.assertIn('ws start --workspace', line[0])
-        self.assertIn('ws start --undo', second)
+            self.assertIn('  ws start --workspace ', out)
+        self.assertIn('  ws start --undo\n', second)
         self.ok(wt, 'start', '--undo')
         self.ok(wt, 'start', '--workspace', str(self.root), '--yes', '--no-import')
         self.assertTrue((own / 'workspace.json').is_file())
@@ -262,6 +263,54 @@ class SharedMemory(unittest.TestCase):
         finally: os.environ['PATH'] = old
         self.assertEqual(code, 2)
         self.assertIn('No workspace.json', err)
+
+    # one branch is one task, however many folders hold it
+    def test_same_branch_checked_out_twice_keeps_one_task(self):
+        self.started()
+        git(self.repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'x')
+        same = Path(self.tmp.name).resolve() / 'same'
+        git(self.repo, 'worktree', 'add', '-q', '--force', str(same), self.main)
+        self.assertIn('use sqlite', self.ok(same, 'brief'))
+        self.ok(same, 'start', '--yes', '--no-import')
+        self.assertIn('use sqlite', self.ok(same, 'brief'))
+        self.ok(same, 'remember', 'from the second folder')
+        self.assertEqual(len(self.task(self.main)), 1)
+        self.assertEqual(len(core.task_list(self.root)), 1)
+        self.assertIn('from the second folder', self.ok(self.repo, 'brief'))
+        self.ok(self.repo, 'check', '--next', 'ship', '--', sys.executable, '-c', 'pass')
+        self.assertIn('still current', self.ok(self.repo, 'brief'))
+        out = self.ok(same, 'brief')
+        self.assertNotIn('still current', out)
+        self.assertIn('another checkout', out)
+
+    def test_switch_commands_are_one_per_line_and_work(self):
+        if os.name == 'nt': self.skipTest('the printed commands are PowerShell there')
+        wt = self.worktree(self.started())
+        own = Path.home() / '.ai-dev-workspace' / wt.name
+        core.init(own, 'old', repos=[str(wt)], clients=[])
+        out = self.ok(wt, 'start', '--yes', '--no-import')
+        self.assertNotIn('&&', out)
+        lines = out.splitlines()
+        first = next(n for n, line in enumerate(lines) if 'To switch' in line) + 1
+        commands = [shlex.split(line) for line in lines[first:first + 3]]
+        self.assertEqual([c[:2] for c in commands], [['cd', str(wt)], ['ws', 'start'], ['ws', 'start']])
+        self.assertEqual(commands[1], ['ws', 'start', '--undo'])
+        for command in commands[1:]:
+            self.ok(wt, *command[1:], '--yes')
+        self.assertEqual(json.loads((wt / '.ws-start.json').read_text(encoding='utf-8'))['workspace'], str(self.root))
+
+    def test_removed_worktree_blocks_deletion_and_names_the_next_step(self):
+        wt = self.worktree(self.started())
+        self.ok(wt, 'start', '--yes', '--no-import')
+        git(self.repo, 'worktree', 'remove', '--force', str(wt))
+        code, _, err = self.ws_proc(self.repo, 'start', '--undo', '--delete-memory', '--yes')
+        self.assertNotEqual(code, 0)
+        for part in ('cannot be inspected', str(wt), str(self.root / 'workspace.json'), '"repos"', 'ws start --undo --delete-memory'):
+            self.assertIn(part, err)
+        cfg = core.config(self.root)
+        cfg['repos'] = [r for r in cfg['repos'] if r != str(wt)]
+        core.atomic_write(self.root / 'workspace.json', json.dumps(cfg) + '\n')
+        self.ok(self.repo, 'start', '--undo', '--delete-memory', '--yes')
 
     # freshness
     def test_a_pass_in_one_worktree_is_not_current_in_another(self):

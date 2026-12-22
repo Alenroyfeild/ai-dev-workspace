@@ -216,7 +216,9 @@ def _memory_deletion_details(repo, state):
             blocker = 'Another listed repo is inside this workspace; memory was kept.'
             break
         if not other.is_dir():
-            blocker = 'Another listed repo cannot be inspected; memory was kept.'
+            blocker = (f'Another listed repo cannot be inspected; memory was kept. The folder {other} is missing or unreadable. '
+                       f'If you removed it (git worktree remove), delete its entry from "repos" in {root / "workspace.json"}, '
+                       'then run ws start --undo --delete-memory again.')
             break
         link = other / LINK
         if core.is_link(link):
@@ -1179,14 +1181,16 @@ def _lists(root, repo):
     except (OSError, ValueError, AttributeError, TypeError, RecursionError): return False
 
 
-def own_workspace_note(repo, own):
-    """One line when this linked worktree keeps a workspace other than the one its repository shares."""
+def own_workspace_note(repo, own, dry_run=False):
+    """Says so, with the commands to switch, when this linked worktree keeps a workspace other than the one its repository shares."""
     if not (repo / '.git').is_file(): return
     found, _ = core.repository_setups(repo)
     if not found or any(root == own for root, _ in found): return
     shared, other = found[0]
-    switch = ([] if not (repo / LINK).exists() else ['ws start --undo']) + [setup_command(['ws', 'start', '--workspace', str(shared)])]
-    print(f'This worktree keeps its own memory in {own}; {other} uses {shared}. Nothing was merged. To switch, run here: ' + ' && '.join(switch), file=sys.stderr)
+    undo_first = ['ws start --undo'] if (repo / LINK).exists() or not dry_run else []  # this run wires it unless it is a preview
+    commands = [setup_command(['cd', str(repo)]), *undo_first, setup_command(['ws', 'start', '--workspace', str(shared)])]
+    print(f'This worktree keeps its own memory in {own}; {other} uses {shared}. Nothing was merged. To switch:\n'
+          + '\n'.join('  ' + command for command in commands), file=sys.stderr)
 
 
 def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=None, no_import=False, delete_memory=False, assistants=None, diff=False):
@@ -1210,7 +1214,7 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
         root = Path(state['workspace'])
         if workspace is not None and Path(workspace).expanduser().resolve() != root.resolve():
             raise core.WsError(f'This repo is linked to {root}. Retry without --workspace, or undo setup before choosing another workspace.')
-        own_workspace_note(repo, root.resolve())
+        own_workspace_note(repo, root.resolve(), dry_run)
         listed = str(repo) in core.config(root).get('repos', [])
         # Listed but the record still names another exclude file: an interrupted relink; finish it (rehome only ever writes this repo's own path).
         if not listed or Path(state['exclude']).resolve() != own_exclude(repo).resolve():
@@ -1287,7 +1291,7 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
     if workspace:
         shared = next((other for root, other in found if root == candidate.resolve()), None)
     elif (repo / '.git').is_file() and _lists(candidate, repo):
-        own_workspace_note(repo, candidate.resolve())  # an older version gave this worktree its own memory
+        own_workspace_note(repo, candidate.resolve(), dry_run)  # an older version gave this worktree its own memory
     elif found or problem:
         candidate, shared = core.repository_workspace(repo)
     for path_to_check in (candidate,) if workspace else (candidate.parent, candidate):

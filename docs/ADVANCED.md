@@ -66,14 +66,14 @@ synthetic transcripts; they do not establish live hook delivery or capture rates
 
 ## Git worktrees
 
-All worktrees of one repository share one private workspace; each branch has its own task. In a linked worktree without its own setup, `ws brief`, `remember`, `checkpoint`, `check`, `resume`, `status` and `doctor` use, in this order: that folder's own setup, a `workspace.json` in or above it, then the setup of the main checkout, or else of another worktree. If the main checkout has no setup and two worktrees use different workspaces, `ws` names both and does not choose.
+All worktrees of one repository share one private workspace; each branch has one task, also when `git worktree add --force` checks it out twice. In a linked worktree without its own setup, `ws brief`, `remember`, `checkpoint`, `check`, `resume`, `status` and `doctor` use, in this order: that folder's own setup, a `workspace.json` in or above it, then the setup of the main checkout, or else of another worktree. If the main checkout has no setup and two worktrees use different workspaces, `ws` names both and does not choose.
 
 - `ws start` in the worktree joins the same workspace, shows that in the preview, and adds the hooks and instruction files there. Those files are local, so a new worktree loads nothing automatically until you do this.
 - A worktree that already has its own workspace keeps it. `ws start` there prints both folders and the commands to switch; nothing is merged or deleted.
 - `ws start --undo` removes only that folder's files. `--delete-memory` refuses while another worktree is still connected.
 - A branch's task follows the branch: when the branch is checked out in another worktree, that worktree uses the same task. After a worktree is removed, this works only if this computer still holds the task's claim.
 - A passing `ws check` from one checkout is not shown as current in another.
-- A removed worktree that had run `ws start` stays in `repos` in `workspace.json`; delete that entry before `ws start --undo --delete-memory`.
+- A removed worktree that had run `ws start` stays in `repos` in `workspace.json`; `ws start --undo --delete-memory` names it, and you delete that entry first.
 
 Git decides membership: the other checkout's own `git worktree list` must name this exact folder, and both must have the same Git common directory. A hand-made `.git` file, a copied folder, a submodule outside the set-up folder or another repository gets no access. While `GIT_DIR`, `GIT_COMMON_DIR` or `GIT_WORK_TREE` is set, a worktree without its own setup finds no workspace this way. The plugins run only in folders that ran `ws start`.
 
