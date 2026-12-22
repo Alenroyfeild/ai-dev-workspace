@@ -64,6 +64,10 @@ without catching up. Unchanged transcripts add no duplicate block. Private
 markers and secrets still pass through the existing capture filters. Tests use
 synthetic transcripts; they do not establish live hook delivery or capture rates.
 
+## Several repositories in one workspace
+
+In a listed repository or one of its worktrees, commands without a task ID use only that repository's tasks. Outside every listed repository they consider all of them, as before. A task ID you name works from anywhere; if it belongs to another repository, `ws` says which.
+
 ## Git worktrees
 
 All worktrees of one repository share one private workspace; each branch has one task, also when `git worktree add --force` checks it out twice. In a linked worktree without its own setup, `ws brief`, `remember`, `checkpoint`, `check`, `resume`, `status` and `doctor` use, in this order: that folder's own setup, a `workspace.json` in or above it, then the setup of the main checkout, or else of another worktree. If the main checkout has no setup and two worktrees use different workspaces, `ws` names both and does not choose.

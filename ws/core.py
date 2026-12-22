@@ -2137,7 +2137,7 @@ def other_task_note(root, used, command):
     """One line for a no-ID save when this checkout also holds a local claim on a different unfinished task ('' otherwise)."""
     claimed = []
     for t in task_list(root):
-        if t['id'] == used or t['status'] in ('done', 'conflicted'): continue
+        if t['id'] == used or t['status'] in ('done', 'conflicted') or _other_repository(root, t): continue
         meta = task_read(root, t['id'], ['Next action'])['meta']
         if _local_claim_matches(root, t['id'], meta): claimed.append((str(meta.get('claimed_at', '')), t['id']))
     if not claimed: return ''
@@ -2634,7 +2634,56 @@ def task_checkout(root, task_id, meta, here=None):
         return declared
 
 
+def _repository_of(path):
+    """What names the repository holding path: its Git common dir, else the folder itself."""
+    top = checkout_top(path)
+    return os.path.normcase((top and _common_dir(top)) or str(path))
+
+
+def several_repositories(root):
+    """(listed paths, their names) when the workspace lists two or more unrelated repositories, else None."""
+    try:
+        repos = [repo_path(root, r).resolve() for r in config(root).get('repos', [])]
+        if len(repos) < 2: return None  # nothing to tell apart, and no Git call
+        names = [_repository_of(r) for r in repos]
+        return (repos, names) if len(set(names)) > 1 else None
+    except (WsError, OSError, ValueError, TypeError, AttributeError, RuntimeError, subprocess.SubprocessError):
+        return None
+
+
+def other_repository_note(root, task_id):
+    """One line naming the repository of an explicitly chosen task that is not the one we are in ('' otherwise)."""
+    if not ID_RE.fullmatch(task_id) or not _other_repository(root, {'id': task_id}): return ''
+    repo = task_read(root, task_id, ['Objective'])['meta']['repo']
+    return f'Note: task {task_id} belongs to {repo_path(root, repo)}, not to the repository you are in.'
+
+
+def _other_repository(root, task):
+    """True when this folder belongs to one listed repository and the task to another. False outside every
+    listed repository, and when the workspace lists only one."""
+    listed = several_repositories(root)
+    if not listed: return False
+    repos, names = listed
+    try:
+        cwd = Path.cwd().resolve()
+        here = _repository_of(checkout_top(cwd) or cwd)
+        if here not in names:
+            around = [r for r in repos if r == cwd or r in cwd.parents]
+            if not around: return False
+            here = _repository_of(max(around, key=lambda r: len(r.parts)))
+        repo = task_read(root, task['id'], ['Objective'])['meta'].get('repo')
+        if not repo: return False  # a task saved for no repository is nobody else's
+        declared = repo_path(root, repo).resolve()
+        if declared.is_dir(): return _repository_of(declared) != here
+        theirs = _task_common(root, task['id'], declared)  # a removed worktree
+        if theirs: return os.path.normcase(theirs) != here
+        return not any(_repository_of(r) == here for r in repos if r in declared.parents)
+    except (WsError, OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError):
+        return False
+
+
 def _on_current_branch(root, task):
+    if _other_repository(root, task): return False
     if not task['branch']: return True
     try:  # cwd in another worktree of the task's repo: that checkout's branch is the one that counts
         repo = task_read(root, task['id'], ['Objective'])['meta'].get('repo')
@@ -3557,7 +3606,7 @@ def current_task(root):
     own = [t for t in tasks if t['status'] not in ('done', 'conflicted') and
            _local_claim_matches(root, t['id'], task_read(root, t['id'], ['Next action'])['meta'])]
     own_ids = {t['id'] for t in own}
-    others = [t for t in tasks if t['claimed_by'] and t['status'] != 'done' and t['id'] not in own_ids]
+    others = [t for t in tasks if t['claimed_by'] and t['status'] != 'done' and t['id'] not in own_ids and not _other_repository(root, t)]
     own = [t for t in own if _on_current_branch(root, t)]
     mine = [t for t in active if t['id'] in own_ids]
     if mine or own:
@@ -4140,7 +4189,7 @@ def nudge(root, session_id=None):
     if nudge_paused(root, session_id): return ''
     current = datetime.datetime.fromisoformat(now())
     for task in task_list(root):
-        if not task['claimed_by']:
+        if not task['claimed_by'] or _other_repository(root, task):
             continue
         saved = _last_save(task_read(root, task['id'], ['Next action'])['meta'])
         if saved and (current - saved).total_seconds() >= SAVE_DUE_SECONDS:
@@ -4479,7 +4528,7 @@ def _run_entry_ok(e):
 
 def repeat_guard(root):
     # Only open work can warn; finished or abandoned tasks must not block every later session.
-    open_tasks = {t['id'] for t in task_list(root) if t['status'] in ('in_progress', 'review', 'blocked')}
+    open_tasks = {t['id'] for t in task_list(root) if t['status'] in ('in_progress', 'review', 'blocked') and not _other_repository(root, t)}
     for path in sorted((vault(root) / 'Runs').glob('*.jsonl')):
         if path.stem not in open_tasks:
             continue

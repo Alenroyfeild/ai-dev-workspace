@@ -345,6 +345,144 @@ class SharedMemory(unittest.TestCase):
         self.assertIn('another checkout', out)
 
 
+class SharedWorkspaceOfTwoRepositories(unittest.TestCase):
+    """Two unrelated repositories listed in one workspace: a command in one never picks the other's task."""
+    setUp = SharedMemory.setUp
+    ws_proc = SharedMemory.ws_proc
+    ok = SharedMemory.ok
+    started = SharedMemory.started
+    worktree = SharedMemory.worktree
+    text = SharedMemory.text
+
+    def other(self, branch):
+        """Repo a is set up with a decision and next step; repo b is listed in the same workspace."""
+        self.started()
+        self.ok(self.repo, 'checkpoint', '--status', 'in_progress', '--next', 'ALPHA next')
+        self.ok(self.repo, 'remember', 'ALPHA decision')
+        self.a = core.task_list(self.root)[0]['id']
+        b = Path(self.tmp.name).resolve() / 'b'
+        subprocess.run(['git', 'init', '-q', str(b)], check=True)
+        git(b, 'symbolic-ref', 'HEAD', 'refs/heads/' + (branch or self.main))
+        git(b, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'b')
+        cfg = core.config(self.root)
+        cfg['repos'].append(str(b))
+        core.atomic_write(self.root / 'workspace.json', json.dumps(cfg) + '\n')
+        return b
+
+    def in_b(self, b, *args):
+        return self.ws_proc(b, '--workspace-root', str(self.root), *args)
+
+    def hook(self, b):
+        r = subprocess.run([sys.executable, str(core.KIT / 'bin/ws'), '--workspace-root', str(self.root), 'brief', '--hook'], cwd=b,
+                           input=json.dumps({'hook_event_name': 'SessionStart', 'source': 'startup', 'session_id': 's9', 'cwd': str(b)}),
+                           capture_output=True, encoding='utf-8', env=dict(os.environ, WS_OFFLINE='1'))
+        self.assertEqual(r.returncode, 0, r.stderr)
+        return r.stdout
+
+    def check_isolated(self, b, branch):
+        before = self.text(self.a)
+        path = core.task_path(self.root, self.a)  # make the other task overdue for a save
+        core.atomic_write(path, core.set_meta(core.read_exact(path), {'claimed_at': '2020-01-01T00:00:00+00:00', 'checkpoint_at': '2020-01-01T00:00:00+00:00'}))
+        before = self.text(self.a)
+        for args in (['brief'], ['resume'], ['nudge']):
+            code, out, err = self.in_b(b, *args)
+            self.assertEqual(code, 0, f'{args}: {err}')
+            for word in ('ALPHA', self.a + ' '):
+                self.assertNotIn(word, out, args)
+        self.assertIn(f'Branch {branch} has no task yet', self.in_b(b, 'brief')[1])
+        for args in (['check', '--next', 'x', '--', sys.executable, '-c', 'pass'],):
+            self.assertNotEqual(self.in_b(b, *args)[0], 0)
+        code, out, err = self.in_b(b, 'remember', 'BETA decision')
+        self.assertEqual(code, 0, err)
+        self.assertNotIn(self.a + ' ', out + err)
+        self.assertNotIn('also claimed', err)
+        code, out, err = self.in_b(b, 'checkpoint', '--status', 'in_progress', '--next', 'BETA next')
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.text(self.a), before)
+        code, out, _ = self.in_b(b, 'brief')
+        self.assertIn('BETA next', out)
+        self.assertNotIn('ALPHA', out)
+        hooked = self.hook(b)
+        self.assertIn('BETA next', hooked)
+        self.assertNotIn('ALPHA', hooked)
+        mine = self.ok(self.repo, 'brief')
+        self.assertIn('ALPHA next', mine)
+        self.assertNotIn('BETA', mine)
+
+    def test_different_branch_names(self):
+        self.check_isolated(self.other('branch-b'), 'branch-b')
+
+    def test_same_branch_name_in_both(self):
+        b = self.other('')
+        self.check_isolated(b, self.main)
+
+    def test_second_worktree_beside_an_unrelated_repository(self):
+        b = self.other('feature-b')
+        wt = self.worktree(Path(self.tmp.name).resolve() / 'a two', 'topic')
+        for args in (['brief'], ['resume']):
+            self.assertNotIn('ALPHA', self.ok(wt, *args))
+        self.ok(wt, 'remember', 'TOPIC decision')
+        self.check_isolated(b, 'feature-b')
+        out = self.ok(wt, 'brief')
+        self.assertIn('TOPIC decision', out)
+        self.assertNotIn('BETA', out)
+
+    def test_branchless_task_of_the_other_repository_stays_there(self):
+        b = self.other('branch-b')
+        core.task_new(self.root, 'loose', 'LOOSE work', repo=str(self.repo.resolve()))
+        self.ok(self.repo, 'claim', 'loose', '--worker', 'local')
+        self.assertNotIn('loose', self.in_b(b, 'brief')[1])
+        self.assertEqual(self.in_b(b, 'remember', 'mine')[0], 0)
+        self.assertNotIn('mine', self.text('loose'))
+
+    def test_an_explicit_id_of_the_other_repository_names_it(self):
+        b = self.other('branch-b')
+        note = f'Note: task {self.a} belongs to {self.repo.resolve()}, not to the repository you are in.'
+        for args in (['remember', 'x', '--task', self.a], ['checkpoint', self.a, '--status', 'in_progress', '--next', 'ALPHA next'],
+                     ['check', '--task', self.a, '--next', 'ALPHA next', '--', sys.executable, '-c', 'pass'],
+                     ['resume', self.a], ['pr-notes', self.a], ['export', self.a, '--handoff'], ['task', 'show', self.a]):
+            code, _, err = self.in_b(b, *args)
+            self.assertEqual(code, 0, f'{args}: {err}')
+            self.assertEqual(err.splitlines().count(note), 1, f'{args}: {err}')
+        self.assertNotIn('belongs to', self.ok(self.repo, 'resume', self.a))
+
+    def test_a_hook_launched_in_one_repository_answers_for_the_one_it_names(self):
+        b = self.other('branch-b')
+        self.assertEqual(self.in_b(b, 'remember', 'BETA decision')[0], 0)
+        git(self.repo, 'switch', '-q', '-c', 'main')
+        core.task_new(self.root, 'open-a', 'ALPHA open work', repo=str(self.repo.resolve()))
+        path = core.task_path(self.root, 'open-a')
+        core.atomic_write(path, core.set_meta(core.read_exact(path), {'status': 'in_progress'}))
+        r = subprocess.run([sys.executable, str(core.KIT / 'bin/ws'), '--workspace-root', str(self.root), 'brief', '--hook'], cwd=self.repo,
+                           input=json.dumps({'hook_event_name': 'SessionStart', 'session_id': 's', 'cwd': str(b)}),
+                           capture_output=True, encoding='utf-8', env=dict(os.environ, WS_OFFLINE='1'))
+        self.assertIn('BETA decision', r.stdout, r.stderr)
+        self.assertNotIn('ALPHA', r.stdout)
+        git(b, 'checkout', '-q', '--detach')  # no branch task to select: the answer must still be b's
+        r = subprocess.run([sys.executable, str(core.KIT / 'bin/ws'), '--workspace-root', str(self.root), 'brief', '--hook'], cwd=self.repo,
+                           input=json.dumps({'hook_event_name': 'SessionStart', 'session_id': 't', 'cwd': str(b)}),
+                           capture_output=True, encoding='utf-8', env=dict(os.environ, WS_OFFLINE='1'))
+        self.assertNotIn('ALPHA', r.stdout, r.stderr)
+
+    def test_a_failing_task_of_the_other_repository_does_not_warn_here(self):
+        b = self.other('branch-b')
+        for _ in range(2):
+            core.run_log(self.root, self.a, 'build', 'codex', result='failed')
+        self.assertIn('two failed attempts', self.ok(self.repo, 'brief'))
+        self.assertNotIn(self.a, self.in_b(b, 'brief')[1])
+        self.assertNotIn('two failed attempts', self.in_b(b, 'nudge')[1])
+
+    def test_an_explicit_task_and_the_workspace_folder_are_unchanged(self):
+        b = self.other('branch-b')
+        code, _, err = self.in_b(b, 'remember', 'GAMMA decision', '--task', self.a)
+        self.assertEqual(code, 0, err)
+        self.assertIn('GAMMA', self.text(self.a))
+        code, out, err = self.in_b(b, 'resume', self.a)
+        self.assertEqual(code, 0, err)
+        self.assertIn('ALPHA next', out)
+        self.assertIn('ALPHA next', self.ok(self.root, 'brief'))
+
+
 def _writable(function, path, _):
     os.chmod(path, 0o700)
     function(path)
