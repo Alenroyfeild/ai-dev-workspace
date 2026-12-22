@@ -39,13 +39,13 @@ class RefreshTests(unittest.TestCase):
 
     def test_refresh_preview_includes_real_diff_without_writing(self):
         self.start('--yes')
-        self.age_setup('AGENTS.override.md', b'old fixture instruction\n')
-        target = self.repo / 'AGENTS.override.md'
+        self.age_setup('.claude/rules/ai-dev-workspace.md', b'old fixture instruction\n')
+        target = self.repo / '.claude/rules/ai-dev-workspace.md'
         before = target.read_bytes()
         code, _, preview = self.start('--dry-run')
         self.assertEqual(code, 0)
         self.assertIn('-old fixture instruction', preview)
-        self.assertIn('+++ AGENTS.override.md', preview)
+        self.assertIn('+++ .claude/rules/ai-dev-workspace.md', preview)
         self.assertEqual(target.read_bytes(), before)
 
     def test_symlink_only_change_is_labeled(self):

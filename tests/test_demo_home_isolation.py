@@ -21,6 +21,10 @@ def demo_shell():
 
 
 class DemoHomeIsolationTests(unittest.TestCase):
+    def test_the_demo_page_names_the_python3_requirement(self):
+        intro = (ROOT / 'docs/DEMO.md').read_text(encoding='utf-8').split('```', 1)[0]
+        self.assertIn('needs a `python3` command on `PATH`', intro)
+
     def test_demo_commands_use_only_the_throwaway_home(self):
         bash = demo_shell()
         if not bash and os.name == 'nt' and os.environ.get('GITHUB_ACTIONS') == 'true':

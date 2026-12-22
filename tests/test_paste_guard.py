@@ -167,6 +167,49 @@ class PasteGuardTests(unittest.TestCase):
                     code, stdout, stderr = self.invoke_hook(client, payload)
                     self.assertEqual((code, json.loads(stdout)), (0, {}))
 
+    def test_claude_turns_no_person_typed_are_not_blocked(self):
+        report = 'finding\n' * 200
+        prompts = (f'<task-notification>\n<task-id>a1</task-id>\n<result>{report}</result>\n</task-notification>',
+                   f'<system-reminder>\n{report}</system-reminder>',
+                   f'<agent-message from="reviewer">\n{report}</agent-message>',
+                   f'Another Claude session sent a message:\n{report}')
+        for prompt in prompts:
+            with self.subTest(prompt=prompt[:30]):
+                code, stdout, stderr = self.invoke_hook('claude', {'hook_event_name': 'UserPromptSubmit', 'prompt': prompt})
+                self.assertEqual((code, stdout, stderr), (0, '{}\n', ''))
+        self.assertFalse(list((self.root / '.ws/inbox').glob('*.log')))
+
+    def test_wrapper_shapes_seen_in_real_sessions_pass(self):
+        report = 'finding\n' * 200
+        prompts = (f'<task-notification>\n<task-id>a1</task-id>\n<result>{report}</result>\n</task-notification>',
+                   f'<agent-message from="builder">\n{report}</agent-message>',
+                   f'Another Claude session sent a message:\n<agent-message from="builder">\n{report}</agent-message>')
+        for prompt in prompts:
+            with self.subTest(prompt=prompt[:60]):
+                code, stdout, stderr = self.invoke_hook('claude', {'hook_event_name': 'UserPromptSubmit', 'prompt': prompt})
+                self.assertEqual((code, stdout, stderr), (0, '{}\n', ''))
+
+    def test_large_pastes_that_only_mention_a_wrapper_are_still_blocked(self):
+        log = 'error line\n' * 200
+        prompts = (log,
+                   'why does this fail?\n<task-notification>\n' + log + '</task-notification>',
+                   '  <system-reminder>\n' + log + '</system-reminder>',
+                   '<task-notification>\n' + log,  # never closed
+                   '<agent-message>\n' + log + '</system-reminder>',
+                   '<task-notifications>\n' + log + '</task-notifications>')
+        for prompt in prompts:
+            with self.subTest(prompt=prompt[:30]):
+                code, _, stderr = self.invoke_hook('claude', {'hook_event_name': 'UserPromptSubmit', 'prompt': prompt})
+                self.assertEqual(code, 2)
+                self.assertIn('ws digest', stderr)
+
+    def test_other_clients_still_block_wrapper_shaped_prompts(self):
+        prompt = '<task-notification>\n' + 'line\n' * 200 + '</task-notification>'
+        for client in ('codex', 'cursor', 'gemini'):
+            with self.subTest(client=client):
+                code, stdout, _ = self.invoke_hook(client, {'prompt': prompt})
+                self.assertIn('ws digest', stdout)
+
     def test_size_limit_raw_bypass_and_short_prompt(self):
         event = 'UserPromptSubmit'
         too_big = 'x' * (12 * 1024 + 1)

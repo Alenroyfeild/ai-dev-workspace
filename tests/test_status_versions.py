@@ -77,8 +77,9 @@ class StatusVersionsTests(TestCase):
         other.mkdir(parents=True)
         self.edit(root / 'workspace.json', repos=[str(self.repo.resolve()), str(other.resolve())])
         record = json.loads((self.repo / '.ws-start.json').read_text(encoding='utf-8'))
-        (other / 'CLAUDE.local.md').write_bytes((self.repo / 'CLAUDE.local.md').read_bytes())
-        record.update(kit_version='0.0.1', files={'CLAUDE.local.md': record['files']['CLAUDE.local.md']})
+        (other / '.claude/rules').mkdir(parents=True)
+        (other / '.claude/rules/ai-dev-workspace.md').write_bytes((self.repo / '.claude/rules/ai-dev-workspace.md').read_bytes())
+        record.update(kit_version='0.0.1', files={'.claude/rules/ai-dev-workspace.md': record['files']['.claude/rules/ai-dev-workspace.md']})
         (other / '.ws-start.json').write_text(json.dumps(record), encoding='utf-8')
         report = self.versions()
         states = {row['repo']: row['state'] for row in report['repos']}
@@ -100,7 +101,7 @@ class StatusVersionsTests(TestCase):
         self.assertEqual(interrupted['state'], 'interrupted')
         self.follow_start(interrupted['next'])
         self.assertEqual(self.versions(root)['repos'][0]['state'], 'match')
-        local_file = self.repo / 'CLAUDE.local.md'
+        local_file = self.repo / '.claude/rules/ai-dev-workspace.md'
         local_file.unlink()
         missing = self.versions(root)['repos'][0]
         self.assertEqual(missing['state'], 'needs_review')

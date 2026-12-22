@@ -97,6 +97,10 @@ class SharedMemory(unittest.TestCase):
         self.ok(wt, 'start', '--yes', '--no-import')
         self.assertEqual(json.loads((wt / '.ws-start.json').read_text(encoding='utf-8'))['workspace'], str(self.root))
         self.assertEqual(self.workspaces(), [self.repo.name])
+        for name in ('.claude/rules/ai-dev-workspace.md', '.claude/settings.local.json', '.codex/hooks.json'):
+            self.assertEqual((wt / name).is_file(), (self.repo / name).is_file(), name)
+        self.assertTrue((wt / '.claude/rules/ai-dev-workspace.md').is_file())
+        self.assertFalse((wt / 'CLAUDE.local.md').exists())
         self.assertIn('Already set up', self.ok(wt, 'start', '--yes'))
         for folder, other in ((wt, self.repo), (self.repo, wt)):
             code, out, err = self.ws_proc(folder, 'start', '--undo', '--delete-memory', '--yes')
@@ -311,6 +315,19 @@ class SharedMemory(unittest.TestCase):
         cfg['repos'] = [r for r in cfg['repos'] if r != str(wt)]
         core.atomic_write(self.root / 'workspace.json', json.dumps(cfg) + '\n')
         self.ok(self.repo, 'start', '--undo', '--delete-memory', '--yes')
+
+    def test_worktree_never_starts_an_empty_folder_as_new_memory(self):
+        wt = self.worktree(self.started())
+        empty = Path(self.tmp.name).resolve() / 'empty'
+        empty.mkdir()
+        code, _, err = self.ws_proc(wt, 'start', '--workspace', str(empty), '--yes', '--no-import')
+        self.assertNotEqual(code, 0)
+        self.assertIn(str(self.root), err)
+        self.assertIn('was not set up', err)
+        self.assertEqual(list(empty.iterdir()), [])
+        (Path.home() / '.ai-dev-workspace' / wt.name).mkdir()
+        self.ok(wt, 'start', '--yes', '--no-import')  # an empty default folder is passed over
+        self.assertEqual(json.loads((wt / '.ws-start.json').read_text(encoding='utf-8'))['workspace'], str(self.root))
 
     # freshness
     def test_a_pass_in_one_worktree_is_not_current_in_another(self):

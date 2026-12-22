@@ -1,0 +1,1 @@
+Fixed: `ws start` no longer hides your `AGENTS.md` from Codex or Claude: it writes a Claude rules file, gives Codex its task-memory rules through the session-start hook, and removes the `CLAUDE.local.md` and `AGENTS.override.md` it wrote before.

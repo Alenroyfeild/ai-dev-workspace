@@ -2058,11 +2058,14 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
                 raise WsError(f'Unknown section {name}; use one of the valid note sections as a key in notes (CLI: --note "<section>=text"). Valid note sections: {", ".join(NOTE_SECTIONS)}.')
             if name in ('Do not redo', 'Failures'):
                 # Dead ends only accumulate: earlier ones the new text does not repeat are kept (edit the file to drop one).
-                present = {i.lower() for i in _list_items(body)}
-                old = re.sub(r'<!-- ws:captured:.*?<!-- /ws:captured -->', '', section(text, name), flags=re.S)
+                present = {i.lower() for i in _list_items(_drop_captured(strip_private(body)))}
+                old = _drop_captured(strip_private(section(text, name)))
+                kept = []
                 if old.strip() != section((KIT / 'template/vault/Templates/Task.md').read_text(encoding='utf-8'), name) and old.strip().lower().rstrip('.') not in ('none', 'none yet'):
                     kept = [i for i in _list_items(old) if i.lower() not in present]
-                    body = '\n'.join(['- ' + i for i in kept] + [body.strip()]) if kept else body
+                new = _dead_end_bullets(body)
+                if kept and new.lower().rstrip('.') in ('none', 'none yet'): new = ''
+                body = '\n'.join(['- ' + i for i in kept] + [new]).strip()
             if name == 'Handoff':
                 warn_if_spaces_look_removed(body)
                 # Decisions saved with `ws remember` outlive Handoff rewrites; editing the file is how to drop one.
@@ -2214,6 +2217,18 @@ def _list_items(text):
         if raw[:1] in ' \t' and items: items[-1] += ' ' + line
         else: items.append(line)
     return items
+
+
+def _dead_end_bullets(text):
+    """Normalize explicit list entries without rewriting unverified captured blocks."""
+    parts = re.split(r'(?s)(<!-- ws:captured:.*?(?:<!-- /ws:captured -->|\Z))', strip_private(text))
+    for i in range(0, len(parts), 2):
+        value = parts[i].strip()
+        if value.lower().rstrip('.') not in ('none', 'none yet'):
+            parts[i] = '\n'.join('- ' + item for item in _list_items(value))
+        else:
+            parts[i] = value
+    return '\n'.join(p.strip() for p in parts if p.strip())
 
 
 def _drop_captured(text):
@@ -2947,6 +2962,11 @@ def _git_out(path, *args, env=None, timeout=None):
     return result.stdout.strip()
 
 
+# Every reason the scan can give; only these are read back from the workspace into a brief.
+FINGERPRINT_REASONS = ('git error', 'unmerged file', 'nested repo or submodule', 'too many files', 'time budget', 'symlinked parent',
+                       'changed while reading', 'too large', 'unsupported file type', 'file I/O error')
+
+
 def tree_fingerprint(root, repo, budget=4, why=None):
     """Versioned snapshot of raw visible file bytes; never stage files or write Git objects.
 
@@ -2955,7 +2975,7 @@ def tree_fingerprint(root, repo, budget=4, why=None):
     When `why` is a list, the short reason for an unknown result is appended to it.
     """
     def unknown(reason):  # returns None, the unknown result, after noting why
-        if why is not None: why.append(reason)
+        if why is not None and reason in FINGERPRINT_REASONS: why.append(reason)
     env = {**os.environ, 'GIT_OPTIONAL_LOCKS': '0'}
     deadline = time.monotonic() + budget
     try:
@@ -3065,6 +3085,28 @@ def check_fingerprint_tag(root, task_id, before, after):
     return f' [files-v1 {before[0] if before[0] == after[0] else "changed"} checkout {before[1]}]'
 
 
+def _check_reason_file(root, task_id):
+    return Path(root) / '.ws/check-reasons' / f'{task_id}.json'
+
+
+def save_check_reason(root, task_id, line, why):
+    """Keep why this Evidence line has no tested state; the line's format stays readable by older kits."""
+    atomic_write(_check_reason_file(root, task_id), json.dumps({'line': digest_text(line), 'why': why}) + '\n')
+
+
+def _check_reason(root, task_id, line):
+    """': <reason>' saved for exactly this Evidence line, or ''. Only a listed reason reaches the brief."""
+    try:
+        file = _check_reason_file(root, task_id)
+        if file.stat().st_size > 1024: return ''
+        saved = json.loads(read_text(file))  # refuses a FIFO or device instead of blocking the brief
+        if saved['line'] == digest_text(line) and saved['why'] in FINGERPRINT_REASONS:
+            return ': ' + saved['why']
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        pass
+    return ''
+
+
 def _check_freshness(root, task_id, evidence, ignore_workspace=False):
     """One line saying whether the newest passing `ws check` still holds; '' when there is no such line or no repo to compare.
 
@@ -3099,7 +3141,7 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False):
         if not count.isdigit(): return unknown('git could not compare')
         recorded = (last['tree'], last['co']) if last['format'] == 'files-v1' else None
         if last['unrec']:  # scanning today cannot recover the state the check actually tested
-            return f'Last passing check: {label} at {short}, freshness unknown (the tested files could not be recorded); rerun before relying on it{tail}'
+            return f'Last passing check: {label} at {short}, freshness unknown (the tested files could not be recorded{_check_reason(root, task_id, last.string)}); rerun before relying on it{tail}'
         why = []
         now = tree_fingerprint(root, repo, why=why) if recorded else None
         unknown = lambda why: f'Last passing check: {label} at {short}, freshness unknown ({why}); rerun before relying on it{tail}'
@@ -3870,7 +3912,7 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
             return 'disabled_by_config'
     except (OSError, ValueError, AttributeError):
         pass  # Unreadable config keeps the default: capture on.
-    decisions, summary, worked, recognized = [], '', False, False
+    decisions, summaries, summary, worked, recognized = [], [], '', False, False
     source = None
     followup = None
     try:
@@ -3917,12 +3959,11 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
                 # Private markers: `#private` / leading `/private` drops the message, <private> blocks are cut.
                 if re.search(r'#private\b', text, re.I) or text.lstrip().lower().startswith('/private'):
                     continue
-                text = localize_paths(redact(strip_private(text)), root)
                 if kind == 'assistant':
                     worked |= isinstance(content, list) and any(isinstance(item, dict) and item.get('type') == 'tool_use' for item in content)
-                    if text.strip():
-                        summary = text
-                else:
+                    if text: summaries.append(text)  # only the last one is kept, so clean it after the loop
+                elif text:
+                    text = localize_paths(redact(strip_private(text)), root)
                     # Session mechanics ("in this session only investigate") are not product decisions;
                     # numbered decisions in one sentence become separate items so none is clipped away.
                     decisions.extend(item for sentence in _split_capture_override_clauses(_constraint_clauses(text))
@@ -3931,6 +3972,8 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
                                          or followup and re.search(r'^(?:Correction|Actually|Next (?:step|action))\b|\binstead\b', sentence, re.I))
                                      and not re.search(r'\bsession\b', sentence, re.I)
                                      for item in re.split(r';?\s+(?=\(\d+\)\s)', sentence))
+        # Newest assistant message that still has text once private spans are cut.
+        summary = next(filter(str.strip, (localize_paths(redact(strip_private(text)), root) for text in reversed(summaries))), '')
     except WsError:
         return 'unreadable_transcript'
     except (OSError, UnicodeError, ValueError, TypeError, AttributeError, KeyError, RecursionError):
@@ -4099,18 +4142,32 @@ def nudge(root, session_id=None):
     for task in task_list(root):
         if not task['claimed_by']:
             continue
-        meta = task_read(root, task['id'], ['Next action'])['meta']
-        dates = []
-        for value in (meta.get('claimed_at'), meta.get('checkpoint_at')):
-            try:
-                stamp = datetime.datetime.fromisoformat(value or '')
-                if stamp.tzinfo:
-                    dates.append(stamp)
-            except ValueError:
-                pass
-        if dates and (current - max(dates)).total_seconds() >= 1800:
+        saved = _last_save(task_read(root, task['id'], ['Next action'])['meta'])
+        if saved and (current - saved).total_seconds() >= SAVE_DUE_SECONDS:
             return f"Please checkpoint {task['id']} with its current progress and exact next action before stopping."
     return ''
+
+
+SAVE_DUE_SECONDS = 1800
+
+
+def _last_save(meta):
+    """The latest readable claim or checkpoint time of a task record, or None."""
+    dates = []
+    for value in (meta.get('claimed_at'), meta.get('checkpoint_at')):
+        try:
+            stamp = datetime.datetime.fromisoformat(value or '')
+            if stamp.tzinfo:
+                dates.append(stamp)
+        except ValueError:
+            pass
+    return max(dates, default=None)
+
+
+def saved_recently(root, task_id):
+    """True when the task was claimed or checkpointed within the last 30 minutes."""
+    saved = task_id and _last_save(task_read(root, task_id, ['Next action'])['meta'])
+    return bool(saved) and (datetime.datetime.fromisoformat(now()) - saved).total_seconds() < SAVE_DUE_SECONDS
 
 
 def feedback_add(root, text, kind='idea', source='user'):
@@ -4980,6 +5037,7 @@ def doctor(root=None, mcp=False):
         report['stale_hooks'] = repo.stale_hooks(root)
         report['unwired_hooks'] = repo.unwired_hooks(root)
         report['repo_hook_files'] = repo.hook_file_report(root)  # per started repo and client: ok, missing, unreadable or unwired
+        report['claude_selected'] = repo.claude_selected(root)
         report['cli_found'] = cli_found()
         report['configured_clients'] = {client: client_connected(root, client)
                                         for client in ('claude', 'codex', 'cursor', 'vscode', 'gemini', 'antigravity')}

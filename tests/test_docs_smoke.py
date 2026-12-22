@@ -24,7 +24,7 @@ def code_block(path, heading):
 class DocsSmokeTests(unittest.TestCase):
     def test_readme_places_limits_next_to_memory_and_privacy_claims(self):
         text = (KIT / 'README.md').read_text(encoding='utf-8')
-        lines = text.splitlines()
+        lines = (text + '\n' + (KIT / 'docs/OVERVIEW.md').read_text(encoding='utf-8')).splitlines()
         line = lambda marker: next(value for value in lines if marker in value)
         self.assertIn('bounded', line('**Switch Claude Code ↔ Codex'))
         self.assertIn('unverified', line('| Session brief |'))
@@ -53,6 +53,7 @@ class DocsSmokeTests(unittest.TestCase):
             base = Path(temp); home = base / 'home'; fakebin = base / 'bin'
             home.mkdir(); fakebin.mkdir()
             (home / 'code').mkdir()
+            (home / 'code/demo app').mkdir()
             (home / 'code/myapp').mkdir()
             ws = fakebin / 'ws'; ws.symlink_to(KIT / 'bin/ws')
             pipx = fakebin / 'pipx'
@@ -69,9 +70,10 @@ os.execv({shutil.which('git')!r}, [{shutil.which('git')!r}, *args])
             git.chmod(0o755)
             env = dict(os.environ, HOME=str(home), USER='synthetic', PATH=str(fakebin) + os.pathsep + os.environ['PATH'],
                        PIPX_LOG=str(base / 'pipx.log'), WS_KIT_SOURCE=str(KIT),
-                       GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=str(base / 'gitconfig'),
+                       demo_dir=str(home / 'code/demo app'), GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=str(base / 'gitconfig'),
                        GIT_AUTHOR_NAME='Synthetic', GIT_AUTHOR_EMAIL='synthetic@example.invalid',
                        GIT_COMMITTER_NAME='Synthetic', GIT_COMMITTER_EMAIL='synthetic@example.invalid')
+            subprocess.run([shutil.which('git'), 'init', '-q', '-b', 'my-first-task'], cwd=home / 'code/demo app', env=env, check=True)
             subprocess.run([shutil.which('git'), 'init', '-q', '-b', 'synthetic'], cwd=home / 'code/myapp', env=env, check=True)
             commands = (
                 (KIT / 'README.md', '## Quick start', base),
@@ -82,7 +84,6 @@ os.execv({shutil.which('git')!r}, [{shutil.which('git')!r}, *args])
                 block = code_block(document, heading)
                 if document.name == 'README.md':  # the real install needs the network; ws is already on PATH here
                     block = '\n'.join(l for l in block.splitlines() if not l.startswith(('python3 -m venv', 'export PATH')))
-                    block = block.replace('~/code/myapp', str(home / 'code/myapp'))
                 result = subprocess.run(['/bin/bash', '-e', '-c', block], cwd=cwd,
                                         env=env, input='y\n', text=True, capture_output=True, timeout=30)
                 self.assertEqual(result.returncode, 0, f'{document.name} {heading}: {result.stderr}')
@@ -116,3 +117,19 @@ os.execv({shutil.which('git')!r}, [{shutil.which('git')!r}, *args])
                                   '--next', 'Inspect the fixture', '--note', 'Nope=x'], cwd=root, text=True, capture_output=True)
             self.assertNotEqual(bad.returncode, 0)
             self.assertIn('Valid note sections: ' + expected, bad.stderr)
+
+
+    def test_first_exercise_agrees_across_readme_tutorial_and_video_links(self):
+        readme = (KIT / 'README.md').read_text(encoding='utf-8')
+        tutorial = (KIT / 'docs/TUTORIAL.md').read_text(encoding='utf-8')
+        for phrase in ('Use the retry wrapper, not raw requests',
+                       'Add the retry test in tests/test_api.py',
+                       'Raw requests were tried; they duplicate writes',
+                       '--assistants codex --no-import'):
+            self.assertIn(phrase, readme)
+            self.assertIn(phrase, tutorial)
+        self.assertIn('git switch -q -c my-first-task', tutorial)
+        self.assertIn('cd "${demo_dir:?', readme)
+        self.assertIn('cd "${demo_dir:?', tutorial)
+        self.assertNotIn('<!-- videos:start -->', readme)
+        self.assertIn('docs/video/README.md#watch-published-videos', readme)

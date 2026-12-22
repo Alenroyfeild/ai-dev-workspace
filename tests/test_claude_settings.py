@@ -92,6 +92,66 @@ class ClaudeSettingsTests(unittest.TestCase):
                 self.assertNotIn('sentinel', json.dumps(result))
                 self.assert_attention(result)
 
+    def test_the_settings_of_the_folder_doctor_runs_from_are_inspected(self):
+        inner = self.repo / 'services' / 'api'
+        self.put(inner / '.claude/settings.json', {'disableAllHooks': True})
+        result = claude_settings.observe(inner)
+        self.assertIn({'scope': 'current folder project', 'file': str(inner / '.claude/settings.json'), 'state': 'true'},
+                      result['files'])
+        self.assertEqual(result['attention'], 'disableAllHooks=true observed')
+        for top in (self.repo, self.root):  # the repo root and a folder outside any repo add no row
+            self.assertNotIn('current folder project', [r['scope'] for r in claude_settings.observe(top)['files']])
+
+    def test_damaged_settings_are_a_note_unless_claude_is_connected(self):
+        (self.user / 'settings.json').write_text('{', encoding='utf-8')
+        observed = claude_settings.observe(self.repo)
+        report = {'workspace': 'synthetic', 'valid': True, 'claude_settings': observed,
+                  'configured_clients': {'claude': False, 'codex': True}}
+        self.assertTrue(cli.doctor_verdict(report).startswith('OK:'), cli.doctor_verdict(report))
+        text = cli.text_doctor(report)
+        self.assertIn('Note: Claude settings files: invalid or unreadable settings files.', text)
+        for connected in ({'configured_clients': {'claude': True}}, {'claude_selected': True}):  # plugin mode writes no hook file
+            with self.subTest(connected=connected):
+                verdict = cli.doctor_verdict({**report, **connected})
+                self.assertTrue(verdict.startswith('Needs attention: Claude settings files:'), verdict)
+                self.assertNotIn('Note: Claude settings', cli.text_doctor({**report, **connected}))
+
+    def test_doctor_after_ws_start_judges_settings_by_the_chosen_assistants(self):
+        (self.user / 'settings.json').write_text('{', encoding='utf-8')
+        env = {**os.environ, 'PYTHONPATH': str(Path(__file__).resolve().parents[1]), 'HOME': str(self.root),
+               'USERPROFILE': str(self.root), 'CODEX_HOME': str(self.root / '.codex'), 'WS_OFFLINE': '1'}
+        env.pop('WS_ROOT', None)
+
+        def ws(*args):
+            proc = subprocess.run([sys.executable, '-B', '-m', 'ws.cli', *args], cwd=self.repo,
+                                  capture_output=True, text=True, env=env)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            return proc.stdout
+
+        for assistants, first in (('codex', 'OK:'), ('claude', 'Needs attention: Claude settings files:')):
+            with self.subTest(assistants=assistants):
+                ws('start', '--yes', '--assistants', assistants, '--workspace', str(self.root / ('memory-' + assistants)))
+                self.assertTrue(ws('doctor', '--text').startswith(first), ws('doctor', '--text'))
+                ws('start', '--undo', '--yes')
+
+    def test_doctor_counts_a_repo_where_the_plugin_feeds_claude(self):
+        env = {**os.environ, 'PYTHONPATH': str(Path(__file__).resolve().parents[1]), 'HOME': str(self.root),
+               'USERPROFILE': str(self.root), 'CODEX_HOME': str(self.root / '.codex'), 'WS_OFFLINE': '1'}
+        env.pop('WS_ROOT', None)
+
+        def ws(*args):
+            proc = subprocess.run([sys.executable, '-B', '-m', 'ws.cli', *args], cwd=self.repo,
+                                  capture_output=True, text=True, env=env)
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            return proc.stdout
+
+        ws('start', '--yes', '--assistants', 'codex', '--workspace', str(self.root / 'memory'))
+        self.put(self.user / 'settings.json', {'enabledPlugins': {'ai-dev-workspace@ai-dev-workspace': True},
+                                               'disableAllHooks': True})
+        text = ws('doctor', '--text')
+        self.assertTrue(text.startswith('Needs attention: Claude settings files: disableAllHooks=true observed.'), text)
+        self.assertNotIn('Claude is not connected', text)
+
     def test_actual_doctor_json_names_only_observed_settings(self):
         self.put(self.user / 'settings.json', {'disableAllHooks': False, 'other': 'sentinel'})
         proc = subprocess.run([sys.executable, '-m', 'ws.cli', 'doctor', '--json'],

@@ -116,9 +116,9 @@ def walkthrough(sandbox, transcript, rows):
     return (
         step('Clone public sample', ['git', 'clone', '--depth=1', PUBLIC_REPO, repo])
         and step('Create task branch', ['git', 'switch', '-c', 'my-first-task'], repo)
-        and step('Connect repo', ['ws', 'start', '--yes'], repo)
+        and step('Connect repo', ['ws', 'start', '--yes', '--assistants', 'codex', '--no-import'], repo)
         and step('First session decision', ['ws', 'remember', DECISION], repo)
-        and step('First session checkpoint', ['ws', 'checkpoint', '--status', 'in_progress', '--next', NEXT_STEP], repo)
+        and step('First session checkpoint', ['ws', 'checkpoint', '--status', 'in_progress', '--next', NEXT_STEP, '--note', 'Do not redo=Raw requests were tried; they duplicate writes'], repo)
         and step('Second session brief', ['ws', 'brief'], repo,
                  check=lambda output: DECISION in output and 'Next action: ' + NEXT_STEP in output.splitlines())
     )

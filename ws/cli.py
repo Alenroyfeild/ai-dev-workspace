@@ -172,6 +172,10 @@ def hook_files_verdict(item, names):
     return f"Needs attention: {label} hook file {item['file']} {what} in {item['repo']}, so {label} gets no automatic memory. Next: " + fix
 
 
+def claude_connected(report):
+    return bool(report.get('configured_clients', {}).get('claude') or report.get('claude_selected'))
+
+
 def doctor_verdict(report):
     """One line first: OK, or what needs attention and the next step."""
     if report.get('workspace_error'): return 'Needs attention: ' + report['workspace_error']
@@ -193,7 +197,7 @@ def doctor_verdict(report):
     if report.get('unwired_hooks'): return 'Needs attention: a repo hook file is not wired (' + report['unwired_hooks'][0]['file'] + '). Next: inspect the local hook file; see the repo guidance below.'
     if not connected: return 'Needs attention: no assistant connected. Next: run ws start in your repo, or ws connect claude.'
     settings = report.get('claude_settings', {})
-    if settings.get('attention'):
+    if settings.get('attention') and claude_connected(report):
         return 'Needs attention: Claude settings files: ' + settings['attention'] + '. Effective hook state is unknown.'
     found = report.get('cli_found', {})
     labels = {names.get(c, c): c for c in report.get('configured_clients', {})}
@@ -231,6 +235,8 @@ def text_doctor(report):
         for row in settings['files']:
             lines.append(f"  {row['scope']}: {row['file']} (disableAllHooks: {row['state']})")
         lines.append(settings['note'])
+        if settings.get('attention') and report.get('configured_clients') and not claude_connected(report):
+            lines.append('Note: Claude settings files: ' + settings['attention'] + '. Claude is not connected to this workspace, so the first line does not count this.')
     if report.get('half_migrated'): lines.append('Half-migrated store: pending .ws-new proposals await review; review them and run ws upgrade')
     clients = report.get('configured_clients', {})
     if clients:
@@ -279,6 +285,24 @@ def claude_tool_calls(transcript_path):
     """Return Claude Code tool-use count, or None when the transcript is unusable."""
     uses = claude_tool_uses(transcript_path)
     return None if uses is None else len(uses)
+
+
+# Claude Code also runs UserPromptSubmit for turns it starts itself, and the hook input names no source.
+HARNESS_TAG_RE = re.compile(r'<(task-notification|system-reminder|agent-message)(?=[\s>])')
+
+
+def harness_prompt(prompt):
+    """True for a prompt no person typed: a wrapper at the very start, with its closing tag, or another session's message."""
+    if prompt.startswith('Another Claude session sent a message'): return True
+    tag = HARNESS_TAG_RE.match(prompt)
+    return bool(tag) and f'</{tag.group(1)}>' in prompt
+
+
+def waiting_on_background(payload):
+    """True when Claude's Stop input lists a background task or a one-time wakeup; a recurring cron is not waiting."""
+    tasks, crons = payload.get('background_tasks'), payload.get('session_crons')
+    return (isinstance(tasks, list) and any(isinstance(entry, dict) for entry in tasks)
+            or isinstance(crons, list) and any(isinstance(entry, dict) and entry.get('recurring') is False for entry in crons))
 
 
 def claude_tool_uses(transcript_path):
@@ -699,6 +723,7 @@ def _main(argv=None):
                 return 2 if result.get('partial') else 0
             if result:
                 out(('Partial setup: ' if result.get('partial') else 'Already set up: ' if result['already'] else 'Set up: ') + result['root'] + '; assistants: ' + (', '.join(result['assistants']) or 'none detected') + start_summary(result))
+                if result.get('new_memory'): out(f"{result['root']} was empty, so this is a NEW memory. {repo.EMPTY_CHECK}")
                 if result['already'] and a.assistants is None and not {'claude', 'codex'}.issubset(result['assistants']):
                     out('To add assistants, run ws start --assistants claude,codex (include the assistants you want).')
                 recover = f"; if a new session does not mention task {result['task']}, run ws brief here and paste its output" if result['task'] else ''
@@ -1073,6 +1098,9 @@ def _main(argv=None):
                     out({'injectSteps': [{'systemMessage': {'systemMessage': message}}]} if message else {})
                     return 0
                 summary = summary if message and a.client == 'codex' else ''
+                if a.client == 'codex' and a.cmd == 'brief' and payload.get('hook_event_name') == 'SessionStart':
+                    from . import repo as repo_setup  # an instruction file would replace the project's AGENTS.md in Codex
+                    message = (message + '\n\n' if message else '') + repo_setup.repo_instructions(root, at_start=False)  # the brief is right above
                 out({'additional_context': message} if a.client == 'cursor' and message else
                     {'systemMessage': summary, 'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': message}} if summary else
                     {'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': message}} if message else {})
@@ -1086,7 +1114,9 @@ def _main(argv=None):
                 if payload.get('hook_event_name') == 'Stop':
                     uses = claude_tool_uses(payload.get('transcript_path'))
                     idle = uses == []
-                    message = message or unrecorded_work(root, uses or [])
+                    if waiting_on_background(payload) and core.saved_recently(root, core.sole_local_claim(root)):
+                        message = core.repeat_guard(root)  # not done yet and saved lately: ask at a later stop
+                    else: message = message or unrecorded_work(root, uses or [])
                     out({'decision': 'block', 'reason': message} if message and not payload.get('stop_hook_active') and not idle else {})
                 elif payload.get('hook_event_name') == 'PreCompact' and message:
                     stale = re.fullmatch(r'Please checkpoint (' + core.ID_RE.pattern + r') with its current progress and exact next action before stopping\.', message)
@@ -1299,7 +1329,7 @@ def _main(argv=None):
                     out({}); return 0
                 prompt = payload.get('prompt', '')
                 lines = prompt.splitlines() if isinstance(prompt, str) else []
-                if not core.prompt_is_large(prompt) or lines and lines[0].strip() == '!raw':
+                if not core.prompt_is_large(prompt) or lines and lines[0].strip() == '!raw' or a.client == 'claude' and harness_prompt(prompt):
                     out({}); return 0
                 try:
                     path = core.paste_save(root, prompt)['path'].relative_to(root).as_posix()

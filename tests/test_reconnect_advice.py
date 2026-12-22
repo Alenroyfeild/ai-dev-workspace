@@ -43,7 +43,7 @@ class ReconnectAdviceTests(unittest.TestCase):
 
     def test_printed_status_recovery_from_memory_folder(self):
         self.setup_custom()
-        target = self.repo / 'CLAUDE.local.md'
+        target = self.repo / '.claude/rules/ai-dev-workspace.md'
         target.unlink()
         os.chdir(self.memory)
         result = run_ws('status', '--versions', '--json')
@@ -66,7 +66,7 @@ class ReconnectAdviceTests(unittest.TestCase):
 
     def test_older_wiring_hint_from_workspace_names_origin_and_selection(self):
         self.setup_custom()
-        target = self.repo / 'CLAUDE.local.md'
+        target = self.repo / '.claude/rules/ai-dev-workspace.md'
         target.unlink()
         record = self.repo / '.ws-start.json'
         data = json.loads(record.read_text(encoding='utf-8'))
@@ -113,6 +113,6 @@ class ReconnectAdviceTests(unittest.TestCase):
         before = path.read_bytes()
         with mock.patch('builtins.input', return_value='n'):
             _, _, preview = self.start()
-        self.assertIn('Local edits may be replaced: .mcp.json', preview)
+        self.assertIn('Local edits will be replaced in .mcp.json: the ai-dev-workspace MCP entry (command)', preview)
         self.assertIn('ws start --diff', preview)
         self.assertEqual(path.read_bytes(), before)

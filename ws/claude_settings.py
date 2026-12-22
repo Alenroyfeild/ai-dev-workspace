@@ -72,6 +72,8 @@ def observe(cwd):
         current = Path(os.fsdecode(top.rstrip(b'\r\n')))
         rows.extend((('project', current / '.claude/settings.json'),
                      ('current checkout local', current / _LOCAL)))
+        if cwd.resolve() != current.resolve():  # Claude Code may read project settings from the folder a session starts in
+            rows.append(('current folder project', cwd.resolve() / '.claude/settings.json'))
         inventory = _git(current, 'worktree', 'list', '--porcelain', '-z')
         if inventory:
             entries = [entry.split(b'\0') for entry in inventory.split(b'\0\0') if entry]
