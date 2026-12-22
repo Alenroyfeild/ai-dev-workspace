@@ -315,13 +315,12 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
 
     log_ref = None
     repo = core._task_repo(root, task_id)
-    before = None
+    before, why = None, []
     if repo is not None:  # the tested files: fingerprint them before the command can change anything
         try:
             same = os.path.realpath(core._git_out(Path.cwd(), 'rev-parse', '--show-toplevel')) == os.path.realpath(core._git_out(repo, 'rev-parse', '--show-toplevel'))
         except (OSError, subprocess.SubprocessError):
             same = False  # the command does not run in the task's repo, so nothing here says what it tested
-        why = []
         before = core.tree_fingerprint(root, repo, budget=120, why=why) if same else None
         if same and before is None and why: print(f'ws check: the tested files cannot be recorded ({why[0]}); freshness will read as unknown.', file=sys.stderr)
     try:
@@ -348,7 +347,7 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         head = core._task_git(root, task_id, 'rev-parse', 'HEAD').strip()
         stamp = core.now().replace('+00:00', 'Z')
         if code == 0:
-            tag = core.check_fingerprint_tag(root, task_id, before, core.tree_fingerprint(root, repo, budget=120) if before else None)
+            tag = core.check_fingerprint_tag(root, task_id, before, core.tree_fingerprint(root, repo, budget=120, why=why) if before else None)
             if not tag and repo is not None and head: tag = ' [files-v1 unrecorded]'  # a new record, but the tested files could not be read
             line = f'{CHECK_LINE}{detail} at {head[:7] or "no-git"} on {stamp}{tag}'
         else:
@@ -361,6 +360,9 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         if code == 0:
             status = 'done' if after['meta'].get('status') == 'done' else 'review'
         core.checkpoint(root, task_id, status, next_action, sha, worker, token, note_values)
+        if why and line.endswith(' [files-v1 unrecorded]'):
+            try: core.save_check_reason(root, task_id, line, why[0])
+            except OSError: pass  # the check is saved; freshness then just names no reason
         print(f'ws check: checkpoint saved with status {status}.', file=sys.stderr)
     except (core.WsError, OSError) as exc:
         print(f'ws check: checkpoint not saved: {core.redact(str(exc))}', file=sys.stderr)

@@ -673,8 +673,8 @@ def rehome(repo, root, state, yes, dry_run):
 
 
 def branch_task(root, repo, branch):
-    matches = []
-    for task in core.task_list(root) if root.exists() else []:
+    matches, has_memory = [], not empty_folder(root) and root.exists()
+    for task in core.task_list(root) if has_memory else []:
         if task['branch'] != branch: continue
         value = core.task_read(root, task['id'], ['Next action'])['meta'].get('repo', '')
         location = Path(value)
@@ -684,7 +684,7 @@ def branch_task(root, repo, branch):
     if matches: return matches[0]
     name = (re.sub(r'[^A-Za-z0-9._-]+', '-', branch).strip('._-') or 'branch')[:80].rstrip('._-')
     if re.fullmatch(r'(?i)(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\..*)?', name): name = 'branch-' + name[:73]
-    if root.exists() and core.task_path(root, name).exists():
+    if has_memory and core.task_path(root, name).exists():
         name = name[:71] + '-' + core.digest_text(str(repo) + '\0' + branch)[:8]
         if core.task_path(root, name).exists(): raise core.WsError('Branch task name collision; resolve existing records before ws start.')
     return name
@@ -794,6 +794,15 @@ def hook_file_state(repo, root, client, plugin):
     problem = hook_shape_problem(data)
     if problem: return 'unwired', problem
     return ('ok', '') if _has_every_ws_hook(data, generated, repo) else ('unwired', '')
+
+
+def claude_selected(root):
+    """Whether a started repo chose Claude; in plugin mode no Claude file says so."""
+    for repo in core.read_roots(root)[1:]:
+        try:
+            if 'claude' in load(repo).get('assistants', ['claude', 'codex']): return True
+        except (OSError, ValueError, TypeError): continue
+    return False
 
 
 def hook_file_report(root, only=None):
@@ -1179,6 +1188,25 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
     return sorted({*changes, *gone})
 
 
+def workspace_path(candidate):
+    """The resolved workspace folder; refuses a link that leads nowhere, above the folder too (an unmounted disk)."""
+    try:
+        candidate = Path(candidate).expanduser()
+        for part in (*reversed(candidate.parents), candidate):
+            if core.is_link(part) and not part.exists():
+                raise core.WsError(f'Workspace path has a broken link: {part}. Restore or create the folder it links to and retry, or use '
+                                   '`ws start --workspace "NEW-WORKSPACE-PATH"` outside this repo.')
+        return candidate.resolve()
+    except (OSError, RuntimeError) as exc:  # unknown ~user, link loop, name too long, no permission
+        raise core.WsError(f'Cannot use the workspace path {candidate}. Retry with '
+                           '`ws start --workspace "NEW-WORKSPACE-PATH"` outside this repo.') from exc
+
+
+def empty_folder(folder):
+    try: return folder.is_dir() and not any(folder.iterdir())
+    except OSError: return False
+
+
 def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=None, no_import=False, delete_memory=False, assistants=None, diff=False):
     if delete_memory and not remove: raise core.WsError('Use --delete-memory only with --undo.')
     if remove and dry_run: raise core.WsError('Use --undo or --dry-run separately.')
@@ -1198,7 +1226,9 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
         if remove:
             return _undo_and_delete_memory(repo, state, yes) if delete_memory else undo(repo, state)
         root = Path(state['workspace'])
-        if workspace is not None and Path(workspace).expanduser().resolve() != root.resolve():
+        try: same = workspace is None or Path(workspace).expanduser().resolve() == root.resolve()
+        except (OSError, RuntimeError): same = False
+        if not same:
             raise core.WsError(f'This repo is linked to {root}. Retry without --workspace, or undo setup before choosing another workspace.')
         listed = str(repo) in core.config(root).get('repos', [])
         # Listed but the record still names another exclude file: an interrupted relink; finish it (rehome only ever writes this repo's own path).
@@ -1270,14 +1300,10 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
         partial = partial or bool(unconfigured)
         return dict(root=str(root), repo=str(repo), already=True, partial=partial, unconfigured=unconfigured, refreshed=refreshed, assistants=state.get('assistants', ['claude', 'codex']), task=task, branch=current, codex_status=state.get('codex_status', 'connected'), cli_found=core.cli_found())
     if remove: raise core.WsError('No repo setup to undo; run ws start first.')
-    candidate = Path(workspace).expanduser() if workspace else Path.home() / '.ai-dev-workspace' / repo.name
-    for path_to_check in (candidate,) if workspace else (candidate.parent, candidate):
-        if core.is_link(path_to_check) and not path_to_check.exists():
-            raise core.WsError(f'Workspace path has a broken link: {path_to_check}. Leave it unchanged and retry with '
-                               '`ws start --workspace "NEW-WORKSPACE-PATH"` outside this repo.')
-    root = candidate.resolve()
+    root = workspace_path(workspace or Path.home() / '.ai-dev-workspace' / repo.name)
     if root == repo or repo in root.parents: raise core.WsError('Choose a workspace outside the repo with ws start --workspace <dir>.')
-    if root.exists():
+    fresh = not root.exists() or empty_folder(root)  # an empty folder holds no memory, so it is set up like a missing one
+    if not fresh:
         config_file = root / 'workspace.json'
         if config_file.is_file():
             try:
@@ -1321,7 +1347,7 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
     yours = [n for n, data in before.items() if data is not None]  # existing untracked files join the exclude block
     if yours: print('Hidden from git status until ws start --undo (already yours): ' + ', '.join(yours), file=sys.stderr)
     outside = {'.ws/lock', '.ws/claims/' + task + '.json', 'vault/Tasks/' + task + '.md'}
-    if not root.exists(): outside |= {p.relative_to(core.KIT / 'template').as_posix() for p in (core.KIT / 'template').rglob('*') if p.is_file()} - {'routing-presets.json'} | set(upgrade.skills()) | set(upgrade.pointer_files()) | {'workspace.json', 'routing.json', 'vault/Project/Codebase map.md'}
+    if fresh: outside |= {p.relative_to(core.KIT / 'template').as_posix() for p in (core.KIT / 'template').rglob('*') if p.is_file()} - {'routing-presets.json'} | set(upgrade.skills()) | set(upgrade.pointer_files()) | {'workspace.json', 'routing.json', 'vault/Project/Codebase map.md'}
     if dry_run:
         for name in sorted(outside): print('  ' + str(root / name), file=sys.stderr)
     else:  # the private files are ws's own; --dry-run lists each one
@@ -1336,7 +1362,7 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
     if tracked: raise core.WsError('Start will not change tracked local files: ' + tracked.replace('\n', ', '))
     previous_exclude = exclude.read_bytes() if exclude.exists() else b''
     leftover = _without_stale_block(previous_exclude, core.digest_text(str(repo))[:12], exclude)  # refuses before anything is written
-    if not root.exists():
+    if not root.exists() or empty_folder(root):
         try: core.init(root, repo.name, repos=[str(repo)], clients=[])
         except OSError as exc:
             if not isinstance(exc, PermissionError) and exc.errno != errno.EROFS:

@@ -1,6 +1,9 @@
 """First-run failure hints do not change an existing workspace or create an unintended one."""
 import errno
+import os
+import shlex
 import unittest
+from pathlib import Path
 from unittest import mock
 
 import test_start
@@ -9,6 +12,7 @@ import test_start
 class StartPathErrorsTests(unittest.TestCase):
     setUp = test_start.StartTests.setUp
     start = test_start.StartTests.start
+    start_ok = test_start.StartTests.start_ok
 
     def test_read_only_default_parent_explains_writable_alternative(self):
         failures = (PermissionError(errno.EACCES, 'permission fixture'),
@@ -53,3 +57,72 @@ class StartPathErrorsTests(unittest.TestCase):
         self.assertTrue(root.is_symlink())
         self.assertFalse(root.exists())
         self.assertFalse((self.repo / '.ws-start.json').exists())
+
+    def link(self, at, target):
+        try:
+            at.symlink_to(target, target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest('directory symlinks unavailable')
+
+    def snapshot(self):
+        top = Path(self.tmp.name)
+        return sorted((str(p.relative_to(top)), p.is_symlink(), p.is_file() and p.read_bytes()) for p in top.rglob('*'))
+
+    def refused(self, workspace):
+        before = self.snapshot()
+        code, _, err = self.start('--yes', '--assistants', 'claude', '--workspace', str(workspace))
+        self.assertEqual(code, 2, err)
+        self.assertEqual(len(err.strip().splitlines()), 1, err)
+        self.assertIn('ws start --workspace "NEW-WORKSPACE-PATH"', err)
+        self.assertEqual(self.snapshot(), before)
+        return err
+
+    def follow_retry(self, err):
+        command = err.split('`')[1].replace('NEW-WORKSPACE-PATH', str(Path(self.tmp.name) / 'new workspace'))
+        with mock.patch('builtins.input', return_value='y') as asked:  # the printed command asks before applying
+            self.start_ok(*shlex.split(command.replace(os.sep, '/'))[2:])
+        asked.assert_called_once()
+
+    def test_dangling_link_above_explicit_workspace_is_refused_and_both_recoveries_work(self):
+        top = Path(self.tmp.name)
+        self.link(top / 'linked', top / 'absent disk')
+        for case in ('retry', 'create'):
+            with self.subTest(case=case):
+                err = self.refused(top / 'linked' / 'memory')
+                self.assertIn('broken link', err)
+                if case == 'retry':
+                    self.follow_retry(err)
+                    self.start_ok('--undo', '--yes')
+                else:
+                    (top / 'absent disk').mkdir()
+                    self.start_ok('--yes', '--assistants', 'claude', '--workspace', str(top / 'linked' / 'memory'))
+                    self.assertTrue((top / 'absent disk' / 'memory' / 'workspace.json').is_file())
+
+    def test_creating_the_folder_a_workspace_link_names_then_retrying_works(self):
+        top = Path(self.tmp.name)
+        self.link(top / 'memory', top / 'absent')
+        self.assertIn('create the folder', self.refused(top / 'memory'))
+        (top / 'absent').mkdir()
+        self.start_ok('--yes', '--assistants', 'claude', '--workspace', str(top / 'memory'))
+        self.assertTrue((top / 'absent' / 'workspace.json').is_file())
+
+    def test_unusable_workspace_argument_is_one_line_and_writes_nothing(self):
+        top = Path(self.tmp.name)
+        self.link(top / 'one', top / 'two')
+        self.link(top / 'two', top / 'one')
+        cases = [top / 'one' / 'memory', top / 'one']
+        if os.name != 'nt':  # Windows guesses a sibling profile folder instead of failing
+            cases.append('~nosuchuser_x/w')
+        for workspace in cases:
+            with self.subTest(workspace=str(workspace)):
+                err = self.refused(workspace)
+                self.follow_retry(err)
+                self.start_ok('--undo', '--yes')
+
+    @unittest.skipIf(os.name == 'nt', 'Windows guesses a sibling profile folder instead of failing')
+    def test_unusable_workspace_argument_on_a_started_repo_is_one_line(self):
+        self.start_ok('--yes')
+        code, _, err = self.start('--yes', '--workspace', '~nosuchuser_x/w')
+        self.assertEqual(code, 2, err)
+        self.assertEqual(len(err.strip().splitlines()), 1, err)
+        self.assertIn('Retry without --workspace', err)

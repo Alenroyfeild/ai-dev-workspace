@@ -172,6 +172,10 @@ def hook_files_verdict(item, names):
     return f"Needs attention: {label} hook file {item['file']} {what} in {item['repo']}, so {label} gets no automatic memory. Next: " + fix
 
 
+def claude_connected(report):
+    return bool(report.get('configured_clients', {}).get('claude') or report.get('claude_selected'))
+
+
 def doctor_verdict(report):
     """One line first: OK, or what needs attention and the next step."""
     if report.get('workspace_error'): return 'Needs attention: ' + report['workspace_error']
@@ -193,7 +197,7 @@ def doctor_verdict(report):
     if report.get('unwired_hooks'): return 'Needs attention: a repo hook file is not wired (' + report['unwired_hooks'][0]['file'] + '). Next: inspect the local hook file; see the repo guidance below.'
     if not connected: return 'Needs attention: no assistant connected. Next: run ws start in your repo, or ws connect claude.'
     settings = report.get('claude_settings', {})
-    if settings.get('attention'):
+    if settings.get('attention') and claude_connected(report):
         return 'Needs attention: Claude settings files: ' + settings['attention'] + '. Effective hook state is unknown.'
     found = report.get('cli_found', {})
     labels = {names.get(c, c): c for c in report.get('configured_clients', {})}
@@ -231,6 +235,8 @@ def text_doctor(report):
         for row in settings['files']:
             lines.append(f"  {row['scope']}: {row['file']} (disableAllHooks: {row['state']})")
         lines.append(settings['note'])
+        if settings.get('attention') and report.get('configured_clients') and not claude_connected(report):
+            lines.append('Note: Claude settings files: ' + settings['attention'] + '. Claude is not connected to this workspace, so the first line does not count this.')
     if report.get('half_migrated'): lines.append('Half-migrated store: pending .ws-new proposals await review; review them and run ws upgrade')
     clients = report.get('configured_clients', {})
     if clients:
