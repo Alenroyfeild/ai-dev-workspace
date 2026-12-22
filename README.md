@@ -1,7 +1,7 @@
 # AI Dev Workspace
-**Restart or switch AI coding assistants and reopen the right Git task:** its decisions, next step and what not to retry. No background AI; local Markdown you control.
+**Lost a decision or your next step after compaction or a new session?** Save it once with `ws`: the next session on that Git branch starts with it, and with what not to retry. Local Markdown, for Claude Code and Codex.
 
-Hit a usage limit, switch assistants, or lose context after compaction? Save a decision and the next step for the current Git branch, then recover them in Claude Code or Codex. If native resume or a maintained `HANDOFF.md` already works for you, keep doing that. [Compare options](#compared-with).
+Saving makes no background model calls. It also helps with switching assistants and usage limits. If native resume or a maintained `HANDOFF.md` already works for you, keep doing that. [Compare options](#compared-with).
 
 [![PyPI version](https://img.shields.io/badge/pypi-v0.4.1-blue)](https://pypi.org/project/ai-dev-workspace/) [![CI](https://github.com/Alenroyfeild/ai-dev-workspace/actions/workflows/test.yml/badge.svg)](https://github.com/Alenroyfeild/ai-dev-workspace/actions) [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) <!-- Demo GIF -->
 
@@ -12,7 +12,9 @@ pipx install ai-dev-workspace && ws demo
 ```
 Look for “Store totals as integer cents.” and “Write the storage tests.” A fresh process reads both back, then the demo removes its workspace. No assistant starts. You can stop here.
 
-**Save a decision.** Follow [tutorial step 1](docs/TUTORIAL.md#1-install-and-make-a-demo-repo) to create a throwaway repo and task branch. In that same terminal, run the block below; `$demo_dir` points to your new repo, and the block stops unless step 1 created the demo marker. If you already completed the tutorial, skip this block. Choose Claude Code by replacing `codex` in both commands. Enter declines setup and keeps the branch.
+![Offline simulation, no live assistant: a decision saved under Claude Code shows up in the brief that Codex starts from (animation)](https://raw.githubusercontent.com/Alenroyfeild/ai-dev-workspace/main/docs/demo.gif)
+
+**Save a decision.** For a throwaway repo, run [tutorial step 1](docs/TUTORIAL.md#1-install-and-make-a-demo-repo) first, in this terminal (skip this if you did the tutorial). Using Claude Code? Type `claude` instead of `codex` in both `ws start` lines. Enter declines. On your own repo, `ws start` previews and asks; `--undo` removes the wiring.
 ```bash
 cd "${demo_dir:?do tutorial step 1 in this terminal first}" &&
 { [ -f .git/ws-tutorial-ready ] || { printf 'Stop: run tutorial step 1 in this terminal first.\n' >&2; false; }; } &&
@@ -29,8 +31,6 @@ ws brief
 Other installs and supported systems: [Setup guide](docs/SETUP.md) and [client support](#compatibility). Keep `ws` on PATH; the tutorial covers missing pipx or venv prerequisites.
 
 More: [5-minute tutorial](docs/TUTORIAL.md) · [CLI commands](docs/COMMANDS.md) · [Advanced usage](docs/ADVANCED.md).
-
-![Offline simulation, no live assistant: a decision saved under Claude Code shows up in the brief that Codex starts from (animation)](https://raw.githubusercontent.com/Alenroyfeild/ai-dev-workspace/main/docs/demo.gif)
 
 ## The 5 commands
 
@@ -86,7 +86,7 @@ Local Git branch task → saved Markdown → bounded brief, on demand or via rev
 
 | Alongside | What it gives you | What `ws` adds |
 |---|---|---|
-| Built-in automatic memory (Claude Code auto memory, Codex memories) | Each assistant keeps its own notes about you and the project | A task brief with the next action, decisions, blockers and `Do not redo:`. The [native import](docs/COMMANDS.md#import-existing-memory) reads existing memory files |
+| Built-in automatic memory (Claude Code auto memory, Codex memories) | Each assistant keeps its own notes and chooses what goes in | One brief per Git branch for both: next action, decisions, blockers and `Do not redo:`. The [native import](docs/COMMANDS.md#import-existing-memory) reads existing memory files |
 | Built-in memory files (CLAUDE.md, AGENTS.md) | Plain instructions per assistant | Cross-assistant handoffs, active task state and `Do not redo:` constraints |
 | A plain HANDOFF.md | Manual notes; it did well in earlier runs ([bench/README.md](bench/README.md)) | Cross-assistant automation, structured brief injection and staleness warnings |
 | [claude-mem](https://github.com/thedotmack/claude-mem) | Captures tool use through hooks and compresses it with AI into SQLite + vector search, with no explicit commands | Explicit Markdown you own, no background model calls for memory, durable handoffs with next steps and dead ends ([guide](docs/guides/keep-decisions-without-background-ai.md)) |
@@ -94,7 +94,7 @@ Local Git branch task → saved Markdown → bounded brief, on demand or via rev
 
 ## Known limits
 
-- **Capture is best-effort:** Explicit CLI commands (`ws remember`, `ws checkpoint`) are deterministic; automatic transcript cue-word capture is best-effort.
+- **Capture is best-effort:** Explicit CLI commands (`ws remember`, `ws checkpoint`) are deterministic; automatic capture looks for cue words, misses most everyday-worded decisions and is unverified.
 - **Guards are a safety net:** Pattern matching blocks common risky commands and secrets in commands or written files, but is not an unbypassable security boundary.
 
 ## Privacy & safety

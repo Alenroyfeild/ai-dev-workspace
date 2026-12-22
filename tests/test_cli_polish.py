@@ -142,8 +142,8 @@ class CliPolishTests(unittest.TestCase):
         lines = readme.splitlines()
         self.assertLessEqual(len(lines), 180)
         first_12 = '\n'.join(lines[:12])
-        self.assertIn('**Restart or switch AI coding assistants and reopen the right Git task:** its decisions, next step '
-                      'and what not to retry. No background AI; local Markdown you control.', first_12)
+        self.assertIn('**Lost a decision or your next step after compaction or a new session?** Save it once with `ws`: the next session '
+                      'on that Git branch starts with it, and with what not to retry. Local Markdown, for Claude Code and Codex.', first_12)
         self.assertIn('## Quick start', first_12)
         self.assertIn('<!-- Demo GIF -->', readme)
         sections = ('## Quick start', '## The 5 commands', '## Results', '## Compatibility', '## Example', '## Features',
