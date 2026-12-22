@@ -17,9 +17,9 @@ A version in a video title is the release it was recorded with; titles without o
 
 ## Rendering
 
-Before recording, the maintainer supplies an isolated venv with the released version being recorded (currently 0.1.0b7):
+Before recording, the maintainer supplies an isolated venv with the released version being recorded (replace VERSION, for example 0.4.1):
 `python3 -m venv /tmp/video-venv`, then
-`/tmp/video-venv/bin/python -m pip install ai-dev-workspace==0.1.0b7`.
+`/tmp/video-venv/bin/python -m pip install ai-dev-workspace==VERSION`.
 The renderer never installs anything. Use `--ws-python /tmp/video-venv/bin/python`:
 
 ```sh

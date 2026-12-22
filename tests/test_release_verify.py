@@ -5,6 +5,7 @@ import importlib.util
 import io
 import re
 import unittest
+from unittest import mock
 
 ROOT = __import__('pathlib').Path(__file__).resolve().parents[1]
 LOADER = importlib.machinery.SourceFileLoader('release_verify', str(ROOT / 'scripts/release-verify'))
@@ -250,6 +251,30 @@ class CommandTests(unittest.TestCase):
                 verify_script.parse_wait(bad)
 
 
+class ApiTokenTests(unittest.TestCase):
+    def sent(self, url, token):
+        seen = []
+
+        def opened(request, timeout):
+            seen.append(request)
+            return io.BytesIO(b'{}')
+        with mock.patch.object(verify_script, 'urlopen', opened), mock.patch.dict('os.environ', GH_TOKEN=token):
+            verify_script.fetch_json(url)
+        return seen[0]
+
+    def test_the_token_goes_to_the_github_api_only(self):
+        request = self.sent(verify_script.RELEASE_URL, 'synthetic')
+        self.assertEqual(request.unredirected_hdrs.get('Authorization'), 'Bearer synthetic')
+        self.assertNotIn('Authorization', request.headers)  # a redirect does not carry it on
+        for url in (verify_script.PYPI_URL, verify_script.REGISTRY_URL, verify_script.RAW + 'kit.json',
+                    'https://api.github.com.example.org/x', verify_script.RELEASE_URL.replace('https:', 'http:')):
+            with self.subTest(url=url):
+                self.assertFalse(self.sent(url, 'synthetic').has_header('Authorization'))
+
+    def test_no_token_means_an_anonymous_call(self):
+        self.assertFalse(self.sent(verify_script.RELEASE_URL, '').has_header('Authorization'))
+
+
 class WatchWorkflowTests(unittest.TestCase):
     def test_watch_workflow_only_reads(self):
         text = (ROOT / '.github/workflows/release-watch.yml').read_text(encoding='utf-8')
@@ -257,7 +282,7 @@ class WatchWorkflowTests(unittest.TestCase):
         self.assertEqual(text.count('permissions:'), 1)
         self.assertNotIn('write', text)
         self.assertNotIn('secrets.', text)
-        self.assertNotIn('github.token', text)
+        self.assertEqual(text.count('github.token'), 1)  # the job's own token; the permissions above keep it read-only
         self.assertIn("if: github.repository == 'Alenroyfeild/ai-dev-workspace'", text)
         for needed in ('release:', 'published', 'schedule:', 'workflow_dispatch', 'concurrency:',
                        'timeout-minutes:', 'scripts/release-verify', '--wait', 'persist-credentials: false'):

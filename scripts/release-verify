@@ -4,6 +4,7 @@ import argparse
 import importlib.machinery
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -40,6 +41,9 @@ LIVE_LABEL = re.compile(r'Live-checked on ((?:beta\.\d+|\d+\.\d+\.\d+)(?: \([^\n
 
 def fetch_json(url):
     request = Request(url, headers={'User-Agent': 'ai-dev-workspace-release-verify/1'})
+    token = os.environ.get('GH_TOKEN')
+    if token and url.startswith('https://api.github.com/'):  # avoids the shared limit of anonymous calls; never follows a redirect
+        request.add_unredirected_header('Authorization', 'Bearer ' + token)
     with urlopen(request, timeout=15) as response:
         return json.loads(response.read().decode('utf-8'))
 
