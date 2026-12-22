@@ -49,7 +49,7 @@ class FirstUseTests(unittest.TestCase):
 
     def test_tracked_file_in_a_second_worktree_keeps_the_shared_memory(self):
         self.commit('.mcp.json', '{}\n')
-        subprocess.run(['git', 'commit', '-qm', 'mcp'], check=True)
+        subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'mcp'], check=True)
         self.start_ok('--yes', '--assistants', 'codex')
         shared = core.find_root(self.repo)
         second = self.repo.parent / 'second'
