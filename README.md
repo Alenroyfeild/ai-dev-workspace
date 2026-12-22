@@ -95,6 +95,8 @@ Local Git branch task → saved Markdown → bounded brief, on demand or via rev
 ## Known limits
 
 - **Capture is best-effort:** Explicit CLI commands (`ws remember`, `ws checkpoint`) are deterministic; automatic capture looks for cue words, misses most everyday-worded decisions and is unverified.
+- **Repositories the workspace does not list:** with `WS_ROOT` or `--workspace-root` set, a command without a task ID in such a Git repository can still read a listed repository's task and save to it. `ws` prints a note; it does not stop the command. Run `ws start` there, or `unset WS_ROOT`.
+- **Removed worktrees:** after `ws release`, `ws start` in a new folder does not mention the old task. Find it with `ws task list` and read it with `ws task show <ID>`.
 - **Guards are a safety net:** Pattern matching blocks common risky commands and secrets in commands or written files, but is not an unbypassable security boundary.
 
 ## Privacy & safety
