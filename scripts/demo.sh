@@ -15,6 +15,9 @@ printf '# Synthetic fixture\nA throwaway repo for the workspace demo.\n' > "$TMP
 FAKE_CALLED="$TMP_ROOT/fake-codex-called"
 printf '#!/bin/sh\nprintf called > "%s"\nexit 97\n' "$FAKE_CALLED" > "$TMP_ROOT/bin/codex"
 chmod +x "$TMP_ROOT/bin/codex"
+if command -v cygpath >/dev/null 2>&1; then  # Windows finds codex.cmd, not a shell script
+    printf '@echo called> "%s"\r\n@exit /b 97\r\n' "$(command cygpath -w "$FAKE_CALLED")" > "$TMP_ROOT/bin/codex.cmd"
+fi
 export PATH="$TMP_ROOT/bin:$KIT_ROOT/bin:$PATH"
 export WS_ROOT="$TMP_ROOT/workspace"
 
