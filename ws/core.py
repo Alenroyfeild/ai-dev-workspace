@@ -270,6 +270,7 @@ def redact(text):
             spans.append((_origin(marks, starts, low, 0), _origin(marks, starts, high, 1)))
         if len(spans) > found: shown, marks = _render(text, spans)
     spans += [match.span() for match in TAILED_SECRET_RE.finditer(text)]
+    if not spans: return text  # nothing found by any pattern: the passes below have nothing to add to
     # A match above may have eaten the label or URL scheme glued after a token (`ghp_..._token=x`): look on `text` itself too.
     # A short value counts only when its label starts inside something already hidden.
     hidden = _render(text, spans)[1]
