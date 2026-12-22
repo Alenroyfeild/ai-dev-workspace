@@ -1613,7 +1613,12 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
     else:  # the private files are ws's own; --dry-run lists each one
         print(f'  plus {len(outside)} private workspace files (ws start --dry-run lists them)', file=sys.stderr)
     imports = [] if no_import else memory_import.preview(repo, memory_dir, dry_run=dry_run)
-    if not confirm(yes, dry_run, bool(imports), outcome='nothing was changed'):
+    unset = 'nothing was set up' + (f'. To set up without importing, run `{_rerun(selected, workspace and root, None, True)}`' if imports else '')
+    try: agreed = confirm(yes, dry_run, bool(imports), outcome=unset)
+    except core.WsError as exc:  # the input ended at the question
+        raise core.WsError(f'{exc} N{unset[1:]}.') from None
+    if not agreed:
+        if not dry_run: print('N' + unset[1:] + '.', file=sys.stderr)
         if older: own_workspace_note(repo, root)
         return None
     memory_import.verify(imports)

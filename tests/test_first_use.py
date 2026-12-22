@@ -88,8 +88,36 @@ class FirstUseTests(unittest.TestCase):
                         self.assertRaises(SystemExit) as stopped:
                     cli.main(args)
                 self.assertEqual(stopped.exception.code, 130)
-                self.assertEqual(err.getvalue().splitlines()[-1], 'ws: Stopped; nothing was changed.')
+                self.assertEqual(err.getvalue().splitlines()[-1].split('. To set up')[0].rstrip('.'),
+                                 'ws: Stopped; nothing was ' + ('changed' if ready else 'set up'))
                 self.assertEqual(snapshot(), before)
+
+    def declined(self, reply, *args):
+        """Answer the setup question with `reply` (a string, or an exception to raise); (exit code, stderr lines)."""
+        import contextlib, io
+        from ws import cli
+        err = io.StringIO()
+        how = dict(side_effect=reply) if isinstance(reply, type) else dict(return_value=reply)
+        with mock.patch('builtins.input', **how), contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            try: code = cli.main(['start', *args])
+            except SystemExit as stopped: code = stopped.code
+        self.assertFalse((self.repo / '.ws-start.json').exists())
+        return code, err.getvalue().splitlines()
+
+    def test_declined_setup_says_nothing_was_set_up_and_how_to_skip_the_import(self):
+        workspace = self.home / "it's private"
+        args = ['--assistants', 'claude', '--workspace', str(workspace)]
+        for reply, expected in (('n', 0), (EOFError, 2), (KeyboardInterrupt, 130)):
+            with self.subTest(reply):
+                code, lines = self.declined(reply, *args)
+                self.assertEqual(code, expected, lines)
+                line, = [l for l in lines if 'othing was set up' in l]
+                command = line.split('`')[1]
+                self.assertEqual(shlex.split(command), ['ws', 'start', '--assistants', 'claude', '--workspace', str(workspace.resolve()), '--no-import'])
+                code, lines = self.declined(reply, *args, '--no-import')
+                line, = [l for l in lines if 'othing was set up' in l]
+                self.assertNotIn('--no-import`', line)
+        self.start_ok('--yes', *shlex.split(command)[2:])
 
     def age(self):
         record = self.repo / '.ws-start.json'
