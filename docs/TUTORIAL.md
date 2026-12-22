@@ -227,6 +227,9 @@ Next: [SETUP.md](SETUP.md) for connecting each assistant, [CONCEPTS.md](CONCEPTS
 On macOS or Linux, run `sh scripts/stranger-check.sh .` from the product checkout.
 The [pilot script](../scripts/stranger-check.sh) needs Python 3.9+ with venv, Git,
 and access to PyPI and GitHub. It checks the README handoff in a disposable home
-and public sample repo without an API key. It prints the report folder and the
+and public sample repo without an API key. Choose one client with `--client claude`
+or `--client codex` (default). It verifies that declining setup leaves the clone
+and memory unchanged, then checks task ID, repo, branch, decision, next step and
+rejected approach. It prints the report folder and the
 steps for recording two real assistant sessions. Fill in `manual-sessions.md`
-using your signed-in assistant, then score it with `sh scripts/stranger-check.sh --score manual-sessions.md` (only an `automatic` second answer within 5 minutes counts as activation). Review the folder before sharing it.
+using your signed-in assistant, then score it with `sh scripts/stranger-check.sh --score manual-sessions.md` (only an `automatic` second answer with the right identity and all three saved facts within 5 minutes counts as activation). Review the folder before sharing it.

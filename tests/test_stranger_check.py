@@ -13,8 +13,17 @@ SCRIPT = Path(__file__).resolve().parents[1] / 'scripts' / 'stranger-check.sh'
 @unittest.skipUnless(os.name == 'posix', 'the pilot script requires a POSIX shell')
 class StrangerCheckTests(unittest.TestCase):
     def test_reports_fresh_brief_match_and_mismatch(self):
-        for next_step in ('Add the retry test in tests/test_api.py', 'Stale next step'):
-            with self.subTest(next_step=next_step), tempfile.TemporaryDirectory() as temporary:
+        for defect in ('none', 'next', 'id', 'repo', 'current-branch', 'saved-branch',
+                       'dead-end', 'decision', 'decline-write', 'decline-memory', 'no-preview',
+                       'claude'):
+            next_step = 'Stale next step' if defect == 'next' else 'Add the retry test in tests/test_api.py'
+            client = 'claude' if defect == 'claude' else 'codex'
+            task_id = 'wrong-task' if defect == 'id' else 'my-first-task'
+            saved_branch = 'wrong-branch' if defect == 'saved-branch' else 'my-first-task'
+            current_branch = 'wrong-branch' if defect == 'current-branch' else 'my-first-task'
+            decision = 'Wrong decision' if defect == 'decision' else 'Use the retry wrapper, not raw requests'
+            dead_end = 'Wrong dead end' if defect == 'dead-end' else 'Raw requests were tried; they duplicate writes'
+            with self.subTest(defect=defect), tempfile.TemporaryDirectory() as temporary:
                 root = Path(temporary)
                 fake = root / 'bin'
                 fake.mkdir()
@@ -29,17 +38,30 @@ class StrangerCheckTests(unittest.TestCase):
 mkdir -p "$3/bin"
 cp {shlex.quote(str(fake))}/pip {shlex.quote(str(fake))}/ws "$3/bin"
 """)
-                executable('git', 'if [ "$1" = clone ]; then mkdir "$4"; fi\n')
+                executable('git', f'if [ "$1" = clone ]; then mkdir "$4"; elif [ "$1" = branch ]; then echo {current_branch}; fi\n')
                 executable('pip', 'echo "Installed fixture package"\n')
                 executable('ws', f"""[ "$HOME" != {shlex.quote(str(root))} ]
 [ -z "${{WS_ROOT:-}}" ]
 [ -z "${{OPENAI_API_KEY:-}}" ]
 case "$1" in
-  start) [ "$*" = 'start --yes --assistants codex --no-import' ]; printf 'Created files in %s\\n' "$HOME";;
+  start)
+    if [ "$*" = 'start --assistants {client} --no-import' ]; then
+      read answer; [ "$answer" = n ]
+      {'echo "No preview"' if defect == 'no-preview' else 'echo "Preview: disposable setup"; echo "Apply this setup?"'}
+      {'touch "$PWD/changed"' if defect == 'decline-write' else 'true'}
+      {'mkdir -p "$HOME/.ai-dev-workspace"; touch "$HOME/.ai-dev-workspace/state"' if defect == 'decline-memory' else 'true'}
+    else
+      [ "$*" = 'start --assistants {client} --no-import --yes' ]
+      printf 'Created files in %s\\n' "$HOME"
+    fi;;
   remember) echo 'Saved fixture decision';;
   checkpoint) case "$*" in *'Do not redo=Raw requests were tried; they duplicate writes') ;; *) exit 98;; esac; echo 'Saved fixture checkpoint';;
+  task) [ "$2" = list ]; echo '[{{"id":"my-first-task","branch":"{saved_branch}"}}]';;
   brief)
-    echo 'Explicit Handoff (saved task record): Decision: Use the retry wrapper, not raw requests'
+    echo 'Task {task_id}: my-first-task'
+    {'echo "Repo: $HOME/other"' if defect == 'repo' else 'echo "Repo: $PWD"'}
+    echo {shlex.quote('Explicit Handoff (saved task record): Decision: ' + decision)}
+    echo {shlex.quote('Do not redo: ' + dead_end)}
     echo {shlex.quote('Next action: ' + next_step)}
     ;;
   *) exit 97;;
@@ -47,18 +69,23 @@ esac
 """)
                 env = dict(os.environ, HOME=str(root), WS_ROOT=str(root / 'real-workspace'),
                            OPENAI_API_KEY='synthetic', PATH=str(fake) + os.pathsep + os.environ['PATH'])
-                result = subprocess.run(['sh', str(SCRIPT), str(root)], env=env,
+                result = subprocess.run(['sh', str(SCRIPT), str(root), '--client', client], env=env,
                                         capture_output=True, text=True, timeout=30)
-                matched = next_step.startswith('Add the retry test')
+                matched = defect in ('none', 'claude')
                 self.assertEqual(result.returncode, 0 if matched else 1, result.stderr)
                 report, = root.glob('stranger-report-*')
                 timing = (report / 'timing.md').read_text(encoding='utf-8')
                 transcript = (report / 'transcript.txt').read_text(encoding='utf-8')
                 manual = (report / 'manual-sessions.md').read_text(encoding='utf-8')
-                self.assertIn('Second session brief', timing)
+                self.assertIn('Decline setup preview', timing)
                 self.assertIn('PASS' if matched else 'FAIL', timing)
-                self.assertIn('Next action: ' + next_step, transcript)
-                self.assertIn('Created files in <sandbox>/home', transcript)
+                if defect.startswith('decline-') or defect == 'no-preview':
+                    self.assertNotIn('Connect repo', timing)
+                elif defect not in ('current-branch', 'saved-branch'):
+                    self.assertIn('Second session brief', timing)
+                    self.assertIn('Next action: ' + next_step, transcript)
+                if not (defect.startswith('decline-') or defect == 'no-preview'):
+                    self.assertIn('Created files in <sandbox>/home', transcript)
                 self.assertNotIn(str(root), transcript)
                 self.assertIn('Session 1', manual)
                 self.assertIn('Session 2', manual)
@@ -73,7 +100,11 @@ SHEET = """# Record a live handoff
 - Client and version: Claude Code 2
 - Live elapsed (README to second answer): {elapsed}
 - Second-session response (reviewed excerpt): {excerpt}
-- Both values recovered, and within 5 minutes: {recovered}
+- Expected local repo: fixture-clone
+- Reported local repo: {repo}
+- Reported task ID: {task}
+- Reported branch: {branch}
+- All three saved values recovered, and within 5 minutes: {recovered}
 - Errors or extra steps: {extra}
 """
 
@@ -81,7 +112,8 @@ SHEET = """# Record a live handoff
 @unittest.skipUnless(os.name == 'posix', 'the pilot script requires a POSIX shell')
 class StrangerScoreTests(unittest.TestCase):
     def score(self, outcome, **fields):
-        values = dict(elapsed='4 minutes', excerpt='Decision and next action', recovered='yes', extra='none')
+        values = dict(elapsed='4 minutes', excerpt='Decision and next action', recovered='yes', extra='none',
+                      repo='fixture-clone', task='my-first-task', branch='my-first-task')
         values.update(fields)
         text = SHEET.format(**values).replace('- Outcome (', f'- Outcome: {outcome}\n- Outcome (', 1) if outcome else SHEET.format(**values)
         with tempfile.TemporaryDirectory() as temporary:
@@ -114,7 +146,9 @@ class StrangerScoreTests(unittest.TestCase):
             (dict(elapsed='about four'), 2), (dict(elapsed='1:2'), 2),
             (dict(recovered='Yes/No'), 2), (dict(recovered='yes, mostly'), 2),
             (dict(recovered=' YES '), 0), (dict(recovered='No'), 1),
-            (dict(excerpt=''), 2),
+            (dict(excerpt=''), 2), (dict(repo='wrong-clone'), 1),
+            (dict(task='wrong-task'), 1), (dict(branch='wrong-branch'), 1),
+            (dict(repo=''), 2), (dict(task=''), 2),
         ]
         for fields, code in cases:
             with self.subTest(**fields):
