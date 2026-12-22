@@ -124,6 +124,31 @@ class EdgeTests(unittest.TestCase):
         (self.repo / 'CLAUDE.local.md').unlink()
         self.assertEqual(self.claude_context().count(RULES_TEXT), 1)
 
+    def test_a_shared_rules_file_naming_another_workspace_is_reported_and_overruled(self):
+        self.ws('start', '--yes', '--no-import')
+        other = self.workspace()
+        shared = self.home.parent / 'shared-rules'
+        (self.repo / '.claude/rules').rename(shared)
+        try: (self.repo / '.claude/rules').symlink_to(shared, target_is_directory=True)
+        except OSError: self.skipTest('symlink creation unavailable')
+        second = self.repo.parent / 'second repo'
+        (second / '.claude').mkdir(parents=True)
+        self.git('init', '-q', cwd=second)
+        (second / '.claude/rules').symlink_to(shared, target_is_directory=True)
+        os.chdir(second); self.addCleanup(os.chdir, self.home.parent)
+        line = (f'Left {RULE} as it is (it is a symlink, or sits under one), but it names another workspace ({other}) and Claude '
+                "still reads it here beside this repo's own rules from the session-start hook; remove or unshare that file.")
+        for run in ('first', 'again'):
+            with self.subTest(run=run):
+                output = self.ws('start', '--yes', '--no-import')
+                self.assertEqual(output.count(line), 1, output)
+        mine = json.loads((second / '.ws-start.json').read_text(encoding='utf-8'))['workspace']
+        self.assertNotEqual(mine, other)
+        context = self.claude_context(cwd=second, root=mine)
+        self.assertEqual(context.count(RULES_TEXT), 1)
+        self.assertIn(RULES_TEXT + mine + '\n', context)
+        self.assertEqual((shared / 'ai-dev-workspace.md').read_text(encoding='utf-8').splitlines()[0], RULES_TEXT + other)
+
     def test_a_failed_record_write_during_upgrade_can_be_retried_and_undone(self):
         real = core.atomic_write
         for failing in range(1, 12):

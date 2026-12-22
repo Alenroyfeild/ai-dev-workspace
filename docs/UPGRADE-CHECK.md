@@ -60,7 +60,7 @@ If verification fails, stop affected sessions and keep the upgraded copies for c
 
 ### Go back to 0.4.1
 
-0.4.1 cannot read the setup record of a newer version and stops with `Invalid start record`. In each code repo, run `ws start --undo` with the newer version first, then install 0.4.1 and run the `ws start --workspace ... --assistants ... --no-import` command that undo printed. Saved memory stays in the private workspace, and undo restores the text you had in your own files.
+0.4.1 cannot read the setup record of a newer version and stops with `Invalid start record`. In each code repo, run `ws start --undo` with the newer version first, then install 0.4.1 and run the `ws start --workspace ... --assistants ... --no-import` command that undo printed. Undo must finish first: if it stops with `Kept edited local files`, deal with those files and run it again, because 0.4.1 still rejects the record until then. Saved memory stays in the private workspace, and undo restores the text you had in your own files.
 
 ## Disposable upgrade check
 

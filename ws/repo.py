@@ -771,6 +771,16 @@ def repo_instructions(root, at_start=True):
     return memory_instructions(root, core.command_line([core.python_command(), str(core.KIT / 'bin/ws'), '--workspace-root', str(root)]), at_start)
 
 
+def rules_owners(path, root):
+    """(the file carries this workspace's rules, the first other workspace its rules name or '')."""
+    try: lines = path.read_bytes().splitlines()
+    except OSError: return False, ''
+    named = [line[len(RULES_MARK):].decode('utf-8', 'replace').strip() for line in lines if line.startswith(RULES_MARK)]
+    mine = os.path.normcase(os.path.realpath(root))
+    ours = [n for n in named if os.path.normcase(os.path.realpath(n)) == mine]
+    return bool(ours), '' if ours or not named else named[0]
+
+
 def claude_hook_rules(root, cwd):
     """The rules text for Claude's SessionStart hook when a wired repo has no file that loads it: skipped, or a linked worktree."""
     try:
@@ -782,9 +792,7 @@ def claude_hook_rules(root, cwd):
                    for r in core.read_roots(root)[1:]): return ''
         for folder in (here, *here.parents):  # Claude also loads these files from above the start folder
             for name in (CLAUDE_RULE, 'CLAUDE.local.md'):  # never both: an older setup still has the second
-                try:
-                    if RULES_MARK in (folder / name).read_bytes(): return ''
-                except OSError: pass
+                if rules_owners(folder / name, root)[0]: return ''
         return repo_instructions(root, at_start=False)
     except (OSError, ValueError, TypeError, subprocess.SubprocessError): return ''
 
@@ -799,12 +807,12 @@ def off_limits(repo, name):
     return ''
 
 
-def report_skipped(repo, name, why):
+def report_skipped(repo, name, why, root):
     if name in RETIRED:
         print(f'Left {name} as it is ({why}); it stops {RETIRED[name].title()} from reading AGENTS.md, so move your own lines elsewhere and remove it.', file=sys.stderr); return
-    try: carried = RULES_MARK in (repo / name).read_bytes()
-    except OSError: carried = False
-    if carried: print(f'Left {name} as it is ({why}).', file=sys.stderr)
+    ours, other = rules_owners(repo / name, root)
+    if other: print(f"Left {name} as it is ({why}), but it names another workspace ({other}) and Claude still reads it here beside this repo's own rules from the session-start hook; remove or unshare that file.", file=sys.stderr)
+    elif ours: print(f'Left {name} as it is ({why}).', file=sys.stderr)
     else: print(f'Skipped {name} ({why}); Claude gets the task-memory rules from the session-start hook instead.', file=sys.stderr)
 
 
@@ -1398,7 +1406,7 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
                 print(f'{name} is a symlink (or sits under one), and ws will not write through a symlink, so {client} is not wired. Replace it with a regular file or remove it, then run ws start --yes again.', file=sys.stderr); continue
             print(f'{name} cannot be merged into (it is not valid JSON, or its "hooks" has the wrong shape), so ws left it untouched and {client} is not wired. Fix or move that file, then run ws start --yes again.', file=sys.stderr)
         skipped = {n: why for n in (CLAUDE_RULE, *RETIRED) if (n in state['files'] or n == CLAUDE_RULE and 'claude' in wanted) and (why := off_limits(repo, n))}
-        for name, why in skipped.items(): report_skipped(repo, name, why)
+        for name, why in skipped.items(): report_skipped(repo, name, why, root)
         aside = set(repairs) | set(blocked.values()) | set(skipped)  # ws does not look through a symlink, nor judge a file it left alone
         incomplete = any(not path(repo, n).is_file() for n in state['files'] if n not in aside and n not in RETIRED)
         edited = [n for n, e in state['files'].items() if n not in aside and path(repo, n).is_file() and hashlib.sha256(path(repo, n).read_bytes()).hexdigest() != e['sha']
@@ -1478,7 +1486,7 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
     if 'copilot' in clients: print('Copilot instructions are normally shared; these stay private for local VS Code. Cloud agents require a committed copy; ask before sharing.', file=sys.stderr)
     quiet = not dry_run and not diff
     for name in (LINK, *desired): print('  ' + str(repo / name), file=sys.stderr)
-    if 'claude' in clients and CLAUDE_RULE not in desired: report_skipped(repo, CLAUDE_RULE, off_limits(repo, CLAUDE_RULE))
+    if 'claude' in clients and CLAUDE_RULE not in desired: report_skipped(repo, CLAUDE_RULE, off_limits(repo, CLAUDE_RULE), root)
     for name, data in desired.items():
         show_wiring(name, before[name] or b'', data, quiet)
     if quiet: print(QUIET_HINT, file=sys.stderr)
