@@ -33,6 +33,13 @@ def prepare(folder):
     return clone
 
 
+def stay_awake(on):
+    """Windows: no idle sleep while tests run. It changes no setting and ends with this program."""
+    if os.name != 'nt': return
+    import ctypes
+    ctypes.windll.kernel32.SetThreadExecutionState(0x80000001 if on else 0x80000000)  # ES_CONTINUOUS, with ES_SYSTEM_REQUIRED
+
+
 def run(clone, sha, args, name):
     git('checkout', '-q', '--force', '--detach', sha, cwd=clone)
     git('clean', '-qfdx', cwd=clone)  # only in the clone that this script made
@@ -45,7 +52,9 @@ def run(clone, sha, args, name):
     start = time.monotonic()
     with open(name, 'w', encoding='utf-8') as out:
         low = getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0)  # Windows: other programs go first; the tests inherit it
-        code = subprocess.run(command, cwd=cwd, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=low).returncode
+        stay_awake(True)
+        try: code = subprocess.run(command, cwd=cwd, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=low).returncode
+        finally: stay_awake(False)
     text = name.read_text(encoding='utf-8', errors='replace')
     ran = (re.findall(r'^Ran \d+ tests?.*', text, re.M) or ['no test ran'])[-1]
     ok = code == 0 and not ran.startswith(('Ran 0 ', 'no test'))
