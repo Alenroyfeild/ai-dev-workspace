@@ -20,6 +20,9 @@ LOCKED = ('Team folder is still being updated, or an earlier update was stopped:
           'Run ws sync --pull-only later; remove that file only if no Git is running there.')
 
 
+INDEX_PENDING = 'ws-index-pending'  # in the clone's .git: INDEX.md was dropped for a pull that Git finished alone
+
+
 class Updating(core.WsError):
     """Another or an unfinished Git update holds the team folder."""
 
@@ -73,7 +76,9 @@ def _pull(clone, head):
     index=clone/'INDEX.md'; saved=index.read_bytes() if index.is_file() else None
     dropped=_discard_index(clone)
     try: _git(clone,'merge','--ff-only','--no-edit','FETCH_HEAD',finish=True)
-    except Updating: raise  # Git is still writing: touch nothing
+    except Updating:  # Git is still writing the folder: only note that the next pull has to rebuild the index
+        if dropped: (clone/'.git'/INDEX_PENDING).touch()
+        raise
     except core.WsError:
         if dropped and saved is not None: index.write_bytes(saved)  # the failed pull must not lose the local index
         dirty={e[3:] for e in _git(clone,'status','--porcelain=v1','-z','--untracked-files=all').split('\0') if e}
@@ -114,6 +119,7 @@ def _view(root, pull, read_only=False):
     base=_remote(clone,remote,branch)
     try: head=_git(clone,'rev-parse','--verify','HEAD').strip()
     except core.WsError: head=''
+    dropped=False; pending=metadata/INDEX_PENDING
     if base!=head:
         if not base or not head or not pull: raise core.WsError('Local/remote history changed. '+HINT)
         _git(clone,'fetch','--no-tags','--',remote,branch)
@@ -121,13 +127,14 @@ def _view(root, pull, read_only=False):
         _git(clone,'merge-base','--is-ancestor',head,base)
         dropped=_pull(clone,head); bad=None
         knowledge._bases(root,'team')  # pulled; still refuse to use an invalid manifest
-        if dropped:  # regenerate the derived index so local entries stay listed after the pull
-            try:
-                changes={p:t for p,t in cards.plan(root,'team').items() if p.name=='INDEX.md'}
-                if changes: cards.write(root,changes)
-            except core.WsError as exc:  # the clone is already updated: report, do not fail the pull
-                print(f'Warning: pulled, but INDEX.md was not regenerated: {exc}',file=sys.stderr)
     if bad: raise bad
+    if pull and (dropped or pending.is_file()):  # regenerate the derived index so local entries stay listed after the pull
+        try:
+            changes={p:t for p,t in cards.plan(root,'team').items() if p.name=='INDEX.md'}
+            if changes: cards.write(root,changes)
+        except core.WsError as exc:  # the clone is already updated: report, do not fail the pull
+            print(f'Warning: pulled, but INDEX.md was not regenerated: {exc}',file=sys.stderr)
+        pending.unlink(missing_ok=True)
     if read_only: return {'updated':base!=head,'head':base,'pushed':False}
     receipt=sharing._text(sharing._safe(root,root/'.ws/shares.json')); saved=core.load_json(receipt or '{}','.ws/shares.json')
     approved=saved.get('_artifacts:'+link['id'],{})
