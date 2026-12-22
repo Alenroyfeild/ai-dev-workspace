@@ -305,6 +305,35 @@ def _undo_and_delete_memory(repo, state, yes):
     return result
 
 
+def repair_plan(repo, root, state, clients, quiet):
+    """Show, reading only, what redoing an interrupted setup would write: the files it would undo, then set up afresh."""
+    def current(name):
+        target = path(repo, name)
+        return target.read_bytes() if target.exists() else None
+    stops = []
+    def restored(name):
+        entry, data = state['files'].get(name), current(name)
+        if entry is None or data is None: return data
+        old = base64.b64decode(entry['before']) if entry['before'] is not None else None
+        if name in JSON_FILES:
+            rest = stripped(name, data, old)
+            if rest is not None: return None if old is None and not rest else _dump_json(rest, data)
+        elif data == old or hashlib.sha256(data).hexdigest() == entry['sha']: return old
+        if name not in stops: stops.append(name)
+        return data
+    desired = render(repo, root, clients, restored, claude_plugin_enabled(repo))
+    if 'codex' in clients and not core.client_connected(root, 'codex', global_only=True) and restored('.codex/config.toml') is None:
+        desired['.codex/config.toml'] = core.codex_mcp_config(root).encode()
+    print('Plan:', file=sys.stderr)
+    for name in sorted({*state['files'], *desired}):
+        old, new = current(name), desired.get(name, restored(name))
+        note = ' (new)' if old is None and new is not None else ' (removed)' if new is None else ' (unchanged)' if new == old else ''
+        print('  ' + str(repo / name) + note, file=sys.stderr)
+        if name in desired and new != old: show_wiring(name, old or b'', new, quiet)
+    if stops: print('Edited since ws wrote them, so the repair stops and keeps them: ' + ', '.join(stops), file=sys.stderr)
+    if quiet: print(QUIET_HINT, file=sys.stderr)
+
+
 def confirm(yes, dry_run, imports=False):
     if dry_run: return False
     if yes: return True
@@ -1397,11 +1426,22 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
         if state.get('complete') is False and not core._vtuple(state.get('kit_version') or '0.0.0') > core._vtuple(core.kit_meta()['version']):
             # An interrupted setup is redone from the start: undo returns ws's files, then a clean first run finishes it (saved memory is kept).
             print('Setup was interrupted; ws redoes it from the start (your own file content and saved memory are kept).', file=sys.stderr)
+            clients = list(dict.fromkeys(previous_clients + (selected or [])))
+            repair_plan(repo, root, state, clients, quiet=not dry_run and not diff)
+            # A repair imports only what this run asks for: --memory-dir, or a yes to its own question.
+            importing = bool(memory_dir) and not no_import
+            if importing: memory_import.preview(repo, memory_dir, dry_run=dry_run)
             if dry_run or not confirm(yes, dry_run): return None
+            if not importing and not no_import and state.get('import_memory') is True:
+                if yes: print('This repair imports no memory; to import it, run `ws start --undo`, then `ws start`.', file=sys.stderr)
+                elif memory_import.preview(repo):
+                    print('Also import these files into private memory? The repair works without it. [y/N] ', end='', file=sys.stderr)
+                    try: importing = input().strip().lower() in ('y', 'yes')
+                    except EOFError: print(file=sys.stderr)
             undone = undo(repo, state)
             if undone.get('partial'):
                 print('Setup is incomplete or local files changed; review them before using this recovery:\n' + reconnect_text(repo, state), file=sys.stderr); return undone
-            return start(True, False, root, False, memory_dir, no_import, assistants=','.join(dict.fromkeys(previous_clients + (selected or []))), diff=diff)
+            return start(True, False, root, False, memory_dir, not importing, assistants=','.join(clients), diff=diff)
         task = branch_task(root, repo, current)
         if not core.task_path(root, task).exists(): task = ''
         plugin_now = claude_plugin_enabled(repo, state.get('claude_config_dir', ''))
@@ -1547,7 +1587,7 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
     owned = {n: dict(before=base64.b64encode(data).decode() if data is not None else None, sha=hashlib.sha256(data or b'').hexdigest()) for n, data in before.items()}
     directories = {p.relative_to(repo).as_posix() for n in desired for p in (repo / n).parents if repo in p.parents and not p.exists()}
     if leftover != previous_exclude: core.atomic_write(exclude, leftover); previous_exclude = leftover
-    state = dict(kit_version=core.kit_meta()['version'], hook_packs=hook_packs(root), plugin=plugin, claude_config_dir=claude_dir(), codex_status='connected' if '.codex/config.toml' in desired else 'connected via global config' if core.client_connected(root, 'codex', global_only=True) else 'manual step pending', workspace=str(root), files=owned, complete=False, exclude_previous='', exclude_before=base64.b64encode(previous_exclude).decode(), assistants=clients, directories=sorted(directories, key=lambda n: n.count('/'), reverse=True), exclude=str(exclude), exclude_block=base64.b64encode(block).decode())
+    state = dict(kit_version=core.kit_meta()['version'], hook_packs=hook_packs(root), plugin=plugin, claude_config_dir=claude_dir(), codex_status='connected' if '.codex/config.toml' in desired else 'connected via global config' if core.client_connected(root, 'codex', global_only=True) else 'manual step pending', workspace=str(root), files=owned, import_memory=not no_import, complete=False, exclude_previous='', exclude_before=base64.b64encode(previous_exclude).decode(), assistants=clients, directories=sorted(directories, key=lambda n: n.count('/'), reverse=True), exclude=str(exclude), exclude_block=base64.b64encode(block).decode())
     if shared:  # list this checkout, after confirmation, if the other one still vouches for it
         if (root, shared) not in core.repository_setups(repo)[0]: raise core.WsError('The other worktree setup changed during setup; review it before retrying ws start.')
         with core.lock(root):

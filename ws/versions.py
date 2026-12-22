@@ -105,6 +105,10 @@ def _repo_rows(root, declared, cli_version):
             action = 'ws update'
         elif state in ('behind', 'interrupted'):
             action = 'ws start'
+            if state == 'interrupted':
+                try: imports = repo.load(Path(directory)).get('import_memory') is True
+                except (OSError, ValueError, RecursionError, core.WsError): imports = False
+                if not imports: action = 'ws start --no-import'
             commands = [repo.setup_command(['cd', directory]), action]
         elif state == 'not_started':
             action = repo.setup_command(['ws', 'start', '--workspace', str(root)])

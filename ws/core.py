@@ -2203,7 +2203,7 @@ def remember(root, text, task_id=None, replaces=None):
         old = None
         if replaces and replaces.strip(): head, old = _replace_decision(head, replaces, decision)
         text = set_section(original, 'Handoff', '\n'.join(filter(None, (head, f'Decision: {decision}'))) + ('\n\n' + tail if tail else ''))
-        atomic_write(path, set_meta(text, {'updated': now()}))
+        atomic_write(path, set_meta(text, {'updated': now(), 'remembered_at': now()}))
         refresh_native(root, locked=True)
     return {'task': task_id, 'remembered': decision, **({'replaced': old} if old is not None else {})}
 
@@ -4241,10 +4241,10 @@ def nudge(root, session_id=None):
 SAVE_DUE_SECONDS = 1800
 
 
-def _last_save(meta):
-    """The latest readable claim or checkpoint time of a task record, or None."""
+def _last_save(meta, keys=('claimed_at', 'checkpoint_at')):
+    """The latest readable time under `keys` in a task record, or None."""
     dates = []
-    for value in (meta.get('claimed_at'), meta.get('checkpoint_at')):
+    for value in map(meta.get, keys):
         try:
             stamp = datetime.datetime.fromisoformat(value or '')
             if stamp.tzinfo:
@@ -4255,8 +4255,13 @@ def _last_save(meta):
 
 
 def saved_recently(root, task_id):
-    """True when the task was claimed or checkpointed within the last 30 minutes."""
-    saved = task_id and _last_save(task_read(root, task_id, ['Next action'])['meta'])
+    """True when progress was saved (checkpoint or remember) within the last 30 minutes. A claim saves nothing,
+    and neither does the checkpoint ws writes itself for a new branch task."""
+    if not task_id: return False
+    record = task_read(root, task_id, ['Next action'])
+    meta = record['meta']
+    automatic = record['sections']['Next action'].strip() == BRANCH_NEXT and meta.get('checkpoint_count') == '1'
+    saved = _last_save(meta, ('remembered_at',) if automatic else ('remembered_at', 'checkpoint_at'))
     return bool(saved) and (datetime.datetime.fromisoformat(now()) - saved).total_seconds() < SAVE_DUE_SECONDS
 
 
