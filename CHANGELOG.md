@@ -56,7 +56,9 @@ Without a task ID, `ws` now shows and saves a task only where the repository is 
 
 - Without a task ID, `ws` picks none in a Git repository the workspace does not list, in a new clone or with a broken link where `ws start` ran, on a detached HEAD, or with several claims on the branch. This prevents mix-ups; it is not access control.
 - After `ws release`, `ws start` in a new folder does not mention the old task of a removed worktree. Find it with `ws task list` and read it with `ws task show <ID>`.
-- The new Windows hooks have not been tried by a person on a real computer without Git Bash.
+- The new Windows hooks have not been tried by a person on a real computer without Git Bash. The Claude Code plugin's own hooks still need Git for Windows.
+- `ws check` still saves a secret value that starts with `-`, and secrets that an older version saved stay in your notes.
+- The task is chosen once per command: if you switch branches during a long `ws check`, the result goes to the task from the start.
 - Secret hiding is best-effort. The gaps of this release's redaction fixes are listed under Fixed.
 - The Claude Code plugin's live check dates from beta.7 and was not repeated for 0.4.2.
 
