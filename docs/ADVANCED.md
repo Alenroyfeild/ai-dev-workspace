@@ -66,7 +66,7 @@ synthetic transcripts; they do not establish live hook delivery or capture rates
 
 ## Several repositories in one workspace
 
-In a listed repository or one of its worktrees, commands without a task ID use only that repository's tasks. Outside every listed repository they consider all of them, as before. A task ID you name works from anywhere; if it belongs to another repository, `ws` says which.
+In a listed repository or one of its worktrees, `brief`, `resume`, `nudge`, `remember`, `checkpoint` and `check` without a task ID use only that repository's tasks. Outside every listed repository they consider all of them, as before. `recap`, `search`, `task list` and `status` always cover the whole workspace, so they can show text from its other repositories. A task ID you name works from anywhere; if it belongs to another repository, `ws` says which.
 
 ## Git worktrees
 
