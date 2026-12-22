@@ -422,7 +422,6 @@ def main():
     p.add_argument('--root', '--workspace-root', help='workspace directory (default: WS_ROOT or current directory)')
     p.add_argument('--plugin', action='store_true', help='optional plugin mode: inactive outside ws-started repos')
     args = p.parse_args()
-    core.drop_caller_git()
     if args.plugin:
         from ws import plugin_runtime
         try: root = plugin_runtime.workspace(args.root)

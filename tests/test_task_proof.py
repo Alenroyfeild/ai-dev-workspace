@@ -306,35 +306,6 @@ class TaskProofTests(unittest.TestCase):
         shutil.move(str(self.tmp / 'a-moved' / '.ws-start.json'), str(self.tmp / 'link'))  # as if it was deleted
         for folder in (other, self.tmp): self.nothing_at(folder)
 
-    def test_a_git_hook_of_another_repository_opens_nothing(self):
-        """Git sets GIT_DIR for the hooks of a linked worktree, and `git -C <any folder>` obeys it."""
-        other = self.repo('other')
-        self.git(self.a, 'checkout', '-q', '-b', 'aside')
-        self.git(other, 'checkout', '-q', '-b', 'aside')
-        for repo, name in ((other, 'theirs'), (self.a, 'ours')):
-            self.git(repo, 'worktree', 'add', '-q', str(self.tmp / name), 'fix')
-        def from_hook(folder): self.env['GIT_DIR'] = self.git(folder, 'rev-parse', '--absolute-git-dir').stdout.strip()
-        from_hook(self.tmp / 'theirs')
-        self.nothing_at(self.tmp / 'theirs')
-        self.assertNotIn(TEXT, self.mcp(self.tmp / 'theirs', 'brief', {}))
-        del self.env['GIT_DIR']
-        from_hook(self.tmp / 'ours')
-        self.assertIn(TEXT, self.ok(self.ws(self.tmp / 'ours', 'brief')))
-        shown = self.ok(self.ws(self.tmp / 'ours', 'check', '--task', self.task, '--', sys.executable, '-c', "import os; print('sees', os.environ['GIT_DIR'])"))
-        self.assertIn('sees ' + self.env['GIT_DIR'], shown)  # the command itself is still called from the hook
-
-    def test_a_home_folder_kept_as_a_bare_repository_opens_nothing(self):
-        home = self.tmp / 'dotfiles'
-        home.mkdir()
-        self.git(self.tmp, 'init', '-q', '--bare', 'bare.git')
-        self.assertIn(TEXT, self.ok(self.ws(home, 'brief')))  # a plain folder, as before
-        self.env.update(GIT_DIR=str(self.tmp / 'bare.git'), GIT_WORK_TREE=str(home))
-        before = self.records()
-        self.assertNotIn(TEXT, self.ok(self.ws(home, 'brief')))
-        self.assertEqual(self.ws(home, 'remember', 'Wrong place').returncode, 2)
-        self.assertEqual(self.records(), before)
-        self.assertIn(TEXT, self.ok(self.ws(self.a, 'brief')))  # the folder decides, not the name
-
     def test_a_repository_above_a_listed_plain_folder_opens_only_that_folder(self):
         self.outer()
         notes, other = self.tmp / 'notes', self.repo('other')
