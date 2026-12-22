@@ -717,9 +717,12 @@ def _main(argv=None):
             except (OSError, ValueError) as exc: raise core.WsError('Repo setup stopped; review local files before retrying: ' + str(exc))
             if result and result.get('undone'):
                 message = ('Kept edited repo wiring; ' if result.get('partial') else 'Removed repo wiring; ')
-                message += ('private memory deleted at ' if result.get('memory_deleted') else 'private memory kept at ') + result['root']
-                out(message)
-                if not result.get('memory_deleted'):
+                if result.get('memory_gone'):
+                    message += 'the private memory folder was already gone (deleted, or its disk is not connected): '
+                else:
+                    message += 'private memory deleted at ' if result.get('memory_deleted') else 'private memory kept at '
+                out(message + result['root'])
+                if not result.get('memory_deleted') and not result.get('memory_gone'):
                     commands = result.get('reconnect', [])
                     if commands:
                         out(('After reviewing kept wiring, complete undo before reconnecting:' if result.get('partial')
@@ -728,7 +731,8 @@ def _main(argv=None):
                         out('Review the recorded workspace and assistant selection before reconnecting.')
                 return 2 if result.get('partial') else 0
             if result:
-                out(('Partial setup: ' if result.get('partial') else 'Already set up: ' if result['already'] else 'Set up: ') + result['root'] + '; assistants: ' + (', '.join(result['assistants']) or 'none detected') + start_summary(result))
+                pending = a.dry_run and result.get('refreshed')
+                out(('Partial setup: ' if result.get('partial') else 'Refresh pending (preview only, run ws start to apply it): ' if pending else 'Already set up: ' if result['already'] else 'Set up: ') + result['root'] + '; assistants: ' + (', '.join(result['assistants']) or 'none detected') + start_summary(result))
                 if result.get('new_memory'): out(f"{result['root']} was empty, so this is a NEW memory. {repo.EMPTY_CHECK}")
                 if result['already'] and a.assistants is None and not {'claude', 'codex'}.issubset(result['assistants']):
                     out('To add assistants, run ws start --assistants claude,codex (include the assistants you want).')

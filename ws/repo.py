@@ -168,6 +168,7 @@ def reconnect_text(project, state=None):
 
 def undo(repo, state, outside=False):
     reconnect = reconnect_commands(repo, state)
+    gone = not os.path.exists(state['workspace'])  # before any backup below recreates the folder
     for name in state['files']:  # a file too deeply nested to read stops the undo before anything is removed
         if name in JSON_FILES and path(repo, name).is_file(): stripped(name, path(repo, name).read_bytes())
     exclude, block = exclusions(repo, state)
@@ -193,7 +194,7 @@ def undo(repo, state, outside=False):
             if core.is_link(repo / name): continue  # the user linked a folder here since setup; leave it
             directory = path(repo, name)
             if directory.exists() and not any(directory.iterdir()): directory.rmdir()
-    return dict(root=state['workspace'], already=True, assistants=[], task='', branch=setup.branch(repo), partial=bool(kept), undone=True, reconnect=reconnect if kept else reconnect[::2])
+    return dict(root=state['workspace'], already=True, assistants=[], task='', branch=setup.branch(repo), partial=bool(kept), undone=True, memory_gone=gone, reconnect=reconnect if kept else reconnect[::2])
 
 
 def _memory_deletion_details(repo, state):
@@ -272,7 +273,7 @@ def _undo_and_delete_memory(repo, state, yes):
     if not yes:
         print('Undo repo wiring and permanently delete this workspace? [y/N] ', end='', file=sys.stderr)
         try:
-            answer = input().strip().lower()
+            answer = _answer('nothing was changed')
         except EOFError:
             print(file=sys.stderr)
             answer = ''
@@ -305,11 +306,20 @@ def _undo_and_delete_memory(repo, state, yes):
     return result
 
 
-def confirm(yes, dry_run, imports=False):
+def _answer(outcome):
+    """One line typed at a [y/N] prompt. Ctrl-C ends the run with one line saying what `outcome` holds, not a traceback."""
+    try: return input().strip().lower()
+    except KeyboardInterrupt:
+        print(f'\nws: Stopped; {outcome}.', file=sys.stderr)
+        raise SystemExit(130) from None
+
+
+def confirm(yes, dry_run, imports=False, outcome='this step was not applied'):
+    """`outcome` is what Ctrl-C leaves behind; only a caller with no earlier write may say nothing was changed."""
     if dry_run: return False
     if yes: return True
     print('Apply this setup' + (' and previewed private memory imports' if imports else '') + '? [y/N] ', end='', file=sys.stderr)
-    try: return input().strip().lower() in ('y', 'yes')
+    try: return _answer(outcome) in ('y', 'yes')
     except EOFError: print(file=sys.stderr); raise core.WsError('No confirmation; use ws start --yes or --dry-run.')  # newline: end the prompt line
 
 
@@ -1323,6 +1333,40 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
     return sorted({*changes, *gone})
 
 
+def _rerun(assistants, workspace, memory_dir, no_import):
+    """A ready `ws start` command that keeps the options of this run."""
+    options = (['--assistants', ','.join(assistants)] if assistants else []) + (['--workspace', str(workspace)] if workspace else [])
+    options += (['--memory-dir', str(memory_dir)] if memory_dir else []) + (['--no-import'] if no_import else [])
+    return setup_command(['ws', 'start', *options])
+
+
+def _free_workspace(root, repo):
+    """An unused folder beside `root` (or beside the default location when `root` is the home folder or above)."""
+    home = Path.home().resolve()
+    base = home / '.ai-dev-workspace' / repo.name if not root.name or root == home or root in home.parents else root
+    number = 2
+    while True:
+        free = base.with_name(f'{base.name}-{number}')
+        if not os.path.lexists(free) and free != repo and repo not in free.parents: return free
+        number += 1
+
+
+def _tracked_refusal(tracked, clients, workspace, memory_dir, no_import):
+    """Why first setup stops on files in Git, naming who needs each and, when one exists, a selection that avoids them all."""
+    def writers(name):
+        found = [c for c in clients if (c, name) in HOOK_TABLE or (c != 'codex' and core.MCP_LOCATIONS['vscode' if c == 'copilot' else c][0] == name)]
+        return found + (['codex'] if 'codex' in clients and name in ('.codex/config.toml', codex_rules.NAME) and 'codex' not in found else [])
+    needs = {name: writers(name) for name in tracked}
+    blocked = {c for found in needs.values() for c in found}
+    message = 'Start will not change tracked local files: ' + ', '.join(
+        name + (f' (written for {" and ".join(c.title() for c in found)})' if found else '') for name, found in needs.items()) + '.'
+    rest = [c for c in clients if c not in blocked]
+    if rest and all(needs.values()):
+        return (message + f' Next: to set up without {" and ".join(c.title() for c in clients if c in blocked)}, run:\n  '
+                + _rerun(rest, workspace, memory_dir, no_import))
+    return message + ' Next: ws does not edit files that are in Git; untrack them (only if your team agrees), then run ws start again.'
+
+
 def workspace_path(candidate):
     """The resolved workspace folder; refuses a link that leads nowhere, above the folder too (an unmounted disk)."""
     try:
@@ -1490,8 +1534,8 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
             repos = []
         if str(repo) not in repos and not shared:
             raise core.WsError(
-                'Workspace belongs elsewhere or is not a workspace. Leave it unchanged and retry with '
-                '`ws start --workspace "NEW-WORKSPACE-PATH"`, replacing NEW-WORKSPACE-PATH with an unused path outside this repo.')
+                f'Workspace belongs elsewhere or is not a workspace: {root}. Leave it unchanged. Next: use an unused folder:\n  '
+                + _rerun(selected, _free_workspace(root, repo), memory_dir, no_import))
     task = branch_task(root, repo, current)
     clients = ['claude', 'codex'] + [d['assistant'] for d in setup.detect() if d['assistant'] in ('cursor', 'copilot', 'gemini', 'antigravity') and (d['cli_available'] or d['apps'])]
     if selected is not None: clients = selected
@@ -1499,7 +1543,7 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
     desired = render(repo, root, clients, lambda n: path(repo, n).read_bytes() if path(repo, n).exists() else None, plugin)
     if 'codex' in clients: desired.update(codex_files(repo, root))
     tracked = subprocess.run(['git', '-C', str(repo), 'ls-files', '--', LINK, *desired], capture_output=True, encoding='utf-8', errors='replace', check=True).stdout.strip()
-    if tracked: raise core.WsError('Start will not change tracked local files: ' + tracked.replace('\n', ', '))
+    if tracked: raise core.WsError(_tracked_refusal(tracked.splitlines(), clients, workspace and root, memory_dir, no_import))
     exclude = repo / subprocess.check_output(['git', '-C', str(repo), 'rev-parse', '--git-path', 'info/exclude'], encoding='utf-8', errors='replace').strip()  # root-anchored; absolute output wins
     if exclude.is_symlink(): raise core.WsError('Start refuses a symlinked Git exclude file. Replace it with a plain file, then rerun `ws start`.')
     block = ('\n# ws:start:' + core.digest_text(str(repo))[:12] + '\n' + '\n'.join('/' + n for n in (LINK, *desired, '.claude/worktrees/')) + '\n# /ws:start\n').encode()  # Claude Code's linked worktrees live under .claude/worktrees/
@@ -1528,13 +1572,13 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
     else:  # the private files are ws's own; --dry-run lists each one
         print(f'  plus {len(outside)} private workspace files (ws start --dry-run lists them)', file=sys.stderr)
     imports = [] if no_import else memory_import.preview(repo, memory_dir, dry_run=dry_run)
-    if not confirm(yes, dry_run, bool(imports)): return None
+    if not confirm(yes, dry_run, bool(imports), outcome='nothing was changed'): return None
     memory_import.verify(imports)
     if 'codex' in clients and '.codex/config.toml' not in desired and not core.client_connected(root, 'codex', global_only=True) and not path(repo, '.codex/config.toml').is_file(): raise core.WsError('Codex config disappeared during confirmation; retry ws start.')
     if path(repo, LINK).exists(): raise core.WsError('Setup record appeared during confirmation; keep it safe and review before ws start.')
     if any((path(repo, n).read_bytes() if path(repo, n).exists() else None) != data for n, data in before.items()): raise core.WsError('Local config changed during confirmation; review it before retrying.')
     tracked = subprocess.run(['git', '-C', str(repo), 'ls-files', '--', LINK, *desired], capture_output=True, encoding='utf-8', errors='replace', check=True).stdout.strip()
-    if tracked: raise core.WsError('Start will not change tracked local files: ' + tracked.replace('\n', ', '))
+    if tracked: raise core.WsError(_tracked_refusal(tracked.splitlines(), clients, workspace and root, memory_dir, no_import))
     previous_exclude = exclude.read_bytes() if exclude.exists() else b''
     leftover = _without_stale_block(previous_exclude, core.digest_text(str(repo))[:12], exclude)  # refuses before anything is written
     if not shared and (not root.exists() or empty_folder(root)):  # a joined workspace is never created here
