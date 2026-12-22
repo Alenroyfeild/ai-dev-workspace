@@ -30,6 +30,7 @@ class TaskMetadataPrivateTests(unittest.TestCase):
         self.assertEqual((meta['branch'], meta['repo']), ('feature/a#1', '/tmp/work'))
 
     def test_private_marker_in_configured_repo_fallback_is_refused(self):
+        self.addCleanup(os.chdir, os.getcwd()); os.chdir(self.tmp.name)  # not from another repository
         marked = Path(self.tmp.name) / 'project#private'
         marked.mkdir()
         root = Path(self.tmp.name) / 'marked'

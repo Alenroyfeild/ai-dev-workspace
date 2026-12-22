@@ -1,0 +1,1 @@
+Changed: without a task ID, `ws` picks a task only where the repository is clear. In an unlisted repository, a new clone or broken link of a started one, a detached HEAD or with several claims on the branch, nothing is shown or saved; name the task or run `ws start`. `ws check` starts its command only in the task's repository.

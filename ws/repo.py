@@ -1491,7 +1491,30 @@ def own_workspace_note(repo, own):
           + '\n'.join('  ' + command for command in commands), file=sys.stderr)
 
 
-def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=None, no_import=False, delete_memory=False, assistants=None, diff=False, approved=None):
+def _linked_here():
+    """(checkout, workspace of its finished setup) for the folder we are in, or (None, None)."""
+    try: top = core.checkout_top(Path.cwd())
+    except OSError: return None, None
+    try:
+        state = load(top)
+        return top, Path(state['workspace']) if state.get('complete') else None
+    except (core.WsError, OSError, ValueError, KeyError, TypeError, AttributeError): return top, None
+
+
+def start(*args, **kwargs):
+    """`ws start`, then note on this computer that the checkout holds a link: a later clone there has none."""
+    repo, before = _linked_here()
+    result = _start(*args, **kwargs)
+    if repo and result:  # None: a dry run or a refused confirmation
+        if result.get('undone'):
+            if before and not path(repo, LINK).exists(): core.note_link(before, repo, False)
+        else:
+            after = _linked_here()[1]
+            if after: core.note_link(after, repo)
+    return result
+
+
+def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=None, no_import=False, delete_memory=False, assistants=None, diff=False, approved=None):
     if delete_memory and not remove: raise core.WsError('Use --delete-memory only with --undo.')
     if remove and dry_run: raise core.WsError('Use --undo or --dry-run separately.')
     selected = None

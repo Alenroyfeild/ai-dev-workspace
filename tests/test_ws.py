@@ -302,6 +302,7 @@ class TaskTests(Base):
         self.assertIn('Next action: Not saved yet', core.brief(self.root))
 
     def test_new_task_uses_only_configured_repo_when_unambiguous(self):
+        self.addCleanup(os.chdir, os.getcwd()); os.chdir(self.root)  # not from another repository
         repo = self.root / 'repo'
         repo.mkdir()
         cfg = core.config(self.root)

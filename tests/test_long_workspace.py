@@ -45,8 +45,10 @@ class LongWorkspaceTests(unittest.TestCase):
                         WS_OFFLINE='1', PYTHONDONTWRITEBYTECODE='1', GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull)
         patch = mock.patch.dict(os.environ, self.env, clear=True)
         patch.start(); self.addCleanup(patch.stop)
+        self.start_cwd = os.getcwd(); os.chdir(self.repo)  # not inside an unrelated Git repository
 
     def tearDown(self):
+        os.chdir(self.start_cwd)
         rmtree_owned(self.temp.name, self.temp.name)
         self.temp.cleanup()
 

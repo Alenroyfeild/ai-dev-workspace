@@ -203,7 +203,7 @@ def recent(root, repo=None, *, ignore_task=None):
             record = core.task_read(root, task['id'], [SECTION, 'Evidence'])
             meta = record['meta']
             if repo is not None and (not meta.get('repo') or core.repo_path(root, meta['repo']).resolve() != repo.resolve()): continue
-            if meta.get('branch') and not core._on_current_branch(root, task, elsewhere, meta): continue
+            if elsewhere(task['id'], meta) or meta.get('branch') and not core._on_current_branch(root, task, elsewhere, meta): continue
             state = _state(root, task['id'], meta)
             if not state or not 0 <= _age(state['followup_at']) <= 86400: continue
             followup = record['sections'][SECTION]

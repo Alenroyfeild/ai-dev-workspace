@@ -355,6 +355,8 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
 
     log_ref = None
     repo = core._task_repo(root, task_id)
+    saved = snapshot['meta'].get('repo')
+    core.require_task_checkout(root, task_id, repo or (core.repo_path(root, saved).resolve() if saved else None))
     before, why = None, []
     if repo is not None:  # the tested files: fingerprint them before the command can change anything
         try:

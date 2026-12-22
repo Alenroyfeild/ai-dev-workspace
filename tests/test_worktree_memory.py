@@ -454,11 +454,13 @@ class SharedWorkspaceOfTwoRepositories(unittest.TestCase):
         b = self.other('branch-b')
         note = f'Note: task {self.a} belongs to {self.repo.resolve()}, not to the repository you are in.'
         for args in (['remember', 'x', '--task', self.a], ['checkpoint', self.a, '--status', 'in_progress', '--next', 'ALPHA next'],
-                     ['check', '--task', self.a, '--next', 'ALPHA next', '--', sys.executable, '-c', 'pass'],
                      ['resume', self.a], ['pr-notes', self.a], ['export', self.a, '--handoff'], ['task', 'show', self.a]):
             code, _, err = self.in_b(b, *args)
             self.assertEqual(code, 0, f'{args}: {err}')
             self.assertEqual(err.splitlines().count(note), 1, f'{args}: {err}')
+        code, _, err = self.in_b(b, 'check', '--task', self.a, '--next', 'ALPHA next', '--', sys.executable, '-c', 'pass')
+        self.assertEqual(code, 2)  # a command starts only in the task's repository
+        self.assertIn('did not run the command', err)
         self.assertNotIn('belongs to', self.ok(self.repo, 'resume', self.a))
 
     def test_a_hook_launched_in_one_repository_answers_for_the_one_it_names(self):
@@ -532,7 +534,7 @@ class SharedWorkspaceOfTwoRepositories(unittest.TestCase):
         self.assertIn('belongs to', note())
         cfg = core.config(self.root)
         core.atomic_write(self.root / 'workspace.json', json.dumps(dict(cfg, repos=cfg['repos'][:1])) + '\n')
-        self.assertEqual(note(), '')
+        self.assertIn('belongs to', note())  # b is no longer listed, so A's task is still another repository's
         core.atomic_write(self.root / 'workspace.json', json.dumps(cfg) + '\n')
         self.assertIn('belongs to', note())
         os.chdir(self.repo)

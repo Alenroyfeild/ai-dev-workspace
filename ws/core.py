@@ -1674,7 +1674,7 @@ def task_new(root, task_id, title, objective='', branch='', repo=''):
     branch = redacted_line(branch, 'Branch')
     repo = redacted_line(repo, 'Repo')
     configured_repos = config(root).get('repos', [])
-    if not repo and isinstance(configured_repos, list) and len(configured_repos) == 1:
+    if not repo and isinstance(configured_repos, list) and len(configured_repos) == 1 and (_unproven(root) or ('',))[0] != 'unlisted':
         candidate = configured_repos[0]
         if isinstance(candidate, str):
             _refuse_private_identifiers(candidate)  # the fallback is validated too
@@ -2299,6 +2299,7 @@ def claimed_task_id(root, task_id=None, how='pass --task <id>'):
     """The given task ID, else the one claimed task; the error says how to get an ID (`how` is the command's own form)."""
     task_id = task_id or sole_local_claim(root)
     if not task_id:
+        if hint := unlisted_hint(root, how): raise WsError(hint)
         several = _local_claims_here(root)
         if len(several) > 1:
             raise WsError(f'No single claimed task: this branch has {len(several)} claimed tasks ({", ".join(several[:5])}); choose one ({how}).')
@@ -2309,7 +2310,7 @@ def claimed_task_id(root, task_id=None, how='pass --task <id>'):
 def _adopt_branch_task(root):
     """The branch task made and claimed by session_task; '' when there is none (the caller then reports the usual error)."""
     target = _branch_task_target(root)
-    if not target: return ''  # unknown repo, detached HEAD, or several tasks on this branch
+    if not target or _several_claims(root): return ''  # unknown or detached, or several tasks or claims
     here, name, guess = target
     existed = task_path(root, guess).exists()
     if existed and task_read(root, guess, ['Next action'])['meta'].get('status') == 'done':
@@ -2810,8 +2811,10 @@ def git_read(path, *args):
 
 
 def current_branch(repo):
-    try: return git_read(repo, 'symbolic-ref', '--quiet', '--short', 'HEAD').strip()
-    except (OSError, subprocess.SubprocessError): return ''
+    """The checked-out branch; during a rebase or bisect, the one Git records; else ''."""
+    try: name = git_read(repo, 'symbolic-ref', '--quiet', '--short', 'HEAD').strip()
+    except (OSError, subprocess.SubprocessError): name = ''
+    return name or _recorded_branch(repo)
 
 
 def _task_git(root, task_id, *args, meta=None):
@@ -2886,7 +2889,11 @@ def several_repositories(root):
 def other_repository_note(root, task_id):
     """One line naming the repository of an explicitly chosen task that is not the one we are in ('' otherwise)."""
     if not ID_RE.fullmatch(task_id) or not _other_repository(root, task_id): return ''
-    repo = task_read(root, task_id, ['Objective'])['meta']['repo']
+    repo = task_read(root, task_id, ['Objective'])['meta'].get('repo')
+    found = _unproven(root)
+    if found and found[0] == 'detached' or not repo: return ''
+    if found and found[0] != 'unlisted':
+        return f'Note: task {task_id} is saved for {repo_path(root, repo)}; the link of {found[1]} to this workspace is {found[0]}.'
     return f'Note: task {task_id} belongs to {repo_path(root, repo)}, not to the repository you are in.'
 
 
@@ -2908,13 +2915,205 @@ def foreign_task_note(root, task_id):
         return ''
 
 
+LINKED = '.ws/linked-repos.json'  # this computer only (never shared): checkouts where `ws start` finished
+
+
+def _linked_notes(root):
+    try: data = json.loads(retry_file_access((root / LINKED).read_text, encoding='utf-8'))
+    except (OSError, ValueError, RecursionError): return []
+    return [p for p in data if isinstance(p, str)] if isinstance(data, list) else []
+
+
+def note_link(root, repo, linked=True):
+    """Record (`ws start`) or forget (`ws start --undo`) that this checkout holds a link to the workspace."""
+    if not (root / 'workspace.json').is_file(): return
+    with lock(root):
+        old = _linked_notes(root)
+        new = [p for p in old if os.path.normcase(p) != os.path.normcase(str(repo))] + ([str(repo)] if linked else [])
+        if sorted(new) == sorted(old): return
+        (root / LINKED).parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(root / LINKED, json.dumps(sorted(new)) + '\n')
+
+
+def _moved_here(root, here):
+    """A listed folder is gone and this checkout's own link names this workspace: a moved repository."""
+    try:
+        repos, link = [repo_path(root, r) for r in config(root).get('repos', [])], here / '.ws-start.json'
+        if link.is_symlink() or not link.is_file() or all(r.is_dir() for r in repos): return False
+        if any(checkout_top(r) == here for r in repos if r.is_dir()): return False  # listed itself, so not the moved one
+        return Path(json.loads(retry_file_access(link.read_text, encoding='utf-8-sig'))['workspace']).resolve() == root.resolve()
+    except (WsError, OSError, ValueError, KeyError, TypeError, RuntimeError, RecursionError): return False
+
+
+def _link_problem(root, checkout, notes):
+    """'' when this listed checkout may be trusted, else 'missing' (a new clone) or 'broken'."""
+    link = checkout / '.ws-start.json'
+    noted = os.path.normcase(str(checkout)) in notes
+    if not os.path.lexists(link): return 'missing' if noted else ''  # never linked (`ws init --repo`): trusted
+    try:
+        if link.is_symlink() or not link.is_file(): return 'broken'
+        target = json.loads(retry_file_access(link.read_text, encoding='utf-8-sig'))['workspace']
+        if noted and Path(target).resolve() != root: return 'missing'
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, RecursionError): return 'broken'
+    return ''
+
+
+def _git_file(top, name):
+    """Text of a file in this checkout's Git directory, or ''; no git process."""
+    try:
+        git = top / '.git'
+        if git.is_file(): git = top / git.read_text(encoding='utf-8').split('gitdir:', 1)[1].strip()
+        return (git / name).read_text(encoding='utf-8', errors='replace').strip()
+    except (OSError, ValueError, IndexError): return ''
+
+
+def _recorded_branch(path):
+    """The branch Git itself records for a rebase or bisect in progress, or ''."""
+    top = checkout_top(path)
+    if top is None: return ''
+    for name in ('rebase-merge/head-name', 'rebase-apply/head-name'):
+        value = _git_file(top, name)
+        if value.startswith('refs/heads/'): return value[len('refs/heads/'):]
+    value = _git_file(top, 'BISECT_START')
+    return '' if re.fullmatch('[0-9a-f]{40,64}', value) else value
+
+
+def _headless(top):
+    """A detached HEAD with no rebase or bisect branch recorded."""
+    head = _git_file(top, 'HEAD')
+    return bool(head) and not head.startswith('ref:') and not _recorded_branch(top)
+
+
+def _unproven(root, at=None):
+    """Why no task may be picked from this folder: (kind, checkout), or None.
+
+    None outside Git, in the workspace itself, and in a listed checkout (or its worktree) whose link holds or
+    that was never linked. Also None in a moved repository whose own link names this workspace."""
+    try:
+        cwd, home = Path(at or Path.cwd()).resolve(), root.resolve()
+        here = checkout_top(cwd)
+        if not here or cwd == home or home in cwd.parents: return None
+        repos = [repo_path(root, r).resolve() for r in config(root).get('repos', [])]
+        if not repos: return None
+        tops = [checkout_top(r) or r for r in repos]
+        notes = {os.path.normcase(p) for p in _linked_notes(home)}
+        around = [top for top in tops if top == here or top in here.parents]
+        if around:  # usual case: file reads only, no Git call
+            top = max(around, key=lambda p: len(p.parts))
+            if kind := _link_problem(home, top, notes): return kind, top
+        else:
+            if _moved_here(home, here): return None
+            mine = _repository_of(here)
+            same = [top for repo, top in zip(repos, tops) if _repository_of(repo) == mine]
+            if not same: return 'unlisted', here
+            own = _link_problem(home, here, notes)
+            if own == 'broken': return own, here
+            if own or not os.path.lexists(here / '.ws-start.json'):  # a worktree stands on a listed checkout
+                problems = [(_link_problem(home, top, notes), top) for top in same]
+                if all(kind for kind, _ in problems): return problems[0]
+        if not _headless(here): return None
+        if around and here != top and _repository_of(here) != _repository_of(top):  # a submodule is normally detached
+            return ('detached', top) if _headless(top) else None
+        return 'detached', here
+    except (WsError, OSError, ValueError, TypeError, AttributeError, RuntimeError, subprocess.SubprocessError):
+        return None
+
+
+def unlisted_repository(root, at=None):
+    """Non-empty when no task may be picked from this folder: the name of its unlisted repository, or a mark
+    that matches no repository (link missing or broken, or detached HEAD)."""
+    found = _unproven(root, at)
+    if not found: return ''
+    try: return _repository_of(found[1]) if found[0] == 'unlisted' else '\0' + found[0]
+    except (OSError, ValueError, subprocess.SubprocessError): return ''
+
+
+UNLISTED = ('This Git repository is not in the workspace {root}, so no task was picked and nothing was read or saved. '
+            'To work here, run {start}. To use a task of that workspace, name it{how}.')
+
+
+UNPICKED = 'so no task was picked and nothing was read or saved'
+
+
+def _claimed_of_repository(root, folder):
+    mine, metas, found = _repository_of(folder), {}, []
+    for task in task_list(root, metas):
+        if task['status'] in ('done', 'conflicted'): continue
+        try:
+            meta = metas.get(task['id']) or task_read(root, task['id'], ['Next action'])['meta']
+            if (meta.get('repo') and _repository_of(repo_path(root, meta['repo']).resolve()) == mine
+                    and _local_claim_matches(root, task['id'], meta)): found.append(task['id'])
+        except (WsError, OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError): continue
+    return found
+
+
+def unlisted_hint(root, how=''):
+    """What to tell someone in a folder `_unproven` refused; '' elsewhere."""
+    found = _unproven(root)
+    if not found: return ''
+    kind, folder = found
+    named = f'name a task by its ID{how and f" ({how})"}'
+    if kind == 'missing':
+        return (f'The link from {folder} to the workspace {root} is missing (for example a new clone), {UNPICKED}. '
+                f'Run `ws start` in {folder} to connect it again, or {named}.')
+    if kind == 'broken':
+        return (f'`.ws-start.json` in {folder} cannot be used, {UNPICKED}. Restore that file, or remove it and the ws '
+                f'entries of that folder and run `ws start` there; or {named}.')
+    if kind == 'detached':
+        ids = ', '.join(_claimed_of_repository(root, folder)[:5]) or 'none'
+        return (f'HEAD is detached in {folder}, {UNPICKED}. Claimed tasks of this repository: {ids}. '
+                f'Create a branch here (`git switch -c <name>`) and run `ws start`, or {named}: `ws resume <ID>`.')
+    start = '`unset WS_ROOT`, then `ws start`' if os.environ.get('WS_ROOT') else '`ws start`'
+    return UNLISTED.format(root=root, start=start, how=how and f' ({how})')
+
+
+def _several_claims(root):
+    """The claimed task IDs when two or more are bound to this branch, else []; no Git call while at most one is claimed."""
+    bound = {t['id']: t for t in task_list(root) if t['branch'] and t['claimed_by'] and t['status'] not in ('done', 'conflicted')}
+    if len(bound) < 2: return []
+    from . import closed_followup
+    claims = [task for task in _local_claims_here(root) if task in bound
+              and not closed_followup.empty_branch(root, bound[task], include_start=True)]  # setup's untouched branch task
+    return claims if len(claims) > 1 else []
+
+
+def several_claims_hint(root):
+    claims = _several_claims(root)
+    return (f'This branch has {len(claims)} claimed tasks ({", ".join(claims[:5])}), {UNPICKED}. '
+            'Name one by its ID, or finish one.') if claims else ''
+
+
+def require_task_checkout(root, task_id, declared):
+    """`ws check` runs a command: stop before it starts in a Git repository that is not the task's."""
+    if declared is None: return
+    cwd, home = Path.cwd().resolve(), root.resolve()
+    here = checkout_top(cwd)
+    if not here or cwd == home or home in cwd.parents: return
+    found = _unproven(root)
+    if not found or found[0] not in ('missing', 'broken'):
+        if declared.is_dir():
+            theirs = checkout_top(declared)
+            if not theirs or theirs == here or theirs in here.parents: return
+        common = _task_common(root, task_id, declared)
+        if common and _same_dir(common, _common_dir(here)): return
+        if not declared.is_dir() and _moved_here(home, here): return
+    why = unlisted_hint(root).split(', so no task')[0] + '. ' if found and found[0] in ('missing', 'broken') else ''
+    raise WsError(f'{why}`ws check` did not run the command: task {task_id} belongs to {declared}. '
+                  'Run it there or in one of its worktrees.')
+
+
 class _Elsewhere:
     """Which tasks belong to a repository other than the one this folder is in. Built once for one pass over the
-    tasks and then dropped, so it follows a changed workspace.json or folder. Every answer is False outside every
-    listed repository, and when the workspace lists only one."""
+    tasks and then dropped, so it follows a changed workspace.json or folder. In a Git repository the workspace does
+    not list, every task saved for a repository is elsewhere. Every answer is False outside Git and every listed
+    repository, and in the only listed one."""
 
     def __init__(self, root):
-        self.root, self.here, self.seen = root, None, {}
+        self.root, self.here, self.seen, self.repos = root, None, {}, []
+        foreign = unlisted_repository(root)
+        if foreign:
+            self.here = foreign
+            return
         listed = several_repositories(root)
         if not listed: return
         self.repos, names = listed
@@ -2934,6 +3133,7 @@ class _Elsewhere:
         try:
             if meta is None: meta = task_read(self.root, task_id, ['Objective'])['meta']
             repo = meta.get('repo')
+            if self.here.startswith('\0'): return True  # this checkout is not proven: no task may be picked
             if not repo: return False  # a task saved for no repository is nobody else's
             if repo in self.seen: return self.seen[repo]
             declared = repo_path(self.root, repo).resolve()
@@ -2962,6 +3162,11 @@ def _on_current_branch(root, task, elsewhere=None, meta=None):
             return current_branch(Path.cwd()) == task['branch']
     except (WsError, OSError, ValueError, subprocess.SubprocessError): pass
     current = _task_git(root, task['id'], 'symbolic-ref', '--quiet', '--short', 'HEAD', meta=meta).strip()
+    if not current:
+        try:
+            repo = (meta if meta is not None else task_read(root, task['id'], ['Objective'])['meta']).get('repo')
+            current = _recorded_branch(repo_path(root, repo)) if repo else ''
+        except (WsError, OSError, ValueError): current = ''
     return current == task['branch'] if current else not _task_git(root, task['id'], 'rev-parse', '--is-inside-work-tree', meta=meta).strip()
 
 
@@ -2972,6 +3177,7 @@ def _default_branch_open(root, repo=None):
     """Open branchless work for this repo, only on its default branch."""
     try:
         if repo is None:
+            if unlisted_repository(root): return []  # not the listed repository's titles
             repos = [repo_path(root, r).resolve() for r in config(root).get('repos', [])]
             cwd = Path.cwd().resolve()
             top = checkout_top(cwd)  # a linked worktree stands for itself, wherever it is
@@ -3071,7 +3277,7 @@ def session_task(root, cwd=None, *, session_id=None, client=None):
     if result.returncode: return None
     repo = inside(Path(result.stdout.strip()), read_roots(root))
     current = current_branch(repo)  # not setup.branch: importing setup is slow on the hook path
-    if not current: return None
+    if not current or unlisted_repository(root, repo) or _several_claims(root): return None
     from . import closed_followup
     closed_followup.catchup(root, repo)
     if current_task(root)[0] is None and session_id:
@@ -3915,6 +4121,10 @@ def current_task(root):
     own_ids = {t['id'] for t in own}
     others = [t for t in tasks if t['claimed_by'] and t['status'] != 'done' and t['id'] not in own_ids and not elsewhere(t['id'], meta(t))]
     own = [t for t in own if _on_current_branch(root, t, elsewhere, meta(t))]
+    bound = [t for t in own if t['branch']]
+    if len(bound) > 1:  # several claims on the branch: the person chooses (setup's untouched branch task is none)
+        from . import closed_followup
+        if sum(not closed_followup.empty_branch(root, t, include_start=True) for t in bound) > 1: return None, others
     mine = [t for t in active if t['id'] in own_ids]
     if mine or own:
         task = next((t for t in own if t['branch'] and t['branch'] == _task_git(root, t['id'], 'symbolic-ref', '--quiet', '--short', 'HEAD').strip()), (mine or own)[0])
@@ -3932,6 +4142,7 @@ def current_task(root):
 def _branch_here(root):
     """The configured repo we are in (or the only one), else None; a worktree of a configured repo counts as itself."""
     try:
+        if unlisted_repository(root): return None
         repos = config(root).get('repos', [])
         top = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, encoding='utf-8', errors='replace', timeout=git_timeout()).stdout.strip()
         here = next((Path(r).resolve() for r in repos if top and Path(r).resolve() == Path(top).resolve()), None)
@@ -4020,7 +4231,7 @@ def _brief_once(root, task_id=None, hint=False):
         return closed_followup.render(closed, '\n'.join(filter(None, (note, _bounded_brief(rules, budget=120)))), next_hint=bool(placeholder) and not task['id'].startswith('BR-')), ''
     if not task:
         from . import knowledge
-        fields = [('', guard or open_hint or ('No in-progress task. ' + (_branch_hint(root) or f'Find or create the task before working: {NEW_TASK_STEP}.')), 194)]
+        fields = [('', guard or unlisted_hint(root) or open_hint or several_claims_hint(root) or ('No in-progress task. ' + (_branch_hint(root) or f'Find or create the task before working: {NEW_TASK_STEP}.')), 194)]
         fields += _user_standing_fields(root, include_repo=False)
         fields += [('', line, 18) for line in others_line()]
         return _bounded_brief(fields + knowledge.onboarding_fields(root)), ''

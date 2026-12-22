@@ -913,6 +913,7 @@ def _main(argv=None):
             from . import resume
             picked = '' if a.cmd in ('resume', 'export') else core.sole_local_claim(root)
             if not picked and a.cmd in ('pr-notes', 'resume', 'export'): picked = (resume._task(root, None) or {}).get('id')
+            if not picked and a.cmd in ('pr-notes', 'resume', 'export') and (hint := core.unlisted_hint(root) or core.several_claims_hint(root)): print(hint, file=sys.stderr)
             if note := core.foreign_task_note(root, picked): print(note, file=sys.stderr)
         def brief_with_commands(task_id):
             from . import resume
@@ -1101,7 +1102,7 @@ def _main(argv=None):
             if not isinstance(payload, dict):
                 raise core.WsError('Hook input must be a JSON object; check the client hook config (ws connect).')
             cwd = payload.get('cwd')  # a client may start the hook elsewhere: answer for the folder it names
-            if isinstance(cwd, str) and os.path.isabs(cwd) and core.several_repositories(root):
+            if isinstance(cwd, str) and os.path.isabs(cwd):
                 try: os.chdir(cwd)
                 except OSError: pass
             if a.cmd == 'nudge' and (a.pause or a.resume):
@@ -1141,6 +1142,7 @@ def _main(argv=None):
             notice = ''
             def capture(client):
                 nonlocal notice
+                if core.unlisted_repository(root): return  # an unproven folder's session is not saved into a task
                 reasons = []
                 core.capture_decisions(root, payload.get('transcript_path'), client,
                                        assist.session_task(root, payload.get('session_id')), payload.get('session_id'), _reasons=reasons)
@@ -1148,7 +1150,7 @@ def _main(argv=None):
                 if payload.get('hook_event_name') == 'Stop' and client in ('claude', 'codex') and reasons:
                     notice = core.capture_notice(root, reasons[0], payload.get('session_id') or payload.get('transcript_path'))
             if a.hook and a.client != 'claude':
-                if a.client == 'codex' and a.cmd == 'brief' and payload.get('hook_event_name') == 'SessionStart':
+                if a.client == 'codex' and a.cmd == 'brief' and payload.get('hook_event_name') == 'SessionStart' and not core.unlisted_repository(root):
                     core.codex_catchup(root, branch_task or assist.session_task(root, payload.get('session_id')),
                                        session_selected=bool(branch_task))
                 if a.cmd == 'nudge' and payload.get('hook_event_name') in ('PreCompact', 'Stop', 'preCompact', 'stop', 'sessionEnd', 'PreCompress', 'AfterAgent', 'SessionEnd'):

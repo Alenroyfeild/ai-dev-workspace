@@ -1,0 +1,224 @@
+"""A task is shown, saved to or checked only where the repository is proven: by its `ws start` link, or as a
+worktree of one that is. A new clone at an old path, a broken link, a detached HEAD and several claims get IDs
+or a reconnect step, never the task's text."""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+KIT = Path(__file__).resolve().parents[1]
+TEXT = 'Alpha next step'
+RUNS = [sys.executable, '-c', "open('ran', 'w').close()"]
+
+
+class TaskProofTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp()).resolve()
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        self.env = {k: v for k, v in os.environ.items() if not k.startswith(('GIT_', 'WS_'))}
+        self.env.update(HOME=str(self.tmp / 'home'), USERPROFILE=str(self.tmp / 'home'), WS_OFFLINE='1',
+                        GIT_CONFIG_GLOBAL=os.devnull, PYTHONDONTWRITEBYTECODE='1', PYTHONPATH=str(KIT))
+        for who in ('AUTHOR', 'COMMITTER'):
+            self.env.update({f'GIT_{who}_NAME': 'Synthetic', f'GIT_{who}_EMAIL': 'synthetic@example.invalid'})
+        (self.tmp / 'home').mkdir()
+        self.a, self.mem = self.repo('a'), self.tmp / 'mem'
+        self.ok(self.ws(self.a, 'start', '--yes', '--no-import', '--workspace', str(self.mem)))
+        self.env['WS_ROOT'] = str(self.mem)
+        self.ok(self.ws(self.a, 'remember', 'Alpha only rule'))
+        self.ok(self.ws(self.a, 'checkpoint', '--status', 'in_progress', '--next', TEXT))
+        self.task = next(p.stem for p in (self.mem / 'vault' / 'Tasks').glob('*.md') if p.stem.lower() != 'readme')
+
+    def git(self, repo, *args, check=True):
+        return subprocess.run(['git', '-C', str(repo), *args], env=self.env, check=check, capture_output=True, text=True)
+
+    def repo(self, name):
+        path = self.tmp / name
+        path.mkdir()
+        self.git(path, 'init', '-q', '-b', 'main')
+        for number in ('1', '2', '3'):
+            (path / 'f').write_text(number + '\n')
+            self.git(path, 'add', 'f')
+            self.git(path, 'commit', '-qm', number)
+        self.git(path, 'switch', '-qc', 'fix')
+        return path
+
+    def run_at(self, cwd, argv, stdin=''):
+        return subprocess.run(argv, cwd=cwd, env=self.env, input=stdin, capture_output=True, text=True, encoding='utf-8')
+
+    def ws(self, cwd, *args, stdin=''):
+        return self.run_at(cwd, [sys.executable, str(KIT / 'bin' / 'ws'), *args], stdin)
+
+    def ok(self, result):
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout + result.stderr
+
+    def records(self):
+        return {p.name: p.read_bytes() for p in (self.mem / 'vault' / 'Tasks').glob('*.md')}
+
+    def mcp(self, cwd, name, arguments):
+        calls = [{'jsonrpc': '2.0', 'id': 0, 'method': 'initialize',
+                  'params': {'protocolVersion': '2025-06-18', 'capabilities': {}, 'clientInfo': {'name': 't', 'version': '1'}}},
+                 {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': name, 'arguments': arguments}}]
+        lines = ''.join(json.dumps(call) + '\n' for call in calls)
+        return self.ok(self.run_at(cwd, [sys.executable, str(KIT / 'mcp' / 'server.py'), '--root', str(self.mem)], lines)).splitlines()[-1]
+
+    def hook(self, cwd, command, event):
+        transcript = self.tmp / 'transcript.jsonl'
+        said = {'type': 'user', 'message': {'role': 'user', 'content': 'We decided: always use Foreign words.'}}
+        transcript.write_text(json.dumps(said) + '\n', encoding='utf-8')
+        payload = {'hook_event_name': event, 'source': 'startup', 'session_id': 's1', 'cwd': str(cwd), 'transcript_path': str(transcript)}
+        return self.ok(self.ws(cwd, command, '--hook', stdin=json.dumps(payload)))
+
+    def refused(self, folder, says):
+        """No text, no save and no command start from folder; the message says `says`."""
+        before = self.records()
+        brief = self.ok(self.ws(folder, 'brief'))
+        self.assertIn(says, brief)
+        self.assertNotIn(TEXT, brief)
+        for output in (self.hook(folder, 'brief', 'SessionStart'), self.ok(self.ws(folder, 'resume')),
+                       self.mcp(folder, 'brief', {}), self.mcp(folder, 'remember', {'text': 'mcp words'})):
+            self.assertNotIn(TEXT, output)
+        for args in (('remember', 'words'), ('checkpoint', '--status', 'in_progress', '--next', 'n'),
+                     ('check', '--', *RUNS), ('pr-notes',)):
+            result = self.ws(folder, *args)
+            self.assertEqual(result.returncode, 2, (args, result.stdout, result.stderr))
+            self.assertNotIn(TEXT, result.stdout + result.stderr)
+        self.hook(folder, 'nudge', 'Stop')
+        self.hook(folder, 'nudge', 'PreCompact')
+        self.assertEqual(self.records(), before)
+        self.assertFalse((folder / 'ran').exists())
+        return brief
+
+    def check(self, folder, runs):
+        before = self.records()
+        result = self.ws(folder, 'check', '--task', self.task, '--', *RUNS)
+        self.assertEqual((result.returncode == 0, (folder / 'ran').exists()), (runs, runs), result.stderr)
+        if runs:
+            (folder / 'ran').unlink()
+        else:
+            self.assertEqual(self.records(), before)
+
+    def new_clone(self):
+        self.a.rename(self.tmp / 'original')
+        self.git(self.tmp, 'clone', '-q', str(self.tmp / 'original'), str(self.a))
+        self.git(self.a, 'switch', '-q', 'fix')
+
+    def test_start_notes_the_checkout_and_undo_forgets_it(self):
+        notes = self.mem / '.ws' / 'linked-repos.json'
+        self.assertEqual(json.loads(notes.read_text(encoding='utf-8')), [str(self.a)])
+        self.ok(self.ws(self.a, 'start', '--undo', '--yes'))
+        self.assertEqual(json.loads(notes.read_text(encoding='utf-8')), [])
+        self.assertIn(TEXT, self.ok(self.ws(self.a, 'brief')))  # without a note: as before
+
+    def test_a_new_clone_at_the_old_path_is_refused_until_ws_start_runs_there(self):
+        self.new_clone()
+        brief = self.refused(self.a, 'is missing')
+        self.assertIn('Run `ws start` in', brief)
+        self.check(self.a, False)
+        named = self.ok(self.ws(self.a, 'resume', self.task))
+        self.assertIn(TEXT, named)
+        self.assertIn('Note: task', self.ok(self.ws(self.a, 'remember', '--task', self.task, 'named on purpose')))
+        self.ok(self.ws(self.a, 'start', '--yes', '--no-import', '--workspace', str(self.mem)))
+        self.assertIn(TEXT, self.ok(self.ws(self.a, 'brief')))
+
+    def test_a_broken_link_is_refused_and_named(self):
+        link = self.a / '.ws-start.json'
+        link.write_text('{', encoding='utf-8')
+        self.refused(self.a, '.ws-start.json')
+        self.check(self.a, False)
+        link.unlink()
+        link.mkdir()
+        self.refused(self.a, '.ws-start.json')
+
+    def test_a_listed_repository_that_was_never_linked_works_as_before(self):
+        (self.mem / '.ws' / 'linked-repos.json').unlink()
+        self.new_clone()
+        self.assertIn(TEXT, self.ok(self.ws(self.a, 'brief')))
+
+    def test_a_detached_head_names_ids_only(self):
+        self.git(self.a, 'switch', '-q', '--detach')
+        brief = self.refused(self.a, 'HEAD is detached')
+        self.assertIn(f'Claimed tasks of this repository: {self.task}.', brief)
+        self.check(self.a, True)  # named, in the task's own repository
+
+    def test_a_rebase_keeps_the_branch_git_records(self):
+        for branch, words in (('main', 'theirs'), ('fix', 'mine')):
+            self.git(self.a, 'switch', '-q', branch)
+            (self.a / 'f').write_text(words + '\n')
+            self.git(self.a, 'commit', '-qam', words)
+        self.assertNotEqual(self.git(self.a, 'rebase', 'main', check=False).returncode, 0)
+        self.assertIn(TEXT, self.ok(self.ws(self.a, 'brief')))
+        self.ok(self.ws(self.a, 'remember', 'during the rebase'))
+        self.assertEqual(len(self.records()), 1 + (self.mem / 'vault' / 'Tasks' / 'README.md').exists())
+
+    def test_a_bisect_keeps_the_branch_git_records(self):
+        self.git(self.a, 'bisect', 'start')
+        self.git(self.a, 'bisect', 'bad')
+        self.git(self.a, 'bisect', 'good', 'HEAD~2')
+        self.assertIn(TEXT, self.ok(self.ws(self.a, 'brief')))
+        self.ok(self.ws(self.a, 'remember', 'during the bisect'))
+
+    def test_two_claims_on_one_branch_show_ids_only(self):
+        self.ok(self.ws(self.a, 'task', 'new', 'BETA-2', 'Beta title', '--branch', 'fix', '--repo', str(self.a)))
+        self.ok(self.ws(self.a, 'claim', 'BETA-2'))
+        before = self.records()
+        brief = self.ok(self.ws(self.a, 'brief'))
+        resume = self.ok(self.ws(self.a, 'resume'))
+        for output in (brief, resume, self.hook(self.a, 'brief', 'SessionStart')):
+            self.assertIn('2 claimed tasks', output)
+            self.assertNotIn(TEXT, output)
+            self.assertNotIn('Beta title', output)
+        for args in (('remember', 'words'), ('checkpoint', '--status', 'in_progress', '--next', 'n'), ('check', '--', *RUNS)):
+            self.assertEqual(self.ws(self.a, *args).returncode, 2, args)
+        self.assertEqual(self.records(), before)
+        self.assertFalse((self.a / 'ran').exists())
+
+    def test_check_runs_in_the_tasks_repository_its_worktrees_and_plain_folders_only(self):
+        other = self.repo('z')
+        self.check(other, False)
+        result = self.ws(other, 'check', '--task', self.task, '--', *RUNS)
+        self.assertIn('Run it there', result.stderr)
+        plain = self.tmp / 'plain'
+        plain.mkdir()
+        nested = self.a / 'nested'
+        self.git(self.tmp, 'clone', '-q', str(other), str(nested))
+        for folder in (self.a, nested, plain, self.mem):
+            self.check(folder, True)
+        self.git(nested, 'switch', '-q', '--detach')  # as a submodule is
+        self.assertIn(TEXT, self.ok(self.ws(nested, 'brief')))
+        self.git(self.a, 'switch', '-q', 'main')
+        self.git(self.a, 'worktree', 'add', '-q', str(self.tmp / 'wt'), 'fix')
+        self.check(self.tmp / 'wt', True)
+        self.assertIn(TEXT, self.ok(self.ws(self.tmp / 'wt', 'brief')))
+
+    def test_a_worktree_of_a_replaced_clone_is_not_proven(self):
+        self.new_clone()
+        self.git(self.a, 'switch', '-q', 'main')
+        self.git(self.a, 'worktree', 'add', '-q', str(self.tmp / 'wt'), 'fix')
+        self.refused(self.tmp / 'wt', 'is missing')
+
+    def test_a_deleted_listed_folder_does_not_open_other_repositories(self):
+        config = self.mem / 'workspace.json'
+        data = json.loads(config.read_text(encoding='utf-8'))
+        gone, other, linked = self.repo('gone'), self.repo('other'), self.repo('linked')
+        data['repos'] += [str(gone), str(linked)]
+        config.write_text(json.dumps(data), encoding='utf-8')
+        (linked / '.ws-start.json').write_text(json.dumps({'workspace': str(self.mem)}), encoding='utf-8')
+        shutil.rmtree(gone)
+        before = self.records()
+        self.assertNotIn(TEXT, self.ok(self.ws(other, 'brief')))
+        self.assertEqual(self.ws(other, 'remember', 'Other rule').returncode, 2)
+        self.a.rename(self.tmp / 'a-moved')  # the task's own folder is gone too: a listed repository is still not it
+        for place in (other, linked):
+            self.assertEqual(self.ws(place, 'check', '--task', self.task, '--', *RUNS).returncode, 2)
+            self.assertFalse((place / 'ran').exists())
+        self.assertEqual(self.records(), before)
+        self.assertIn(TEXT, self.ok(self.ws(self.tmp / 'a-moved', 'brief')))
+
+
+if __name__ == '__main__':
+    unittest.main()
