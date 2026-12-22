@@ -151,7 +151,7 @@ class PreviewRedactionTests(unittest.TestCase):
         for windows, python, kit in ((False, '/usr/bin/python3', '/k'), (False, '/usr/bin/python3', '/my-token/k'), (False, '/My Py/python3', '/my tools'),
                                      (True, 'C:/Py/python.exe', 'C:/k'), (True, 'C:/My Py/python.exe', 'C:/my tools')):
             for client in ('claude', 'codex', 'gemini', 'copilot', 'cursor', 'antigravity', 'vscode'):
-                with unittest.mock.patch.multiple(core, WINDOWS=windows, KIT=Path(kit), python_command=lambda: python):
+                with unittest.mock.patch.multiple(core, WINDOWS=windows, KIT=Path(kit), python_command=lambda value=python: value):
                     commands = [c for c in repo._strings(repo._generated_hooks(root, client, False)) if '--hook' in c]
                     for command in commands:
                         bare = core.MISSING_WS_GUARD.sub('', command)
