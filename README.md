@@ -58,7 +58,7 @@ Cursor, Copilot (VS Code), Gemini CLI and Antigravity are fixture-tested: CI che
 
 ## Plugin and videos
 
-[Client installs and plugin previews](docs/INSTALL-BY-CLIENT.md) · [Video lessons (published editions)](docs/video/README.md#watch-published-videos). The plugin route still needs the CLI and repo setup; it is not an official directory approval.
+[Client installs and plugin previews](docs/INSTALL-BY-CLIENT.md) · [Two unfinished branches in 25 seconds (video)](https://youtu.be/-ARPb5tfL9I) · [Video lessons (published editions)](docs/video/README.md#watch-published-videos). The plugin route still needs the CLI and repo setup; it is not an official directory approval.
 
 ## Example
 
