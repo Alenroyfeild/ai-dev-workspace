@@ -87,7 +87,7 @@ class StartTests(unittest.TestCase):
         after = json.loads(link.read_text())
         self.assertEqual(set(before), set(after['files']))
         for name in before:
-            if name.startswith('.codex/') or name == 'AGENTS.override.md':
+            if name.startswith('.codex/'):
                 self.assertEqual((self.repo / name).read_bytes(), before[name])
                 self.assertNotIn(str(self.repo / name), preview)
         self.start_ok('--undo', '--yes')
@@ -203,7 +203,7 @@ class StartTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertNotIn('vault/Templates/Task.md', preview)
         self.assertRegex(preview, r'plus \d+ private workspace files')
-        self.assertIn('CLAUDE.local.md', preview)
+        self.assertIn('.claude/rules/ai-dev-workspace.md', preview)
     def age_setup(self, name, old):
         """Pretend an older kit wrote `old` into name: file bytes and recorded sha agree, kit_version is old."""
         link = self.repo / '.ws-start.json'
@@ -213,19 +213,20 @@ class StartTests(unittest.TestCase):
         link.write_text(json.dumps(state))
 
     def test_rerun_on_newer_kit_refreshes_unchanged_wiring_and_undo_still_restores(self):
-        (self.repo / 'CLAUDE.local.md').write_bytes(b'Private Claude notes.\n')
+        (self.repo / '.claude/rules').mkdir(parents=True)
+        (self.repo / '.claude/rules/ai-dev-workspace.md').write_bytes(b'Private Claude notes.\n')
         self.start_ok('--yes')
-        fresh = (self.repo / 'CLAUDE.local.md').read_bytes()
-        self.age_setup('CLAUDE.local.md', b'Private Claude notes.\n\nold instruction\n')
+        fresh = (self.repo / '.claude/rules/ai-dev-workspace.md').read_bytes()
+        self.age_setup('.claude/rules/ai-dev-workspace.md', b'Private Claude notes.\n\nold instruction\n')
         code, _, err = self.start('--dry-run')
         self.assertEqual(code, 0); self.assertIn('Refresh repo setup', err)
-        self.assertIn(b'old instruction', (self.repo / 'CLAUDE.local.md').read_bytes())  # dry run writes nothing
+        self.assertIn(b'old instruction', (self.repo / '.claude/rules/ai-dev-workspace.md').read_bytes())  # dry run writes nothing
         self.assertEqual(json.loads((self.repo / '.ws-start.json').read_text())['kit_version'], '0.0.1')
         self.start_ok('--yes')
-        self.assertEqual((self.repo / 'CLAUDE.local.md').read_bytes(), fresh)
+        self.assertEqual((self.repo / '.claude/rules/ai-dev-workspace.md').read_bytes(), fresh)
         self.assertNotEqual(json.loads((self.repo / '.ws-start.json').read_text())['kit_version'], '0.0.1')
         self.start_ok('--undo')
-        self.assertEqual((self.repo / 'CLAUDE.local.md').read_bytes(), b'Private Claude notes.\n')
+        self.assertEqual((self.repo / '.claude/rules/ai-dev-workspace.md').read_bytes(), b'Private Claude notes.\n')
 
     def test_guards_pack_on_and_off_refreshes_the_pre_tool_use_hook(self):
         self.start_ok('--yes')
@@ -264,27 +265,27 @@ class StartTests(unittest.TestCase):
 
     def test_refresh_refuses_a_setup_file_committed_to_git(self):
         self.start_ok('--yes')
-        self.age_setup('CLAUDE.local.md', b'old instruction\n')
-        subprocess.run(['git', '-C', str(self.repo), 'add', '-f', 'CLAUDE.local.md'], check=True)
+        self.age_setup('.claude/rules/ai-dev-workspace.md', b'old instruction\n')
+        subprocess.run(['git', '-C', str(self.repo), 'add', '-f', '.claude/rules/ai-dev-workspace.md'], check=True)
         code, _, err = self.start('--yes')
         self.assertNotEqual(code, 0); self.assertIn('tracked local files', err)
-        self.assertEqual((self.repo / 'CLAUDE.local.md').read_bytes(), b'old instruction\n')
+        self.assertEqual((self.repo / '.claude/rules/ai-dev-workspace.md').read_bytes(), b'old instruction\n')
 
     def test_user_edited_wiring_is_kept_and_the_rest_still_refreshes(self):
-        self.start_ok('--yes')
-        fresh = (self.repo / 'CLAUDE.local.md').read_bytes()
-        self.age_setup('CLAUDE.local.md', b'old claude instruction\n')
-        self.age_setup('AGENTS.override.md', b'old instruction\n')
-        (self.repo / 'AGENTS.override.md').write_bytes(b'old instruction\nmy own edit\n')
+        self.start_ok('--yes', '--assistants', 'claude,gemini')
+        fresh = (self.repo / '.claude/rules/ai-dev-workspace.md').read_bytes()
+        self.age_setup('.claude/rules/ai-dev-workspace.md', b'old claude instruction\n')
+        self.age_setup('GEMINI.md', b'old instruction\n')
+        (self.repo / 'GEMINI.md').write_bytes(b'old instruction\nmy own edit\n')
         code, _, err = self.start('--yes')
         self.assertNotEqual(code, 0); self.assertIn('local files changed', err)  # existing partial-setup exit
         self.assertIn('Kept your edits, not refreshed', err)
-        self.assertEqual((self.repo / 'AGENTS.override.md').read_bytes(), b'old instruction\nmy own edit\n')
-        self.assertEqual((self.repo / 'CLAUDE.local.md').read_bytes(), fresh)
+        self.assertEqual((self.repo / 'GEMINI.md').read_bytes(), b'old instruction\nmy own edit\n')
+        self.assertEqual((self.repo / '.claude/rules/ai-dev-workspace.md').read_bytes(), fresh)
         # Sol-1's reproduction: once the user restores the skipped file, a rerun refreshes it too.
-        (self.repo / 'AGENTS.override.md').write_bytes(b'old instruction\n')
+        (self.repo / 'GEMINI.md').write_bytes(b'old instruction\n')
         self.start_ok('--yes')
-        self.assertIn(b'remember', (self.repo / 'AGENTS.override.md').read_bytes())
+        self.assertIn(b'remember', (self.repo / 'GEMINI.md').read_bytes())
 
     def test_claude_permissions_edit_does_not_freeze_hooks_and_undo_start_rewires(self):
         """Audit blocker: Claude Code writes `permissions` into settings.local.json; ws must merge, not give up."""
@@ -306,13 +307,13 @@ class StartTests(unittest.TestCase):
         self.start_ok('--undo')
         data = json.loads(settings.read_text())
         self.assertEqual(data, {'permissions': {'allow': ['Bash(ls)']}, 'hooks': {'SessionStart': [{'hooks': [{'type': 'command', 'command': 'echo mine'}]}]}})
-        for name in ('CLAUDE.local.md', 'AGENTS.override.md', '.codex/hooks.json', '.mcp.json', '.codex/config.toml', '.ws-start.json'):
+        for name in ('.claude/rules/ai-dev-workspace.md', '.codex/hooks.json', '.mcp.json', '.codex/config.toml', '.ws-start.json'):
             self.assertFalse((self.repo / name).exists(), name)
         exclude = (self.repo / '.git/info/exclude').read_text()
         self.assertNotIn('ws:start', exclude)
         code, _, err = self.start('--yes')
         self.assertEqual(code, 0, err)
-        for name in ('CLAUDE.local.md', 'AGENTS.override.md', '.codex/hooks.json', '.mcp.json', '.codex/config.toml'):
+        for name in ('.claude/rules/ai-dev-workspace.md', '.codex/hooks.json', '.mcp.json', '.codex/config.toml'):
             self.assertTrue((self.repo / name).is_file(), name)
         self.assertIn('PreToolUse', json.loads(settings.read_text())['hooks'])
         self.assertEqual((self.repo / '.git/info/exclude').read_text().count('# ws:start:'), 1)
@@ -433,7 +434,7 @@ class StartTests(unittest.TestCase):
         self.start_ok('--yes')
         mcp = self.repo / '.mcp.json'
         data = json.loads(mcp.read_text()); data['mcpServers']['other'] = {'command': 'x'}; mcp.write_text(json.dumps(data))
-        self.age_setup('CLAUDE.local.md', b'old instruction\n')
+        self.age_setup('.claude/rules/ai-dev-workspace.md', b'old instruction\n')
         self.start_ok('--yes')
         servers = json.loads(mcp.read_text())['mcpServers']
         self.assertEqual(sorted(servers), ['ai-dev-workspace', 'other'])
@@ -450,12 +451,12 @@ class StartTests(unittest.TestCase):
 
     def test_rerun_with_an_older_kit_never_downgrades_newer_setup(self):
         self.start_ok('--yes')
-        self.age_setup('CLAUDE.local.md', b'newer instruction\n')
+        self.age_setup('.claude/rules/ai-dev-workspace.md', b'newer instruction\n')
         link = self.repo / '.ws-start.json'; state = json.loads(link.read_text())
         state['kit_version'] = '99.0.0'; link.write_text(json.dumps(state))
         code, _, err = self.start('--yes')
         self.assertEqual(code, 0); self.assertIn('newer ai-dev-workspace version', err)
-        self.assertEqual((self.repo / 'CLAUDE.local.md').read_bytes(), b'newer instruction\n')
+        self.assertEqual((self.repo / '.claude/rules/ai-dev-workspace.md').read_bytes(), b'newer instruction\n')
 
     def test_newer_setup_without_codex_config_is_left_unchanged(self):
         # Luna's reproduction: a newer record missing the Codex config must not get one created by an older kit.
@@ -479,7 +480,7 @@ class StartTests(unittest.TestCase):
     def test_preview_confirmation_external_memory_repeat_and_undo(self):
         before = (self.repo / '.git/info/exclude').read_bytes()
         code, _, preview = self.start('--dry-run')
-        self.assertEqual(code, 0); self.assertIn('CLAUDE.local.md', preview); self.assertIn('.claude/settings.local.json', preview)
+        self.assertEqual(code, 0); self.assertIn('.claude/rules/ai-dev-workspace.md', preview); self.assertIn('.claude/settings.local.json', preview)
         self.assertIn((self.home / '.ai-dev-workspace/repo').resolve().as_posix(), preview)
         with mock.patch('builtins.input', return_value='n') as ask: self.start_ok()
         ask.assert_called_once(); self.assertFalse((self.home / '.ai-dev-workspace').exists())
@@ -489,7 +490,7 @@ class StartTests(unittest.TestCase):
         self.assertFalse((self.repo / 'workspace.json').exists()); self.assertFalse((self.repo / '.gitignore').exists())
         self.assertEqual((self.repo / 'AGENTS.md').read_text(), 'User rules remain.\n')
         task = core.task_list(workspace)[0]; self.assertEqual(task['title'], 'feature/synthetic'); self.assertTrue(task['claimed_by'])
-        for relative in ('CLAUDE.local.md', 'AGENTS.override.md', '.claude/settings.local.json', '.codex/hooks.json', '.mcp.json'):
+        for relative in ('.claude/rules/ai-dev-workspace.md', '.claude/settings.local.json', '.codex/hooks.json', '.mcp.json'):
             self.assertTrue((self.repo / relative).is_file()); self.assertIn(relative, preview)
         self.assertFalse((self.home / '.claude').exists()); self.assertFalse((self.home / '.codex').exists())
         self.assertEqual(subprocess.check_output(['git', 'status', '--porcelain'], cwd=self.repo), b'')
@@ -523,8 +524,8 @@ class StartTests(unittest.TestCase):
     def test_correction_instruction_is_written_and_undo_restores_user_text(self):
         instruction = ('When the user states a decision or corrects an earlier one, call the MCP `remember` tool '
                        'with it; for a correction, say what it replaces.')
-        originals = {'CLAUDE.local.md': b'Private Claude notes.\n',
-                     'AGENTS.override.md': b'Private Codex notes.\n'}
+        originals = {'.claude/rules/ai-dev-workspace.md': b'Private Claude notes.\n'}
+        (self.repo / '.claude/rules').mkdir(parents=True)
         for name, content in originals.items():
             (self.repo / name).write_bytes(content)
         self.start_ok('--yes')
@@ -694,17 +695,17 @@ class StartTests(unittest.TestCase):
     def test_workspace_override_and_undo_preserves_modified_local_file(self):
         workspace = self.home / 'private memory'
         self.assertEqual(self.start('--yes', '--workspace', str(workspace))[0], 0)
-        local = self.repo / 'CLAUDE.local.md'; local.write_text('User changed this file\n')
+        local = self.repo / '.claude/rules/ai-dev-workspace.md'; local.write_text('User changed this file\n')
         self.assertEqual(self.start('--undo')[0], 2); self.assertEqual(local.read_text(), 'User changed this file\n')
         self.assertEqual(subprocess.check_output(['git', 'status', '--porcelain']), b'')
 
     def test_start_after_undo_that_kept_a_file_never_reports_already_set_up(self):
         self.start_ok('--yes')
-        (self.repo / 'CLAUDE.local.md').write_text('User changed this file\n')
+        (self.repo / '.claude/rules/ai-dev-workspace.md').write_text('User changed this file\n')
         self.assertEqual(self.start('--undo')[0], 2)
         code, out, err = self.start('--yes')
         self.assertNotEqual(code, 0); self.assertIn('incomplete', err)
-        (self.repo / 'CLAUDE.local.md').unlink()
+        (self.repo / '.claude/rules/ai-dev-workspace.md').unlink()
         self.start_ok('--undo')
         self.start_ok('--yes')
         self.assertEqual((self.repo / '.git/info/exclude').read_text().count('# ws:start:'), 1)
@@ -809,7 +810,7 @@ class StartTests(unittest.TestCase):
 
     def test_missing_recorded_file_still_reports_incomplete_setup(self):
         self.start_ok('--yes')
-        (self.repo / 'CLAUDE.local.md').unlink()
+        (self.repo / '.claude/rules/ai-dev-workspace.md').unlink()
         code, _, err = self.start('--yes')
         self.assertEqual(code, 2); self.assertIn('Setup is incomplete or local files changed; review them before using this recovery:', err)
         self.assertIn('ws start --undo', err); self.assertIn('ws start --workspace', err)
@@ -1044,8 +1045,8 @@ class StartTests(unittest.TestCase):
         config = self.repo / '.codex/config.toml'; config.parent.mkdir()
         original = b'model = "fixture"\n'; config.write_bytes(original)
         def track_config():
-            (self.repo / 'AGENTS.override.md').write_text('Tracked concurrently\n')
-            subprocess.run(['git', 'add', 'AGENTS.override.md'], check=True); return 'y'
+            rule = self.repo / '.claude/rules/ai-dev-workspace.md'; rule.parent.mkdir(parents=True); rule.write_text('Tracked concurrently\n')
+            subprocess.run(['git', 'add', '-f', str(rule)], check=True); return 'y'
         with mock.patch('builtins.input', side_effect=track_config):
             self.assertEqual(self.start()[0], 2)
         self.assertEqual(config.read_bytes(), original)
@@ -1084,7 +1085,7 @@ class StartTests(unittest.TestCase):
         exclude.write_bytes(before); write = core.atomic_write
         def interrupted(target, data):
             if Path(target).resolve() == exclude.resolve():
-                exclude.write_bytes(data[:data.find(b'/CLAUDE.local.md')])
+                exclude.write_bytes(data[:data.find(b'/.claude/rules/')])
                 raise OSError('fixture interrupted first exclude write')
             return write(target, data)
         with mock.patch('ws.repo.core.atomic_write', side_effect=interrupted): self.assertEqual(self.start('--yes')[0], 2)

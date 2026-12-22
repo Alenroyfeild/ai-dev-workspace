@@ -152,13 +152,15 @@ def text(report):
     def describe(label, item):
         detail = item['state'].replace('_', ' ')
         line = f"{label}: {item.get('version') or 'unknown'} ({detail})"
-        if item.get('commands'):
-            line += '\n' + '\n'.join('  ' + command for command in item['commands'])
-        elif item.get('next'):
-            line += f"; next: {item['next']}"
         if item.get('reason'):
             line += f"; {item['reason']}"
-        return line
+        if item.get('missing'):
+            line += '; missing: ' + ', '.join(item['missing'])
+        if item.get('blocked_by'):
+            line += '; review: ' + ', '.join(item['blocked_by'])
+        # Commands are pasted line by line, so nothing else may follow one on its line.
+        commands = item.get('commands') or ([item['next']] if item.get('next') else [])
+        return '\n'.join([line, *('  ' + command for command in commands)])
 
     cli, workspace = report['cli'], report['workspace']
     lines = ['Local version records match.' if report['records_match'] else 'Local update status needs attention.',
@@ -168,13 +170,7 @@ def text(report):
         lines.append(f"Workspace: {workspace['path']}")
     if workspace.get('recorded_pending') or workspace.get('sidecars'):
         lines.append('Pending proposals (.ws-new): ' + ', '.join(sorted(set(workspace['recorded_pending'] + workspace['sidecars']))))
-    for row in report['repos']:
-        line = describe('Repo wiring for ' + row['repo'], row)
-        if row['missing']:
-            line += '; missing: ' + ', '.join(row['missing'])
-        if row['blocked_by']:
-            line += '; review: ' + ', '.join(row['blocked_by'])
-        lines.append(line)
+    lines += [describe('Repo wiring for ' + row['repo'], row) for row in report['repos']]
     if report['repo_status'] != 'inspected':
         lines.append('Linked repos: ' + report['repo_status'].replace('_', ' '))
     return '\n'.join([*lines, report['scope'], report['reload_note']])

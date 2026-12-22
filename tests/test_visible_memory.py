@@ -79,7 +79,9 @@ class VisibleMemoryTests(Base):
             self.assertEqual(data['hookSpecificOutput']['hookEventName'], 'SessionStart')
             expected = core.brief(self.root) + ''.join(  # platform quoting
                 '\nCheckpoint: ' + line for line in resume.checkpoint_commands('T-1', 'Write the migration'))
-            self.assertEqual(data['hookSpecificOutput']['additionalContext'], expected)
+            context, _, rules = data['hookSpecificOutput']['additionalContext'].partition('\n\nPrivate task memory: ')
+            self.assertEqual(context, expected)
+            self.assertEqual(bool(rules), bool(client))  # Codex has no rules file, so its hook carries the rules
             self.assertIn('ws checkpoint T-1 --status in_progress --next', expected)
             self.assertIn('ws checkpoint T-1 --status done', expected)
             self.assertIn('use Postgres', data['hookSpecificOutput']['additionalContext'])
