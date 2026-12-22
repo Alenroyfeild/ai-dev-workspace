@@ -1175,9 +1175,10 @@ def wiring_diff(name, old, new):
     def canonical(text):
         # JSON/TOML double-quoted absolute paths, including Windows escaping.
         def resolve(match):
-            try: value = json.loads(match[0])
-            except ValueError: return match[0]
-            return json.dumps(str(Path(value).resolve())) if Path(value).is_absolute() else match[0]
+            try:
+                value = json.loads(match[0])
+                return json.dumps(str(Path(value).resolve())) if Path(value).is_absolute() else match[0]
+            except (OSError, ValueError): return match[0]  # a command line, not a path: Python 3.9 on Windows refuses it
         return re.sub(r'"(?:[^"\\]|\\.)*"', resolve, text)
     label = '  (symlink-only path resolution)\n' if old != new and canonical(old) == canonical(new) else ''
     return label + _mask_preview(''.join(difflib.unified_diff(_mask_lines(old, name), _mask_lines(new, name), fromfile=name, tofile=name, n=8)))
