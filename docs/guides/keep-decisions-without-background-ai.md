@@ -21,7 +21,7 @@ ws start --yes && ws remember "Prices are integer cents" &&
 ws checkpoint --status in_progress --next "Add the rate limit to /login" && ws brief'
 ```
 
-This uses a throwaway HOME and repo, clears inherited `GIT_` variables and `WS_ROOT`, and stops if a temp folder cannot be made. In your own repo run `ws start` (it previews first), then the `remember`, `checkpoint` and `brief` lines. The next session, in any connected assistant, starts with the brief:
+On macOS, Linux and WSL, this uses a throwaway HOME and repo, clears inherited `GIT_` variables and `WS_ROOT`, and stops if a temp folder cannot be made. In your own repo run `ws start` (it previews first), then the `remember`, `checkpoint` and `brief` lines. The next session, in any connected assistant, starts with the brief:
 
 ```text
 Explicit Handoff (saved task record): Decision: Prices are integer cents
