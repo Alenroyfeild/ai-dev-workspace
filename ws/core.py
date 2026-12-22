@@ -3793,7 +3793,7 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
             return 'disabled_by_config'
     except (OSError, ValueError, AttributeError):
         pass  # Unreadable config keeps the default: capture on.
-    decisions, summary, worked, recognized = [], '', False, False
+    decisions, summaries, summary, worked, recognized = [], [], '', False, False
     source = None
     followup = None
     try:
@@ -3840,12 +3840,11 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
                 # Private markers: `#private` / leading `/private` drops the message, <private> blocks are cut.
                 if re.search(r'#private\b', text, re.I) or text.lstrip().lower().startswith('/private'):
                     continue
-                text = localize_paths(redact(strip_private(text)), root)
                 if kind == 'assistant':
                     worked |= isinstance(content, list) and any(isinstance(item, dict) and item.get('type') == 'tool_use' for item in content)
-                    if text.strip():
-                        summary = text
-                else:
+                    if text: summaries.append(text)  # only the last one is kept, so clean it after the loop
+                elif text:
+                    text = localize_paths(redact(strip_private(text)), root)
                     # Session mechanics ("in this session only investigate") are not product decisions;
                     # numbered decisions in one sentence become separate items so none is clipped away.
                     decisions.extend(item for sentence in _split_capture_override_clauses(_constraint_clauses(text))
@@ -3854,6 +3853,8 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
                                          or followup and re.search(r'^(?:Correction|Actually|Next (?:step|action))\b|\binstead\b', sentence, re.I))
                                      and not re.search(r'\bsession\b', sentence, re.I)
                                      for item in re.split(r';?\s+(?=\(\d+\)\s)', sentence))
+        # Newest assistant message that still has text once private spans are cut.
+        summary = next(filter(str.strip, (localize_paths(redact(strip_private(text)), root) for text in reversed(summaries))), '')
     except WsError:
         return 'unreadable_transcript'
     except (OSError, UnicodeError, ValueError, TypeError, AttributeError, KeyError, RecursionError):
