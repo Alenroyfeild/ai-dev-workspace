@@ -292,6 +292,12 @@ def harness_prompt(prompt):
     return bool(tag) and f'</{tag.group(1)}>' in prompt
 
 
+def waiting_on_background(payload):
+    """True when Claude's Stop input lists in-flight background tasks or scheduled wakeups."""
+    return any(isinstance(entries, list) and any(isinstance(entry, dict) for entry in entries)
+               for entries in (payload.get('background_tasks'), payload.get('session_crons')))
+
+
 def claude_tool_uses(transcript_path):
     """Return Claude Code tool_use blocks, or None when the transcript is unusable."""
     if not isinstance(transcript_path, str) or not transcript_path:
@@ -1097,7 +1103,8 @@ def _main(argv=None):
                 if payload.get('hook_event_name') == 'Stop':
                     uses = claude_tool_uses(payload.get('transcript_path'))
                     idle = uses == []
-                    message = message or unrecorded_work(root, uses or [])
+                    if waiting_on_background(payload): message = core.repeat_guard(root)  # not done yet: ask at a later stop
+                    else: message = message or unrecorded_work(root, uses or [])
                     out({'decision': 'block', 'reason': message} if message and not payload.get('stop_hook_active') and not idle else {})
                 elif payload.get('hook_event_name') == 'PreCompact' and message:
                     stale = re.fullmatch(r'Please checkpoint (' + core.ID_RE.pattern + r') with its current progress and exact next action before stopping\.', message)

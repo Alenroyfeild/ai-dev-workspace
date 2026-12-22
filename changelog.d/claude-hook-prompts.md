@@ -1,1 +1,1 @@
-Fixed: the Claude Code paste guard no longer blocks large subagent reports, reminders or messages from other sessions.
+Fixed: the Claude Code paste guard no longer blocks large subagent reports, reminders or messages from other sessions, and `Stop` no longer asks for a checkpoint while background work or a scheduled wakeup is pending.
