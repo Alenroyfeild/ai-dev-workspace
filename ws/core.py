@@ -771,10 +771,6 @@ def codebase_map(root, repo=None, allow_external=False):
     return {'repo': str(repo), 'path': path.relative_to(root).as_posix(), 'words': len(rendered.split())}
 
 
-# Codex counts this in approximate tokens (default 2500) and shows only a preview past it; the brief is up to 10,000 characters.
-CODEX_CONTEXT_LIMIT = 10000
-
-
 def memory_hooks(root, client='claude'):
     arguments = [python_command(), str(KIT / 'bin/ws'), '--workspace-root', str(root)]
     command = command_line(arguments)
@@ -786,7 +782,6 @@ def memory_hooks(root, client='claude'):
         suffix = ['brief' if event.lower() == 'sessionstart' else 'nudge', '--hook'] + ([] if client == 'claude' else ['--client', client])
         hook = {'type': 'command', 'timeout': 10000 if client == 'gemini' else 10,
                 'command': encoded_hook_command(arguments + suffix) if needs_encoded_launcher(arguments) else command + ' ' + ' '.join(suffix)}
-        if client == 'codex' and event == 'SessionStart': hook['additionalContextLimit'] = CODEX_CONTEXT_LIMIT
         result['hooks'][event] = [hook if client in ('cursor', 'vscode', 'antigravity') else {'hooks': [hook]}]
     if prompt_event:
         suffix = ['paste', '--hook', '--client', client]

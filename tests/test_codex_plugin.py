@@ -30,13 +30,6 @@ class CodexPluginTests(Base):
         for event, entries in hooks.items():
             self.assertEqual(entries[0]['hooks'][0]['command'], LAUNCH, event)
 
-    def test_session_start_allows_the_whole_brief(self):
-        for hooks in (load('hooks/codex-hooks.json')['hooks'], core.memory_hooks(self.root, 'codex')['hooks']):
-            limited = {event: entries[0]['hooks'][0].get('additionalContextLimit') for event, entries in hooks.items()}
-            self.assertEqual(limited.pop('SessionStart'), 10000)
-            self.assertEqual(set(limited.values()), {None})  # Codex warns about the key on events without context
-        self.assertNotIn('additionalContextLimit', json.dumps(core.memory_hooks(self.root, 'claude')))
-
     def test_every_manifest_names_its_own_hooks_file_and_no_default_file_exists(self):
         # Codex and Cursor both auto-discover hooks/hooks.json with different payloads, so it must not exist.
         self.assertFalse((KIT / 'hooks/hooks.json').exists())

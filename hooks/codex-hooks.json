@@ -6,8 +6,7 @@
           {
             "type": "command",
             "command": "sh \"${PLUGIN_ROOT}/bin/ws-python\" \"${PLUGIN_ROOT}/bin/ws-plugin\" --client codex",
-            "timeout": 15,
-            "additionalContextLimit": 10000
+            "timeout": 15
           }
         ]
       }
