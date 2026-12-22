@@ -265,11 +265,13 @@ class StartTests(unittest.TestCase):
 
     def test_refresh_refuses_a_setup_file_committed_to_git(self):
         self.start_ok('--yes')
-        self.age_setup('.claude/rules/ai-dev-workspace.md', b'old instruction\n')
-        subprocess.run(['git', '-C', str(self.repo), 'add', '-f', '.claude/rules/ai-dev-workspace.md'], check=True)
+        name = '.claude/settings.local.json'  # a tracked instruction file is skipped instead; hooks are still refused
+        old = (self.repo / name).read_bytes().replace(b'"timeout": 10', b'"timeout": 9')
+        self.age_setup(name, old)
+        subprocess.run(['git', '-C', str(self.repo), 'add', '-f', name], check=True)
         code, _, err = self.start('--yes')
         self.assertNotEqual(code, 0); self.assertIn('tracked local files', err)
-        self.assertEqual((self.repo / '.claude/rules/ai-dev-workspace.md').read_bytes(), b'old instruction\n')
+        self.assertEqual((self.repo / name).read_bytes(), old)
 
     def test_user_edited_wiring_is_kept_and_the_rest_still_refreshes(self):
         self.start_ok('--yes', '--assistants', 'claude,gemini')
