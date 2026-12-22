@@ -40,6 +40,18 @@ Claude Code can read `.claude/settings.local.json` from the main checkout while 
 ([settings docs](https://code.claude.com/docs/en/settings)), and Codex can read hooks from the main checkout
 ([Codex hooks](https://learn.chatgpt.com/docs/hooks)). We did not check either in a live session, so run `ws start` in each worktree.
 
+**Worktrees made by the Codex app.** They start without a branch, and files that Git ignores are not copied by default
+([Codex worktrees](https://learn.chatgpt.com/docs/environments/git-worktrees)). So `ws` has no task to show and its hooks may be missing.
+Create the branch in that worktree first (in the app or as below), then set it up:
+
+```sh
+git switch -c my-task &&
+ws start --assistants codex &&
+ws brief
+```
+
+Do not copy `.ws-start.json` from the main checkout. We tried the commands with plain Git, not in the Codex app.
+
 **A moved worktree.** If it had run `ws start`, `ws brief` there stops and asks you to run `ws start` again:
 
 ```sh

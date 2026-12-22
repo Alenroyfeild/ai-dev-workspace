@@ -1,0 +1,1 @@
+Changed: the worktree guide says what to do in worktrees made by the Codex app, which start without a branch, and the guide about briefs no longer has "fewer tokens" in its title, because we have not measured that.
