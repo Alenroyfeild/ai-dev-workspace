@@ -141,6 +141,27 @@ def status_aliases(root):
 
 
 ID_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,79}')
+# Provider tokens recognisable by prefix alone (AWS key IDs are added separately: their end rule differs).
+_PROVIDER_TOKENS = (
+    r'gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{40,}'  # GitHub
+    r'|sk-(?:ant|proj|svcacct)-[A-Za-z0-9_-]{20,}'  # Anthropic, OpenAI project/service keys: distinctive, so also glued
+    r'|(?<![A-Za-z0-9_])sk\.ant\.[A-Za-z0-9_.-]{20,}'  # Anthropic with dots for dashes; boundary because `.` joins identifiers
+    r'|\bsk-[A-Za-z0-9_-]{20,}'  # OpenAI-style; plain sk- keeps its word boundary (risk-, task-, disk-)
+    r'|xox[abcdeprs]-[A-Za-z0-9-]{10,}'  # Slack
+    r'|glpat-[A-Za-z0-9_-]{20,}'  # GitLab
+    r'|AIza[0-9A-Za-z_-]{35}'  # Google API key
+    r'|npm_[A-Za-z0-9]{36}'  # npm
+    # PyPI: a macaroon, so the body starts `AgE`; that and the length keep `pypi-publish-workflow` and other package names.
+    r'|pypi-AgE[A-Za-z0-9_-]{50,}'
+    r'|hf_[A-Za-z0-9]{30,}'  # Hugging Face
+    r'|[prs]k_(?:live|test)_[A-Za-z0-9]{20,}')  # Stripe (pk_ is public but names the account: hidden like AIza)
+# The same tokens with more word characters or `-` glued after them, where SECRET_RE's end boundary fails or stops part way:
+# the token and the rest of the run are hidden. A separate regex, matched on the same text as SECRET_RE (see _hide_secrets),
+# so a tail that reaches `..._password=` cannot take that label away from SECRET_RE. An AWS ID followed by more upper case
+# or digits is a longer word, not a key, unless an AWS or Google key follows.
+TAILED_SECRET_RE = re.compile(
+    r'(?:' + _PROVIDER_TOKENS +
+    r'|A(?:KIA|SIA)[0-9A-Z]{16}(?:(?![0-9A-Z])|(?=A(?:KIA|SIA)[0-9A-Z]{16}|AIza)))[A-Za-z0-9_-]*')
 SECRET_RE = re.compile(
     # Marker only: redact() splices whole key blocks (linear); this still locates a key for line numbers.
     r'-----BEGIN [^-]*PRIVATE KEY(?: BLOCK)?-----'
@@ -151,17 +172,8 @@ SECRET_RE = re.compile(
     # No leading \b: a token glued to letters, digits or `_` (logs, minified output) must still be hidden. The prefix, charset
     # and minimum length stay, so short look-alikes do not match. Plain `sk-` keeps `\b` (`risk-assessment-for-the-release` must
     # stay readable); only `sk-ant-`, `sk-proj-` and `sk-svcacct-` are distinctive enough to match glued.
-    r'|(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{40,}'  # GitHub
-    r'|sk-(?:ant|proj|svcacct)-[A-Za-z0-9_-]{20,}'  # Anthropic, OpenAI project/service keys: distinctive, so also glued
-    r'|(?<![A-Za-z0-9_])sk\.ant\.[A-Za-z0-9_.-]{20,}'  # Anthropic with dots for dashes; boundary because `.` joins identifiers
-    r'|\bsk-[A-Za-z0-9_-]{20,}'  # OpenAI-style; plain sk- keeps its word boundary (risk-, task-, disk-)
-    r'|xox[abcdeprs]-[A-Za-z0-9-]{10,}'  # Slack
-    r'|A(?:KIA|SIA)[0-9A-Z]{16}'  # AWS access key ID (AKIA) and temporary one (ASIA)
-    r'|glpat-[A-Za-z0-9_-]{20,}'  # GitLab
-    r'|AIza[0-9A-Za-z_-]{35}'  # Google API key
-    r'|npm_[A-Za-z0-9]{36}'  # npm
-    r'|hf_[A-Za-z0-9]{30,}'  # Hugging Face
-    r'|[prs]k_(?:live|test)_[A-Za-z0-9]{20,})(?:\b|(?<=-))'  # Stripe (pk_ is public but names the account: hidden like AIza)
+    r'|(?:' + _PROVIDER_TOKENS +
+    r'|A(?:KIA|SIA)[0-9A-Z]{16})(?:\b|(?<=-))'  # AWS access key ID (AKIA) and temporary one (ASIA)
     r'|https://(?:(?i:hooks\.slack\.com)/(?:services|workflows|triggers)/[A-Za-z0-9/_-]{20,512}|(?i:discord(?:app)?\.com)/api/webhooks/[0-9]{1,25}/[A-Za-z0-9_-]{20,512})'  # Slack/Discord webhook URLs
     r'|(?<!claim_)(?i:(?:api[_-]?key|token|secret|password)(?:\\*["\'])?\s*[:=]\s*(?:\\*["\'])?)[A-Za-z0-9/+_.-]{12,}'
     r'|(?i:authorization(?:\\*["\'])?\s*[:=]\s*(?:\\*["\'])?(?:basic|bearer|digest|token)\s+)[^\s"\']{8,}'
@@ -212,8 +224,21 @@ def redact_private_keys(text, keep_lines=False):
     return ''.join(out) + text[pos:]
 
 
+def _hide_secrets(text):
+    """Replace everything SECRET_RE or TAILED_SECRET_RE matches; overlapping matches become one marker."""
+    spans = []
+    for low, high in sorted(m.span() for regex in (SECRET_RE, TAILED_SECRET_RE) for m in regex.finditer(text)):
+        if spans and low < spans[-1][1]: spans[-1][1] = max(spans[-1][1], high)
+        else: spans.append([low, high])
+    out, pos = [], 0
+    for low, high in spans:
+        out += [text[pos:low], '[REDACTED]']
+        pos = high
+    return ''.join(out) + text[pos:]
+
+
 def redact(text):
-    return URL_CREDENTIALS_RE.sub(r'\1[REDACTED]@', SHORT_SECRET_RE.sub('[REDACTED]', SECRET_RE.sub('[REDACTED]', redact_private_keys(text))))
+    return URL_CREDENTIALS_RE.sub(r'\1[REDACTED]@', SHORT_SECRET_RE.sub('[REDACTED]', _hide_secrets(redact_private_keys(text))))
 
 
 # Terminal control sequences: string types (OSC, DCS, SOS, PM, APC) end at BEL or ST on the same line, so an unterminated one
@@ -4748,7 +4773,7 @@ def _git(root, *args):
 def _secret_warning_lines(text):
     """Ignore assignment references in warnings while retaining literal matches."""
     lines = set()
-    for regex in (SECRET_RE, SHORT_SECRET_RE, URL_CREDENTIALS_RE):
+    for regex in (SECRET_RE, TAILED_SECRET_RE, SHORT_SECRET_RE, URL_CREDENTIALS_RE):
         for match in regex.finditer(text):
             if regex is not URL_CREDENTIALS_RE:
                 assignment = re.match(r"""[A-Za-z_][A-Za-z0-9_]*["']?\s*[:=]\s*(.*)\Z""", match[0], re.S)
@@ -4762,7 +4787,7 @@ def _secret_warning_lines(text):
                     if value.startswith('$') or placeholder:
                         # A quoted substitution can contain a literal provider
                         # token which the outer assignment match consumed.
-                        if not (SECRET_RE.search(value) or SHORT_SECRET_RE.search(value)):
+                        if not any(r.search(value) for r in (SECRET_RE, TAILED_SECRET_RE, SHORT_SECRET_RE)):
                             continue
             lines.add(text.count('\n', 0, match.start()) + 1)
     return lines
