@@ -65,7 +65,7 @@ class RememberDuplicateTests(Base):
                 core.atomic_write(path, core.set_meta(path.read_text(encoding='utf-8'), old))
                 self.assert_saved(text)
                 meta = core.parse_meta(path.read_text(encoding='utf-8'))
-                for key in old: self.assertNotEqual(meta[key], old[key], key)
+                for key, value in old.items(): self.assertNotEqual(meta[key], value, key)
 
     def test_the_newest_decision_is_not_moved_past_later_notes(self):
         self.handoff('Decision: use MySQL\nDecision: use Postgres\nAsk the team about replicas.')
