@@ -75,6 +75,10 @@ class CommandDemoTests(unittest.TestCase):
         self.assertIn('Store totals as integer cents.',output)
         self.assertNotIn('Claim:',output)
         self.assertNotIn('Saved task memory is context',output)
+        self.assertIn('throwaway repo', output)
+        self.assertIn('docs/TUTORIAL.md#1-install-and-make-a-demo-repo', output)
+        self.assertIn('ws start --dry-run --assistants codex --no-import', output)
+        self.assertNotIn('your own code repo', output)
 
     def test_failed_demo_removes_its_workspace(self):
         roots = []

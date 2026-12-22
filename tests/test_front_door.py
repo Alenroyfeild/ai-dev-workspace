@@ -22,6 +22,13 @@ class FrontDoorTests(unittest.TestCase):
         self.assertIn('python3 -m venv', tutorial)
         self.assertIn('pip install ai-dev-workspace', tutorial)
 
+    def test_client_guide_starts_with_copyable_offline_demo(self):
+        guide = (ROOT / 'docs/INSTALL-BY-CLIENT.md').read_text(encoding='utf-8')
+        start = guide.split('| Client |', 1)[0]
+        self.assertIn('```bash\npipx install ai-dev-workspace && ws demo\n```', start)
+        self.assertIn('TUTORIAL.md#1-install-and-make-a-demo-repo', start)
+        self.assertIn('review the setup preview', start)
+
     def test_preview_and_experimental_table_rows_move_to_advanced(self):
         text = (ROOT / 'README.md').read_text(encoding='utf-8')
         advanced = (ROOT / 'docs/ADVANCED.md').read_text(encoding='utf-8')
