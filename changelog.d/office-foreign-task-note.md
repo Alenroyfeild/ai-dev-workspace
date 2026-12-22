@@ -1,0 +1,1 @@
+Fixed: a task picked without an ID while you are in another Git repository (with `WS_ROOT` or `--workspace-root` set) is now named as belonging elsewhere, in the brief and by the commands that read or save it.

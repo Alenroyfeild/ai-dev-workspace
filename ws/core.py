@@ -2792,6 +2792,24 @@ def other_repository_note(root, task_id):
     return f'Note: task {task_id} belongs to {repo_path(root, repo)}, not to the repository you are in.'
 
 
+def foreign_task_note(root, task_id):
+    """The note for a task nobody named, when this folder is in another Git repository, listed or not ('' when unsure)."""
+    try:
+        cwd, home = Path.cwd().resolve(), root.resolve()
+        here = checkout_top(cwd)
+        repo = here and task_id and cwd != home and home not in cwd.parents and task_read(root, task_id, ['Objective'])['meta'].get('repo')
+        if not repo: return ''
+        declared = repo_path(root, repo).resolve()
+        theirs = checkout_top(declared)
+        top = theirs or declared
+        if not declared.is_dir() or top == here or top in here.parents: return ''  # usual case, or a submodule of it: no Git call
+        mine, other = _common_dir(here), _common_dir(theirs) if theirs else str(declared)
+        if not mine or not other or os.path.normcase(mine) == os.path.normcase(other): return ''
+        return f'Note: task {task_id} belongs to {repo_path(root, repo)}, not to the repository you are in. Run `ws start` here, or `unset WS_ROOT`.'
+    except (WsError, OSError, ValueError, TypeError, AttributeError, RuntimeError, subprocess.SubprocessError):
+        return ''
+
+
 class _Elsewhere:
     """Which tasks belong to a repository other than the one this folder is in. Built once for one pass over the
     tasks and then dropped, so it follows a changed workspace.json or folder. Every answer is False outside every
@@ -3900,13 +3918,16 @@ def _brief_once(root, task_id=None, hint=False):
         if placeholder:
             rules = [(f"Task {task['id']}:", task['title'], 10),
                      ('Status:', task['status'], 1), ('Claim:', task['claim'], 12)] + rules
-        return closed_followup.render(closed, _bounded_brief(rules, budget=120), next_hint=bool(placeholder) and not task['id'].startswith('BR-')), ''
+        note = foreign_task_note(root, closed[0]['id']) if hint else ''
+        return closed_followup.render(closed, '\n'.join(filter(None, (note, _bounded_brief(rules, budget=120)))), next_hint=bool(placeholder) and not task['id'].startswith('BR-')), ''
     if not task:
         from . import knowledge
         fields = [('', guard or open_hint or ('No in-progress task. ' + (_branch_hint(root) or f'Find or create the task before working: {NEW_TASK_STEP}.')), 194)]
         fields += _user_standing_fields(root, include_repo=False)
         fields += [('', line, 18) for line in others_line()]
         return _bounded_brief(fields + knowledge.onboarding_fields(root)), ''
+    note = foreign_task_note(root, task['id']) if hint else ''
+    reserved = len(note.split())  # the note stays whole, inside the same word limits
     record = task_read(root, task['id'])
     raw = keep_ours(record['text']) if record.get('conflicted') else record['text']
     meta = parse_meta(raw)
@@ -4052,7 +4073,7 @@ def _brief_once(root, task_id=None, hint=False):
         primary += [f for f in compact_fields if f[0] not in placed and (f[0] or f not in primary)]
         base = _bounded_brief(primary, verbatim={handoff_label: '',
             'Next action:': '', 'Blockers:': '', 'Do not redo:': '', CAPTURE_CORRECTION_LABEL: ''},
-            budget=min(181 - len(split_hint.split()), 155 + len(f'{dead_ends} {plan_warning} {fresh}'.split())))  # the index below gives way to these
+            budget=min(181 - len(split_hint.split()), 155 + len(f'{dead_ends} {plan_warning} {fresh}'.split())) - reserved)  # the index below gives way to these
         if latest and latest[1] not in base: latest = None
         candidates = [(i, item) for i, item in reversed(visible) if not latest or i != latest[0]]
         index = []
@@ -4068,16 +4089,16 @@ def _brief_once(root, task_id=None, hint=False):
             # Account for the final omitted-count pointer before accepting a line.
             pointer = f'(+{len(items)} older items: ws task show {task["id"]} --item N)'
             tail = ('\n' + split_hint) if split_hint else ''
-            if len((base + '\n' + '\n'.join(index + [line]) + '\n' + pointer + tail).split()) > 194: break
+            if len((base + '\n' + '\n'.join(index + [line]) + '\n' + pointer + tail).split()) > 194 - reserved: break
             index.append(line)
         omitted = len(items) - len(index) - int(latest is not None)
         if omitted: index.append(f'(+{omitted} older items: ws task show {task["id"]} --item N)')
-        return ('\n'.join([base, *index] + ([split_hint] if split_hint else [])),
+        return ('\n'.join(filter(None, (note, base, *index, split_hint))),
                 _summary_line(task['id'], remembered, shown_next if saved_next or hidden_next else '', saved_context, unverified_count))
     from . import resume
     # The hook appends the checkpoint commands, which repeat the next action: keep brief plus commands under the total.
     commands = ' '.join('Checkpoint: ' + c for c in resume.checkpoint_commands(task['id'], next_action if saved_next else '', unsaved=task['status'] in resume.OFFER_NEXT and not saved_next and not hidden_next))
-    words = min(BRIEF_WORDS, BRIEF_TOTAL_WORDS - 5 - len(commands.split()))
+    words = min(BRIEF_WORDS, BRIEF_TOTAL_WORDS - 5 - len(commands.split())) - reserved
     brief = _bounded_brief(fields, truncated, verbatim={
                 handoff_label: explicit,
                 'Next action:': next_action,
@@ -4085,8 +4106,7 @@ def _brief_once(root, task_id=None, hint=False):
                 CAPTURE_CORRECTION_LABEL: '',
             }, budget=words - len(split_hint.split()) if split_hint else words,
             items={CAPTURE_CONSTRAINT_PREFIX: constraint_items} if constraint_items else None)
-    if split_hint: brief += '\n' + split_hint
-    return (brief,
+    return ('\n'.join(filter(None, (note, brief, split_hint))),
             _summary_line(task['id'], remembered, shown_next if saved_next or hidden_next else '', saved_context, unverified_count))
 
 

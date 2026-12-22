@@ -898,6 +898,11 @@ def _main(argv=None):
         explicit = (getattr(a, 'task', None) if a.cmd in ('remember', 'export') else
                     getattr(a, 'id', None) if a.cmd in ('checkpoint', 'check', 'resume', 'pr-notes', 'release', 'claim') or a.cmd == 'task' and getattr(a, 'action', None) == 'show' else None)
         if explicit and (note := core.other_repository_note(root, explicit)): print(note, file=sys.stderr)
+        if not explicit and a.cmd in ('remember', 'checkpoint', 'check', 'pr-notes', 'resume', 'export'):  # the command picks the task
+            from . import resume
+            picked = '' if a.cmd in ('resume', 'export') else core.sole_local_claim(root)
+            if not picked and a.cmd in ('pr-notes', 'resume', 'export'): picked = (resume._task(root, None) or {}).get('id')
+            if note := core.foreign_task_note(root, picked): print(note, file=sys.stderr)
         def brief_with_commands(task_id):
             from . import resume
             message, summary = core.brief_and_summary(root, task_id, hint=True)
