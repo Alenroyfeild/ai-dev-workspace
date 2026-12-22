@@ -12,9 +12,10 @@ pipx install ai-dev-workspace && ws demo
 ## Quick start
 Look for “Store totals as integer cents.” and “Write the storage tests.” A fresh process reads both back, then the demo removes its workspace. No assistant starts. You can stop here.
 
-**Save a decision.** Follow [tutorial step 1](docs/TUTORIAL.md#1-install-and-make-a-demo-repo) to create a throwaway repo and task branch. In that same terminal, run the block below; `$demo_dir` points to your new repo, and the block stops if it is not set. If you already completed the tutorial, skip this block. Choose Claude Code by replacing `codex` in both commands. Enter declines setup and keeps the branch.
+**Save a decision.** Follow [tutorial step 1](docs/TUTORIAL.md#1-install-and-make-a-demo-repo) to create a throwaway repo and task branch. In that same terminal, run the block below; `$demo_dir` points to your new repo, and the block stops unless step 1 created the demo marker. If you already completed the tutorial, skip this block. Choose Claude Code by replacing `codex` in both commands. Enter declines setup and keeps the branch.
 ```bash
 cd "${demo_dir:?do tutorial step 1 in this terminal first}" &&
+{ [ -f .git/ws-tutorial-ready ] || { printf 'Stop: run tutorial step 1 in this terminal first.\n' >&2; false; }; } &&
 ws start --dry-run --assistants codex --no-import &&
 printf 'Apply Codex setup and save the example? [y/N] ' &&
 read -r answer && [ "$answer" = y ] &&
@@ -105,7 +106,7 @@ Local Git branch task → saved Markdown → bounded brief, on demand or via rev
 
 ## Experimental
 
-[Optional tools, previews and their limits](docs/EXPERIMENTAL.md). [Updating and checking versions](docs/UPGRADE-CHECK.md). Running assistants need a new session or reloaded MCP after changes.
+[Optional tools, previews and their limits](docs/EXPERIMENTAL.md). **Updating?** Upgrade the CLI with your original install method, preview `ws upgrade --dry-run` and approve, then refresh each connected repo with `ws start`. [Updating and checking versions](docs/UPGRADE-CHECK.md). Running assistants need a new session or reloaded MCP after changes.
 
 ## Coming next
 

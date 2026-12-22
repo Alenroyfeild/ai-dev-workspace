@@ -36,6 +36,7 @@ git init -q --template= -b main &&
 { [ "$(git rev-parse --git-dir)" = .git ] || { printf 'Stop: Git is not using the demo folder %s; open a new terminal and retry.\n' "$PWD" >&2; false; }; } &&
 git -c user.name="Workspace Demo" -c user.email="demo@example.invalid" -c commit.gpgSign=false commit -q --allow-empty -m "Start demo" &&
 git switch -q -c my-first-task &&
+: > .git/ws-tutorial-ready &&
 printf 'Demo ready: %s\n' "$PWD"
 ```
 
@@ -45,14 +46,16 @@ Demo ready: /var/folders/.../ws-tutorial.AbCd1234/demo-app
 
 Stop unless `Demo ready:` prints. Keep using this same shell (it holds `$demo_dir`), and point your assistant at this folder. The commit uses a one-time identity on the command line, so nothing is saved in your Git config.
 
-The branch name becomes the task name.
+The branch name becomes the task name. The marker in the demo's local Git metadata lets the next block reject an unrelated repo; nothing is added to your Git commit.
 
 ## 2. Connect the repo
 
 Choose **one** assistant for the first exercise (Codex below; substitute `claude` for Claude Code). Use the same shell and new repo from step 1. No existing memory is imported.
 
 ```bash
-cd "${demo_dir:?do step 1 in this terminal first}" && ws start --assistants codex --no-import
+cd "${demo_dir:?do step 1 in this terminal first}" &&
+{ [ -f .git/ws-tutorial-ready ] || { printf 'Stop: run tutorial step 1 in this terminal first.\n' >&2; false; }; } &&
+ws start --assistants codex --no-import
 ```
 
 It previews local setup and asks once (`Apply this setup? [y/N]`). Read the preview; use `ws start --diff --assistants codex --no-import` for full masked changes, or `ws start --dry-run --assistants codex --no-import` for a read-only preview. Trust only reviewed hooks in the assistant. The `Set up:` line names your actual private workspace and selected assistant. A configured client is not proof that a new session receives the brief. Paths, file counts and wording may vary with your settings and version.
