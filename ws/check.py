@@ -56,17 +56,30 @@ def _prune(path, task_id):
         except OSError: pass
 
 
+_SEAM_TAIL = 512  # longer than any closing </private ...> tag or private-key END ending
+
+
 def _is_open(text):
-    """True while text holds a private-key BEGIN without its END, or an unclosed <private> span."""
+    """'key' while text holds a private-key BEGIN without its END, 'private' for an unclosed <private> span, else ''."""
     pos = 0
     while (begin := core.PRIVATE_KEY_BEGIN_RE.search(text, pos)):
         end = text.find(f"-----END {' '.join(begin[1].split())}-----", begin.end())
-        if end < 0: return True
+        if end < 0: return 'key'
         pos = end
     depth = 0
     for tag in core.PRIVATE_TAG_RE.finditer(text):
         depth = depth + 1 if not tag[1] else max(0, depth - 1)
-    return depth > 0
+    return 'private' if depth > 0 else ''
+
+
+def _stays_open(state, tail, line):
+    """True when `line`, added to a block found open (`tail` ends the text before it), cannot close it: no rescan needed."""
+    if not tail.endswith(('\n', '\r')): return False
+    if state == 'key':  # an END marker (or a new BEGIN) would have to end in this line
+        seam = tail[-9:] + line
+        return 'KEY-----' not in seam and 'BLOCK-----' not in seam
+    if state != 'private': return False
+    return '>' not in line or not any(tag[1] and tag.end() > len(tail) for tag in core.PRIVATE_TAG_RE.finditer(tail + line))
 
 
 class _Seams:
@@ -145,7 +158,8 @@ class _Redactor:
     dropped and replaced by one marker (fail closed)."""
 
     def __init__(self):
-        self.pending = ''
+        self.held, self.size = [], 0  # lines of a block still open, joined only when it may have closed
+        self.tail, self.state = '', ''
         self.dropping = False
         # Two views of the same output; a frame is hidden when either hides it. The first reads context redacted without
         # core's added spans, so a label glued after a token still counts for the value on the next line or CR segment.
@@ -155,18 +169,23 @@ class _Redactor:
 
     def feed(self, line):
         if self.dropping: return ''
-        self.pending += line
-        if _is_open(self.pending):
-            if len(self.pending) <= BLOCK_CAP: return ''
-            self.pending, self.dropping = '', True
-            return '[REDACTED: unclosed secret block; rest of output dropped]\n'
-        text, self.pending = self.pending, ''
-        return self._redact(text)
+        self.held.append(line)
+        self.size += len(line)
+        if not _stays_open(self.state, self.tail, line): self.state = _is_open(''.join(self.held))
+        if not self.state: return self._redact(self._take())
+        self.tail = (self.tail + line[-_SEAM_TAIL:])[-_SEAM_TAIL:]
+        if self.size <= BLOCK_CAP: return ''
+        self.held, self.dropping = [], True
+        return '[REDACTED: unclosed secret block; rest of output dropped]\n'
 
     def finish(self):
-        if self.dropping or not self.pending: return ''
-        text, self.pending = self.pending, ''
-        return self._redact(text)
+        if self.dropping or not self.held: return ''
+        return self._redact(self._take())
+
+    def _take(self):
+        text = ''.join(self.held)
+        self.held, self.size, self.tail = [], 0, ''
+        return text
 
     def _redact(self, text):
         safe = core.strip_private(text)
@@ -234,6 +253,7 @@ def _stream(command):
     pending, over = bytearray(), False  # pending: the unfinished last line; it never grows past LINE_CAP
     try:
         while (chunk := os.read(fd, PIECE)):
+            if state['truncated']: continue  # nothing more is printed: drain without redacting
             if over:  # past the line cap: discard until the line ends
                 found = _BREAK_RE.search(chunk)
                 if not found: continue
@@ -249,11 +269,13 @@ def _stream(command):
                 end = max(pending.rfind(b'\n'), pending.rfind(b'\r')) + 1
                 done = bytes(pending[:end]); del pending[:end]
                 for match in _SEGMENT_RE.finditer(done):
+                    if state['truncated']: break
                     segment = match[0]
                     write(redactor.feed(LINE_DROPPED + '\n' if len(segment) > LINE_CAP else decoder.decode(segment)))
             flush()
-        if pending: write(redactor.feed(decoder.decode(bytes(pending), final=True)))
-        write(redactor.finish())
+        if not state['truncated']:
+            if pending: write(redactor.feed(decoder.decode(bytes(pending), final=True)))
+            write(redactor.finish())
     finally:
         process.stdout.close()
     if state['truncated']:
