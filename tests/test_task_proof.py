@@ -151,6 +151,20 @@ class TaskProofTests(unittest.TestCase):
         self.new_clone()
         self.assertIn(TEXT, self.ok(self.ws(self.a, 'brief')))
 
+    def test_a_path_listed_in_other_letters_is_the_same_repository(self):
+        listed = self.tmp / 'A'
+        if not listed.exists(): self.skipTest('this disk tells upper and lower case apart')
+        config = self.mem / 'workspace.json'
+        data = json.loads(config.read_text(encoding='utf-8'))
+        config.write_text(json.dumps(dict(data, repos=[str(listed)])), encoding='utf-8')
+        record = self.mem / 'vault' / 'Tasks' / f'{self.task}.md'
+        record.write_text(record.read_text(encoding='utf-8').replace(str(self.a), str(listed)), encoding='utf-8')
+        self.git(self.a, 'worktree', 'add', '-q', '--detach', str(self.tmp / 'wt'))
+        self.assertIn(TEXT, self.ok(self.ws(self.a, 'brief')))
+        self.ok(self.ws(self.a, 'remember', 'Other letters'))
+        for folder in (self.a, self.tmp / 'wt'): self.check(folder, True)
+        self.refused(self.repo('b'), 'is not in the workspace')
+
     def test_a_detached_head_names_ids_only(self):
         self.git(self.a, 'switch', '-q', '--detach')
         brief = self.refused(self.a, 'HEAD is detached')

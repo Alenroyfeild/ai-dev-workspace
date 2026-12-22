@@ -2935,6 +2935,13 @@ def note_link(root, repo, linked=True):
         atomic_write(root / LINKED, json.dumps(sorted(new)) + '\n')
 
 
+def _same_folder(a, b):
+    """One folder, also when the disk ignores upper and lower case and the two paths are written differently."""
+    if os.path.normcase(str(a)) == os.path.normcase(str(b)): return True
+    try: return os.path.samefile(a, b)
+    except (OSError, ValueError): return False
+
+
 def _moved_here(root, here):
     """A listed folder is gone and this checkout's own link names this workspace: a moved repository."""
     try:
@@ -2997,7 +3004,7 @@ def _unproven(root, at=None):
         if not repos: return None
         tops = [checkout_top(r) or r for r in repos]
         notes = {os.path.normcase(p) for p in _linked_notes(home)}
-        around = [top for top in tops if top == here or top in here.parents]
+        around = [folder for top in tops for folder in (here, *here.parents) if _same_folder(folder, top)]
         if around:  # usual case: file reads only, no Git call
             top = max(around, key=lambda p: len(p.parts))
             if kind := _link_problem(home, top, notes): return kind, top
@@ -3005,7 +3012,7 @@ def _unproven(root, at=None):
             if _moved_here(home, here): return None
             try:
                 mine = _repository_of(here)
-                same = [top for repo, top in zip(repos, tops) if _repository_of(repo) == mine]
+                same = [top for repo, top in zip(repos, tops) if _same_folder(_repository_of(repo), mine)]
             except (OSError, ValueError, subprocess.SubprocessError): same = []  # Git is missing or too slow: not proven
             if not same: return 'unlisted', here
             own = _link_problem(home, here, notes)
@@ -3095,9 +3102,9 @@ def require_task_checkout(root, task_id, declared):
     if not found or found[0] not in ('missing', 'broken'):
         if declared.is_dir():
             theirs = checkout_top(declared)
-            if not theirs or theirs == here or theirs in here.parents: return
+            if not theirs or any(_same_folder(theirs, folder) for folder in (here, *here.parents)): return
         common = _task_common(root, task_id, declared)
-        if common and _same_dir(common, _common_dir(here)): return
+        if common and _same_folder(common, _common_dir(here)): return
         if not declared.is_dir() and _moved_here(home, here): return
     why = unlisted_hint(root).split(', so no task')[0] + '. ' if found and found[0] in ('missing', 'broken') else ''
     raise WsError(f'{why}`ws check` did not run the command: task {task_id} belongs to {declared}. '
