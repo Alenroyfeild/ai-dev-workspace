@@ -8,14 +8,23 @@ You will save a decision in one session, then see the next session start with it
 pipx install ai-dev-workspace
 ```
 
-*No pipx?* `brew install pipx` or `python3 -m venv ~/.ws && ~/.ws/bin/pip install ai-dev-workspace` (and add `~/.ws/bin` to your `PATH`).
-
-Now make a fresh demo repo in a new, unique folder (it never reuses or touches an existing one):
+*No pipx?* `brew install pipx`, or create a private environment in `~/.ws`. This stops without changing anything if `~/.ws` already exists. Add `~/.ws/bin` to your `PATH` afterwards.
 
 ```sh
+if [ -e ~/.ws ] || [ -L ~/.ws ]; then echo "Stop: ~/.ws already exists, so nothing was changed." >&2; false
+else python3 -m venv ~/.ws && ~/.ws/bin/pip install ai-dev-workspace; fi
+```
+
+If you made `~/.ws` with this command before, upgrade it with `~/.ws/bin/pip install --upgrade ai-dev-workspace`; if it is something else, use another folder name in the command.
+
+Now make a fresh demo repo in a new, unique folder (it never reuses or touches an existing one). The first line clears every inherited `GIT_` variable and `WS_ROOT`, in this terminal only; open a new terminal afterwards to get them back. The demo repo is created without your Git template, and the check after `git init` stops if the demo is not its own Git repo. The folder is made under your temp directory (`$TMPDIR`, else `/tmp`); if that directory is inside another Git checkout, the demo appears there as an untracked folder, so run this from a terminal whose temp directory is outside your projects:
+
+```sh
+unset WS_ROOT $(env | LC_ALL=C sed -n "s/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p") &&
 demo_dir=$(mktemp -d "${TMPDIR:-/tmp}/ws-tutorial.XXXXXXXX")/demo-app &&
 mkdir "$demo_dir" && cd "$demo_dir" &&
-git init -q -b main &&
+git init -q --template= -b main &&
+{ [ "$(git rev-parse --git-dir)" = .git ] || { printf 'Stop: Git is not using the demo folder %s; open a new terminal and retry.\n' "$PWD" >&2; false; }; } &&
 git -c user.name="Workspace Demo" -c user.email="demo@example.invalid" -c commit.gpgSign=false commit -q --allow-empty -m "Start demo" &&
 git switch -q -c fix-login &&
 printf 'Demo ready: %s\n' "$PWD"
@@ -60,6 +69,8 @@ Set up: ~/.ai-dev-workspace/demo-app; assistants: claude, codex; Claude: configu
 Open this repo in Claude or Codex as usual and trust local hooks/MCP when asked; if a new session does not mention task fix-login, run ws brief here and paste its output.
 Next: task fix-login (fix-login); work normally and save a checkpoint before stopping.
 ```
+
+If setup reports `configured (CLI not found)` for an assistant, its repo files are in place but its executable was not found on PATH, so continue with the manual `ws` commands below.
 
 `ws` names the private workspace after the repo folder, so it is `~/.ai-dev-workspace/demo-app` here. If you ran this tutorial before and that folder still exists, `ws start` stops with `Workspace belongs elsewhere or is not a workspace`. Leave the earlier folder alone and pick a new one: `ws start --workspace ~/.ai-dev-workspace/demo-app-2`. The `Set up:` line then names your folder; wherever later steps show `~/.ai-dev-workspace/demo-app`, use the folder it printed.
 
