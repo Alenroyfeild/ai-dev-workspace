@@ -36,7 +36,7 @@ class BriefNoClipTests(Base):
         result = run_ws('--workspace-root', self.root, 'brief', '--hook', '--client', 'codex',
                         input=json.dumps({'hook_event_name': 'SessionStart', 'source': 'startup'}))
         self.assertEqual(result.returncode, 0, result.stderr)
-        return json.loads(result.stdout)['hookSpecificOutput']['additionalContext']
+        return json.loads(result.stdout)['hookSpecificOutput']['additionalContext'].split('\n\nPrivate task memory: ')[0]  # the fixed rules block is not the brief
 
     def test_normal_handoff_arrives_whole_without_truncation_marker(self):
         core.checkpoint(self.root, 'T-1', 'in_progress', 'Finish the release.')

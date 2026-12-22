@@ -170,7 +170,7 @@ class StartRepairTests(unittest.TestCase):
         self.assertEqual(self.start('--assistants', 'claude')[0], 0)
         record = self.repo / '.ws-start.json'
         before = record.read_bytes()
-        local = self.repo / 'CLAUDE.local.md'
+        local = self.repo / '.claude/rules/ai-dev-workspace.md'
         held = self.home / 'held'
         local.rename(held)
         code, out, err = self.start('--assistants', 'codex')
@@ -180,7 +180,7 @@ class StartRepairTests(unittest.TestCase):
         held.rename(local)
         self.assertEqual(self.start('--assistants', 'codex')[0], 0)
         self.assertEqual(json.loads(record.read_text())['assistants'], ['claude', 'codex'])
-        for name in (CLAUDE, CODEX, 'AGENTS.override.md', '.codex/config.toml'):
+        for name in (CLAUDE, CODEX, '.claude/rules/ai-dev-workspace.md', '.codex/config.toml'):
             self.assertTrue((self.repo / name).is_file(), name)
         self.assertEqual(self.hook_states(), {'claude': 'ok', 'codex': 'ok'})
 
@@ -199,7 +199,7 @@ class StartRepairTests(unittest.TestCase):
         self.assertFalse((self.repo / CODEX).exists())
         self.full()
         self.assertEqual(self.hook_states()['codex'], 'ok')
-        self.assertTrue((self.repo / 'AGENTS.override.md').is_file())
+        self.assertTrue((self.repo / '.claude/rules/ai-dev-workspace.md').is_file())
         self.assertTrue((self.repo / '.codex/config.toml').is_file())
         self.assertEqual(self.start('--undo')[0], 0)
         self.assertFalse((self.repo / CODEX).exists())
@@ -244,7 +244,7 @@ class StartRepairTests(unittest.TestCase):
     def test_conflicting_workspace_fails_before_undo(self):
         root = self.interrupted_custom_workspace()
         other = self.home / 'elsewhere'
-        files = [self.repo / n for n in ('.ws-start.json', '.git/info/exclude', 'CLAUDE.local.md')]
+        files = [self.repo / n for n in ('.ws-start.json', '.git/info/exclude')]
         before = [f.read_bytes() for f in files]
         for flag in ('--dry-run', '--yes'):
             code, out, err = self.run_ws('start', flag, '--workspace', str(other))
@@ -346,14 +346,15 @@ class StartRepairTests(unittest.TestCase):
 
     def test_undo_right_after_an_interrupted_setup_restores_the_repo(self):
         import subprocess
-        (self.repo / 'CLAUDE.local.md').write_bytes(b'mine\n')
+        (self.repo / '.claude/rules').mkdir(parents=True)
+        (self.repo / '.claude/rules/ai-dev-workspace.md').write_bytes(b'mine\n')
         before = subprocess.check_output(['git', 'status', '--porcelain']); kept = (self.repo / 'AGENTS.md').read_bytes()
         with mock.patch('ws.repo.record_file', side_effect=OSError('fixture interrupted write')):
             self.assertEqual(self.start()[0], 2)
         code, out, err = self.run_ws('start', '--undo', '--yes')
         self.assertEqual(code, 0, out + err)
         self.assertEqual(subprocess.check_output(['git', 'status', '--porcelain']), before)
-        self.assertEqual((self.repo / 'CLAUDE.local.md').read_bytes(), b'mine\n'); self.assertEqual((self.repo / 'AGENTS.md').read_bytes(), kept)
+        self.assertEqual((self.repo / '.claude/rules/ai-dev-workspace.md').read_bytes(), b'mine\n'); self.assertEqual((self.repo / 'AGENTS.md').read_bytes(), kept)
         self.assertFalse((self.repo / '.ws-start.json').exists()); self.assertFalse((self.repo / CODEX).exists())
 
     def test_hook_file_problem_beats_a_pending_codex_manual_step_in_the_verdict(self):

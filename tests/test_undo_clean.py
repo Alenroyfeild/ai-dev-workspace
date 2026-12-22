@@ -604,7 +604,7 @@ class UndoCleanTests(unittest.TestCase):
         project = self.make_repo('one', 'project')
         self.started(project)
         workspace = self.home / '.ai-dev-workspace' / project.name
-        local = project / 'CLAUDE.local.md'
+        local = project / '.claude/rules/ai-dev-workspace.md'
         local.write_text('User edited local instructions.\n', encoding='utf-8')
         before_memory = snapshot_files(workspace)
         run = self.ws(project, 'start', '--undo', '--delete-memory', '--yes')

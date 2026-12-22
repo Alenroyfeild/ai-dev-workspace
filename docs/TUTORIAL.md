@@ -57,14 +57,12 @@ It prints a summary and asks once (`Apply this setup? [y/N]`). Run `ws start --d
 Preview: local repo files (Git-excluded) and private workspace ~/.ai-dev-workspace/demo-app
 Assistant files: Claude and Codex by default, plus detected assistants; use ws start --assistants to select.
   $demo_dir/.ws-start.json
-  $demo_dir/CLAUDE.local.md
-  $demo_dir/AGENTS.override.md
+  $demo_dir/.claude/rules/ai-dev-workspace.md
   $demo_dir/.claude/settings.local.json
   $demo_dir/.codex/hooks.json
   $demo_dir/.mcp.json
   $demo_dir/.codex/config.toml
-  CLAUDE.local.md: +4 -0
-  AGENTS.override.md: +5 -0
+  .claude/rules/ai-dev-workspace.md: +3 -0
   .claude/settings.local.json: +48 -0
   .codex/hooks.json: +48 -0
   .mcp.json: +12 -0

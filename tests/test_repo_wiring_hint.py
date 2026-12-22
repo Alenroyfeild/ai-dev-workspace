@@ -137,7 +137,7 @@ class RepoWiringRestoreAdviceTests(unittest.TestCase):
         self.assertEqual(saved.returncode, 0, saved.stderr)
         root = core.find_root()
         for name in ('.claude/settings.local.json', '.codex/hooks.json', '.mcp.json',
-                     '.codex/config.toml', 'CLAUDE.local.md', 'AGENTS.override.md'):
+                     '.codex/config.toml', '.claude/rules/ai-dev-workspace.md'):
             with self.subTest(file=name):
                 target, link = self.repo / name, self.repo / '.ws-start.json'
                 self.assertTrue(target.is_file(), name)

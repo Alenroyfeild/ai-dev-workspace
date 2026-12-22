@@ -21,7 +21,7 @@ class BriefTaskBindTests(unittest.TestCase):
         return json.loads(result.stdout)
 
     def start(self, sid=FRESH):
-        return self.hook('brief', 'SessionStart', sid)['hookSpecificOutput']['additionalContext']
+        return self.hook('brief', 'SessionStart', sid)['hookSpecificOutput']['additionalContext'].split('\n\nPrivate task memory: ')[0]  # the fixed rules block is not the brief
 
     def append(self, path, role, text):
         with path.open('a', encoding='utf-8') as out:

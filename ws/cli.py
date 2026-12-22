@@ -1073,6 +1073,9 @@ def _main(argv=None):
                     out({'injectSteps': [{'systemMessage': {'systemMessage': message}}]} if message else {})
                     return 0
                 summary = summary if message and a.client == 'codex' else ''
+                if a.client == 'codex' and a.cmd == 'brief' and payload.get('hook_event_name') == 'SessionStart':
+                    from . import repo as repo_setup  # an instruction file would replace the project's AGENTS.md in Codex
+                    message = (message + '\n\n' if message else '') + repo_setup.repo_instructions(root, at_start=False)  # the brief is right above
                 out({'additional_context': message} if a.client == 'cursor' and message else
                     {'systemMessage': summary, 'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': message}} if summary else
                     {'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': message}} if message else {})

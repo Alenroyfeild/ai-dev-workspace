@@ -8,10 +8,20 @@ file, asks once, and stores memory in ~/.ai-dev-workspace/<repo-name>. Use
 The current branch names the automatically claimed task. Run it again for status.
 New task IDs use a portable, shortened branch name, with a hash suffix only on collision. Existing branch tasks keep their IDs and saved text. Next action stays empty until you save a real checkpoint; setup does not count as remembered work.
 
-Claude gets CLAUDE.local.md, settings.local.json and a project .mcp.json; Codex
-gets AGENTS.override.md and project hooks. Git's local info/exclude keeps all
-repo additions private. Tracked target files and symlinks are refused. Existing
-repo rules remain in place; local pointers include/read AGENTS.md when present.
+Claude gets .claude/rules/ai-dev-workspace.md, settings.local.json and a project
+.mcp.json; Codex gets project hooks. Git's local info/exclude keeps all repo
+additions private. Tracked target files and symlinks are refused.
+
+Your AGENTS.md keeps loading as before: ws writes no CLAUDE.local.md or
+AGENTS.override.md, because either one stops its client from reading AGENTS.md.
+Claude reads the short task-memory rules from the rules file. Codex gets them
+from the session-start hook, so they arrive only after you trust the hook.
+
+Setups made by 0.4.1 or earlier have both files. The next `ws start` removes them
+and restores any text you had there before setup. A file you edited since is
+kept, with a warning: move your lines elsewhere, delete it and run `ws start`
+again. If your repo has its own CLAUDE.md, Claude skips AGENTS.md unless that
+file imports it with a line `@AGENTS.md`; the old setup imported it for you.
 Trust hooks/MCP in each client when asked. No assistant is launched by setup.
 Detected Cursor, VS Code/Copilot and Gemini are offered in that same confirmation.
 Their repo hooks, MCP entries and private instruction files are Git-excluded;

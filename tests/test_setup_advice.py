@@ -89,10 +89,9 @@ class SetupAdviceTests(unittest.TestCase):
         self.edit_json('.mcp.json', lambda d: d['mcpServers']['ai-dev-workspace']['args'].append('--old-flag'), recorded=True)
         record = self.repo / '.ws-start.json'
         state = json.loads(record.read_text(encoding='utf-8'))
-        for name in ('CLAUDE.local.md', 'AGENTS.override.md'):
-            if name not in state['files']: continue
-            (self.repo / name).write_bytes(b'old instruction\n')
-            state['files'][name]['sha'] = hashlib.sha256(b'old instruction\n').hexdigest()
+        rule = '.claude/rules/ai-dev-workspace.md'
+        (self.repo / rule).write_bytes(b'old instruction\n')
+        state['files'][rule]['sha'] = hashlib.sha256(b'old instruction\n').hexdigest()
         record.write_text(json.dumps(state), encoding='utf-8')
         output = self.ws('start', '--yes')
         self.assertIn('Refresh repo setup', output)

@@ -13,7 +13,7 @@ class StartQuietTests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertNotIn('@@', err)
         self.assertNotIn('+++', err)
-        self.assertRegex(err, r'CLAUDE\.local\.md: \+\d+ -0')
+        self.assertRegex(err, r'\.claude/rules/ai-dev-workspace\.md: \+\d+ -0')
         self.assertIn('ws start --dry-run', err)
         self.assertIn('ws start --diff', err)
         self.assertLess(len(err), 3000)
@@ -25,7 +25,7 @@ class StartQuietTests(unittest.TestCase):
                 self.assertEqual(code, 0, err)
                 self.assertEqual('@@' in err, expect_diff)
                 if not expect_diff:
-                    self.assertRegex(err, r'CLAUDE\.local\.md: \+\d+ -0')
+                    self.assertRegex(err, r'\.claude/rules/ai-dev-workspace\.md: \+\d+ -0')
                     self.assertIn('ws start --diff', err)
                 ask.assert_called_once()
                 self.assertIn('Apply this setup? [y/N]', err)
@@ -35,9 +35,9 @@ class StartQuietTests(unittest.TestCase):
     def test_interactive_refresh_summary_leaves_aged_files_until_confirmed(self):
         code, _, err = self.start('--yes')
         self.assertEqual(code, 0, err)
-        file = self.repo / 'CLAUDE.local.md'
+        file = self.repo / '.claude/rules/ai-dev-workspace.md'
         prior = b'Old generated instructions.\n'
-        self.age_setup(file.name, prior)
+        self.age_setup('.claude/rules/ai-dev-workspace.md', prior)
         link_before = (self.repo / '.ws-start.json').read_bytes()
         for args, expect_diff in [((), False), (('--diff',), True)]:
             with self.subTest(args=args), mock.patch('builtins.input', return_value='n') as ask:

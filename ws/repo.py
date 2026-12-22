@@ -15,7 +15,10 @@ from pathlib import Path
 from . import core, setup, upgrade, memory_import, safe_delete, codex_rules
 
 LINK = '.ws-start.json'
-FILES = ('CLAUDE.local.md', 'AGENTS.override.md', '.claude/settings.local.json', '.codex/hooks.json', '.mcp.json', '.codex/config.toml', '.codex/config.toml.ws-backup', '.cursor/hooks.json', '.cursor/mcp.json', '.cursor/rules/ws-current-task.mdc', '.github/hooks/ws.json', '.github/copilot-instructions.md', '.vscode/mcp.json', '.gemini/settings.json', 'GEMINI.md', '.agents/mcp_config.json', '.agents/hooks.json', codex_rules.NAME)
+CLAUDE_RULE = '.claude/rules/ai-dev-workspace.md'
+# Written up to 0.4.1 and now removed on refresh: either one stops its client from reading the project's AGENTS.md.
+RETIRED = {'CLAUDE.local.md': 'claude', 'AGENTS.override.md': 'codex'}
+FILES = (CLAUDE_RULE, 'CLAUDE.local.md', 'AGENTS.override.md', '.claude/settings.local.json', '.codex/hooks.json', '.mcp.json', '.codex/config.toml', '.codex/config.toml.ws-backup', '.cursor/hooks.json', '.cursor/mcp.json', '.cursor/rules/ws-current-task.mdc', '.github/hooks/ws.json', '.github/copilot-instructions.md', '.vscode/mcp.json', '.gemini/settings.json', 'GEMINI.md', '.agents/mcp_config.json', '.agents/hooks.json', codex_rules.NAME)
 
 
 def path(repo, name):
@@ -750,10 +753,16 @@ def _json(text, name):
     except ValueError as exc: raise core.WsError(f'Repo setup stopped; nothing was changed. {name} is not valid JSON ({exc}); JSON comments are not supported. Fix or move that file, then run ws start again.') from None
 
 
-def memory_instructions(where, command):
+def memory_instructions(where, command, at_start=True):
     """The instruction text ws start writes into each client's rules file; `where` names the memory, `command` runs ws."""
-    return (f'Private task memory: {where}\nAt session start, run `{command} brief` unless saved task memory is already in context. Follow the current request. Save verified decisions and next actions with `{command} checkpoint`.\n'
+    first = f'At session start, run `{command} brief` unless saved task memory is already in context. ' if at_start else ''
+    return (f'Private task memory: {where}\n{first}Follow the current request. Save verified decisions and next actions with `{command} checkpoint`.\n'
             'When the user states a decision or corrects an earlier one, call the MCP `remember` tool with it; for a correction, say what it replaces.\n')
+
+
+def repo_instructions(root, at_start=True):
+    """memory_instructions with this kit's own launch command."""
+    return memory_instructions(root, core.command_line([core.python_command(), str(core.KIT / 'bin/ws'), '--workspace-root', str(root)]), at_start)
 
 
 def plugin_where():
@@ -854,12 +863,12 @@ def hook_file_report(root, only=None):
 
 def render(repo, root, clients, prior, plugin=False):
     """Repo wiring for this kit, built on each file's bytes from before ws (prior(name) -> bytes or None)."""
-    command = core.command_line([core.python_command(), str(core.KIT / 'bin/ws'), '--workspace-root', str(root)])
-    instructions = memory_instructions(root, command)
+    instructions = repo_instructions(root)
     desired = {}
-    for name, prefix in (('CLAUDE.local.md', '@AGENTS.md\n' if (repo / 'AGENTS.md').is_file() else ''), ('AGENTS.override.md', 'Read AGENTS.md for repo rules when it exists.\n')):
-        if (name == 'CLAUDE.local.md' and 'claude' not in clients) or (name == 'AGENTS.override.md' and 'codex' not in clients): continue
-        desired[name] = (prior(name) or b'') + ('\n' + prefix + instructions).encode()
+    # A rules file leaves AGENTS.md loading alone; Codex has no such file, so its SessionStart hook carries the instructions.
+    if 'claude' in clients:
+        previous = prior(CLAUDE_RULE) or b''
+        desired[CLAUDE_RULE] = previous + (('\n' if previous else '') + instructions).encode()
     for client, name in (('cursor', '.cursor/rules/ws-current-task.mdc'), ('copilot', '.github/copilot-instructions.md'), ('gemini', 'GEMINI.md'), ('antigravity', 'GEMINI.md')):
         if client not in clients: continue
         if subprocess.check_output(['git', '-C', str(repo), 'ls-files', '--', name], encoding='utf-8', errors='replace').strip():
@@ -1131,6 +1140,16 @@ def _mask_preview(text):
     return core.redact(text)
 
 
+def _claude_skips_agents(repo, local):
+    """True when the user's own Claude files (`local`: CLAUDE.local.md without ws) hide AGENTS.md and do not import it."""
+    if not (repo / 'AGENTS.md').is_file(): return False
+    texts = [local] if local else []
+    for name in ('CLAUDE.md', '.claude/CLAUDE.md'):
+        try: texts.append((repo / name).read_bytes())
+        except OSError: pass
+    return bool(texts) and not any(b'AGENTS.md' in text for text in texts)
+
+
 def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None, diff=False):
     """Bring ws-written files in line with this kit version, packs and Claude plugin: rewrite those still unchanged since ws wrote them, create ones now needed, restore ones no longer needed."""
     plugin = claude_plugin_enabled(repo, state.get('claude_config_dir', ''))
@@ -1167,8 +1186,11 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
     changes = {n: data for n, data in desired.items() if n not in keep and (n in new or not path(repo, n).is_file() or path(repo, n).read_bytes() != data)}  # a recorded file that is gone is rewritten
     gone = [n for n in WITHOUT_PLUGIN if 'claude' in clients and n in state['files'] and n not in desired and n not in keep]
     gone += [n for n in (codex_rules.NAME,) if 'codex' in clients and n in state['files'] and n not in desired and n not in keep]  # guards pack removed
+    gone += [n for n, client in RETIRED.items() if client in clients and n in state['files'] and n not in keep]
     for name in keep:
         if name not in current: print('Kept your edits, not refreshed: ' + str(repo / name), file=sys.stderr)
+        if name in RETIRED and path(repo, name).is_file():
+            print(f'{name} stops {RETIRED[name].title()} from reading your AGENTS.md, and ws no longer needs it: move your own lines elsewhere, delete the file, then run ws start again.', file=sys.stderr)
     quiet = not dry_run and not diff
     if changes or gone:
         print('Refresh repo setup for this ai-dev-workspace version (saved memory is kept):', file=sys.stderr)
@@ -1180,13 +1202,17 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
                 print('User-edited hooks will be refreshed: ' + name, file=sys.stderr)
             show_wiring(name, old, data, quiet, replaced_edits(name, state['files'].get(name), old, data))
         for name in gone:
-            print('  ' + str(repo / name) + ' (ws entries removed)', file=sys.stderr)
+            note = '(ws entries removed)' if name not in RETIRED else '(your own content restored)' if state['files'][name].get('before') else '(removed, no longer needed)'
+            print('  ' + str(repo / name) + ' ' + note, file=sys.stderr)
+            if not path(repo, name).is_file(): continue
             old = path(repo, name).read_bytes()
             entry = state['files'][name]
             original = base64.b64decode(entry['before']) if entry.get('before') else b''
             rest = stripped(name, old, original) if name in JSON_FILES else None
             data = _dump_json(rest, old) if rest is not None else original
             show_wiring(name, old, data, quiet, replaced_edits(name, entry, old, data))
+            if name == 'CLAUDE.local.md' and b'@AGENTS.md' in old and _claude_skips_agents(repo, original):
+                print('Claude got AGENTS.md through this file, and your own CLAUDE.md or CLAUDE.local.md makes it skip AGENTS.md. To keep those rules, add the line @AGENTS.md to that file.', file=sys.stderr)
         if quiet: print(QUIET_HINT, file=sys.stderr)
         tracked = subprocess.run(['git', '-C', str(repo), 'ls-files', '--', LINK, *changes, *gone], capture_output=True, encoding='utf-8', errors='replace', check=True).stdout.strip()
         if tracked: raise core.WsError('Start will not change tracked local files: ' + tracked.replace('\n', ', ') + (hint if off and set(WITHOUT_PLUGIN) & set(tracked.splitlines()) else ''))  # same rule as first setup
@@ -1204,7 +1230,8 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
                 state['files'][name]['sha'] = hashlib.sha256(raw).hexdigest()
             record_file(repo, state, name, merged(name) if name in JSON_FILES else data)
         for name in gone:
-            if not restore_file(repo, state, name): raise core.WsError('Local file changed; review it before ws start: ' + name)
+            if name in RETIRED and not path(repo, name).is_file(): del state['files'][name]  # the user already removed it
+            elif not restore_file(repo, state, name): raise core.WsError('Local file changed; review it before ws start: ' + name)
             core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
         if gone: shrink_exclude(repo, state, gone)
     if dry_run: return sorted({*changes, *gone})
@@ -1266,14 +1293,14 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
             where, detail = hook_file_state(repo, root, client, plugin_now)
             if where == 'unreadable' or (where == 'unwired' and detail):
                 blocked[client] = name; blocked_why[client] = detail
-            elif where in ('missing', 'unwired') or (client == 'codex' and 'AGENTS.override.md' not in state['files']):
+            elif where in ('missing', 'unwired'):
                 repairs.append(name)
         for client, name in blocked.items():
             if blocked_why.get(client) == 'symlink':
                 print(f'{name} is a symlink (or sits under one), and ws will not write through a symlink, so {client} is not wired. Replace it with a regular file or remove it, then run ws start --yes again.', file=sys.stderr); continue
             print(f'{name} cannot be merged into (it is not valid JSON, or its "hooks" has the wrong shape), so ws left it untouched and {client} is not wired. Fix or move that file, then run ws start --yes again.', file=sys.stderr)
         aside = set(repairs) | set(blocked.values())  # ws does not look through a symlink, nor judge a file it left alone
-        incomplete = any(not path(repo, n).is_file() for n in state['files'] if n not in aside)
+        incomplete = any(not path(repo, n).is_file() for n in state['files'] if n not in aside and n not in RETIRED)
         edited = [n for n, e in state['files'].items() if n not in aside and path(repo, n).is_file() and hashlib.sha256(path(repo, n).read_bytes()).hexdigest() != e['sha']
                   and not (n in JSON_FILES and stripped(n, path(repo, n).read_bytes()) is not None)]  # valid JSON is merged, not kept
         intact = [n for n in edited if n == '.codex/config.toml' and codex_block_current(root, path(repo, n).read_bytes())]  # customized, but ws's own entry is intact
@@ -1293,7 +1320,7 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
         if additions and (incomplete or newer):  # no refresh below, so do not commit a selection we cannot install
             raise core.WsError(f"Could not add {', '.join(additions)}. Resolve the setup warning above and retry with --assistants {','.join(selected)}.")
         refresh_for = [c for c in wanted if c not in blocked] if blocked else selected  # a client whose file ws cannot read is left out of the merge
-        refreshed = refresh(repo, root, state, yes, dry_run, keep=edited, current=intact, selected=refresh_for, diff=diff) if not incomplete and not newer and (repairs or state.get('kit_version') != core.kit_meta()['version'] or state.get('hook_packs', []) != hook_packs(root) or state.get('plugin', False) != claude_plugin_enabled(repo, state.get('claude_config_dir', '')) or (claude_dir() and state.get('claude_config_dir', '') != claude_dir()) or customized or additions or _stale_here(root, repo)) else []
+        refreshed = refresh(repo, root, state, yes, dry_run, keep=edited, current=intact, selected=refresh_for, diff=diff) if not incomplete and not newer and (repairs or state.get('kit_version') != core.kit_meta()['version'] or state.get('hook_packs', []) != hook_packs(root) or state.get('plugin', False) != claude_plugin_enabled(repo, state.get('claude_config_dir', '')) or (claude_dir() and state.get('claude_config_dir', '') != claude_dir()) or customized or additions or set(RETIRED) & set(state['files']) or _stale_here(root, repo)) else []
         if refreshed is None: return None
         if additions and not dry_run:
             state['assistants'] = list(dict.fromkeys(previous_clients + additions))
