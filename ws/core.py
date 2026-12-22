@@ -993,10 +993,17 @@ def codebase_map(root, repo=None, allow_external=False):
 MISSING_WS_GUARD = re.compile(r' \|\| \{ r=\$\?; \[ -f .+ \] \|\| exit 1; exit \$r; \}$')
 
 
+_PLAIN_PROGRAM = re.compile(r'(?!~)[A-Za-z0-9_.:/\\~-]+')  # Git Bash and PowerShell both run it unquoted
+
+
 def hook_command(arguments, suffix, client):
     """One hook command line. A removed ws makes python exit 2, which blocks Claude Code; the tail turns that into a warning (1).
-    Not on Windows: without Git Bash, Claude Code runs hooks in PowerShell, which cannot parse the tail."""
+    On Windows Claude Code runs hooks in Git Bash, or in PowerShell without it. PowerShell parses neither the tail nor a
+    command that begins with a quote, so there is no tail, and the program is written bare or behind the encoded launcher."""
     if needs_encoded_launcher(arguments): return encoded_hook_command(arguments + suffix)
+    if client == 'claude' and WINDOWS:  # other clients keep their bytes: a changed hook asks for trust again
+        if not _PLAIN_PROGRAM.fullmatch(arguments[0]): return encoded_hook_command(arguments + suffix)
+        return ' '.join([arguments[0].replace('\\', '/'), command_line(arguments[1:]), *suffix])  # Git Bash eats bare backslashes
     command = command_line(arguments) + ' ' + ' '.join(suffix)
     return command + ' || { r=$?; [ -f ' + command_line(arguments[1:2]) + ' ] || exit 1; exit $r; }' if client == 'claude' and not WINDOWS else command
 

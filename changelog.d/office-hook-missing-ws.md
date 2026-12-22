@@ -1,1 +1,1 @@
-Fixed: if `ws` is uninstalled before `ws start --undo`, the hooks left for Claude Code now warn instead of blocking prompts, tool calls and stops on macOS and Linux (Windows hooks are unchanged); run `ws start` once in each repo to update older hooks.
+Fixed: if `ws` is uninstalled before `ws start --undo`, the hooks left for Claude Code now warn instead of blocking prompts, tool calls and stops on macOS and Linux; on Windows the Claude Code hooks are now written so they also start when Git Bash is not installed. Run `ws start` once in each repo to update older hooks.

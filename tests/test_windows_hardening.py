@@ -311,10 +311,10 @@ class WindowsHookQuotingTests(unittest.TestCase):
                     self.assertTrue(all(c not in command for c in '$`!%'), command)
                     self.assertEqual(core.encoded_hook_args(command.split())[3], str(root))
 
-    def test_ordinary_windows_paths_keep_the_quoted_command(self):
+    def test_ordinary_windows_paths_need_no_encoded_launcher(self):
         with mock.patch.object(core, 'WINDOWS', True), mock.patch.object(core, 'python_command', return_value='C:\\Python\\python.exe'):
             command = core.memory_hooks(Path('C:/Users/me/work space'), 'claude')['hooks']['SessionStart'][0]['hooks'][0]['command']
-        self.assertTrue(command.startswith('"C:\\Python\\python.exe"'), command)
+        self.assertTrue(command.startswith('C:/Python/python.exe "'), command)
 
     def test_posix_is_untouched(self):
         with mock.patch.object(core, 'WINDOWS', False):

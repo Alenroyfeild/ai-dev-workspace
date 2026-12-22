@@ -2,14 +2,16 @@
 import io
 import json
 import os
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest import mock
 from test_ws import Base
-from ws import core, repo as repo_setup, upgrade
+from ws import core, guards, repo as repo_setup, upgrade
 
 
 def commands(data):
@@ -64,6 +66,7 @@ class HookLauncherTests(unittest.TestCase):
                 for command in commands(data):
                     self.assertEqual(bool(core.MISSING_WS_GUARD.search(command)), not windows, command)
                     self.assertEqual('||' in command, not windows, command)
+                    self.assertFalse(windows and command.startswith('"'), command)
                     self.assertIsNotNone(repo_setup._ws_hook_parts(command), command)
                 settings.write_text(json.dumps(data))
                 self.assertFalse(repo_setup._outdated_here(repo))  # what ws writes now is never "old"
@@ -110,16 +113,120 @@ class OldHookRefreshTests(Base):
         self.assertEqual(claude.read_bytes(), after)
 
 
+class WindowsHookTextTests(unittest.TestCase):
+    """What ws writes for Claude on Windows: a command that PowerShell and Git Bash both start."""
+    PLAIN = (r'C:\Users\me\venv\Scripts\python.exe', r'C:\Users\ME~1\py\python.exe')
+    OTHER = (r'C:\Program Files\Python312\python.exe', r'C:\100%\python.exe', r'~\py\python.exe', r'C:\Jürgen\python.exe',
+             r'C:\py (x86)\python.exe')
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(); self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name).resolve()
+        self.root = self.base / 'mem'; self.root.mkdir()
+        (self.root / 'workspace.json').write_text(json.dumps({'packs': ['guards']}), encoding='utf-8')
+
+    def windows(self, python):
+        for patch in (mock.patch.object(core, 'WINDOWS', True), mock.patch.object(core, 'python_command', return_value=python)):
+            patch.start(); self.addCleanup(patch.stop)
+        data = core.memory_hooks(self.root, 'claude')
+        data['hooks'].update(core.pack_hooks(self.root, 'claude'))
+        return data
+
+    def recognized(self, data):
+        for command in commands(data):
+            self.assertIsNotNone(repo_setup._ws_hook_parts(command), command)
+        for event in ('SessionStart', 'PreCompact', 'Stop', 'UserPromptSubmit'):  # upgrade replaces the memory hooks
+            command = data['hooks'][event][0]['hooks'][0]['command']
+            self.assertTrue(upgrade.managed_command(command), command)
+        self.assertTrue(guards._is_guard_command(data['hooks']['PreToolUse'][0]['hooks'][0]['command']))
+        self.assertEqual(repo_setup.stripped('.claude/settings.local.json', json.dumps(data)), {})  # undo takes them out
+        repo = self.base / 'app'; (repo / '.claude').mkdir(parents=True, exist_ok=True)
+        (repo / repo_setup.LINK).write_text(json.dumps({'files': {'.claude/settings.local.json': {}}}), encoding='utf-8')
+        (repo / '.claude/settings.local.json').write_text(json.dumps(data), encoding='utf-8')
+        self.assertFalse(repo_setup._outdated_here(repo))
+        return repo
+
+    def test_a_plain_program_path_is_written_bare_with_forward_slashes(self):
+        for python in self.PLAIN:
+            with self.subTest(python):
+                data = self.windows(python)
+                for command in commands(data):
+                    self.assertTrue(command.startswith(python.replace('\\', '/') + ' "'), command)
+                self.recognized(data)
+
+    def test_any_other_program_path_uses_the_encoded_launcher(self):
+        for python in self.OTHER:
+            with self.subTest(python):
+                data = self.windows(python)
+                for command in commands(data):
+                    self.assertTrue(command.startswith('powershell.exe -'), command)
+                    self.assertEqual(core.encoded_hook_args(command.split())[0], python)
+                self.recognized(data)
+
+    def test_a_program_ws_runs_under_stays_recognized_with_forward_slashes(self):
+        data = self.windows(r'C:\py\python3.13t.exe')
+        for command in commands(data): self.assertIsNotNone(repo_setup._ws_hook_parts(command), command)
+
+    def test_other_clients_keep_the_quoted_command(self):
+        with mock.patch.object(core, 'WINDOWS', True), mock.patch.object(core, 'python_command', return_value=self.PLAIN[0]):
+            for client in ('codex', 'cursor', 'gemini'):
+                for command in commands(core.memory_hooks(self.root, client)):
+                    self.assertTrue(command.startswith(f'"{self.PLAIN[0]}" "'), command)
+
+    def test_the_old_quoted_claude_hook_is_old_and_a_users_own_hook_is_not_ours(self):
+        data = self.windows(self.PLAIN[0])
+        repo = self.recognized(data)
+        old = core.command_line([self.PLAIN[0], str(core.KIT / 'bin/ws'), '--workspace-root', str(self.root)]) + ' brief --hook'
+        data['hooks']['SessionStart'][0]['hooks'][0]['command'] = old
+        (repo / '.claude/settings.local.json').write_text(json.dumps(data), encoding='utf-8')
+        self.assertTrue(repo_setup._outdated_here(repo))
+        for own in ('C:/py/python.exe "C:/mine/lint.py" --hook', 'powershell.exe -NoProfile -Command "echo hi"',
+                    'powershell.exe -NoLogo -NoProfile -NonInteractive -EncodedCommand ZQBjAGgAbwA=', 'C:/py/python.exe C:/mine/bin/ws-lint --workspace-root C:/x brief'):
+            self.assertIsNone(repo_setup._ws_hook_parts(own), own)
+            self.assertFalse(upgrade.managed_command(own), own)
+
+
+def git_bash():
+    """bash.exe of Git for Windows, found next to git.exe (not the WSL launcher in System32), or None."""
+    git = shutil.which('git')
+    for folder in list(Path(git).resolve().parents)[:3] if git else []:
+        if (folder / 'bin/bash.exe').is_file(): return str(folder / 'bin/bash.exe')
+
+
 @unittest.skipUnless(os.name == 'nt', 'needs Windows PowerShell')
-class PowerShellHookTests(Base):
-    def test_session_start_hook_starts_in_powershell_and_prints_the_brief(self):
-        python = core.python_command()
-        if ' ' in python: self.skipTest('a quoted program path cannot start in PowerShell')
-        command = core.memory_hooks(self.root, 'claude')['hooks']['SessionStart'][0]['hooks'][0]['command']
-        # ws quotes the program path and PowerShell only runs a bare one there (also true of 0.4.1).
-        command = command.replace(f'"{python}"', python, 1)
-        payload = json.dumps({'hook_event_name': 'SessionStart', 'cwd': str(self.root)})
-        run = subprocess.run(['powershell.exe', '-NoProfile', '-NonInteractive', '-Command', command],
-                             input=payload, capture_output=True, text=True, timeout=60)
+class WindowsShellHookTests(Base):
+    """The SessionStart command exactly as generated, started by the two shells Claude Code uses on Windows."""
+
+    def command(self, python=None):
+        with mock.patch.object(core, 'python_command', return_value=python or core.python_command()):
+            return core.memory_hooks(self.root, 'claude')['hooks']['SessionStart'][0]['hooks'][0]['command']
+
+    def run_in(self, shell, command):
+        start = ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command'] if shell == 'powershell' else [shell, '-c']
+        return subprocess.run([*start, command], input=json.dumps({'hook_event_name': 'SessionStart', 'cwd': str(self.root)}),
+                              capture_output=True, encoding='utf-8', errors='replace', timeout=60)
+
+    def check(self, shell, command):
+        run = self.run_in(shell, command)
         self.assertEqual(run.returncode, 0, command + '\n' + run.stdout + run.stderr)
         self.assertIn('No in-progress task', run.stdout)
+
+    def test_powershell_starts_it(self):
+        self.check('powershell', self.command())
+
+    def test_git_bash_starts_it(self):
+        if not (bash := git_bash()): self.skipTest('Git Bash not found')
+        self.check(bash, self.command())
+
+    def test_control_the_quoted_form_of_0_4_1_does_not_start_in_powershell(self):
+        arguments = [core.python_command(), str(core.KIT / 'bin/ws'), '--workspace-root', str(self.root)]
+        run = self.run_in('powershell', core.command_line(arguments) + ' brief --hook')
+        self.assertNotIn('No in-progress task', run.stdout)
+
+    def test_a_program_path_with_a_space_starts(self):
+        venv = self.root.parent / 'py with space'
+        subprocess.run([sys.executable, '-m', 'venv', '--without-pip', str(venv)], check=True, capture_output=True, timeout=120)
+        command = self.command(str(venv / 'Scripts' / 'python.exe'))
+        self.assertTrue(command.startswith('powershell.exe '), command)
+        self.check('powershell', command)
+        if bash := git_bash(): self.check(bash, command)

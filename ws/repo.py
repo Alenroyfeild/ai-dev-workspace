@@ -549,7 +549,8 @@ def _ws_hook_parts(command, *, diagnose=False):
         idx = parts.index('--workspace-root')
         if not diagnose and idx + 1 >= len(parts): return None
         interpreter = re.split(r'[\\/]', parts[0])[-1]
-        if parts[0] != core.python_command() and not re.fullmatch(r'(?:python(?:w|[0-9.]+)?|pypy[0-9.]*|py)(?:\.exe)?', interpreter, re.I):
+        ours = core.python_command()  # Claude's Windows hooks spell it with forward slashes
+        if (parts[0].replace('\\', '/') != ours.replace('\\', '/') if core.WINDOWS else parts[0] != ours) and not re.fullmatch(r'(?:python(?:w|[0-9.]+)?|pypy[0-9.]*|py)(?:\.exe)?', interpreter, re.I):
             # A missing custom launcher is diagnostic evidence, never removal authority.
             launcher = Path(parts[0])
             if not diagnose or not launcher.is_absolute() or launcher.exists() or shutil.which(parts[0]): return None
@@ -678,7 +679,7 @@ def _stale_here(root, repo):
 
 def _outdated_here(repo):
     """This repo's ws-written hooks run another installed copy (for example pipx, then uv tool), or are a Claude hook
-    exactly as an older ws wrote it, without the missing-ws guard: ws start rewrites them (not on Windows, which gets no guard)."""
+    as an older ws wrote it (no missing-ws guard; on Windows a quoted program, which PowerShell cannot start): ws start rewrites them."""
     try: names = [n for n in load(repo)['files'] if n in HOOK_FILES]
     except (OSError, ValueError, core.WsError): return False
     mine = (core.KIT / 'bin/ws').resolve()
@@ -688,7 +689,8 @@ def _outdated_here(repo):
         for command in _strings(data.get('hooks') if isinstance(data, dict) else None):
             parts = _ws_hook_parts(command)
             if parts and Path(parts[1]).name == 'ws' and Path(parts[1]).exists() and Path(parts[1]).resolve() != mine: return True
-            if parts and not core.WINDOWS and name == '.claude/settings.local.json' and command.endswith(('--hook', '--client claude', '--client "claude"')): return True
+            old = command.startswith('"') if core.WINDOWS else command.endswith(('--hook', '--client claude', '--client "claude"'))
+            if parts and name == '.claude/settings.local.json' and old: return True
     return False
 
 
