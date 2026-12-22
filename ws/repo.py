@@ -1436,7 +1436,7 @@ def own_workspace_note(repo, own):
           + '\n'.join('  ' + command for command in commands), file=sys.stderr)
 
 
-def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=None, no_import=False, delete_memory=False, assistants=None, diff=False):
+def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=None, no_import=False, delete_memory=False, assistants=None, diff=False, approved=None):
     if delete_memory and not remove: raise core.WsError('Use --delete-memory only with --undo.')
     if remove and dry_run: raise core.WsError('Use --undo or --dry-run separately.')
     selected = None
@@ -1474,18 +1474,20 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
             repair_plan(repo, root, state, clients, quiet=not dry_run and not diff)
             # A repair imports only what this run asks for: --memory-dir, or a yes to its own question.
             importing = bool(memory_dir) and not no_import
-            if importing: memory_import.preview(repo, memory_dir, dry_run=dry_run)
+            ours = [repo / n for n in state['files']]  # ws's own files leave with the undo: never an import source
+            rows = memory_import.preview(repo, memory_dir, dry_run=dry_run, skip=ours) if importing else []
             if dry_run or not confirm(yes, dry_run): return None
             if not importing and not no_import and state.get('import_memory') is True:
                 if yes: print('This repair imports no memory; to import it, run `ws start --undo`, then `ws start`.', file=sys.stderr)
-                elif memory_import.preview(repo):
+                elif rows := memory_import.preview(repo, skip=ours):
                     print('Also import these files into private memory? The repair works without it. [y/N] ', end='', file=sys.stderr)
                     try: importing = _answer('the repair was not applied') in ('y', 'yes')
                     except EOFError: print(file=sys.stderr)
+            if importing: memory_import.unchanged(repo, memory_dir, rows, ours)  # before the undo: a refusal changes nothing
             undone = undo(repo, state)
             if undone.get('partial'):
                 print('Setup is incomplete or local files changed; review them before using this recovery:\n' + reconnect_text(repo, state), file=sys.stderr); return undone
-            return start(True, False, root, False, memory_dir, not importing, assistants=','.join(clients), diff=diff)
+            return start(True, False, root, False, memory_dir, not importing, assistants=','.join(clients), diff=diff, approved=rows if importing else None)
         task = branch_task(root, repo, current)
         if not core.task_path(root, task).exists(): task = ''
         plugin_now = claude_plugin_enabled(repo, state.get('claude_config_dir', ''))
@@ -1612,7 +1614,8 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
         for name in sorted(outside): print('  ' + str(root / name), file=sys.stderr)
     else:  # the private files are ws's own; --dry-run lists each one
         print(f'  plus {len(outside)} private workspace files (ws start --dry-run lists them)', file=sys.stderr)
-    imports = [] if no_import else memory_import.preview(repo, memory_dir, dry_run=dry_run)
+    # A repair hands on the rows its user approved; apply() writes their stored text and never reads the sources again.
+    imports = approved if approved is not None else [] if no_import else memory_import.preview(repo, memory_dir, dry_run=dry_run)
     unset = 'nothing was set up' + (f'. To set up without importing, run `{_rerun(selected, workspace and root, None, True)}`' if imports else '')
     try: agreed = confirm(yes, dry_run, bool(imports), outcome=unset)
     except core.WsError:  # the input ended at the question
@@ -1621,7 +1624,7 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
         if not dry_run: print('N' + unset[1:] + '.', file=sys.stderr)
         if older: own_workspace_note(repo, root)
         return None
-    memory_import.verify(imports)
+    if approved is None: memory_import.verify(imports)  # approved rows were checked before the undo
     if 'codex' in clients and '.codex/config.toml' not in desired and not core.client_connected(root, 'codex', global_only=True) and not path(repo, '.codex/config.toml').is_file(): raise core.WsError('Codex config disappeared during confirmation; retry ws start.')
     if path(repo, LINK).exists(): raise core.WsError('Setup record appeared during confirmation; keep it safe and review before ws start.')
     if any((path(repo, n).read_bytes() if path(repo, n).exists() else None) != data for n, data in before.items()): raise core.WsError('Local config changed during confirmation; review it before retrying.')
