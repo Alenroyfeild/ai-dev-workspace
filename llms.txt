@@ -36,7 +36,7 @@ Commands beyond the core list are Experimental and may change or be removed. Exp
 
 Labels in the release sections below are as published in that release; the current split between the 1.0 promise and Experimental is in the sections above.
 
-- The tutorial builds its demo repo in a fresh temporary folder instead of an existing one; it shows the real `ws start` setup output.
+- The tutorial builds its demo repo in a fresh temporary folder instead of an existing one.
 - The tutorial's first step and two guides' try-it blocks clear inherited `GIT_` variables and `WS_ROOT` and stop unless Git is using the new demo repo; the guides and the framework example stop if a temp folder cannot be made.
 - The no-pipx install stops without changing anything if `~/.ws` already exists.
 - The tutorial explains what to do when `ws start` reports `configured (CLI not found)`.

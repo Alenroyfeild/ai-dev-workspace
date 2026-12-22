@@ -6,7 +6,7 @@ This release makes the tutorial safer to run and says more plainly what `ws` doe
 
 ### Fixed
 
-- The tutorial now creates its demo repo in a fresh temporary folder instead of an existing one and shows the real `ws start` setup output ("configured", not "connected"). The README opening, plugin and package descriptions and a new [install-by-client guide](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/INSTALL-BY-CLIENT.md) say more plainly what `ws` does and where it is verified, and the README lists the fewer-tokens guide.
+- The tutorial now creates its demo repo in a fresh temporary folder instead of an existing one. The README opening, plugin and package descriptions and a new [install-by-client guide](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/INSTALL-BY-CLIENT.md) say more plainly what `ws` does and where it is verified.
 - The tutorial's first step and the try-it blocks in two guides clear every inherited `GIT_` variable and `WS_ROOT`, and stop unless Git is using the new demo repo; the guides and the framework example stop if a temp folder cannot be made.
 - The no-pipx install stops without changing anything if `~/.ws` already exists.
 - The tutorial explains what to do when `ws start` reports `configured (CLI not found)` for an assistant.
