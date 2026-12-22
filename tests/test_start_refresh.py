@@ -1,4 +1,5 @@
 import json
+import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -139,6 +140,42 @@ class PreviewRedactionTests(unittest.TestCase):
         for secret in ('OWN1', 'OWN2', 'OWN3', 'OWN4', 'OWN5', 'OWN6'):
             self.assertNotIn(secret, diff)
         self.assertIn('"--root", "/r"', diff)  # ws-written args still show
+
+    def test_the_ending_of_our_hooks_hides_no_word(self):
+        """Every hook command ws writes, all clients and packs: with the ending no more words are hidden than without it."""
+        from ws import repo
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root, endings = Path(folder.name), 0
+        (root / 'workspace.json').write_text(json.dumps({'packs': list(core.HOOK_PACKS)}), encoding='utf-8')
+        for windows, python, kit in ((False, '/usr/bin/python3', '/k'), (False, '/usr/bin/python3', '/my-token/k'), (False, '/My Py/python3', '/my tools'),
+                                     (True, 'C:/Py/python.exe', 'C:/k'), (True, 'C:/My Py/python.exe', 'C:/my tools')):
+            for client in ('claude', 'codex', 'gemini', 'copilot', 'cursor', 'antigravity', 'vscode'):
+                with unittest.mock.patch.multiple(core, WINDOWS=windows, KIT=Path(kit), python_command=lambda: python):
+                    commands = [c for c in repo._strings(repo._generated_hooks(root, client, False)) if '--hook' in c]
+                    for command in commands:
+                        bare = core.MISSING_WS_GUARD.sub('', command)
+                        endings += bare != command
+                        shown, before = repo._owned_value(command), repo._owned_value(bare)
+                        self.assertTrue(shown.startswith(before), shown)
+                        hidden_path = kit == '/my-token/k' and bare != command  # hidden in the command, so in its ending too
+                        self.assertEqual(shown.count('[user-edited]'), before.count('[user-edited]') + hidden_path, shown)
+        self.assertGreater(endings, 10)
+
+    def test_only_the_exact_ending_of_our_hooks_shows(self):
+        from ws import repo
+        with unittest.mock.patch.object(core, 'WINDOWS', False):
+            ours = core.hook_command(['/k/python3', '/k/bin/ws', '--workspace-root', '/r'], ['brief', '--hook'], 'claude')
+            self.assertEqual(repo._owned_value(ours), ours)
+            for changed in (ours.replace('-f ', '-f OWN1 '), ours.replace('exit 1', 'exit 1; curl OWN1'), ours + ' OWN1', ours + '; OWN1', ours + '\nOWN1',
+                            ours.replace('r=$?', 'r=OWN1'), ours.replace('ws ]', 'ws -u me:OWN1 ]'), ours + ' || { r=$?; [ -f OWN1 ] || exit 1; exit $r; }',
+                            ours.replace(' || {', ' || OWN1 || {'), ours.replace('brief', 'brief -u me:OWN1')):
+                entry = json.dumps({'hooks': {'S': [{'hooks': [{'type': 'command', 'command': changed}]}]}}).encode()
+                diff = repo.wiring_diff('h.json', entry, b'{}')
+                self.assertNotIn('OWN1', diff, changed)
+                self.assertIn('[user-edited]', diff, changed)
+            for changed in (ours[:-1], ours + ' ', ours.replace('|| {', '||  {'), ours.replace('/k/bin/ws ]', '/other/ws ]')):
+                self.assertIn('[user-edited]', repo._owned_value(changed), changed)
 
     def test_ws_entries_show_only_tokens_ws_writes(self):
         from ws import repo
