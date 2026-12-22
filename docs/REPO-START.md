@@ -2,11 +2,12 @@
 
 Not ready to wire a repo? `ws demo` shows the save-and-resume loop offline in a sandbox it removes afterwards, and `ws start --dry-run` lists what setup would write without writing it.
 
-Run `ws start` inside the Git checkout. It previews every repo/private-workspace
-file, asks once, and stores memory in ~/.ai-dev-workspace/<repo-name>. Use
+Run `ws start` inside the Git checkout. It previews each repo file it would write and
+only counts the private workspace files (`ws start --dry-run` lists them), asks once,
+and stores memory in ~/.ai-dev-workspace/<repo-name>. Use
 `--workspace <dir>` to choose another external folder, or `--yes` for scripts.
 The current branch names the automatically claimed task. Run it again for status.
-New task IDs use a portable, shortened branch name, with a hash suffix only on collision. Existing branch tasks keep their IDs and saved text. Next action stays empty until you save a real checkpoint; setup does not count as remembered work.
+`ws start` names the task for the current branch after it: characters such as `/` become `-`, long names are cut at 80 characters, and a hash suffix is added only if that name is already taken (`fix/login-bug` gets `fix-login-bug`). A branch you switch to after setup gets its task later, when an assistant session starts there or your first `ws remember` or `ws checkpoint` creates it; that ID is `BR-` plus a 10-character hash, and running `ws start` again does not create it. Existing branch tasks keep their IDs and saved text. Next action stays empty until you save a real checkpoint; setup does not count as remembered work.
 
 Claude gets .claude/rules/ai-dev-workspace.md, settings.local.json and a project
 .mcp.json; Codex gets project hooks. Git's local info/exclude keeps all repo

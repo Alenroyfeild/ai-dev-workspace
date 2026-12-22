@@ -207,8 +207,10 @@ This removes unchanged managed repo wiring. If you want to reconnect later, use 
 
 ## Remove it
 
-- In each repo: `ws start --undo` (removes the repo files; your memory stays).
-- The program: `pipx uninstall ai-dev-workspace` (or `pip uninstall ai-dev-workspace`).
+Do the steps in this order.
+
+- First, in every repo you connected: `ws start --undo` (removes the repo files; your memory stays). The hooks `ws` wrote there run the installed program, so removing the program first leaves them pointing at a program that is gone.
+- Then the program: `pipx uninstall ai-dev-workspace` (or `pip uninstall ai-dev-workspace`).
 - Saved memory: delete the private folder yourself, `~/.ai-dev-workspace/<name>`.
 
 Next: [SETUP.md](SETUP.md) for connecting each assistant, [CONCEPTS.md](CONCEPTS.md) for tasks and claims.
