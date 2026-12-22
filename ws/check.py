@@ -2,6 +2,7 @@
 import codecs
 import collections
 import datetime
+import functools
 import glob
 import os
 import re
@@ -68,6 +69,75 @@ def _is_open(text):
     return depth > 0
 
 
+class _Seams:
+    """What one redaction function sees across lone CRs and line ends."""
+
+    def __init__(self, redact):
+        self.redact = redact
+        self.carry = ''  # Redacted context across lone CRs, with those CRs removed.
+        self.line_tail = ''  # Redacted context across LF/CRLF, with whitespace preserved.
+        self.continuing = False
+        self.quoted_field = False
+        self.env_quote = ''
+
+    def frames(self, safe):
+        """Keep whole-text redaction, then check the CR seams on the remaining text: (shown, ending) for each frame."""
+        shown = self.redact(safe)
+        # An unfinished .env quote might close in the next progress frame. The
+        # first frame is about to be written, so hide it before reading further.
+        body = safe.rstrip('\r\n')
+        ending = safe[len(body):]
+        quote = self.env_quote
+        self.env_quote = ''
+        if ending == '\r':
+            prefix = self.line_tail or (self.carry + '\r' if self.carry else '')
+            opened = _OPEN_ENV_RE.search(prefix + body)
+            if quote and quote not in body:
+                self.env_quote = quote
+            elif opened:
+                self.env_quote = opened[1] or opened[2]
+        flat = _LONE_CR_RE.sub('', shown)
+        if quote or self.env_quote or (flat != shown and self.redact(flat) != flat):
+            shown = '[REDACTED]' + ending
+        return [self._redact_segment(frame) for frame in _CR_FRAME_RE.split(shown) if frame]
+
+    def _redact_segment(self, shown):
+        body = shown.rstrip('\r\n')
+        ending = shown[len(body):]
+        # Preserve enough context before a long whitespace run to recognize a
+        # credential label and its opening quote.
+        start = max(0, len(self.carry.rstrip()) - SEAM_WINDOW)
+        window = self.carry[start:]
+        if _LONG_START_RE.search(self.carry[:start]) or _URL_USER_RE.search(self.carry):
+            window = self.carry
+        tail = body if _LONG_START_RE.search(window) else body[:SEAM_AFTER]
+        cr_joined = window + tail
+        found = bool(window and self.redact(cr_joined) != cr_joined)
+        # An opening quote followed by padding is still waiting for its value.
+        found |= self.quoted_field and _SECRET_CHAR_RE.match(body.lstrip()) is not None
+        # Track the rendered end, so a run remains hidden through multiple CR rewrites.
+        found |= self.continuing and _SECRET_CHAR_RE.match(body) is not None
+        # Whole-text redaction also recognizes headers whose whitespace crosses
+        # LF or CRLF. Keep that separator in the detection context.
+        if self.line_tail:
+            neighbors = self.line_tail + window + body
+            found |= self.redact(neighbors) != neighbors
+        result = '[REDACTED]' if found else body
+        self.continuing = ending == '\r' and result.endswith('[REDACTED]')
+        self.quoted_field = ending == '\r' and (
+            (self.quoted_field and not body.strip())
+            or bool(_OPEN_FIELD_QUOTE_RE.search(body.rstrip()) or _OPEN_FIELD_QUOTE_RE.search(cr_joined.rstrip()))
+        )
+        if ending.endswith('\n') and not found:
+            context = (self.line_tail + window + body).rstrip()
+            prefix = _LINE_FIELD_RE.search(context[-SEAM_WINDOW:])
+            self.line_tail = prefix[0] + '\n' if prefix else ''
+        elif ending != '\r' or found:
+            self.line_tail = ''
+        self.carry = (self.carry + body)[-CARRY_CAP:] if ending == '\r' else ''
+        return result, ending
+
+
 class _Redactor:
     """Redact streamed text with core.redact + strip_private. Those work on a whole text, and every pattern except
     two is confined to one line, so complete lines are redacted one by one. The two multi-line ones (private-key
@@ -77,11 +147,11 @@ class _Redactor:
     def __init__(self):
         self.pending = ''
         self.dropping = False
-        self.carry = ''  # Redacted context across lone CRs, with those CRs removed.
-        self.line_tail = ''  # Redacted context across LF/CRLF, with whitespace preserved.
-        self.continuing = False
-        self.quoted_field = False
-        self.env_quote = ''
+        # Two views of the same output; a frame is hidden when either hides it. The first reads context redacted without
+        # core's added spans, so a label glued after a token still counts for the value on the next line or CR segment.
+        views = functools.lru_cache(maxsize=4)(lambda text: core.redact_views(text))  # both mostly ask for the same text
+        self.earlier = _Seams(lambda text: views(text)[0])
+        self.full = _Seams(lambda text: views(text)[1])
 
     def feed(self, line):
         if self.dropping: return ''
@@ -99,62 +169,11 @@ class _Redactor:
         return self._redact(text)
 
     def _redact(self, text):
-        """Keep whole-text redaction, then check the CR seams on the remaining text."""
         safe = core.strip_private(text)
-        shown = core.redact(safe)
-        # An unfinished .env quote might close in the next progress frame. The
-        # first frame is about to be written, so hide it before reading further.
-        body = safe.rstrip('\r\n')
-        ending = safe[len(body):]
-        quote = self.env_quote
-        self.env_quote = ''
-        if ending == '\r':
-            prefix = self.line_tail or (self.carry + '\r' if self.carry else '')
-            opened = _OPEN_ENV_RE.search(prefix + body)
-            if quote and quote not in body:
-                self.env_quote = quote
-            elif opened:
-                self.env_quote = opened[1] or opened[2]
-        flat = _LONE_CR_RE.sub('', shown)
-        if quote or self.env_quote or (flat != shown and core.redact(flat) != flat):
-            shown = '[REDACTED]' + ending
-        return ''.join(self._redact_segment(frame) for frame in _CR_FRAME_RE.split(shown) if frame)
-
-    def _redact_segment(self, shown):
-        body = shown.rstrip('\r\n')
-        ending = shown[len(body):]
-        # Preserve enough context before a long whitespace run to recognize a
-        # credential label and its opening quote.
-        start = max(0, len(self.carry.rstrip()) - SEAM_WINDOW)
-        window = self.carry[start:]
-        if _LONG_START_RE.search(self.carry[:start]) or _URL_USER_RE.search(self.carry):
-            window = self.carry
-        tail = body if _LONG_START_RE.search(window) else body[:SEAM_AFTER]
-        cr_joined = window + tail
-        found = bool(window and core.redact(cr_joined) != cr_joined)
-        # An opening quote followed by padding is still waiting for its value.
-        found |= self.quoted_field and _SECRET_CHAR_RE.match(body.lstrip()) is not None
-        # Track the rendered end, so a run remains hidden through multiple CR rewrites.
-        found |= self.continuing and _SECRET_CHAR_RE.match(body) is not None
-        # Whole-text redaction also recognizes headers whose whitespace crosses
-        # LF or CRLF. Keep that separator in the detection context.
-        if self.line_tail:
-            neighbors = self.line_tail + window + body
-            found |= core.redact(neighbors) != neighbors
-        result = '[REDACTED]' if found else body
-        self.continuing = ending == '\r' and result.endswith('[REDACTED]')
-        self.quoted_field = ending == '\r' and (
-            (self.quoted_field and not body.strip())
-            or bool(_OPEN_FIELD_QUOTE_RE.search(body.rstrip()) or _OPEN_FIELD_QUOTE_RE.search(cr_joined.rstrip()))
-        )
-        if ending.endswith('\n') and not found:
-            context = (self.line_tail + window + body).rstrip()
-            prefix = _LINE_FIELD_RE.search(context[-SEAM_WINDOW:])
-            self.line_tail = prefix[0] + '\n' if prefix else ''
-        elif ending != '\r' or found:
-            self.line_tail = ''
-        self.carry = (self.carry + body)[-CARRY_CAP:] if ending == '\r' else ''
-        return result + ending
+        earlier, full = self.earlier.frames(safe), self.full.frames(safe)
+        if [ending for _, ending in earlier] != [ending for _, ending in full]:  # one view hid a line break: hide it all
+            return '[REDACTED]' + (earlier[-1][1] if earlier else '')  # no line end the earlier view did not print
+        return ''.join(('[REDACTED]' if '[REDACTED]' == old else new) + ending for (old, ending), (new, _) in zip(earlier, full))
 
 
 _LONE_CR_RE = re.compile(r'\r(?!\n)')

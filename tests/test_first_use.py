@@ -47,6 +47,22 @@ class FirstUseTests(unittest.TestCase):
         self.assertIn('untrack', err)
         self.assertNotIn('--assistants', err)
 
+    def test_tracked_file_in_a_second_worktree_keeps_the_shared_memory(self):
+        self.commit('.mcp.json', '{}\n')
+        subprocess.run(['git', 'commit', '-qm', 'mcp'], check=True)
+        self.start_ok('--yes', '--assistants', 'codex')
+        shared = core.find_root(self.repo)
+        second = self.repo.parent / 'second'
+        subprocess.run(['git', 'worktree', 'add', '-q', str(second), '-b', 'other'], check=True)
+        os.chdir(second)
+        code, _, err = self.start('--yes')
+        self.assertEqual(code, 2, err)
+        self.assertEqual(self.printed(err), ['--assistants', 'codex'])
+        self.start_ok('--yes', *self.printed(err))
+        self.assertEqual(core.find_root(second), shared)
+        self.start_ok('--undo')
+        os.chdir(self.repo)
+
     def test_taken_workspace_prints_a_ready_command_for_a_free_folder(self):
         taken = self.home / "it's a private memory"
         for folder in (taken, taken.with_name(taken.name + '-2')):

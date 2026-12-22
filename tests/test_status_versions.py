@@ -99,6 +99,7 @@ class StatusVersionsTests(TestCase):
         self.edit(record, complete=False)
         interrupted = self.versions(root)['repos'][0]
         self.assertEqual(interrupted['state'], 'interrupted')
+        self.assertEqual(interrupted['next'], 'ws start --no-import')
         self.follow_start(interrupted['next'])
         self.assertEqual(self.versions(root)['repos'][0]['state'], 'match')
         local_file = self.repo / '.claude/rules/ai-dev-workspace.md'
