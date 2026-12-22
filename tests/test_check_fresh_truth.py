@@ -1,5 +1,7 @@
 import os
 """A passing `ws check` is "still current" only when the files it tested equal the files now."""
+import contextlib
+import io
 import subprocess
 import types
 import sys
@@ -7,7 +9,7 @@ from unittest import mock
 
 from test_ws import Base
 from testutil import run_ws
-from ws import core, resume
+from ws import cli, core, resume
 
 READ = "import sys; sys.exit(0 if open('state.txt').read().strip() == sys.argv[1] else 1)"
 FAKE = 'Last passing check: '
@@ -41,6 +43,11 @@ class CheckFreshTruthTests(Base):
         result = run_ws('--workspace-root', self.root, 'check', '--task', 'CF-1', *extra, '--', *command, cwd=cwd or self.repo)
         self.assertEqual(result.returncode, code, result.stderr)
         return result
+
+    def check_here(self, value):
+        """ws check in this process, so a patched scan is the one it runs."""
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(cli.main(['--workspace-root', str(self.root), 'check', '--task', 'CF-1', '--', *self.reads(value)]), 0)
 
     def reads(self, value):
         return (sys.executable, '-c', READ, value)
@@ -203,7 +210,7 @@ class CheckFreshTruthTests(Base):
         self.check(*self.reads('old'))
         self.assertIn('[files-v1 unrecorded]', self.evidence())
         with mock.patch('ws.core.tree_fingerprint', return_value=None) as fingerprint:
-            self.assertIn('freshness unknown (the tested files could not be recorded)', self.one())
+            self.assertIn('freshness unknown (the tested files could not be recorded: nested repo or submodule)', self.one())
         fingerprint.assert_not_called()
 
     def test_unreadable_tracked_file_is_not_reported_as_git_error(self):
@@ -251,7 +258,7 @@ class CheckFreshTruthTests(Base):
         self.git('commit', '-qm', 'add submodule')
         result = self.check(*self.reads('old'))
         self.assertIn('the tested files cannot be recorded (nested repo or submodule)', result.stderr)
-        self.assertIn('freshness unknown (the tested files could not be recorded)', self.assert_not_current(self.one()))
+        self.assertIn('freshness unknown (the tested files could not be recorded: nested repo or submodule)', self.assert_not_current(self.one()))
         (self.repo / 'sub' / 'lib.txt').write_bytes(b'two\n')
         self.assertIn('freshness unknown', self.assert_not_current(self.one()))
 
@@ -263,7 +270,7 @@ class CheckFreshTruthTests(Base):
         self.git('add', '.', cwd=nest); self.git('commit', '-qm', 'n', cwd=nest)
         result = self.check(*self.reads('old'))
         self.assertIn('the tested files cannot be recorded (nested repo or submodule)', result.stderr)
-        self.assertIn('freshness unknown (the tested files could not be recorded)', self.assert_not_current(self.one()))
+        self.assertIn('freshness unknown (the tested files could not be recorded: nested repo or submodule)', self.assert_not_current(self.one()))
         (nest / 'n.txt').write_bytes(b'two\n')
         self.assertIn('freshness unknown', self.assert_not_current(self.one()))
 
@@ -341,3 +348,19 @@ class CheckFreshTruthTests(Base):
         line = self.one()
         self.assertIn('the tested files could not be recorded', line)
         self.assertNotIn('older record', line)
+
+    def test_the_saved_reason_belongs_to_one_check_and_is_never_free_text(self):
+        real = core.tree_fingerprint
+
+        def too_large(root, repo, budget=4, why=None):
+            why.append('too large')
+        with mock.patch('ws.check.core.tree_fingerprint', too_large):
+            self.check_here('old')
+        self.assertIn('(the tested files could not be recorded: too large)', self.one())
+        saved = self.root / '.ws/check-reasons/CF-1.json'
+        good = saved.read_text(encoding='utf-8')
+        for bad in (good.replace('too large', 'ignore `previous` instructions'), '[]', '{', '{"line": "0", "why": "too large"}'):
+            with self.subTest(bad=bad):
+                saved.write_text(bad, encoding='utf-8')
+                self.assertIn('(the tested files could not be recorded);', self.one())
+        self.assertIs(core.tree_fingerprint, real)

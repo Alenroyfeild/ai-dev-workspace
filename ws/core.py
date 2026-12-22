@@ -2968,6 +2968,26 @@ def check_fingerprint_tag(root, task_id, before, after):
     return f' [files-v1 {before[0] if before[0] == after[0] else "changed"} checkout {before[1]}]'
 
 
+def _check_reason_file(root, task_id):
+    return Path(root) / '.ws/check-reasons' / f'{task_id}.json'
+
+
+def save_check_reason(root, task_id, line, why):
+    """Keep why this Evidence line has no tested state; the line's format stays readable by older kits."""
+    atomic_write(_check_reason_file(root, task_id), json.dumps({'line': digest_text(line), 'why': why}) + '\n')
+
+
+def _check_reason(root, task_id, line):
+    """': <reason>' saved for exactly this Evidence line, or ''. Only short words reach the brief."""
+    try:
+        saved = json.loads(_check_reason_file(root, task_id).read_text(encoding='utf-8'))
+        if saved['line'] == digest_text(line) and re.fullmatch(r'[A-Za-z/ ]{1,40}', saved['why']):
+            return ': ' + saved['why']
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        pass
+    return ''
+
+
 def _check_freshness(root, task_id, evidence, ignore_workspace=False):
     """One line saying whether the newest passing `ws check` still holds; '' when there is no such line or no repo to compare.
 
@@ -3002,7 +3022,7 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False):
         if not count.isdigit(): return unknown('git could not compare')
         recorded = (last['tree'], last['co']) if last['format'] == 'files-v1' else None
         if last['unrec']:  # scanning today cannot recover the state the check actually tested
-            return f'Last passing check: {label} at {short}, freshness unknown (the tested files could not be recorded); rerun before relying on it{tail}'
+            return f'Last passing check: {label} at {short}, freshness unknown (the tested files could not be recorded{_check_reason(root, task_id, last.string)}); rerun before relying on it{tail}'
         why = []
         now = tree_fingerprint(root, repo, why=why) if recorded else None
         unknown = lambda why: f'Last passing check: {label} at {short}, freshness unknown ({why}); rerun before relying on it{tail}'
@@ -4883,6 +4903,7 @@ def doctor(root=None, mcp=False):
         report['stale_hooks'] = repo.stale_hooks(root)
         report['unwired_hooks'] = repo.unwired_hooks(root)
         report['repo_hook_files'] = repo.hook_file_report(root)  # per started repo and client: ok, missing, unreadable or unwired
+        report['claude_selected'] = repo.claude_selected(root)
         report['cli_found'] = cli_found()
         report['configured_clients'] = {client: client_connected(root, client)
                                         for client in ('claude', 'codex', 'cursor', 'vscode', 'gemini', 'antigravity')}
