@@ -2850,6 +2850,11 @@ def _git_out(path, *args, env=None, timeout=None):
     return result.stdout.strip()
 
 
+# Every reason the scan can give; only these are read back from the workspace into a brief.
+FINGERPRINT_REASONS = ('git error', 'unmerged file', 'nested repo or submodule', 'too many files', 'time budget', 'symlinked parent',
+                       'changed while reading', 'too large', 'unsupported file type', 'file I/O error')
+
+
 def tree_fingerprint(root, repo, budget=4, why=None):
     """Versioned snapshot of raw visible file bytes; never stage files or write Git objects.
 
@@ -2858,7 +2863,7 @@ def tree_fingerprint(root, repo, budget=4, why=None):
     When `why` is a list, the short reason for an unknown result is appended to it.
     """
     def unknown(reason):  # returns None, the unknown result, after noting why
-        if why is not None: why.append(reason)
+        if why is not None and reason in FINGERPRINT_REASONS: why.append(reason)
     env = {**os.environ, 'GIT_OPTIONAL_LOCKS': '0'}
     deadline = time.monotonic() + budget
     try:
@@ -2978,10 +2983,12 @@ def save_check_reason(root, task_id, line, why):
 
 
 def _check_reason(root, task_id, line):
-    """': <reason>' saved for exactly this Evidence line, or ''. Only short words reach the brief."""
+    """': <reason>' saved for exactly this Evidence line, or ''. Only a listed reason reaches the brief."""
     try:
-        saved = json.loads(_check_reason_file(root, task_id).read_text(encoding='utf-8'))
-        if saved['line'] == digest_text(line) and re.fullmatch(r'[A-Za-z/ ]{1,40}', saved['why']):
+        file = _check_reason_file(root, task_id)
+        if file.stat().st_size > 1024: return ''
+        saved = json.loads(read_text(file))  # refuses a FIFO or device instead of blocking the brief
+        if saved['line'] == digest_text(line) and saved['why'] in FINGERPRINT_REASONS:
             return ': ' + saved['why']
     except (OSError, ValueError, TypeError, KeyError, RecursionError):
         pass

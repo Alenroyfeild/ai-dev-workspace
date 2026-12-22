@@ -705,6 +705,7 @@ def _main(argv=None):
                 return 2 if result.get('partial') else 0
             if result:
                 out(('Partial setup: ' if result.get('partial') else 'Already set up: ' if result['already'] else 'Set up: ') + result['root'] + '; assistants: ' + (', '.join(result['assistants']) or 'none detected') + start_summary(result))
+                if result.get('new_memory'): out(f"{result['root']} was empty, so this is a NEW memory. {repo.EMPTY_CHECK}")
                 if result['already'] and a.assistants is None and not {'claude', 'codex'}.issubset(result['assistants']):
                     out('To add assistants, run ws start --assistants claude,codex (include the assistants you want).')
                 recover = f"; if a new session does not mention task {result['task']}, run ws brief here and paste its output" if result['task'] else ''

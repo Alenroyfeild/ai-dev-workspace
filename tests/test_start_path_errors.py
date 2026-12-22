@@ -126,3 +126,21 @@ class StartPathErrorsTests(unittest.TestCase):
         self.assertEqual(code, 2, err)
         self.assertEqual(len(err.strip().splitlines()), 1, err)
         self.assertIn('Retry without --workspace', err)
+
+    def test_an_empty_folder_is_announced_as_new_memory_and_a_missing_one_is_not(self):
+        top = Path(self.tmp.name).resolve()
+        empty = top / 'empty memory'
+        empty.mkdir()
+        shown = str(empty).replace(os.sep, '/')
+        tail = 'If you expected saved work there, stop and check that its disk is connected.'
+        args = ('--assistants', 'claude', '--workspace', str(empty))
+        _, _, preview = self.start_ok('--dry-run', *args)
+        self.assertIn(f'{shown} is empty: this creates a NEW memory. {tail}\n', preview)
+        _, out, preview = self.start_ok('--yes', *args)
+        self.assertIn(f'{shown} is empty: this creates a NEW memory. {tail}\n', preview)
+        self.assertIn(f'{empty} was empty, so this is a NEW memory. {tail}\n', out)
+        _, out, preview = self.start_ok('--yes', *args)  # set up already: nothing is new
+        self.assertNotIn('NEW memory', out + preview)
+        self.start_ok('--undo', '--yes')
+        _, out, preview = self.start_ok('--yes', '--assistants', 'claude', '--workspace', str(top / 'missing'))
+        self.assertNotIn('NEW memory', out + preview)

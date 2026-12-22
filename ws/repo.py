@@ -797,10 +797,10 @@ def hook_file_state(repo, root, client, plugin):
 
 
 def claude_selected(root):
-    """Whether a started repo chose Claude; in plugin mode no Claude file says so."""
+    """Whether Claude reads this workspace from a started repo: it was chosen, or the plugin feeds it there."""
     for repo in core.read_roots(root)[1:]:
         try:
-            if 'claude' in load(repo).get('assistants', ['claude', 'codex']): return True
+            if 'claude' in load(repo).get('assistants', ['claude', 'codex']) or plugin_on(repo): return True
         except (OSError, ValueError, TypeError): continue
     return False
 
@@ -1202,6 +1202,9 @@ def workspace_path(candidate):
                            '`ws start --workspace "NEW-WORKSPACE-PATH"` outside this repo.') from exc
 
 
+EMPTY_CHECK = 'If you expected saved work there, stop and check that its disk is connected.'
+
+
 def empty_folder(folder):
     try: return folder.is_dir() and not any(folder.iterdir())
     except OSError: return False
@@ -1334,6 +1337,8 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
     block = ('\n# ws:start:' + core.digest_text(str(repo))[:12] + '\n' + '\n'.join('/' + n for n in (LINK, *desired, '.claude/worktrees/')) + '\n# /ws:start\n').encode()  # Claude Code's linked worktrees live under .claude/worktrees/
     before = {n: path(repo, n).read_bytes() if path(repo, n).exists() else None for n in desired}
     print('Preview: local repo files (Git-excluded) and private workspace ' + str(root), file=sys.stderr)
+    emptied = fresh and root.exists()  # a disconnected disk can leave an empty folder where saved memory was expected
+    if emptied: print(f'{root} is empty: this creates a NEW memory. {EMPTY_CHECK}', file=sys.stderr)
     print('Assistant files: Claude and Codex by default, plus detected assistants; use ws start --assistants to select.', file=sys.stderr)
     if set(desired) & set(HOOK_FILES):
         print('Local hooks can run automatically after approval in a supported assistant; review ws start --diff before applying.', file=sys.stderr)
@@ -1395,4 +1400,4 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
                 core.atomic_write(target, core.set_meta(core.set_section(text, 'Next action', ''), {'status': 'in_progress'}))
     memory_import.apply(root, repo, task, imports)
     state['complete'] = True; core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
-    return dict(root=str(root), repo=str(repo), already=False, assistants=[c for c in clients if not (plugin and c == 'claude')] + (['claude (plugin)'] if plugin else []), task=task, branch=current, codex_status=state['codex_status'], cli_found=core.cli_found(), starter=starter(repo, root))
+    return dict(root=str(root), repo=str(repo), already=False, assistants=[c for c in clients if not (plugin and c == 'claude')] + (['claude (plugin)'] if plugin else []), task=task, branch=current, codex_status=state['codex_status'], cli_found=core.cli_found(), starter=starter(repo, root), new_memory=emptied)

@@ -56,6 +56,7 @@ It prints a summary and asks once (`Apply this setup? [y/N]`). Run `ws start --d
 ```text
 Preview: local repo files (Git-excluded) and private workspace ~/.ai-dev-workspace/demo-app
 Assistant files: Claude and Codex by default, plus detected assistants; use ws start --assistants to select.
+Local hooks can run automatically after approval in a supported assistant; review ws start --diff before applying.
   $demo_dir/.ws-start.json
   $demo_dir/CLAUDE.local.md
   $demo_dir/AGENTS.override.md
