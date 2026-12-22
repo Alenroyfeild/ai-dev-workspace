@@ -3,6 +3,20 @@
 The pre-1.0 tool is usable for personal session memory and consent-based team sharing.
 Compatibility claims stay limited to tested behavior; see the [client table](CLIENT-VERIFICATION.md).
 
+## 0.4.1 (released)
+
+See [the 0.4.1 changelog](../CHANGELOG.md#041-2026-12-22) for the full release and its limits.
+
+- [x] The tutorial runs in a fresh temporary folder instead of an existing one.
+- [x] The tutorial's first step and two guides' try-it blocks clear inherited `GIT_` variables and `WS_ROOT` and stop unless Git is using the new demo repo.
+- [x] The guides and the framework example stop if a temp folder cannot be made.
+- [x] The no-pipx install stops without changing anything if `~/.ws` already exists.
+- [x] The tutorial explains the `configured (CLI not found)` report.
+- [x] Windows workspace readers retry while another `ws` process saves.
+- [x] The first `ws check` with no claimed task shows a retry command that works.
+- [x] `ws start` explains how to retry when the default workspace folder belongs to something else.
+- [x] Clearer README, plugin and package copy, plus an [install-by-client guide](INSTALL-BY-CLIENT.md).
+
 ## 0.4.0 (released)
 
 See [the 0.4.0 changelog](../CHANGELOG.md#040-2026-12-21) for the full release and its limits.

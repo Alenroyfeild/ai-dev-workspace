@@ -45,15 +45,105 @@ class CliPolishTests(unittest.TestCase):
                         'route', 'tools', 'delegate', 'feedback', 'upgrade'):
             self.assertIn('    ' + command, full.stdout)
 
+    def test_tutorial_uses_a_fresh_temp_demo_folder(self):
+        tutorial = (ROOT / 'docs/TUTORIAL.md').read_text()
+        self.assertIn('mktemp -d', tutorial)
+        for unsafe in ('~/code/demo-app', 'git add .', '> README.md'):
+            self.assertNotIn(unsafe, tutorial)
+        self.assertLess(tutorial.index('mktemp -d'), tutorial.index('## 2. Connect the repo'))
+        self.assertLess(tutorial.index('## 7. Clean up'), tutorial.index('<!-- videos:start -->'))
+        self.assertNotIn('remove the earlier demo workspace', tutorial)  # never steer readers to delete an older workspace
+        self.assertIn('Leave any earlier demo workspace alone', tutorial)
+        self.assertIn('private memory kept at` line names for this run', tutorial)
+
+    def test_tutorial_explains_setup_without_an_assistant_cli(self):
+        tutorial = (ROOT / 'docs/TUTORIAL.md').read_text()
+        connect = tutorial.split('## 2. Connect the repo', 1)[1].split('## 3.', 1)[0]
+        self.assertIn('`configured (CLI not found)`', connect)
+        self.assertIn('continue with the manual `ws` commands', connect)
+
+    @staticmethod
+    def _tutorial_step_one():
+        text = (ROOT / 'docs/TUTORIAL.md').read_text()
+        start = text.index('```sh\n', text.index('Now make a fresh demo repo')) + len('```sh\n')
+        return text[start:text.index('\n```', start)] + '\n'
+
+    @staticmethod
+    def _clean_git(*args, cwd):
+        env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
+        env['GIT_OPTIONAL_LOCKS'] = '0'
+        result = subprocess.run(['git', *args], cwd=cwd, env=env, text=True, capture_output=True)
+        return result.stdout.strip() or result.stderr.strip()
+
+    @staticmethod
+    def _tree_hashes(root):
+        import hashlib
+        return {str(path.relative_to(root)): hashlib.sha256(path.read_bytes()).hexdigest()
+                for path in sorted(Path(root).rglob('*')) if path.is_file()}
+
+    def _isolation_run(self, shell, with_ws):
+        # with_ws: only WS_ROOT is inherited, so a failure points at ws, not Git; otherwise only the Git variables are
+        python_dir = str(Path(sys.executable).resolve().parent)
+        path = os.pathsep.join(['/usr/bin', '/bin', python_dir])
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp).resolve()
+            sentinel, workspace, home, work = tmp / 'sentinel', tmp / 'sentinel-ws', tmp / 'home', tmp / 'work'
+            for folder in (sentinel, workspace, home, work): folder.mkdir()
+            (sentinel / 'keep.txt').write_text('keep\n')
+            (sentinel / 'staged.txt').write_text('staged\n')
+            git = lambda *args: self._clean_git(*args, cwd=sentinel)
+            git('init', '-q', '-b', 'main')
+            git('add', 'keep.txt')
+            git('-c', 'user.name=S', '-c', 'user.email=s@example.invalid', '-c', 'commit.gpgSign=false', 'commit', '-q', '-m', 'Sentinel')
+            git('add', 'staged.txt')
+            (workspace / 'workspace.json').write_text('{"name": "sentinel", "repos": []}\n')
+            (workspace / 'notes.md').write_text('# sentinel notes\n')
+            snapshot = lambda: (git('rev-parse', 'HEAD'), git('symbolic-ref', '--short', 'HEAD'), git('ls-files', '-s'),
+                                git('log', '--oneline'), self._tree_hashes(sentinel), self._tree_hashes(workspace))
+            before = snapshot()
+            script = self._tutorial_step_one()
+            if with_ws:
+                script += (f'ws() {{ "{sys.executable}" "{CLI}" "$@"; }}\n'
+                           'ws start --yes --assistants codex --no-import >/dev/null &&\n'
+                           'ws remember "Use argon2 for password hashing, not bcrypt" >/dev/null &&\n'
+                           'ws checkpoint fix-login --status in_progress --next "Add the rate limit" >/dev/null\n')
+            env = {'PATH': path, 'HOME': str(home), 'TMPDIR': str(tmp), 'LANG': 'C.UTF-8'}
+            if with_ws: env['WS_ROOT'] = str(workspace)
+            else: env.update(GIT_DIR=str(sentinel / '.git'), GIT_WORK_TREE=str(sentinel), GIT_INDEX_FILE=str(sentinel / '.git/index'))
+            result = subprocess.run([shell, '-c', script], cwd=work, env=env, text=True, capture_output=True)
+            after = snapshot()
+            detail = f'{shell} rc={result.returncode}\nstdout={result.stdout}\nstderr={result.stderr}'
+            labels = ('HEAD', 'branch', 'index', 'log', 'sentinel repo files', 'sentinel workspace files')
+            for label, old, new in zip(labels, before, after):
+                self.assertEqual(old, new, f'{label} of the sentinel changed under {shell}\n{detail}')
+            self.assertEqual(result.returncode, 0, detail)
+            demo = result.stdout.strip().splitlines()[-1].removeprefix('Demo ready: ')
+            self.assertEqual(self._clean_git('rev-parse', '--show-toplevel', cwd=demo), str(Path(demo).resolve()), detail)
+            self.assertEqual(self._clean_git('symbolic-ref', '--short', 'HEAD', cwd=demo), 'fix-login', detail)
+            self.assertEqual(self._clean_git('log', '--format=%s', cwd=demo), 'Start demo', detail)
+            if with_ws:
+                self.assertTrue(list((home / '.ai-dev-workspace').glob('demo-app*/workspace.json')), detail)
+
+    def test_tutorial_step_one_ignores_inherited_git_variables(self):
+        shells = [s for s in ('bash', 'sh', 'dash', 'zsh') if any((Path(d) / s).exists() for d in ('/usr/bin', '/bin'))]
+        if not shells: self.skipTest('no POSIX shell found')
+        for shell in shells:
+            with self.subTest(shell=shell): self._isolation_run(shell, with_ws=False)
+
+    def test_tutorial_ws_steps_ignore_inherited_ws_root(self):
+        shells = [s for s in ('bash', 'sh', 'dash', 'zsh') if any((Path(d) / s).exists() for d in ('/usr/bin', '/bin'))]
+        if not shells: self.skipTest('no POSIX shell found')
+        for shell in shells:
+            with self.subTest(shell=shell): self._isolation_run(shell, with_ws=True)
+
     def test_readme_is_short_and_points_to_extended_docs(self):
         readme = (ROOT / 'README.md').read_text()
         experimental = (ROOT / 'docs/EXPERIMENTAL.md').read_text()
         lines = readme.splitlines()
         self.assertLessEqual(len(lines), 180)
         first_12 = '\n'.join(lines[:12])
-        self.assertIn('**Handoffs you can verify.** When an assistant stops, a configured client can start from a handoff '
-                      'with what was done, what was decided, the evidence you recorded and what not to retry. '
-                      'No background AI; plain Markdown you own.', first_12)
+        self.assertIn('**Restart or switch AI coding assistants and reopen the right Git task:** its decisions, next step '
+                      'and what not to retry. No background AI; local Markdown you control.', first_12)
         self.assertIn('## Quick start', first_12)
         self.assertIn('<!-- Demo GIF -->', readme)
         sections = ('## Quick start', '## The 5 commands', '## Results', '## Compatibility', '## Example', '## Features',

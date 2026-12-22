@@ -8,11 +8,7 @@ from ws import core
 KIT = Path(__file__).resolve().parents[1]
 
 
-CLAUDE_DESC = (
-    'Local Markdown memory that Claude Code and Codex share: a short brief at session start, '
-    'saved decisions and dead ends, checkpoints, search and opt-in safety guards. '
-    'Inactive until you run ws start in a repo.'
-)
+CLAUDE_DESC = 'Restart Claude Code without re-explaining the task. Recover branch decisions, next steps, and dead ends from local Markdown. Repo-marketplace Preview; requires the ws CLI and ws start.'
 
 
 def load(path):

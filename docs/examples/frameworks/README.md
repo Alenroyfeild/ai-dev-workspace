@@ -9,11 +9,11 @@ For people already using these frameworks. The kit does not depend on either one
 
 Use separate existing virtual environments with these versions; the optional requirements files pin the directly used packages, not every transitive dependency. Nothing installs automatically. Core packaging stays standard-library-only. The current [ADK MCP guide](https://adk.dev/tools-custom/mcp-tools/) and [LangChain MCP guide](https://docs.langchain.com/oss/python/langchain/mcp) describe the native integrations; the latest beta LangChain MCP API is **not tested** by this pinned recipe.
 
-From a kit clone, this POSIX example creates only disposable memory and home directories. Set the two interpreter paths to your existing environments:
+From a kit clone, this POSIX example creates only disposable memory and home directories. Set the two interpreter paths to your existing environments. Nothing after `mktemp` runs if it fails:
 
 ```sh
 KIT="$PWD"
-DEMO="$(mktemp -d)"
+DEMO="$(mktemp -d)" && {
 ADK_PY=/absolute/path/to/adk-venv/bin/python
 GRAPH_PY=/absolute/path/to/langgraph-venv/bin/python
 mkdir "$DEMO/home"
@@ -25,6 +25,7 @@ demo python3 "$KIT/bin/ws" --workspace-root "$DEMO/memory" claim MEM-1 --worker 
 demo "$ADK_PY" "$KIT/docs/examples/frameworks/adk_agent.py" "$DEMO/memory" write \
   --decision "Keep the old index; verify rollback marker violet before retrying."
 demo "$GRAPH_PY" "$KIT/docs/examples/frameworks/langgraph_agent.py" "$DEMO/memory" resume
+}
 ```
 
 The writer checkpoints the supplied decision and adds a lesson. The fresh reader receives no decision argument and recovers it via `brief`. Reverse the frameworks in a new disposable workspace to try the other direction. Both scripts are scripted stubs: they do not select a hosted model, need credentials, or evaluate model reasoning. Their Python audit hook rejects IP connections; it is not an OS sandbox. The server receives an allowlisted environment. The full launch environment above also disables tracing and excludes credentials from the framework process.

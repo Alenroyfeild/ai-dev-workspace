@@ -1,7 +1,7 @@
 # AI Dev Workspace
-**Handoffs you can verify.** When an assistant stops, a configured client can start from a handoff with what was done, what was decided, the evidence you recorded and what not to retry. No background AI; plain Markdown you own.
+**Restart or switch AI coding assistants and reopen the right Git task:** its decisions, next step and what not to retry. No background AI; local Markdown you control.
 
-Restarting Claude Code or switching to Codex mid-task? Save decisions, dead ends and the next step for each Git branch. If you reliably update and reopen a plain `HANDOFF.md`, that may be enough. [Compare options](#compared-with).
+Works in Claude Code and Codex, one task per Git branch. If resuming the chat or a plain `HANDOFF.md` you keep updated already works for you, keep doing that. [Compare options](#compared-with).
 
 [![PyPI version](https://img.shields.io/pypi/v/ai-dev-workspace)](https://pypi.org/project/ai-dev-workspace/) [![CI](https://github.com/Alenroyfeild/ai-dev-workspace/actions/workflows/test.yml/badge.svg)](https://github.com/Alenroyfeild/ai-dev-workspace/actions) [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) <!-- Demo GIF -->
 
@@ -62,7 +62,7 @@ Prefer a Claude Code plugin? It is a Preview and not yet in Anthropic's official
 /plugin marketplace add Alenroyfeild/ai-dev-workspace
 /plugin install ai-dev-workspace@ai-dev-workspace
 ```
-Live-checked on beta.7 (2026-11-05). The plugin still needs the CLI and `ws start` in each repo; see the [plugin preview](docs/ADVANCED.md#claude-code-plugin-preview).
+Live-checked on beta.7 (2026-11-05). The plugin still needs the CLI and `ws start` in each repo. See [install by client](docs/INSTALL-BY-CLIENT.md) for Codex Preview, hook trust, and repo setup for other clients.
 
 <!-- videos:start -->
 ### Watch (videos for 0.3.0)
@@ -170,7 +170,7 @@ Updating? `ws update` updates the ws software (a package install prints the `pip
 
 ## Status & contributing
 
-`ai-dev-workspace` is pre-1.0 (v0.4.0 on PyPI). The results above link to reproducible runs, and results are published even when `ws` does not win ([principles](docs/PRINCIPLES.md)). Planned work is in the [Roadmap](docs/ROADMAP.md) and the [changelog](CHANGELOG.md).
+`ai-dev-workspace` is pre-1.0 (v0.4.1 on PyPI). The results above link to reproducible runs, and results are published even when `ws` does not win ([principles](docs/PRINCIPLES.md)). Planned work is in the [Roadmap](docs/ROADMAP.md) and the [changelog](CHANGELOG.md).
 
 Bugs: [Something broke](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=bug.yml). Tried it, it worked, or something confused you: [How did it go?](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml). Code and docs changes through [CONTRIBUTING.md](CONTRIBUTING.md). If `ws` saved you from re-explaining a task, a star helps other developers find it.
 

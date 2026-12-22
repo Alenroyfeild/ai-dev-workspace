@@ -49,7 +49,7 @@ def hook(root, payload):
     path = core.inside(root / '.ws' / 'discipline' / (core.digest_text(str(payload.get('session_id', '')))[:16] + '.json'), [root])
     try:
         with core.state_lock(path):
-            try: counts = json.loads(path.read_text(encoding='utf-8'))
+            try: counts = json.loads(core.retry_file_access(path.read_text, encoding='utf-8'))
             except (OSError, ValueError): counts = {}
             if not isinstance(counts, dict): counts = {}
             key = core.digest_text(tokens + '\0' + extra)[:16]  # neither the command nor the output is stored

@@ -100,7 +100,7 @@ def _record(root, run_id, require_checkout=True):
     directory = Path(root).resolve() / '.ws/workers' / run_id
     for p in (directory.parent.parent, directory.parent, directory, directory / 'checkout', directory / 'source.git', directory / 'run.json', directory / 'diff.patch'):
         if core.is_link(p): raise core.WsError('Worker run paths must not be symlinked.')
-    state = json.loads((directory / 'run.json').read_text(encoding='utf-8'))
+    state = json.loads(core.retry_file_access((directory / 'run.json').read_text, encoding='utf-8'))
     if (state.get('id') != run_id or state.get('directory') != str(directory) or state.get('checkout') != str(directory / 'checkout')
             or require_checkout and not state.get('complete') or state.get('provider') != 'codex'):
         raise core.WsError('Worker preparation is incomplete or its recorded paths changed.')
@@ -384,14 +384,14 @@ def _launch(root, run_id):
             if event.get('type') == 'item.completed' and isinstance(item, dict) and item.get('type') == 'command_execution':
                 state['checks'].append(dict(command=core.redact(str(item.get('command', '')))[:1000], exit_code=item.get('exit_code')))
     try:
-        code, output, tokens_in, tokens_out, known = orchestration.worker_run(binding, checkout, (directory / 'brief.md').read_text(encoding='utf-8'), receipt=receipt)
+        code, output, tokens_in, tokens_out, known = orchestration.worker_run(binding, checkout, core.retry_file_access((directory / 'brief.md').read_text, encoding='utf-8'), receipt=receipt)
         state.update(worker_exit=code, output=core.redact(output), usage=dict(input=tokens_in, output=tokens_out, known=known))
     except (OSError, ValueError) as error: state.update(worker_exit=1, output=core.redact(str(error)))
     state['finished_at'] = core.now()
     core.atomic_write(directory / 'run.json', json.dumps(state, indent=2) + '\n')
     result = collect(root, run_id)
     if state['worker_exit'] or not state['checks'] or any(c['exit_code'] != 0 for c in state['checks']):
-        state = json.loads((directory / 'run.json').read_text(encoding='utf-8')); state.update(blocked=True, reason=state['reason'] + '; worker failed, checks failed, or command evidence missing.')
+        state = json.loads(core.retry_file_access((directory / 'run.json').read_text, encoding='utf-8')); state.update(blocked=True, reason=state['reason'] + '; worker failed, checks failed, or command evidence missing.')
         core.atomic_write(directory / 'run.json', json.dumps(state, indent=2) + '\n')
         result = {k: v for k, v in state.items() if k not in ('claim_token', 'claimed_by')}
     return result

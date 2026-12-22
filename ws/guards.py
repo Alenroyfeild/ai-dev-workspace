@@ -975,7 +975,7 @@ def _denial_streak(payload, denied):
         path = core.inside(root / '.ws' / 'discipline' / (core.digest_text(session)[:16] + '.json'), [root])
         if not denied and not path.exists(): return 0  # nothing to reset: no lock file or directory for an allowed call
         with core.state_lock(path):
-            try: state = json.loads(path.read_text(encoding='utf-8'))
+            try: state = json.loads(core.retry_file_access(path.read_text, encoding='utf-8'))
             except (OSError, ValueError): state = {}
             if not isinstance(state, dict): state = {}
             old = state.get('denials')

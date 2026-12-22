@@ -1,6 +1,6 @@
 {
   "name": "ai-dev-workspace",
-  "description": "ai-dev-workspace: shared task memory for Claude Code and Codex.",
+  "description": "Local Markdown handoffs for interrupted coding sessions in Claude Code and Codex.",
   "owner": {
     "name": "Alenroyfeild"
   },
@@ -8,8 +8,8 @@
     {
       "name": "ai-dev-workspace",
       "source": "./",
-      "description": "Local Markdown memory that Claude Code and Codex share: a short brief at session start, saved decisions and dead ends, checkpoints, search and opt-in safety guards. Inactive until you run ws start in a repo.",
-      "version": "0.4.0",
+      "description": "Restart Claude Code without re-explaining the task. Recover branch decisions, next steps, and dead ends from local Markdown. Repo-marketplace Preview; requires the ws CLI and ws start.",
+      "version": "0.4.1",
       "category": "Productivity",
       "tags": [
         "memory",

@@ -1,0 +1,45 @@
+# Install AI Dev Workspace for your assistant
+
+**Start with the [offline demo](../README.md#quick-start).** It runs without opening an assistant. The `ws` CLI and per-repo setup are still required for a real handoff. A marketplace listing, plugin installation, hook approval, and a successful fresh-session handoff are four different things.
+
+| Client | Best route today | What is verified or missing |
+|---|---|---|
+| **Claude Code** | Repo setup, or optional [repo marketplace plugin](ADVANCED.md#claude-code-plugin-preview). | Plugin Preview live-checked on beta.7 on Mac. It offers hooks, skills and MCP; requires the CLI and `ws start`. Not in Anthropic’s official directory; plugin untested on Windows. Use one wiring path to avoid double briefs. |
+| **Codex** | Repo setup for MCP and hooks; optional [repo marketplace plugin](ADVANCED.md#codex-plugin-preview) for local Preview. | Plugin installation, skills and discovery of untrusted hooks were checked in a signed-out CLI environment. No live recovery through this plugin or bundled MCP. Review and trust the exact hooks in the supported client. The local plug-in is not a public directory listing. |
+| **Grok Build (formerly Cursor)** | [Repo wiring](OTHER-CLIENTS.md#grok-build-formerly-cursor) using the existing `cursor` adapter. | Fixture-tested only. A plugin manifest exists, but this project has no verified live install or official listing. |
+| **Google Antigravity** | [Repo wiring](SETUP.md) using the `antigravity` adapter. | Fixture-tested only. No native Workspace plugin or marketplace listing verified. |
+| **Gemini CLI / VS Code Copilot** | [Client setup](SETUP.md#client-compatibility), not a Workspace marketplace plugin. | Fixture-tested only. Keep Gemini CLI instructions for existing installations. |
+| **Other MCP clients** | [Self-managed local stdio server](MCP.md). | MCP tools are not session-start hooks and do not implement automatic handoff. Review server access before enabling. |
+
+## Repo marketplace commands (optional)
+
+In **Claude Code**:
+
+```text
+/plugin marketplace add Alenroyfeild/ai-dev-workspace
+/plugin install ai-dev-workspace@ai-dev-workspace
+```
+
+In a terminal for **Codex**:
+
+```bash
+codex plugin marketplace add Alenroyfeild/ai-dev-workspace
+codex plugin add ai-dev-workspace@ai-dev-workspace
+```
+
+These commands add the project's own marketplace. They do not replace installing `ws`, starting it in your repo, or approving client hooks. For Codex MCP, use the existing repo setup rather than the plugin.
+
+## First real restart
+
+1. Follow the [README’s throwaway-repo example](../README.md#quick-start). Preview repo changes first and leave import off for your first try. Read what the client wants to run before trusting a hook.
+2. Save a decision and a next step. Open a fresh session on that same branch, and ask what to do next without pasting the answer.
+3. If the client doesn’t pick up the saved decision, run `ws brief` and share only relevant lines. Do not treat the manual fallback as proof of automatic setup.
+4. [Tell us what happened](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml), even if it worked. It’s a public issue; do not include session text or private repo names.
+
+## Why the public routes differ
+
+- [Claude Code plugin installation](https://code.claude.com/docs/en/plugins/install): adding a third-party repo is not an official-directory listing. Use the linked Workspace preview steps; see version and Windows limits.
+- [OpenAI plugin packaging](https://developers.openai.com/plugins/build/plugins) and [public submission](https://developers.openai.com/plugins/deploy/submission): the local marketplace can support trusted hooks. The public submission rules require removing lifecycle hooks. If demand justifies it, a separate, clearly labeled skills-only companion could point to the local setup. It must not advertise automatic recovery.
+- [Grok Build plugin submission](https://docs.grok.com/build/agents-window/reference/plugins#submitting-a-plugin) and [Antigravity plugin docs](https://antigravity.google/docs/plugins/?tab=cli): provider intake or direct-install capability does not establish that Workspace has passed review or loaded in a real session.
+
+See the [client verification matrix](CLIENT-VERIFICATION.md) for dated evidence. Prefer the existing repo setup over new packaging until a user needs a particular route and a maintainer can reproduce a fresh-session handoff.

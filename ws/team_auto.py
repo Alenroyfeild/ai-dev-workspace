@@ -58,7 +58,7 @@ def schedule(root, at, apply=False, expected=None):
     path=core.inside(Path.home()/'Library/LaunchAgents'/(label+'.plist'),[Path.home()])
     if path.resolve()!=path.absolute(): raise core.WsError('Scheduler path must not use symlinks.')
     if path.exists() and (not path.is_file() or path.stat().st_size>16384): raise core.WsError('Scheduler file is unsafe/oversized; retain it.')
-    old=path.read_bytes() if path.is_file() else b''
+    old=core.retry_file_access(path.read_bytes) if path.is_file() else b''
     if path.exists():
         try: prior=plistlib.loads(old)
         except Exception: raise core.WsError('Unmanaged scheduler file; preserve it before continuing.')

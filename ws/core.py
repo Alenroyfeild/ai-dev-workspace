@@ -411,7 +411,7 @@ def stdin_json():
 
 
 def config(root):
-    return json_loads((root / 'workspace.json').read_text(encoding='utf-8'))
+    return json_loads(retry_file_access((root / 'workspace.json').read_text, encoding='utf-8'))
 
 
 def vault(root):
@@ -497,12 +497,12 @@ MAX_READ_BYTES = 50 * 1024 * 1024
 
 def read_lenient(path):
     """Display read: a stray non-UTF-8 byte becomes U+FFFD instead of crashing the command."""
-    return Path(path).read_text(encoding='utf-8-sig', errors='replace')
+    return retry_file_access(Path(path).read_text, encoding='utf-8-sig', errors='replace')
 
 
 def read_exact(path):
     """Rewrite read: never rewrite a file we cannot decode; name it instead."""
-    try: return Path(path).read_text(encoding='utf-8')
+    try: return retry_file_access(Path(path).read_text, encoding='utf-8')
     except UnicodeDecodeError as error:
         raise WsError(f'{Path(path).name} is not valid UTF-8 (byte offset {error.start}); re-save it as UTF-8, then retry. Run ws validate to list such files.') from None
 
@@ -523,14 +523,15 @@ def read_text(path, roots=None, errors='replace', preserve_newlines=False):
         info = path.stat()
         if stat.S_ISDIR(info.st_mode): raise WsError(f'{path} is a directory; pass a file.')
         if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_READ_BYTES: raise WsError('Read requires a regular file under 50 MB; run ws digest on a smaller file.')
-        fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_NOFOLLOW', 0))
+        fd = retry_file_access(os.open, path, os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_NOFOLLOW', 0))
         with os.fdopen(fd, 'rb') as source:
             if not stat.S_ISREG(os.fstat(source.fileno()).st_mode): raise WsError('Non-regular file refused; run ws doctor.')
             data = source.read(MAX_READ_BYTES + 1)
         if len(data) > MAX_READ_BYTES: raise WsError('Read exceeds 50 MB; run ws digest on a smaller file.')
         text = data.decode('utf-8', errors=errors).removeprefix('\ufeff')  # Windows editors add a BOM; it is not content.
         return text if preserve_newlines else text.replace('\r\n', '\n')  # Default reads recognize Windows frontmatter.
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError) as exc:
+        if WINDOWS and isinstance(exc, PermissionError): raise
         raise WsError('File cannot be read safely; check the path, then run ws doctor.')
 
 
@@ -983,7 +984,7 @@ def client_connected(root, client, global_only=False):
         if not global_only and str(project / '.codex/config.toml') in repo.codex_pending(root, check_global=False): return client_connected(root, client, global_only=True)
         paths = (Path.home() / '.codex/config.toml',) if global_only else (project / '.codex/config.toml', Path.home() / '.codex/config.toml')
         for path in paths:
-            text = path.read_text(encoding='utf-8-sig') if path.is_file() else ''  # a BOM must not hide a line-1 table
+            text = retry_file_access(path.read_text, encoding='utf-8-sig') if path.is_file() else ''  # a BOM must not hide a line-1 table
             scan_text = toml_mask_multiline_strings(text)
             mcp_key = r'(?:mcp_servers|"mcp_servers"|\'mcp_servers\')'
             server_key = r'(?:ai-dev-workspace|"ai-dev-workspace"|\'ai-dev-workspace\')'
@@ -1005,7 +1006,7 @@ def client_connected(root, client, global_only=False):
     path, key = (root / locations[client][0], locations[client][1]) if client in locations else (None, None)
     if path is None: return False
     def has_entry(file):
-        try: return json_loads(file.read_text(encoding='utf-8')).get(key, {}).get('ai-dev-workspace') == mcp_command(root)
+        try: return json_loads(retry_file_access(file.read_text, encoding='utf-8')).get(key, {}).get('ai-dev-workspace') == mcp_command(root)
         except (OSError, ValueError, AttributeError): return False
     if has_entry(path): return True
     if client != 'claude' or global_only: return False
@@ -1122,7 +1123,7 @@ def connect(root, client, write=False, skills=False, verify=False):
         if client == 'antigravity': generated['hooks'].update(pack_hooks(root, client))
         candidate = json.dumps(generated, indent=2) + '\n'
         with lock(root):
-            merged = hooks(path.read_text(encoding='utf-8'), candidate,
+            merged = hooks(retry_file_access(path.read_text, encoding='utf-8'), candidate,
                            allow_new=('PreToolUse',) if client == 'antigravity' else (),
                            remove=('PreToolUse',) if client == 'antigravity' and 'PreToolUse' not in generated['hooks'] else (), root=root) if path.exists() else candidate
             collisions = []
@@ -1179,7 +1180,7 @@ def _connect_config(root, client, write=False):
         if not write or result['connected']:
             return result
         path = Path.home() / '.codex/config.toml'
-        original = path.read_text(encoding='utf-8') if path.exists() else ''  # kept as is: it is written back below
+        original = retry_file_access(path.read_text, encoding='utf-8') if path.exists() else ''  # kept as is: it is written back below
         top_level = toml_top_level_text(original.removeprefix('\ufeff'))
         root_map = re.search(r'^[ \t]*(?:"mcp_servers"|\'mcp_servers\'|mcp_servers)[ \t]*=', top_level, re.M)
         if root_map or _toml_has_workspace_entry(original.removeprefix('\ufeff')):
@@ -1208,7 +1209,7 @@ def _connect_config(root, client, write=False):
     data = {key: {}}
     if path.exists():
         try:
-            existing = json_loads(path.read_text(encoding='utf-8'))
+            existing = json_loads(retry_file_access(path.read_text, encoding='utf-8'))
             if isinstance(existing, dict) and isinstance(existing.get(key), dict):
                 data = existing
         except (OSError, ValueError):
@@ -1231,19 +1232,25 @@ def _connect_config(root, client, write=False):
 MAX_FRONTMATTER = 1024 * 1024  # a task's frontmatter is never this large; refuse rather than guess
 
 
-def replace_file(source, target):
-    """os.replace; on Windows retry for about 1.5 s while another program (sync client, antivirus, editor) holds the file (WinError 5/32)."""
+def retry_file_access(operation, *args, **kwargs):
+    """Retry Windows sharing violations for up to 1.55 seconds of backoff."""
     for delay in ((0.05, 0.1, 0.2, 0.4, 0.8) if WINDOWS else ()):
-        try: return os.replace(source, target)
+        try: return operation(*args, **kwargs)
         except PermissionError: time.sleep(delay)
-    os.replace(source, target)
+    return operation(*args, **kwargs)
+
+
+def replace_file(source, target):
+    retry_file_access(os.replace, source, target)
 
 
 def atomic_write(path, text):
     if path.parent.name == 'Tasks' and path.suffix == '.md' and path.is_file():  # a task from a newer kit stays read-only
         try:
-            with path.open('rb') as stream: head = stream.read(MAX_FRONTMATTER + 1)
-        except OSError: head = b''
+            with retry_file_access(path.open, 'rb') as stream: head = stream.read(MAX_FRONTMATTER + 1)
+        except OSError as exc:
+            if WINDOWS and isinstance(exc, PermissionError): raise
+            head = b''
         front = head.decode('utf-8', 'replace').lstrip('\ufeff').replace('\r\n', '\n')  # CRLF and BOM files still show their frontmatter
         if len(head) > MAX_FRONTMATTER and front.startswith('---\n') and '\n---' not in front[4:]:
             raise WsError(f'Task {path.stem} has frontmatter over {MAX_FRONTMATTER // 1024} KiB; not rewriting it. Trim the frontmatter by hand, then run ws doctor.')
@@ -1454,7 +1461,7 @@ def _local_claim_matches(root, task_id, meta):
     if not meta.get('claimed_by'):
         return False
     try:
-        local = json.loads(_local_claim_path(root, task_id).read_text(encoding='utf-8'))
+        local = json.loads(retry_file_access(_local_claim_path(root, task_id).read_text, encoding='utf-8'))
     except (OSError, ValueError, WsError):
         local = {}
     return isinstance(local, dict) and bool(local.get('token')) and local.get('token') == meta.get('claim_token')
@@ -1806,7 +1813,7 @@ def task_split_log(root, task_id, dry_run=False, worker=None, token=None):
             return {**result, 'written': False, 'note': 'Nothing to move: the record already holds only the kept sections and the two newest checkpoints.'}
         _verify_lossless(text, record, chunk)
         if dry_run: return {**result, 'written': False}
-        old_log = log.read_text(encoding='utf-8') if log.is_file() else ''
+        old_log = retry_file_access(log.read_text, encoding='utf-8') if log.is_file() else ''
         atomic_write(log, (old_log.rstrip('\n') + '\n\n' if old_log.strip() else '') + chunk.rstrip('\n') + '\n')
         atomic_write(path, set_meta(record, {'updated': now()}))  # the log is written first, so a failure here loses nothing
         refresh_native(root, locked=True)
@@ -1856,7 +1863,7 @@ def _handoff_items(text):
 
 def task_items(root, task_id):
     path = existing_task_path(root, task_id)
-    with path.open('r', encoding='utf-8', newline='') as stream:
+    with retry_file_access(path.open, 'r', encoding='utf-8', newline='') as stream:
         return _handoff_items(stream.read())
 
 
@@ -1887,7 +1894,7 @@ def _claim_locked(root, task_id, worker):
     if meta.get('claimed_by'):
         # The local claim file (gitignored) proves this workspace made the claim: a later session here resumes it.
         try:
-            local = json.loads(_local_claim_path(root, task_id).read_text(encoding='utf-8'))
+            local = json.loads(retry_file_access(_local_claim_path(root, task_id).read_text, encoding='utf-8'))
         except (OSError, ValueError):
             local = {}
         if local.get('token') and local.get('token') == meta.get('claim_token'):
@@ -2364,7 +2371,7 @@ def _append_line(root, rel, line):
     path = inside(root / rel, [root])
     with lock(root):
         if path.exists(): read_exact(path)  # refuse a file that is not valid UTF-8; valid files are appended byte for byte
-        old = path.read_bytes() if path.exists() else b''  # bytes in, bytes out: older (even newer-format) lines stay exactly as written
+        old = retry_file_access(path.read_bytes) if path.exists() else b''  # bytes in, bytes out: older (even newer-format) lines stay exactly as written
         eol = b'\r\n' if b'\r\n' in old else b'\n'
         atomic_write(path, old + (b'' if not old or old.endswith(b'\n') else eol) + line.encode('utf-8') + eol)
 
@@ -3354,7 +3361,7 @@ def _large_task_hint(root, task_id, checkpoint_count, handoff):
         path = inside(path, [root])
         # No lock: a brief must never wait on the workspace lock; a lost update only shows the hint once more.
         try:
-            state = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {}
+            state = json.loads(retry_file_access(path.read_text, encoding='utf-8')) if path.is_file() else {}
         except (OSError, ValueError):
             state = {}
         if not isinstance(state, dict): state = {}
@@ -3846,7 +3853,7 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
             if not current or (task_id is None and current != task['branch']): continue
         worker, token = _claim_defaults(root, task['id'], None, None)
         path = task_path(root, task['id'])
-        text = path.read_bytes().decode('utf-8').replace('\r\n', '\n')  # a CRLF save must not hide the claim or Handoff
+        text = retry_file_access(path.read_bytes).decode('utf-8').replace('\r\n', '\n')  # a CRLF save must not hide the claim or Handoff
         meta = parse_meta(text)
         if (task['status'] != 'done' or followup) and token and worker == meta.get('claimed_by') and token == meta.get('claim_token'):
             owned.append((path, text))
@@ -3929,7 +3936,7 @@ def nudge_pause(root, session_id=None, paused=None):
     path = root / '.ws/nudge-pauses.json'
     with lock(root):
         try:
-            data = json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+            data = json.loads(retry_file_access(path.read_text, encoding='utf-8')) if path.exists() else {}
         except (OSError, ValueError):
             data = {}
         if not isinstance(data, dict): data = {}
@@ -3969,7 +3976,7 @@ def nudge_paused(root, session_id):
     if not session_id: return False
     path = root / '.ws/nudge-pauses.json'
     try:
-        data = json.loads(path.read_text(encoding='utf-8'))
+        data = json.loads(retry_file_access(path.read_text, encoding='utf-8'))
         sessions = data.get('sessions', {}) if isinstance(data, dict) else {}
         expiry = sessions.get(digest_text(str(session_id))) if isinstance(sessions, dict) else None
         current = datetime.datetime.fromisoformat(now())
@@ -4285,7 +4292,7 @@ def run_entries(root, task_id):
     if not path.exists():
         return []
     entries, skipped = [], 0
-    with path.open(encoding='utf-8', errors='replace') as stream:
+    with retry_file_access(path.open, encoding='utf-8', errors='replace') as stream:
         for line in stream:
             try:
                 entry = json.loads(line)
@@ -4388,10 +4395,10 @@ def validate(root):
     def decode(path):
         # Strict first so a bad byte is reported (name + offset); links and secrets still scan the replaced text.
         if path not in texts:
-            try: texts[path] = path.read_text(encoding='utf-8'), True
+            try: texts[path] = retry_file_access(path.read_text, encoding='utf-8'), True
             except UnicodeDecodeError as error:
                 errors.append(f'{path.relative_to(root)}: not valid UTF-8 (byte offset {error.start}); re-save it as UTF-8')
-                texts[path] = path.read_text(encoding='utf-8', errors='replace'), False
+                texts[path] = retry_file_access(path.read_text, encoding='utf-8', errors='replace'), False
         return texts[path]
     for path in sorted((v / 'Runs').glob('*.jsonl')): decode(path)
     graph = {}
@@ -4637,7 +4644,7 @@ def _mcp_config(root, client):
     if not path.exists():
         return None
     try:
-        server = json_loads(path.read_text(encoding='utf-8'))[key]['ai-dev-workspace']
+        server = json_loads(retry_file_access(path.read_text, encoding='utf-8'))[key]['ai-dev-workspace']
         command, args = server['command'], server.get('args', [])
         if not isinstance(command, str) or not isinstance(args, list) or not all(isinstance(arg, str) for arg in args):
             raise ValueError('command and args must be strings')
@@ -4853,7 +4860,7 @@ def doctor(root=None, mcp=False):
         from . import native
         report['codex_goals'] = native.codex_goals(root)
         selftests = root / '.ws/delegate-selftests.json'
-        report['delegate_selftests'] = shown_tree(json.loads(selftests.read_text(encoding='utf-8'))) if selftests.exists() else {}
+        report['delegate_selftests'] = shown_tree(json.loads(retry_file_access(selftests.read_text, encoding='utf-8'))) if selftests.exists() else {}
         report['valid'] = validate(root)['valid']
         report['upgrade_due'] = upgrade_due(root)
         report['half_migrated'] = bool(cfg.get('upgrade_pending') or any(p.is_file() for p in root.rglob('*.ws-new*')))

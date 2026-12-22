@@ -1,7 +1,7 @@
 {
   "name": "ai-dev-workspace",
-  "version": "0.4.0",
-  "description": "Local Markdown memory that Claude Code and Codex share: a short brief at session start, saved decisions and dead ends, checkpoints, search and opt-in safety guards. Inactive until you run ws start in a repo.",
+  "version": "0.4.1",
+  "description": "Recover decisions, the next step, and rejected approaches when you reopen a Git task in Codex. Local marketplace Preview; install the ws CLI, run ws start, and review hooks. Use repo setup for MCP.",
   "author": {
     "name": "Alenroyfeild"
   },
@@ -12,8 +12,8 @@
   "hooks": "./hooks/codex-hooks.json",
   "interface": {
     "displayName": "AI Dev Workspace",
-    "shortDescription": "Memory your AI agents share",
-    "longDescription": "Local Markdown memory that Claude Code and Codex share: a short brief at session start, saved decisions and dead ends, checkpoints, search and opt-in safety guards. Inactive until you run ws start in a repo.",
+    "shortDescription": "Resume the right Git task",
+    "longDescription": "Recover decisions, the next step, and rejected approaches when you reopen a Git task in Codex. Local marketplace Preview; install the ws CLI, run ws start, and review hooks. Use repo setup for MCP.",
     "developerName": "Alenroyfeild",
     "category": "Productivity",
     "capabilities": [],
