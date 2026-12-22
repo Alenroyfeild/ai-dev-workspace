@@ -3505,6 +3505,7 @@ BRIEF_TOTAL_WORDS = 280  # the hook output: brief plus the exact checkpoint comm
 CAPTURE_CONSTRAINT_PREFIX = f'Captured last session (unverified): {CAPTURE_CONSTRAINT_LABEL}'
 # These fields hold the newest next step and corrections; lower-priority fields give way to them.
 PLAN_WARNING = 'Captured plan differs from saved checkpoint; verify before replacing.'
+CHECK_FRESH = 'Last passing check'  # how every line of _check_freshness starts
 _MEMORY_INSTRUCTION_RE = re.compile(r'(?:Re-read [^\n]{1,40}? before acting\. )?(?:Re-read|Check what replaced) [^\n]{1,40}? before acting; if it contradicts this handoff, stop and ask\.')
 _BRIEF_PRIORITY = ('Memory check:', 'Next action:', 'Captured next step (unverified):', CAPTURE_CORRECTION_LABEL, CAPTURE_CONSTRAINT_PREFIX)
 
@@ -3525,15 +3526,19 @@ def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, i
     verbatim, items = verbatim or {}, items or {}
     bounded, remaining = [], budget
     fields = sorted(fields, key=lambda f: f[0].endswith('team notes:'))  # stable: that hint goes last, so it drops first
-    pending = {}  # words held back for priority fields not yet placed
+    pending, late = {}, {}  # words held back for priority fields not yet placed; `late` ones never cost the opening lines or a correction
     for index, (prefix, value, limit) in enumerate(fields):
         if value and (prefix in _BRIEF_PRIORITY or value == PLAN_WARNING):
             pending[index] = len(prefix.split()) + min(limit, len(value.split()))
+        elif not prefix and value.startswith(CHECK_FRESH) or prefix == 'Blockers:' and 0 < len(value.split()) <= 40:
+            late[index] = len(prefix.split()) + min(limit, len(value.split()))
     for index, (prefix, value, limit) in enumerate(fields):
         if not value: continue
-        pending.pop(index, None)
+        pending.pop(index, None); late.pop(index, None)
         value = plain_text(value) if prefix in verbatim else redact(strip_private(value))
         held = sum(pending.values())  # later priority fields keep their words, even from earlier ones
+        if not (prefix.startswith('Task ') or prefix in ('Status:', 'Claim:', CAPTURE_CORRECTION_LABEL) or not prefix and index < 3):
+            held += sum(late.values())
         allowance = min(limit, max(0, remaining - held - len(prefix.split())))
         if not allowance:
             truncated = True; continue
@@ -3947,6 +3952,7 @@ def _brief_once(root, task_id=None, hint=False):
     handoff_label = 'Explicit Handoff (saved task record):'
     memory_check = _memory_check(root, task['id'], meta, '\n'.join([next_action, explicit, captured[-1] if captured else '']),
                                  '\n'.join([explicit, captured[-1] if captured else '']))
+    fresh = _check_freshness(root, task['id'], sections['Evidence'])
     fields += [(handoff_label, explicit, 75),
                ('Memory check:', memory_check.removeprefix('Memory check: ').strip(), 60),
                ('Next action:', shown_next, 45),
@@ -3955,7 +3961,7 @@ def _brief_once(root, task_id=None, hint=False):
                ('Do not redo:', _dead_ends(sections, template), 32),
                ('', plan_warning, 11),
                ('Captured next step (unverified):', captured_step, CAPTURED_STEP_WORDS),
-               ('', _check_freshness(root, task['id'], sections['Evidence']), 40)]
+               ('', fresh, 40)]
     imported = '\n'.join(filter(None, [sections['Imported memory'], *native_lines]))
     if imported: fields.append(('Imported context (unverified):', imported, 35))
     evidence = '\n'.join(line for line in sections['Evidence'].splitlines() if line.strip())
@@ -4001,9 +4007,11 @@ def _brief_once(root, task_id=None, hint=False):
         if latest: primary.append((handoff_label, latest[1], 75))
         primary += [(prefix, value, len(value.split())) for prefix, value, _ in compact_fields
                     if prefix in ('Next action:', 'Blockers:')]
-        primary += [f for f in compact_fields if f[0] not in {p[0] for p in primary}]  # one line per label
+        placed = {p[0] for p in primary if p[0]}  # one line per label; a line without a label is a warning of its own
+        primary += [f for f in compact_fields if f[0] not in placed and (f[0] or f not in primary)]
         base = _bounded_brief(primary, verbatim={handoff_label: '',
-            'Next action:': '', 'Blockers:': '', 'Do not redo:': '', CAPTURE_CORRECTION_LABEL: ''}, budget=155)
+            'Next action:': '', 'Blockers:': '', 'Do not redo:': '', CAPTURE_CORRECTION_LABEL: ''},
+            budget=155 + min(24, len(fresh.split())))  # the index below gives way to the check line
         if latest and latest[1] not in base: latest = None
         candidates = [(i, item) for i, item in reversed(visible) if not latest or i != latest[0]]
         index = []
