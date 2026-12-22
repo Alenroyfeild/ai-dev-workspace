@@ -56,6 +56,7 @@ Without a task ID, `ws` now shows and saves a task only where the repository is 
 
 - Without a task ID, `ws` picks none in a Git repository the workspace does not list, in a new clone or with a broken link where `ws start` ran, on a detached HEAD, or with several claims on the branch. This prevents mix-ups; it is not access control. A setup made with 0.4.1 keeps working, but a new clone in its place is noticed only after one `ws start` with 0.4.2. A repository you listed by hand and never set up with `ws start` is recognised by its path alone.
 - After `ws release`, `ws start` in a new folder does not mention the old task of a removed worktree. Find it with `ws task list` and read it with `ws task show <ID>`.
+- `ws` called from a Git hook in a linked worktree or a submodule, or by `git rebase --exec` in a worktree, can still take another project's task, as in 0.4.1: Git tells every command there that its own repository is the current one. Call it as `env -u GIT_DIR ws ...` there.
 - The new Windows hooks have not been tried by a person on a real computer without Git Bash. The Claude Code plugin's own hooks still need Git for Windows.
 - In a script that uses `redis-cli -a`, `ws check` also hides a later `-a` value of another command; the same goes for `curl -u` and a later `-u name:value`.
 - `ws check` still saves a secret value that starts with `-`, and secrets that an older version saved stay in your notes.
