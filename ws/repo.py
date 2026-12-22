@@ -1213,11 +1213,16 @@ def _owned_value(value):
         return [_owned_value(v) for v in value]
     if not isinstance(value, str):
         return value
+    tail = ''
     try:
+        if guard := core.MISSING_WS_GUARD.search(value):  # shown only as core.hook_command writes it: whole, last, with the ws path of this command
+            path, ending = shlex.split(value[:guard.start()])[1:2], ' || { r=$?; [ -f %s ] || exit 1; exit $r; }'
+            if path and guard.group() == ending % core.command_line(path):
+                value, tail = value[:guard.start()], ending % (path[0] if _ws_token(path[0]) else _EDITED)
         parts = shlex.split(value)
     except ValueError:
         return _EDITED
-    return ' '.join(p if _ws_token(p) else _EDITED for p in parts) if parts else value
+    return ' '.join(p if _ws_token(p) else _EDITED for p in parts) + tail if parts else value
 
 
 def _mask_json(value, owned=False, key=''):

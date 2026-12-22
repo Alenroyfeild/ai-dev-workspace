@@ -50,7 +50,7 @@ The branch name becomes the task name. The marker in the demo's local Git metada
 
 ## 2. Connect the repo
 
-Choose **one** assistant for the first exercise (Codex below; substitute `claude` for Claude Code). Use the same shell and new repo from step 1. No existing memory is imported.
+Choose **one** assistant for the first exercise (Codex below; substitute `claude` for Claude Code). Use the same shell and new repo from step 1. No existing memory is imported. `--no-import` is only about memory files: the hooks can still read local session transcripts ([how to turn that off](../README.md#privacy--safety)).
 
 ```bash
 cd "${demo_dir:?do step 1 in this terminal first}" &&

@@ -4,7 +4,7 @@ Claude Code's own auto memory is already shared by all worktrees of a repository
 If you also want the decisions and next step you save, per branch, in Markdown you own and readable by Codex,
 use `ws` (AI Dev Workspace): run `ws start` in the main checkout and once in each worktree.
 
-Install `ws` as in the [quick start](../../README.md#quick-start). The steps were run on the development version after 0.4.1;
+Install `ws` as in the [quick start](../../README.md#quick-start). The steps are for 0.4.2 or newer;
 an older install may behave differently.
 
 ## Steps

@@ -3,9 +3,9 @@
 The pre-1.0 tool is usable for personal session memory and consent-based team sharing.
 Compatibility claims stay limited to tested behavior; see the [client table](CLIENT-VERIFICATION.md).
 
-## 0.4.2 (in release candidate)
+## 0.4.2 (released)
 
-See [the 0.4.2 changelog](../CHANGELOG.md#042-unreleased) for the full release and its limits.
+See [the 0.4.2 changelog](../CHANGELOG.md#042-2026-12-23) for the full release and its limits.
 
 - [x] Without a task ID, a task is picked only where the repository is clear.
 - [x] Git worktrees of one repository share one private workspace.
