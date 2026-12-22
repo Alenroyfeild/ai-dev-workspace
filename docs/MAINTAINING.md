@@ -99,7 +99,11 @@ The release workflow uses two promotion steps and tags the merge commit on `main
    - Copy those docs to `main` byte for byte (README, `llms.txt`, `llms-full.txt`, ROADMAP, SETUP, TUTORIAL, guides), since PyPI and GitHub visitors read `main`. `scripts/release-verify` fails for a final version while `main` still reads as a pre-release.
    - The full pre/release/post list lives in the coordination repo's release checklist; tick every item with evidence.
 
-12. **If PyPI failed or was delayed:** revert the published-version lines moved in step 2 (README, `llms.txt`, `llms-full.txt`, `docs/DISCOVERY.md`, `PUBLISHED_VERSION`) until the upload succeeds.
+12. **If PyPI failed or was delayed:** verify the target release and both expected artifact hashes on PyPI first. If publication is not complete, keep the GitHub Release draft and do not publish to the MCP Registry. If main already contains the dating changes, open a reviewed documentation correction that restores the last verified published version and removes every claim that the candidate shipped:
+   - In `README.md` and `docs/DISCOVERY.md`, restore current-version copy, installation links and PyPI metadata references to the last verified release. Restore the matching `PUBLISHED_VERSION` baseline in `tests/test_published_docs.py`.
+   - In both `llms.txt` and `llms-full.txt`, restore the Stable published-version labels and remove or move the candidate's “Released in” section out of the published history.
+   - In `docs/ROADMAP.md`, move the candidate back to “in release candidate” and use the matching changelog link. In `CHANGELOG.md`, restore the candidate's “Unreleased” heading and keep its notes. In `docs/CLIENT-VERIFICATION.md`, remove the implication that candidate coverage describes a live release; retain the actual verification evidence.
+   - Run the release recovery docs test to catch other recognized publication claims; search for the candidate version and review every remaining public reference. Keep the code and version manifests at the candidate version. Do not move or reuse a tag, delete uploaded artifacts, or mark any distribution as live during recovery. Fix or retry publication through the owner-approved release procedure, and restore publication copy only after the expected artifacts are verified.
 
 **Landing:** merge a PR only at 7/7 checks, with `gh pr merge <n> --merge --match-head-commit <reviewed sha>`. Land one PR at a time and wait for each post-merge CI before the next.
 

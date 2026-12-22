@@ -1,6 +1,7 @@
 """Private repo wiring; workspace memory stays outside the code checkout."""
 import base64
 import difflib
+import errno
 import hashlib
 import json
 import os
@@ -320,21 +321,34 @@ def plugin_missing(root):
     return [str(p) for p in core.read_roots(root)[1:] if (p / LINK).is_file() and plugin_state(p) and not plugin_on(p)]
 
 
-def wiring_status(root):
+def wiring_status(root, observed=False, projects=None):
     """Inspect recorded repo versions and edited refresh blockers without writes."""
     result = []
     current_version = core.kit_meta()['version']
-    try:
-        projects = core.read_roots(root)[1:]
-    except (OSError, ValueError):
-        return result
+    if projects is None:
+        try: projects = core.read_roots(root)[1:]
+        except (OSError, ValueError): return result
     for project in projects:
         version, blockers, missing, started = None, [], [], True
+        record_state = 'unreadable'
         try:
             if not path(project, LINK).exists():
+                if observed: record_state = 'not_started' if project.is_dir() else 'missing_checkout'
                 started = False  # declared but never wired: nothing is blocking it, ws start there wires it
                 raise FileNotFoundError(LINK)
             state = load(project)
+            if observed:
+                stopped = state.get('complete')
+                record_state = 'complete' if stopped is True else 'interrupted' if stopped is False else 'unknown'
+                linked = state.get('workspace')
+                try:
+                    linked_ok = isinstance(linked, str) and Path(linked).is_absolute() and Path(linked).resolve() == root.resolve()
+                except (OSError, RuntimeError):
+                    linked_ok = False
+                if not linked_ok:
+                    record_state = 'mismatched_link'
+                elif stopped is True and not state['files']:
+                    record_state = 'unknown'
             version = state.get('kit_version')
             if not isinstance(version, str):
                 version = None
@@ -343,7 +357,7 @@ def wiring_status(root):
                     raise ValueError('Invalid file entry')
                 target = path(project, name)
                 if not target.is_file():
-                    missing.append(name)  # ws start recreates it; nothing for the user to fix first
+                    missing.append(name)  # undo then start covers missing generated files that a refresh alone cannot restore
                     continue
                 raw = target.read_bytes()
                 if hashlib.sha256(raw).hexdigest() == entry.get('sha'):
@@ -356,9 +370,11 @@ def wiring_status(root):
         except (OSError, ValueError, TypeError, KeyError):
             if started:
                 blockers.append(LINK)
-        result.append(dict(repo=str(project), kit_version=version,
-                           current=version == current_version, blocked_by=sorted(set(blockers)),
-                           missing=sorted(set(missing)), started=started))
+        row = dict(repo=str(project), kit_version=version, current=version == current_version,
+                   blocked_by=sorted(set(blockers)), missing=sorted(set(missing)), started=started)
+        if observed:
+            row['record_state'] = record_state
+        result.append(row)
     return result
 
 
@@ -370,12 +386,15 @@ def wiring_hints(states):
         if not version or core._vtuple(version) >= core._vtuple(core.kit_meta()['version']):
             continue
         project = state['repo']
-        line = f'Repo wiring for {project}: {version} -> run: cd {core.command_line([project])} && ws start'
+        line = f'Repo wiring for {project}: {version}'
+        missing = state.get('missing', [])
+        if not missing:
+            line += f' -> run: cd {core.command_line([project])} && ws start'
         for name in state['blocked_by']:
             fix = ': ws connect codex prints the expected block' if name == '.codex/config.toml' else ''
             line += f' (first fix {name}{fix})'
-        if state.get('missing'):
-            line += f" ({len(state['missing'])} recorded file(s) missing; ws start recreates them)"
+        if missing:
+            line += f" ({len(missing)} recorded file(s) missing; to restore them, run ws start --undo, then ws start)"
         lines.append(line)
     return lines
 
@@ -886,14 +905,14 @@ def codex_refresh(raw, entry, root, remove=False):
 
 
 def wiring_summary(name, old, new):
-    """One line per file for a --yes run: the same masked diff, counted instead of printed."""
+    """One line per file for a summary-first preview: the same masked diff, counted instead of printed."""
     lines = wiring_diff(name, old, new).splitlines()
     added = sum(1 for l in lines if l.startswith('+') and not l.startswith('+++'))
     removed = sum(1 for l in lines if l.startswith('-') and not l.startswith('---'))
     return f'  {name}: +{added} -{removed}'
 
 
-QUIET_HINT = 'Full diff: ws start --dry-run (before applying), or ws start --yes --diff.'
+QUIET_HINT = 'Full diff: ws start --diff (asks before applying), or ws start --dry-run (no writes).'
 
 
 def show_wiring(name, old, new, quiet):
@@ -1070,7 +1089,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
     gone += [n for n in (codex_rules.NAME,) if 'codex' in clients and n in state['files'] and n not in desired and n not in keep]  # guards pack removed
     for name in keep:
         if name not in current: print('Kept your edits, not refreshed: ' + str(repo / name), file=sys.stderr)
-    quiet = yes and not dry_run and not diff
+    quiet = not dry_run and not diff
     if changes or gone:
         print('Refresh repo setup for this ai-dev-workspace version (saved memory is kept):', file=sys.stderr)
         for name, data in changes.items():
@@ -1210,12 +1229,31 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
         partial = partial or bool(unconfigured)
         return dict(root=str(root), repo=str(repo), already=True, partial=partial, unconfigured=unconfigured, refreshed=refreshed, assistants=state.get('assistants', ['claude', 'codex']), task=task, branch=current, codex_status=state.get('codex_status', 'connected'), cli_found=core.cli_found())
     if remove: raise core.WsError('No repo setup to undo; run ws start first.')
-    root = Path(workspace).expanduser().resolve() if workspace else (Path.home() / '.ai-dev-workspace' / repo.name).resolve()
+    candidate = Path(workspace).expanduser() if workspace else Path.home() / '.ai-dev-workspace' / repo.name
+    for path_to_check in (candidate,) if workspace else (candidate.parent, candidate):
+        if core.is_link(path_to_check) and not path_to_check.exists():
+            raise core.WsError(f'Workspace path has a broken link: {path_to_check}. Leave it unchanged and retry with '
+                               '`ws start --workspace "NEW-WORKSPACE-PATH"` outside this repo.')
+    root = candidate.resolve()
     if root == repo or repo in root.parents: raise core.WsError('Choose a workspace outside the repo with ws start --workspace <dir>.')
-    if root.exists() and (not (root / 'workspace.json').is_file() or str(repo) not in core.config(root).get('repos', [])):
-        raise core.WsError(
-            'Workspace belongs elsewhere or is not a workspace. Leave it unchanged and retry with '
-            '`ws start --workspace "NEW-WORKSPACE-PATH"`, replacing NEW-WORKSPACE-PATH with an unused path outside this repo.')
+    if root.exists():
+        config_file = root / 'workspace.json'
+        if config_file.is_file():
+            try:
+                cfg = core.config(root)
+                repos = cfg.get('repos', []) if isinstance(cfg, dict) else None
+                if not isinstance(repos, list) or any(not isinstance(name, str) for name in repos):
+                    raise ValueError('Invalid workspace repos')
+            except (OSError, ValueError, RecursionError) as exc:
+                raise core.WsError(
+                    f'Cannot use {config_file}. Leave it unchanged and restore it from a known backup if it is yours, '
+                    'or choose an unused location with `ws start --workspace "NEW-WORKSPACE-PATH"`.') from exc
+        else:
+            repos = []
+        if str(repo) not in repos:
+            raise core.WsError(
+                'Workspace belongs elsewhere or is not a workspace. Leave it unchanged and retry with '
+                '`ws start --workspace "NEW-WORKSPACE-PATH"`, replacing NEW-WORKSPACE-PATH with an unused path outside this repo.')
     task = branch_task(root, repo, current)
     clients = ['claude', 'codex'] + [d['assistant'] for d in setup.detect() if d['assistant'] in ('cursor', 'copilot', 'gemini', 'antigravity') and (d['cli_available'] or d['apps'])]
     if selected is not None: clients = selected
@@ -1231,7 +1269,7 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
     print('Preview: local repo files (Git-excluded) and private workspace ' + str(root), file=sys.stderr)
     print('Assistant files: Claude and Codex by default, plus detected assistants; use ws start --assistants to select.', file=sys.stderr)
     if 'copilot' in clients: print('Copilot instructions are normally shared; these stay private for local VS Code. Cloud agents require a committed copy; ask before sharing.', file=sys.stderr)
-    quiet = yes and not dry_run and not diff
+    quiet = not dry_run and not diff
     for name in (LINK, *desired): print('  ' + str(repo / name), file=sys.stderr)
     for name, data in desired.items():
         show_wiring(name, before[name] or b'', data, quiet)
@@ -1255,7 +1293,13 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
     if tracked: raise core.WsError('Start will not change tracked local files: ' + tracked.replace('\n', ', '))
     previous_exclude = exclude.read_bytes() if exclude.exists() else b''
     leftover = _without_stale_block(previous_exclude, core.digest_text(str(repo))[:12], exclude)  # refuses before anything is written
-    if not root.exists(): core.init(root, repo.name, repos=[str(repo)], clients=[])
+    if not root.exists():
+        try: core.init(root, repo.name, repos=[str(repo)], clients=[])
+        except OSError as exc:
+            if not isinstance(exc, PermissionError) and exc.errno != errno.EROFS:
+                raise
+            raise core.WsError(f'Workspace path is not writable: {root}. Choose an unused writable location with '
+                               '`ws start --workspace "NEW-WORKSPACE-PATH"` outside this repo.') from exc
     owned = {n: dict(before=base64.b64encode(data).decode() if data is not None else None, sha=hashlib.sha256(data or b'').hexdigest()) for n, data in before.items()}
     directories = {p.relative_to(repo).as_posix() for n in desired for p in (repo / n).parents if repo in p.parents and not p.exists()}
     if leftover != previous_exclude: core.atomic_write(exclude, leftover); previous_exclude = leftover

@@ -1,9 +1,12 @@
 import hashlib
 import json
+import re
+import shlex
 from pathlib import Path
 import shutil
 import unittest
 
+import test_start
 from test_ws import Base, KIT
 from testutil import run_ws
 from ws import core, repo, upgrade
@@ -119,8 +122,39 @@ class RepoWiringHintTests(Base):
         self.assertEqual(state['missing'], ['.codex/hooks.json'])
         self.assertNotIn('.codex/hooks.json', state['blocked_by'])
         hint = '\n'.join(repo.wiring_hints([state]))
-        self.assertIn('1 recorded file(s) missing; ws start recreates them', hint)
+        self.assertIn('1 recorded file(s) missing; to restore them, run ws start --undo, then ws start', hint)
         self.assertNotIn('first fix .codex/hooks.json', hint)
+
+
+class RepoWiringRestoreAdviceTests(unittest.TestCase):
+    setUp = test_start.StartTests.setUp
+    start = test_start.StartTests.start
+
+    def test_following_missing_file_hint_restores_each_file_and_preserves_memory(self):
+        code, output, error = self.start('--yes', '--no-import')
+        self.assertEqual(code, 0, output + error)
+        saved = run_ws('remember', 'Store integer cents')
+        self.assertEqual(saved.returncode, 0, saved.stderr)
+        root = core.find_root()
+        for name in ('.claude/settings.local.json', '.codex/hooks.json', '.mcp.json',
+                     '.codex/config.toml', 'CLAUDE.local.md', 'AGENTS.override.md'):
+            with self.subTest(file=name):
+                target, link = self.repo / name, self.repo / '.ws-start.json'
+                self.assertTrue(target.is_file(), name)
+                record = json.loads(link.read_text(encoding='utf-8'))
+                record['kit_version'] = '0.0.1'
+                link.write_text(json.dumps(record), encoding='utf-8')
+                target.unlink()
+                hint = '\n'.join(repo.wiring_hints(repo.wiring_status(root)))
+                commands = re.search(r'to restore them, run (ws start --undo), then (ws start)', hint)
+                self.assertIsNotNone(commands, hint)
+                for command in commands.groups():
+                    code, output, error = self.start(*shlex.split(command)[2:], '--yes', '--no-import')
+                    self.assertEqual(code, 0, output + error)
+                self.assertTrue(target.is_file(), name)
+                brief = run_ws('brief')
+                self.assertEqual(brief.returncode, 0, brief.stderr)
+                self.assertIn('Store integer cents', brief.stdout)
 
 
 if __name__ == '__main__':

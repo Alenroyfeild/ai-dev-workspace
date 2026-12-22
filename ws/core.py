@@ -2862,7 +2862,10 @@ def tree_fingerprint(root, repo, budget=4, why=None):
     env = {**os.environ, 'GIT_OPTIONAL_LOCKS': '0'}
     deadline = time.monotonic() + budget
     try:
-        top = Path(_git_out(repo, 'rev-parse', '--show-toplevel', env=env))
+        try:
+            top = Path(_git_out(repo, 'rev-parse', '--show-toplevel', env=env))
+        except OSError:
+            return unknown('git error')
         skip = []
         for path in [vault(root), *(Path(root) / n for n in NATIVE_FILES)]:
             try: skip.append(os.fsencode(Path(os.path.realpath(path)).relative_to(os.path.realpath(top)).as_posix()))
@@ -2871,8 +2874,11 @@ def tree_fingerprint(root, repo, budget=4, why=None):
             left = deadline - time.monotonic()
             if left <= 0:
                 raise TimeoutError
-            return subprocess.run(['git', '-C', str(top), '-c', 'core.fsmonitor=false', 'ls-files', '-z', *args], env=env,
-                                  capture_output=True, check=True, timeout=left).stdout.split(bytes(1))
+            try:
+                return subprocess.run(['git', '-C', str(top), '-c', 'core.fsmonitor=false', 'ls-files', '-z', *args], env=env,
+                                      capture_output=True, check=True, timeout=left).stdout.split(bytes(1))
+            except OSError as exc:
+                raise subprocess.SubprocessError('git could not start') from exc  # internal: reported below as 'git error'
         def included(name):
             return bool(name and not any(name == n or name.startswith(n + b'/') for n in skip))
 
@@ -2948,7 +2954,11 @@ def tree_fingerprint(root, repo, budget=4, why=None):
             digest.update(len(name).to_bytes(8, 'big') + name + kind + value)
         checkout = hashlib.sha256(os.fsencode(os.path.normcase(os.path.realpath(top)))).hexdigest()[:12]
         return digest.hexdigest(), checkout
-    except (WsError, OSError, ValueError, subprocess.SubprocessError):
+    except (TimeoutError, subprocess.TimeoutExpired):
+        return unknown('time budget')
+    except OSError:
+        return unknown('file I/O error')
+    except (WsError, ValueError, subprocess.SubprocessError):
         return unknown('git error')
 
 
@@ -2991,10 +3001,8 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False):
         count = git_read(repo, 'rev-list', '--count', f'{known}..{head}').strip()
         if not count.isdigit(): return unknown('git could not compare')
         recorded = (last['tree'], last['co']) if last['format'] == 'files-v1' else None
-        if last['unrec']:  # a new record whose tested files ws could not read (submodule, nested repo, huge repo, other checkout)
-            why = []  # the reason is not stored in the record; a persistent one (nested repo, too large) shows again now
-            tree_fingerprint(root, repo, why=why)
-            return f'Last passing check: {label} at {short}, freshness unknown (the tested files could not be recorded{": " + why[0] if why else ""}); rerun before relying on it{tail}'
+        if last['unrec']:  # scanning today cannot recover the state the check actually tested
+            return f'Last passing check: {label} at {short}, freshness unknown (the tested files could not be recorded); rerun before relying on it{tail}'
         why = []
         now = tree_fingerprint(root, repo, why=why) if recorded else None
         unknown = lambda why: f'Last passing check: {label} at {short}, freshness unknown ({why}); rerun before relying on it{tail}'

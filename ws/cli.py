@@ -192,6 +192,9 @@ def doctor_verdict(report):
         return 'Needs attention: repo hooks point to something missing. Next: run ws start again in that repo.'
     if report.get('unwired_hooks'): return 'Needs attention: a repo hook file is not wired (' + report['unwired_hooks'][0]['file'] + '). Next: fix it by hand, or ws start --undo then ws start.'
     if not connected: return 'Needs attention: no assistant connected. Next: run ws start in your repo, or ws connect claude.'
+    settings = report.get('claude_settings', {})
+    if settings.get('attention'):
+        return 'Needs attention: Claude settings files: ' + settings['attention'] + '. Effective hook state is unknown.'
     found = report.get('cli_found', {})
     labels = {names.get(c, c): c for c in report.get('configured_clients', {})}
     return 'OK: workspace valid; ' + '; '.join(n + ' ' + client_state(n, found.get(labels.get(n))) for n in connected)
@@ -220,6 +223,12 @@ def text_doctor(report):
         lines.append(f"Hooks not wired — {item['repo']}/{item['file']}: {item['problem']}, so no hook runs; fix it by hand (ws leaves the file untouched)")
     for path in report.get('claude_plugin_duplicates', []): lines.append('Claude: plugin and ws start hooks both active (two briefs per session) — ' + path + '; disable one')
     for path in report.get('claude_plugin_missing', []): lines.append('Claude: the plugin was enabled when ws start ran but is not now, so Claude has no memory hooks — ' + path + '; run ws start to restore Claude hooks')
+    settings = report.get('claude_settings')
+    if settings:
+        lines.append('Claude settings files (' + settings['worktree'] + '; file observations only):')
+        for row in settings['files']:
+            lines.append(f"  {row['scope']}: {row['file']} (disableAllHooks: {row['state']})")
+        lines.append(settings['note'])
     if report.get('half_migrated'): lines.append('Half-migrated store: pending .ws-new proposals await review; review them and run ws upgrade')
     clients = report.get('configured_clients', {})
     if clients:
@@ -412,6 +421,7 @@ def _main(argv=None):
     s.add_argument('--from', dest='source', help='private pack folder (kept outside the kit)')
     s = sub.add_parser('stats', help='local health numbers for long-lived memory: task sizes, checkpoints, capture, versions (no memory text)'); s.add_argument('--text', action='store_true', help='show a human-readable summary')
     s = sub.add_parser('status', help='workspace overview'); s.add_argument('--text', action='store_true', help='show a human-readable summary')
+    s.add_argument('--versions', action='store_true', help='show local CLI, workspace and repo versions without changing anything')
     s.add_argument('--json', action='store_true', help='print JSON even in a terminal')
     s = sub.add_parser('trace-check', help='run fast behavior checks on one saved session transcript; read-only, prints no command text')
     s.add_argument('transcript'); s.add_argument('--client', choices=('claude', 'codex')); s.add_argument('--protect', action='append', help='glob of paths agents must not edit (repeatable)')
@@ -449,7 +459,7 @@ def _main(argv=None):
                        epilog='Examples:\n  ws start --dry-run   preview only\n  ws start             preview, then confirm\n  ws start --undo      remove the repo wiring again')
     s.add_argument('--yes', action='store_true', help='apply the printed preview without prompting')
     s.add_argument('--dry-run', action='store_true', help='preview without writing anything')
-    s.add_argument('--diff', action='store_true', help='with --yes, print the full diff of every file instead of a one-line summary')
+    s.add_argument('--diff', action='store_true', help='print the full masked diff instead of a summary; still asks unless --yes')
     s.add_argument('--workspace', help='private workspace folder (default ~/.ai-dev-workspace/<repo-name>)')
     s.add_argument('--undo', action='store_true', help='remove unchanged repo wiring; keep memory unless --delete-memory is also set')
     s.add_argument('--delete-memory', action='store_true', help='with --undo, delete the recorded private workspace after confirmation')
@@ -752,7 +762,8 @@ def _main(argv=None):
                 else: problem = f'workspace.json is unreadable ({exc}); fix or restore it, or run ws start --undo in a started repo.'
                 report = core.doctor(None, a.mcp)
             if problem: report['workspace_error'] = problem
-            from . import rules_audit
+            from . import claude_settings, rules_audit
+            report['claude_settings'] = claude_settings.observe(Path.cwd())
             report['broad_allows'] = rules_audit.broad_allows()  # user-level allows apply to every project; advice only, the verdict stays
             if a.json and not a.text: print(json.dumps(core.printable_tree(report), indent=2, ensure_ascii=False))
             else: out(text_doctor(report) if a.text or human() else report)
@@ -813,6 +824,12 @@ def _main(argv=None):
                 out('\n'.join(f'{i}. {rule}' for i, rule in enumerate(rules, 1)) or 'No user standing rules.')
             else:
                 out(user_standing.remove(a.number))
+            return 0
+        if a.cmd == 'status' and a.versions:
+            from . import versions
+            report = versions.observe(a.workspace_root, RELOAD_NOTE)
+            if a.json: print(json.dumps(core.printable_tree(report), indent=2, ensure_ascii=False))
+            else: out(versions.text(report) if a.text or human() else report)
             return 0
         try: root = core.find_root(a.workspace_root)
         except core.WsError as exc:

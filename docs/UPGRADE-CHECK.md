@@ -4,6 +4,8 @@
 
 Upgrade the CLI, private workspace and each repo's wiring separately. Before changes, record `ws --version`, `ws update --check`, `ws status --text` and `ws stats`. Status reports repo wiring versions and edited blockers. Stats reports local counts, record sizes and capture health; keep the output for comparison. These are configuration checks, not live assistant or hook proof.
 
+To recheck after closing the terminal, run `ws status --versions --text` (or `--json`). It compares local records only and notes pending proposals, missing wiring and interrupted setup. A matching version is not proof that a client has reloaded. This command does not fetch the latest release or change any files.
+
 ### Back up first
 
 Replace the paths below with your private workspace, CLI source checkout and code repo. Keep the backup outside all three. Copy each additional code repo to a separate directory. For a package installation, record the version and install method instead of copying a source checkout.

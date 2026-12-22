@@ -1,6 +1,6 @@
 # Reproducible demo
 
-Run `scripts/demo.sh` from the kit checkout. It creates and removes a synthetic fixture and workspace under a temporary directory, uses a temporary `HOME`, and prepares (but never runs) the read-only delegate command. The output below is from a successful run; temporary paths and the generated brief ID are shortened.
+Run `scripts/demo.sh` from the kit checkout in a POSIX shell (Git Bash or WSL on Windows). It creates and removes a synthetic fixture and workspace under a temporary directory, sets both `HOME` and `USERPROFILE` to a temporary directory, and prepares (but never runs) the read-only delegate command. The output below is from a successful run; temporary paths and the generated brief ID are shortened.
 
 ```text
 

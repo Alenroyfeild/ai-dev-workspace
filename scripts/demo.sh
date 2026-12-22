@@ -4,7 +4,12 @@ set -eu
 KIT_ROOT=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
 TMP_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/ws-demo.XXXXXX")
 trap 'rm -rf "$TMP_ROOT"' EXIT HUP INT TERM
-export HOME="$TMP_ROOT/home"
+HOME="$TMP_ROOT/home"
+USERPROFILE="$HOME"
+if command -v cygpath >/dev/null 2>&1; then
+    USERPROFILE=$(command cygpath -w "$HOME")
+fi
+export HOME USERPROFILE
 mkdir -p "$HOME" "$TMP_ROOT/bin" "$TMP_ROOT/fixture"
 printf '# Synthetic fixture\nA throwaway repo for the workspace demo.\n' > "$TMP_ROOT/fixture/README.md"
 FAKE_CALLED="$TMP_ROOT/fake-codex-called"

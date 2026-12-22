@@ -40,6 +40,7 @@ class CheckFreshTruthTests(Base):
         extra = ['--tail', str(tail)] if tail else []
         result = run_ws('--workspace-root', self.root, 'check', '--task', 'CF-1', *extra, '--', *command, cwd=cwd or self.repo)
         self.assertEqual(result.returncode, code, result.stderr)
+        return result
 
     def reads(self, value):
         return (sys.executable, '-c', READ, value)
@@ -194,6 +195,52 @@ class CheckFreshTruthTests(Base):
         line = self.assert_not_current(self.one())
         self.assertIn('the files now differ from the ones it tested', line)
 
+    def test_brief_does_not_scan_after_an_unrecorded_check(self):
+        nest = self.repo / 'nested'
+        nest.mkdir()
+        self.git('init', '-q', cwd=nest)
+        (nest / 'fixture.txt').write_text('test input')
+        self.check(*self.reads('old'))
+        self.assertIn('[files-v1 unrecorded]', self.evidence())
+        with mock.patch('ws.core.tree_fingerprint', return_value=None) as fingerprint:
+            self.assertIn('freshness unknown (the tested files could not be recorded)', self.one())
+        fingerprint.assert_not_called()
+
+    def test_unreadable_tracked_file_is_not_reported_as_git_error(self):
+        self.check(*self.reads('old'))
+        real_open = os.open
+        tracked = os.path.normcase(os.path.realpath(self.repo / 'state.txt'))
+
+        def open_fixture(path, *args, **kwargs):
+            if os.path.normcase(os.path.realpath(os.fsdecode(path))) == tracked:
+                raise PermissionError('fixture read error')
+            return real_open(path, *args, **kwargs)
+
+        with mock.patch('ws.core.os.open', side_effect=open_fixture):
+            self.assertIn('could not read the files now: file I/O error', self.one())
+        why = []
+        with mock.patch('ws.core._git_out', side_effect=FileNotFoundError):
+            self.assertIsNone(core.tree_fingerprint(self.root, self.repo, why=why))
+        self.assertEqual(why, ['git error'])
+
+    def test_ls_files_failure_does_not_look_like_a_workspace_file_read(self):
+        real_run = subprocess.run
+        failures = ((FileNotFoundError('fixture startup'), 'git error'),
+                    (PermissionError('fixture permission'), 'git error'),
+                    (subprocess.TimeoutExpired('git', 1), 'time budget'),
+                    (subprocess.CalledProcessError(1, 'git'), 'git error'))
+        for failure, reason in failures:
+            with self.subTest(failure=type(failure).__name__):
+                def run_fixture(args, *rest, failure=failure, **kwargs):
+                    if 'ls-files' in args:
+                        raise failure
+                    return real_run(args, *rest, **kwargs)
+
+                why = []
+                with mock.patch('ws.core.subprocess.run', side_effect=run_fixture):
+                    self.assertIsNone(core.tree_fingerprint(self.root, self.repo, why=why))
+                self.assertEqual(why, [reason])
+
     def test_submodule_edit_is_unknown(self):
         source = self.root / 'sub-source'
         source.mkdir()
@@ -202,8 +249,9 @@ class CheckFreshTruthTests(Base):
         self.git('add', '.', cwd=source); self.git('commit', '-qm', 'lib', cwd=source)
         self.git('-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', str(source), 'sub')
         self.git('commit', '-qm', 'add submodule')
-        self.check(*self.reads('old'))
-        self.assertIn('freshness unknown (the tested files could not be recorded: nested repo or submodule)', self.assert_not_current(self.one()))
+        result = self.check(*self.reads('old'))
+        self.assertIn('the tested files cannot be recorded (nested repo or submodule)', result.stderr)
+        self.assertIn('freshness unknown (the tested files could not be recorded)', self.assert_not_current(self.one()))
         (self.repo / 'sub' / 'lib.txt').write_bytes(b'two\n')
         self.assertIn('freshness unknown', self.assert_not_current(self.one()))
 
@@ -213,8 +261,9 @@ class CheckFreshTruthTests(Base):
         self.git('init', '-q', cwd=nest)
         (nest / 'n.txt').write_bytes(b'one\n')
         self.git('add', '.', cwd=nest); self.git('commit', '-qm', 'n', cwd=nest)
-        self.check(*self.reads('old'))
-        self.assertIn('freshness unknown (the tested files could not be recorded: nested repo or submodule)', self.assert_not_current(self.one()))
+        result = self.check(*self.reads('old'))
+        self.assertIn('the tested files cannot be recorded (nested repo or submodule)', result.stderr)
+        self.assertIn('freshness unknown (the tested files could not be recorded)', self.assert_not_current(self.one()))
         (nest / 'n.txt').write_bytes(b'two\n')
         self.assertIn('freshness unknown', self.assert_not_current(self.one()))
 

@@ -16,7 +16,7 @@ class CliErrorTests(Base):
         return code, err.getvalue()
 
     def test_unknown_task_is_named_not_a_file_error(self):
-        for args in (('checkpoint', 'nosuch', '--status', 'done', '--next', 'x'), ('claim', 'nosuch'), ('release', 'nosuch')):
+        for args in (('checkpoint', 'nosuch', '--status', 'done', '--next', 'x'), ('claim', 'nosuch', '--worker', 'fixture'), ('release', 'nosuch')):
             code, err = self.ws(*args)
             self.assertEqual(code, 2)
             self.assertIn('No task nosuch. Create it with `ws task new nosuch "<title>"`.', err)

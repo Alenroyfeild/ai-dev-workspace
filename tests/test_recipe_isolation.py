@@ -215,6 +215,44 @@ class RecipeIsolationTests(unittest.TestCase):
         self.assertEqual([p.name for p in self.work.iterdir() if p.name != 'bin'], [], detail)
         self.assertEqual(list(self.home.iterdir()), [], detail)
 
+    def test_tutorial_stops_before_mkdir_when_mktemp_fails(self):
+        self.break_mktemp()
+        called = self.tmp / 'mkdir-called'
+        script(self.bin / 'mkdir', f'touch "{called}"\nexit 1\n')
+        for shell in SHELLS:
+            with self.subTest(shell=shell):
+                called.unlink(missing_ok=True)
+                git_log, ws_log, _ = self.recording_shims()
+                result = self.run_shell(shell, fenced(*STEP_ONE))
+                self.assert_nothing_written(result, result.stderr)
+                self.assertFalse(called.exists(), 'mkdir ran after mktemp failed')
+                self.assertFalse(git_log.exists())
+                self.assertFalse(ws_log.exists())
+
+    def test_guide_unset_uses_real_env_and_sed_inside_the_inner_shell(self):
+        # The script is evaluated after a harmless alias or function exists in the inner shell.
+        shim = r"""test "$1" = -c || exit 2
+exec "$WS_TEST_SHELL" -c "$WS_TEST_PRELUDE
+eval \"\$1\"" fixture "$2"
+"""
+        script(self.bin / 'sh', shim)
+        wrappers = ("alias sed='sed -E'", 'sed() { echo wrapped; }',
+                    "alias env='env -0'", 'env() { echo wrapped; }')
+        for rel, anchor, _ in GUIDES:
+            for shell in SHELLS:
+                for wrapper in wrappers:
+                    with self.subTest(guide=Path(rel).name, shell=shell, wrapper=wrapper):
+                        git_log, ws_log, seen = self.recording_shims()
+                        prelude = 'if command -v shopt >/dev/null 2>&1; then shopt -s expand_aliases; fi\n' + wrapper
+                        actual = shutil.which(shell)
+                        res = self.run_shell(actual, fenced(rel, anchor),
+                                             {'WS_TEST_SHELL': actual, 'WS_TEST_PRELUDE': prelude,
+                                              'GIT_SOME_FUTURE_SETTING': 'benign fixture'})
+                        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+                        self.assertTrue(git_log.exists())
+                        self.assertTrue(ws_log.exists())
+                        self.assertFalse(seen.exists(), seen.read_text() if seen.exists() else '')
+
     def test_guide_blocks_stop_when_mktemp_fails(self):
         self.break_mktemp()
         for rel, anchor, _ in GUIDES:
@@ -271,19 +309,30 @@ class RecipeIsolationTests(unittest.TestCase):
                         self.assertFalse((self.tmp / 'nowhere').exists(), detail)
                         self.assertIn('Stop', result.stderr, detail)
 
-    def test_no_pipx_block_creates_and_installs_when_nothing_exists(self):
+    def test_no_pipx_block_confirms_the_new_environment_has_its_own_ws(self):
         calls = self.tmp / 'calls'
-        script(self.bin / 'python3', f'echo "python3 $*" >> "{calls}"\nmkdir -p "$3/bin"\n'
-               f'printf \'#!/bin/sh\\necho "pip $*" >> "{calls}"\\n\' > "$3/bin/pip"\nchmod +x "$3/bin/pip"\n')
-        for doc in NO_PIPX:
-            for shell in SHELLS:
-                with self.subTest(doc=Path(doc[0]).name, shell=shell):
-                    calls.unlink(missing_ok=True)
-                    shutil.rmtree(self.home / '.ws', ignore_errors=True)
-                    result = self.run_shell(shell, no_pipx_recipe(*doc))
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual(calls.read_text().splitlines(),
-                                     [f'python3 -m venv {self.home}/.ws', 'pip install ai-dev-workspace'])
+        script(self.bin / 'ws', 'exit 0\n')  # an unrelated ws on PATH is not proof
+        for installed in (True, False):
+            launcher = 'touch "$3/bin/ws" && chmod +x "$3/bin/ws"\n' if installed else ''
+            script(self.bin / 'python3', f'echo "python3 $*" >> "{calls}"\nmkdir -p "$3/bin"\n'
+                   f'printf \'#!/bin/sh\\necho "pip $*" >> "{calls}"\\n\' > "$3/bin/pip"\n'
+                   'chmod +x "$3/bin/pip"\n' + launcher)
+            for doc in NO_PIPX:
+                for shell in SHELLS:
+                    with self.subTest(doc=Path(doc[0]).name, shell=shell, installed=installed):
+                        calls.unlink(missing_ok=True)
+                        shutil.rmtree(self.home / '.ws', ignore_errors=True)
+                        result = self.run_shell(shell, no_pipx_recipe(*doc))
+                        self.assertEqual(calls.read_text().splitlines(),
+                                         [f'python3 -m venv {self.home}/.ws', 'pip install ai-dev-workspace'])
+                        self.assertTrue((self.home / '.ws/bin/pip').is_file())
+                        if installed:
+                            self.assertEqual(result.returncode, 0, result.stderr)
+                        else:
+                            self.assertNotEqual(result.returncode, 0)
+                            self.assertIn('~/.ws/bin/ws is missing or not executable', result.stderr)
+                            self.assertIn('Move the ~/.ws this run just created to an unused name', result.stderr)
+                            self.assertIn('PYTHONPATH unset or use pipx', result.stderr)
 
 
 if __name__ == '__main__':

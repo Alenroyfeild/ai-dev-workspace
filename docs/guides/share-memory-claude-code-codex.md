@@ -14,11 +14,18 @@ cd ~/code/myproject && git switch -c fix-auth-refresh   # the branch is the task
 ws start
 ```
 
-*Without pipx:* create a private environment in `~/.ws`. This stops without changing anything if `~/.ws` already exists. Add `~/.ws/bin` to your `PATH` afterwards.
+*Without pipx:* create a private environment in `~/.ws`. This stops without changing anything if `~/.ws` already exists. Add `~/.ws/bin` to your `PATH` after the command succeeds.
 
 ```sh
 if [ -e ~/.ws ] || [ -L ~/.ws ]; then echo "Stop: ~/.ws already exists, so nothing was changed." >&2; false
-else python3 -m venv ~/.ws && ~/.ws/bin/pip install ai-dev-workspace; fi
+else
+    python3 -m venv ~/.ws &&
+    ~/.ws/bin/pip install ai-dev-workspace &&
+    { [ -f ~/.ws/bin/ws ] && [ -x ~/.ws/bin/ws ] ||
+      { echo 'Stop: ~/.ws/bin/ws is missing or not executable after installation.' >&2
+        echo 'Move the ~/.ws this run just created to an unused name, then retry with PYTHONPATH unset or use pipx.' >&2
+        false; }; }
+fi
 ```
 
 If you made `~/.ws` with this command before, upgrade it with `~/.ws/bin/pip install --upgrade ai-dev-workspace`; if it is something else, use another folder name in the command.

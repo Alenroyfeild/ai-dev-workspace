@@ -8,11 +8,18 @@ You will save a decision in one session, then see the next session start with it
 pipx install ai-dev-workspace
 ```
 
-*No pipx?* `brew install pipx`, or create a private environment in `~/.ws`. This stops without changing anything if `~/.ws` already exists. Add `~/.ws/bin` to your `PATH` afterwards.
+*No pipx?* `brew install pipx`, or create a private environment in `~/.ws`. This stops without changing anything if `~/.ws` already exists. Add `~/.ws/bin` to your `PATH` after the command succeeds.
 
 ```sh
 if [ -e ~/.ws ] || [ -L ~/.ws ]; then echo "Stop: ~/.ws already exists, so nothing was changed." >&2; false
-else python3 -m venv ~/.ws && ~/.ws/bin/pip install ai-dev-workspace; fi
+else
+    python3 -m venv ~/.ws &&
+    ~/.ws/bin/pip install ai-dev-workspace &&
+    { [ -f ~/.ws/bin/ws ] && [ -x ~/.ws/bin/ws ] ||
+      { echo 'Stop: ~/.ws/bin/ws is missing or not executable after installation.' >&2
+        echo 'Move the ~/.ws this run just created to an unused name, then retry with PYTHONPATH unset or use pipx.' >&2
+        false; }; }
+fi
 ```
 
 If you made `~/.ws` with this command before, upgrade it with `~/.ws/bin/pip install --upgrade ai-dev-workspace`; if it is something else, use another folder name in the command.
@@ -44,7 +51,7 @@ The branch name becomes the task name.
 ws start
 ```
 
-It prints a preview and asks once (`Apply this setup? [y/N]`). Add `--yes` to skip the question. Use `--dry-run` to see every file without writing. The preview lists only the detected clients' files (for example, it can include `GEMINI.md` and `.agents/mcp_config.json` when Gemini CLI or Antigravity are detected). Plain `ws start` first prints the full diff of every file it will write, then asks. The sample below is the shorter summary that `ws start --yes` prints instead; after you answer `y`, the last three lines (from `Set up:`) are the same. It is real output from the published 0.4.0 package on a Mac with Claude Code and Codex installed, with the demo folder written as `$demo_dir` and your home folder as `~`.
+It prints a summary and asks once (`Apply this setup? [y/N]`). Run `ws start --diff` for the full masked diff before answering, or `ws start --dry-run` for details without changing anything. Add `--yes` only when you intend to apply without the question. The preview lists files for the selected clients; detected assistants can add to the defaults. This example uses a Mac with Claude Code and Codex installed, with the demo and home folders shortened to `$demo_dir` and `~`. The preview appears before confirmation; the last three lines appear after you answer `y`.
 
 ```text
 Preview: local repo files (Git-excluded) and private workspace ~/.ai-dev-workspace/demo-app
@@ -62,7 +69,7 @@ Assistant files: Claude and Codex by default, plus detected assistants; use ws s
   .codex/hooks.json: +48 -0
   .mcp.json: +12 -0
   .codex/config.toml: +4 -0
-Full diff: ws start --dry-run (before applying), or ws start --yes --diff.
+Full diff: ws start --diff (asks before applying), or ws start --dry-run (no writes).
   $demo_dir/.git/info/exclude (local exclusions)
   plus 25 private workspace files (ws start --dry-run lists them)
 Set up: ~/.ai-dev-workspace/demo-app; assistants: claude, codex; Claude: configured; Codex: configured (open a new Codex session to verify)

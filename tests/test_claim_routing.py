@@ -15,7 +15,7 @@ class ClaimRoutingTests(unittest.TestCase):
         self.assertEqual(self.start('--yes')[0], 0)
         first = json.loads(run_ws('checkpoint', '--status', 'in_progress', '--next', 'Keep original work').stdout)['task']
         self.assertEqual(run_ws('task', 'new', 'RETRY-1', 'Add retry coverage').returncode, 0)
-        self.assertEqual(run_ws('claim', 'RETRY-1').returncode, 0)
+        self.assertEqual(run_ws('claim', 'RETRY-1', '--worker', 'fixture').returncode, 0)
         remembered = run_ws('remember', 'use backoff')
         self.assertEqual(remembered.returncode, 0, remembered.stderr)
         self.assertEqual(json.loads(remembered.stdout)['task'], first)
