@@ -16,15 +16,17 @@ AUTO_DEADLINE = contextvars.ContextVar('team_auto_deadline', default=None)
 HINT = 'Resolve manually in .ws/team, retain local files, then preview ws sync again; never reset/force-push.'
 
 
-def _git(clone, *args, data=None, index=None):
+def _git(clone, *args, data=None, index=None, finish=False):
+    """Run git in the clone. finish=True: the automatic deadline decides only whether this step starts; killing git while it writes leaves index.lock."""
     deadline = AUTO_DEADLINE.get(); remaining = deadline-time.monotonic() if deadline is not None else 30
     if remaining <= 0: raise core.WsError('Automatic team pull timed out; run ws sync --pull-only manually.')
     env = dict(os.environ)
     for key in ('GIT_DIR','GIT_WORK_TREE','GIT_COMMON_DIR','GIT_INDEX_FILE','GIT_OBJECT_DIRECTORY','GIT_ALTERNATE_OBJECT_DIRECTORIES','GIT_NAMESPACE'): env.pop(key,None)
+    env['GIT_OPTIONAL_LOCKS'] = '0'  # a status call that is cut short must not leave index.lock either
     if index: env['GIT_INDEX_FILE'] = str(index)
     try:
         return subprocess.run(['git','-c','core.hooksPath='+os.devnull,'-c','commit.gpgSign=false',
-            '-C',str(clone),*args], input=data.encode('utf-8') if data is not None else None, env=env, capture_output=True, check=True, timeout=min(30,remaining)).stdout.decode('utf-8')
+            '-C',str(clone),*args], input=data.encode('utf-8') if data is not None else None, env=env, capture_output=True, check=True, timeout=30 if finish else min(30,remaining)).stdout.decode('utf-8')
     except (OSError, UnicodeError, subprocess.SubprocessError): raise core.WsError('Team sync Git operation stopped. '+HINT)
 
 
@@ -40,14 +42,14 @@ def _discard_index(clone):
     state=_git(clone,'status','--porcelain=v1','-z','--','INDEX.md')
     if not state: return False
     if state.startswith('??'): (clone/'INDEX.md').unlink()
-    else: _git(clone,'checkout','HEAD','--','INDEX.md')
+    else: _git(clone,'checkout','HEAD','--','INDEX.md',finish=True)
     return True
 
 
 def _pull(clone, head):
     index=clone/'INDEX.md'; saved=index.read_bytes() if index.is_file() else None
     dropped=_discard_index(clone)
-    try: _git(clone,'merge','--ff-only','--no-edit','FETCH_HEAD')
+    try: _git(clone,'merge','--ff-only','--no-edit','FETCH_HEAD',finish=True)
     except core.WsError:
         if dropped and saved is not None: index.write_bytes(saved)  # the failed pull must not lose the local index
         dirty={e[3:] for e in _git(clone,'status','--porcelain=v1','-z','--untracked-files=all').split('\0') if e}
