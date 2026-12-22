@@ -11,6 +11,11 @@ def use(name, **data):
     return {'type': 'tool_use', 'name': name, 'input': data}
 
 
+SHELL = {'id': 'task-001', 'type': 'shell', 'status': 'running', 'description': 'tests', 'command': 'sleep 60'}
+DAILY = {'id': 'cron-001', 'schedule': '0 9 * * 1-5', 'recurring': True, 'prompt': 'check the build'}
+ONCE = {'id': 'cron-002', 'schedule': '30 14 22 12 *', 'recurring': False, 'prompt': 'check the build'}
+
+
 class FinishNudgeTests(Base):
     def make_stale(self):
         core.claim(self.root, 'T-1', 'synthetic')
@@ -57,21 +62,17 @@ class FinishNudgeTests(Base):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         return json.loads(proc.stdout)
 
-    SHELL = {'id': 'task-001', 'type': 'shell', 'status': 'running', 'description': 'tests', 'command': 'sleep 60'}
-    DAILY = {'id': 'cron-001', 'schedule': '0 9 * * 1-5', 'recurring': True, 'prompt': 'check the build'}
-    ONCE = {'id': 'cron-002', 'schedule': '30 14 22 12 *', 'recurring': False, 'prompt': 'check the build'}
-
     def test_stop_is_quiet_while_waiting_after_a_recent_save(self):
         core.claim(self.root, 'T-1', 'synthetic')
         self.assertEqual(self.stop_hook()['decision'], 'block')  # without waiting, these edits are asked about
-        for extra in ({'background_tasks': [self.SHELL], 'session_crons': []}, {'session_crons': [self.ONCE]},
-                      {'session_crons': [self.DAILY, self.ONCE]}):
+        for extra in ({'background_tasks': [SHELL], 'session_crons': []}, {'session_crons': [ONCE]},
+                      {'session_crons': [DAILY, ONCE]}):
             with self.subTest(extra=extra):
                 self.assertEqual(self.stop_hook(**extra), {})
 
     def test_waiting_does_not_silence_an_old_save(self):
         self.make_stale()
-        for extra in ({'background_tasks': [self.SHELL]}, {'session_crons': [self.ONCE]}):
+        for extra in ({'background_tasks': [SHELL]}, {'session_crons': [ONCE]}):
             with self.subTest(extra=extra):
                 result = self.stop_hook(**extra)
                 self.assertEqual(result['decision'], 'block')
@@ -79,14 +80,14 @@ class FinishNudgeTests(Base):
 
     def test_a_recurring_cron_alone_is_not_waiting(self):
         core.claim(self.root, 'T-1', 'synthetic')
-        self.assertEqual(self.stop_hook(session_crons=[self.DAILY])['decision'], 'block')
+        self.assertEqual(self.stop_hook(session_crons=[DAILY])['decision'], 'block')
 
     def test_waiting_without_a_readable_save_time_asks_as_before(self):
         core.claim(self.root, 'T-1', 'synthetic')
         path = core.task_path(self.root, 'T-1')
         text = path.read_text()
         path.write_text(text.replace('claimed_at: ' + core.parse_meta(text)['claimed_at'], 'claimed_at: soon'))
-        self.assertEqual(self.stop_hook(background_tasks=[self.SHELL])['decision'], 'block')
+        self.assertEqual(self.stop_hook(background_tasks=[SHELL])['decision'], 'block')
 
     def test_stop_asks_as_before_when_nothing_is_waiting_or_fields_are_odd(self):
         self.make_stale()
