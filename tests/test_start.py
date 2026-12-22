@@ -683,10 +683,26 @@ class StartTests(unittest.TestCase):
         sentinel.write_bytes(b'Existing data!')
         code, _, err = self.start('--yes', '--assistants', 'claude')
         self.assertEqual(code, 2)
-        self.assertIn('ws start --assistants claude --workspace ', err)
+        retry = ['ws', 'start', '--assistants', 'claude', '--workspace', str(old.with_name('repo-2').resolve())]
+        self.assertIn(repo_module.setup_command(retry).replace(os.sep, '/'), err)
         self.assertIn('repo-2', err)
         self.assertFalse((self.repo / '.ws-start.json').exists())
         self.assertEqual(sorted(p.name for p in old.iterdir()), ['keep.txt'])
+
+        unusual = self.home / "owner's private memory"
+        unusual.mkdir()
+        preserved = unusual / 'keep.txt'
+        preserved.write_bytes(b'Existing data!')
+        retry = ['ws', 'start', '--assistants', 'claude', '--workspace', str(unusual.with_name(unusual.name + '-2').resolve())]
+        for windows in (False, True):
+            with self.subTest(windows=windows), mock.patch.object(core, 'WINDOWS', windows):
+                code, _, err = self.start('--yes', '--assistants', 'claude', '--workspace', str(unusual))
+                self.assertEqual(code, 2)
+                expected = repo_module.setup_command(retry).replace(os.sep, '/')
+                self.assertIn(expected, err)
+                self.assertFalse((self.repo / '.ws-start.json').exists())
+                self.assertEqual(preserved.read_bytes(), b'Existing data!')
+                self.assertFalse(unusual.with_name(unusual.name + '-2').exists())
 
         alternative = self.home / 'new private memory'
         self.start_ok('--yes', '--assistants', 'claude', '--workspace', str(alternative))

@@ -3903,10 +3903,11 @@ def _brief_once(root, task_id=None, hint=False):
     explicit = explicit if explicit != placeholder else ''
     explicit = drop_replaced(explicit).strip()
     decisions = [clause for clause in _constraint_clauses(explicit) if _is_decision_clause(clause)]
-    constraint_items = []; truncated = False; captured_step = ''; plan_warning = ''; remembered = sum(1 for d in decisions if _is_counted_decision_clause(d)); unverified_count = 0
+    constraint_items = []; truncated = False; captured_step = ''; captured_failure = ''; plan_warning = ''; remembered = sum(1 for d in decisions if _is_counted_decision_clause(d)); unverified_count = 0
     if captured:
         memory = captured[-1]
         constraints, separator, step = memory.partition('\nLast assistant summary / next step: ')
+        step, _, captured_failure = step.partition('\nReported failed approach (unverified): ')
         labelled = constraints.startswith(CAPTURE_CONSTRAINT_LABEL)
         if labelled:
             constraints = constraints.removeprefix(CAPTURE_CONSTRAINT_LABEL).strip()
@@ -3955,6 +3956,7 @@ def _brief_once(root, task_id=None, hint=False):
                ('Do not redo:', _dead_ends(sections, template), 32),
                ('', plan_warning, 11),
                ('Captured next step (unverified):', captured_step, CAPTURED_STEP_WORDS),
+               ('Reported failed approach (unverified):', captured_failure, 32),
                ('', _check_freshness(root, task['id'], sections['Evidence']), 40)]
     imported = '\n'.join(filter(None, [sections['Imported memory'], *native_lines]))
     if imported: fields.append(('Imported context (unverified):', imported, 35))
@@ -4108,6 +4110,8 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
     except (OSError, ValueError, AttributeError):
         pass  # Unreadable config keeps the default: capture on.
     decisions, summaries, summary, worked, recognized = [], [], '', False, False
+    rejected = ''; turn_worked = False
+    from . import capture_policy
     source = None
     followup = None
     try:
@@ -4155,17 +4159,28 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
                 if re.search(r'#private\b', text, re.I) or text.lstrip().lower().startswith('/private'):
                     continue
                 if kind == 'assistant':
-                    worked |= isinstance(content, list) and any(isinstance(item, dict) and item.get('type') == 'tool_use' for item in content)
-                    if text: summaries.append(text)  # only the last one is kept, so clean it after the loop
+                    turn_worked |= isinstance(content, list) and any(isinstance(item, dict) and item.get('type') == 'tool_use' for item in content)
+                    worked |= turn_worked
+                    if text:
+                        summaries.append(text)  # only the last one is kept, so clean it after the loop
+                        if not followup and turn_worked and capture_policy.rejected(text):
+                            # Most replaced assistant messages never qualify. Strip whole-message private spans
+                            # before selecting again; redact only the small candidate, not the discarded prose.
+                            candidate = capture_policy.rejected(strip_private(text))
+                            if candidate:
+                                candidate = capture_policy.rejected(localize_paths(redact(candidate), root))
+                                if candidate: rejected = candidate
                 elif text:
+                    turn_worked = False  # separate user requests from earlier assistant work
                     text = localize_paths(redact(strip_private(text)), root)
                     # Session mechanics ("in this session only investigate") are not product decisions;
                     # numbered decisions in one sentence become separate items so none is clipped away.
                     decisions.extend(item for sentence in _split_capture_override_clauses(_constraint_clauses(text))
-                                     if (re.search(r'\b(must|do not|decided|only|always|never)\b', sentence, re.I)
-                                         or _CAPTURE_CORRECTION.match(sentence)
-                                         or followup and re.search(r'^(?:Correction|Actually|Next (?:step|action))\b|\binstead\b', sentence, re.I))
-                                     and not re.search(r'\bsession\b', sentence, re.I)
+                                     if ((followup and (re.search(r'\b(must|do not|decided|only|always|never)\b', sentence, re.I)
+                                                        or _CAPTURE_CORRECTION.match(sentence)
+                                                        or re.search(r'^(?:Correction|Actually|Next (?:step|action))\b|\binstead\b', sentence, re.I))
+                                          and not re.search(r'\bsession\b', sentence, re.I))
+                                         or not followup and capture_policy.selected(sentence))
                                      for item in re.split(r';?\s+(?=\(\d+\)\s)', sentence))
         # Newest assistant message that still has text once private spans are cut.
         summary = next(filter(str.strip, (localize_paths(redact(strip_private(text)), root) for text in reversed(summaries))), '')
@@ -4180,7 +4195,9 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
     # Newest corrections get the budget first, but stored clauses remain chronological and explicit about overrides.
     body = CAPTURE_CONSTRAINT_LABEL + '\n' + _capture_constraint_order(decisions, 95, multiline=True)
     # A closed task's follow-up keeps only the user's words; the assistant paraphrase has altered exact identifiers.
-    if not followup: body += '\nLast assistant summary / next step: ' + _capture_words(_captured_step(summary) or summary, CAPTURED_STEP_WORDS)
+    if not followup:
+        body += '\nLast assistant summary / next step: ' + _capture_words(_captured_step(summary) or summary, CAPTURED_STEP_WORDS)
+        if rejected: body += '\nReported failed approach (unverified): ' + _capture_words(rejected, 32)
     if _warnings is not None: _warnings.append(warn_if_spaces_look_removed(body, emit=False))
     body = body.replace('<!--', '&lt;!--')
     # Keyed by session: the Stop hook fires every turn, so a session updates its own block instead of adding more.

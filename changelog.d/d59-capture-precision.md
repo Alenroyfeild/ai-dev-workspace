@@ -1,0 +1,1 @@
+Changed: transcript capture recognizes explicit task commitments more conservatively and keeps the latest clearly reported failed approach as unverified context without replacing the saved next action.
