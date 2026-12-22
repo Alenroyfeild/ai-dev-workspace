@@ -1,0 +1,90 @@
+#!/usr/bin/env python3
+"""Run the tests that GitHub runs, on this computer (stdlib only; needs Git and Python 3.9 or later).
+
+Usage: python scripts/local-check [--branch NAME] [--sha SHA] [--watch] [-j N] [--only 'test_x*.py']
+
+It works in a clone of its own (--folder, default ~/aidw-local-check), never in your checkout, and only reads from
+GitHub. The full output goes to <folder>/results; the screen shows one line per version and each failed test module.
+With --watch it waits for new versions of the branch, one look a minute, until you press Ctrl+C.
+"""
+import argparse, fnmatch, os, platform, re, subprocess, sys, time
+from pathlib import Path
+
+URL = 'https://github.com/Alenroyfeild/ai-dev-workspace.git'
+
+
+def git(*args, cwd=None):
+    done = subprocess.run(['git', *args], cwd=cwd, capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=600)
+    if done.returncode: raise RuntimeError(f"git {args[0]}: {done.stderr.strip()[-300:]}")
+    return done.stdout.strip()
+
+
+def prepare(folder):
+    """A clone that this script made; a folder that holds anything else is left alone."""
+    clone = folder / 'clone'
+    if not clone.exists():
+        folder.mkdir(parents=True, exist_ok=True)
+        print('First run: cloning into', clone, flush=True)
+        git('clone', '-q', '--no-checkout', URL, str(clone))
+    try: made_here = git('config', '--local', 'remote.origin.url', cwd=clone) == URL
+    except (RuntimeError, OSError): made_here = False
+    if not made_here: raise RuntimeError(f'{clone} is not a clone made by this script; choose another --folder.')
+    (folder / 'results').mkdir(exist_ok=True)
+    return clone
+
+
+def run(clone, sha, args, name):
+    git('checkout', '-q', '--force', '--detach', sha, cwd=clone)
+    git('clean', '-qfdx', cwd=clone)  # only in the clone that this script made
+    if args.only:
+        modules = sorted(p.stem for p in (clone / 'tests').glob('test*.py') if fnmatch.fnmatch(p.name, args.only))
+        if not modules: raise RuntimeError(f'no test file is called {args.only}')
+        command, cwd = [sys.executable, '-B', '-m', 'unittest', *modules], clone / 'tests'
+    else: command, cwd = [sys.executable, '-B', 'scripts/test-parallel', '-j', str(args.j)], clone
+    env = dict(os.environ, PYTHONPATH=str(clone))
+    start = time.monotonic()
+    with open(name, 'w', encoding='utf-8') as out:
+        low = getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0)  # Windows: other programs go first; the tests inherit it
+        code = subprocess.run(command, cwd=cwd, env=env, stdout=out, stderr=subprocess.STDOUT, creationflags=low).returncode
+    text = name.read_text(encoding='utf-8', errors='replace')
+    ran = (re.findall(r'^Ran \d+ tests?.*', text, re.M) or ['no test ran'])[-1]
+    ok = code == 0 and not ran.startswith(('Ran 0 ', 'no test'))
+    print(f"{'OK    ' if ok else 'FAILED'} {sha[:7]} {time.strftime('%H:%M')} {ran} ({round(time.monotonic() - start)}s)", flush=True)
+    if not ok:
+        for line in dict.fromkeys(re.findall(r'^(?:FAILED: .*|FAIL: .*|ERROR: .*)', text, re.M)): print('  ', line[:200], flush=True)
+        print('   full output:', name, flush=True)
+    return ok
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('--branch', default='dev')
+    p.add_argument('--sha', help='test this version instead of the newest one of the branch')
+    p.add_argument('--watch', action='store_true')
+    p.add_argument('-j', type=int, default=max(2, min(8, (os.cpu_count() or 4) // 2)))
+    p.add_argument('--only', metavar='PATTERN', help='only the test files with this name, for a quick look')
+    p.add_argument('--folder', type=Path, default=Path.home() / 'aidw-local-check')
+    args = p.parse_args()
+    if os.name == 'nt': os.system('chcp 65001 >NUL')  # as on GitHub
+    kind = f"{platform.system()}-{platform.machine()}-py{sys.version_info[0]}.{sys.version_info[1]}"
+    print(f"{kind}, {git('--version')}, {args.j} at a time, branch {args.branch}", flush=True)
+    try: clone, seen, ok = prepare(args.folder.expanduser().resolve()), None, True
+    except (RuntimeError, OSError, subprocess.TimeoutExpired) as e: print('local-check:', e); return 2
+    while True:
+        try:
+            git('fetch', '-q', 'origin', args.branch, cwd=clone)
+            sha = git('rev-parse', '--verify', f"{args.sha or 'FETCH_HEAD'}^{{commit}}", cwd=clone)
+            if sha != seen:
+                print(f"testing {sha[:7]}: {git('log', '-1', '--format=%s', sha, cwd=clone)[:90]}", flush=True)
+                quick = '-quick' if args.only else ''
+                ok, seen = run(clone, sha, args, clone.parent / 'results' / f'{sha[:12]}-{kind}{quick}.txt'), sha
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+            print('local-check:', e, flush=True)
+            if not args.watch: return 2
+        if not args.watch: return 0 if ok else 1
+        time.sleep(60)
+
+
+if __name__ == '__main__':
+    try: sys.exit(main())
+    except KeyboardInterrupt: sys.exit(130)
