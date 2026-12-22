@@ -281,6 +281,17 @@ def claude_tool_calls(transcript_path):
     return None if uses is None else len(uses)
 
 
+# Claude Code also runs UserPromptSubmit for turns it starts itself, and the hook input names no source.
+HARNESS_TAG_RE = re.compile(r'<(task-notification|system-reminder|agent-message)(?=[\s>])')
+
+
+def harness_prompt(prompt):
+    """True for a prompt no person typed: a wrapper at the very start, with its closing tag, or another session's message."""
+    if prompt.startswith('Another Claude session sent a message'): return True
+    tag = HARNESS_TAG_RE.match(prompt)
+    return bool(tag) and f'</{tag.group(1)}>' in prompt
+
+
 def claude_tool_uses(transcript_path):
     """Return Claude Code tool_use blocks, or None when the transcript is unusable."""
     if not isinstance(transcript_path, str) or not transcript_path:
@@ -1299,7 +1310,7 @@ def _main(argv=None):
                     out({}); return 0
                 prompt = payload.get('prompt', '')
                 lines = prompt.splitlines() if isinstance(prompt, str) else []
-                if not core.prompt_is_large(prompt) or lines and lines[0].strip() == '!raw':
+                if not core.prompt_is_large(prompt) or lines and lines[0].strip() == '!raw' or a.client == 'claude' and harness_prompt(prompt):
                     out({}); return 0
                 try:
                     path = core.paste_save(root, prompt)['path'].relative_to(root).as_posix()
