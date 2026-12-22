@@ -10,6 +10,8 @@ Each new Claude Code session starts without the last one's decisions. Two tools 
 
 ## Try the explicit way
 
+On Windows, run this block in WSL, not in Git Bash: there, `ws` reads `USERPROFILE` instead of `HOME`, so the demo workspace would be saved in your real `~/.ai-dev-workspace`.
+
 ```sh
 sh -c 'unset WS_ROOT $(command env | LC_ALL=C command sed -n "s/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p") &&
 h=$(mktemp -d) && r=$(mktemp -d) && cd "$r" && git init -q --template= &&
