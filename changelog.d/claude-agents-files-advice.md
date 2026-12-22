@@ -1,0 +1,1 @@
+Fixed: `ws status --versions --text` prints each recovery command alone on its line, and `ws start` warns about replaced edits only when you changed its own entry in a merged file, naming what will be replaced.

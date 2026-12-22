@@ -51,7 +51,7 @@ The branch name becomes the task name.
 ws start
 ```
 
-It prints a summary and asks once (`Apply this setup? [y/N]`). Run `ws start --diff` for the full masked diff before answering, or `ws start --dry-run` for details without changing anything. Add `--yes` only when you intend to apply without the question. Setup can add local hooks that run automatically once trusted in your assistant. The preview names existing local files that may have edits replaced; inspect the full diff before approving. The preview lists files for the selected clients; detected assistants can add to the defaults. This example uses a Mac with Claude Code and Codex installed, with the demo and home folders shortened to `$demo_dir` and `~`. The preview appears before confirmation; the last three lines appear after you answer `y`.
+It prints a summary and asks once (`Apply this setup? [y/N]`). Run `ws start --diff` for the full masked diff before answering, or `ws start --dry-run` for details without changing anything. Add `--yes` only when you intend to apply without the question. Setup can add local hooks that run automatically once trusted in your assistant. If an update would replace an edit you made to a `ws` entry, the preview says which; inspect the full diff before approving. The preview lists files for the selected clients; detected assistants can add to the defaults. This example uses a Mac with Claude Code and Codex installed, with the demo and home folders shortened to `$demo_dir` and `~`. The preview appears before confirmation; the last three lines appear after you answer `y`.
 
 ```text
 Preview: local repo files (Git-excluded) and private workspace ~/.ai-dev-workspace/demo-app

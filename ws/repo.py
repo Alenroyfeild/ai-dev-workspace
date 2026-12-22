@@ -43,6 +43,7 @@ def record_file(repo, state, name, data):
         entry = dict(before=base64.b64encode(previous).decode() if previous is not None else None)
         state['files'][name] = entry
     entry['sha'] = hashlib.sha256(data).hexdigest()
+    if name in JSON_FILES: entry['owned'] = _owned_digest(name, data)
     core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
     core.atomic_write(target, data)
 
@@ -557,6 +558,44 @@ def stripped(name, raw, before=None):
     return data
 
 
+def _ws_owned(name, raw):
+    """The MCP entry and hooks ws wrote in a merged file, keyed by the label a person would look for."""
+    try: data = core.json_loads(raw.decode('utf-8-sig'))
+    except (ValueError, UnicodeError, RecursionError, core.JsonTooDeep): return {}
+    if not isinstance(data, dict): return {}
+    owned = {}
+    servers = data.get(MCP_KEYS.get(name))
+    if isinstance(servers, dict) and isinstance(servers.get('ai-dev-workspace'), dict):
+        owned['ai-dev-workspace MCP entry'] = servers['ai-dev-workspace']
+    hooks = data.get('hooks') if isinstance(data.get('hooks'), dict) else {}
+    for event, entries in hooks.items():
+        for entry in entries if isinstance(entries, list) else []:
+            grouped = isinstance(entry, dict) and isinstance(entry.get('hooks'), list)
+            for hook in entry['hooks'] if grouped else [entry]:
+                if not _is_ws_hook(hook): continue
+                extra = {k: v for k, v in entry.items() if k != 'hooks'} if grouped else {}  # ws writes none; a matcher here is the user's
+                owned[f'ai-dev-workspace {event} {_hook_subcommand(hook["command"]) or "ws"} hook'] = {**extra, **hook}
+    return owned
+
+
+def _owned_digest(name, raw):
+    return hashlib.sha256(json.dumps(_ws_owned(name, raw), sort_keys=True).encode()).hexdigest()
+
+
+def replaced_edits(name, entry, old, new):
+    """What a refresh would overwrite that ws did not write: fields of its own entries in a merged file.
+    Other recorded files are kept when edited, and everything else in a merged file is carried over."""
+    if not entry or name not in JSON_FILES or hashlib.sha256(old).hexdigest() == entry.get('sha'): return []
+    if entry.get('owned') == _owned_digest(name, old): return []  # only the user's own keys changed
+    fresh, lost = _ws_owned(name, new), []
+    for label, value in _ws_owned(name, old).items():
+        want = fresh.get(label)
+        # With no replacement (the plugin takes over), only fields ws never writes count as the user's.
+        fields = [k for k, v in value.items() if (want.get(k) != v if want is not None else k not in _SAFE_KEYS | {'command', 'args'})]
+        if fields: lost.append(f'the {label} ({", ".join(sorted(fields))})')
+    return lost
+
+
 def _stale_here(root, repo):
     """This repo's ws-written hooks point to a moved kit, so a plain rerun should refresh them."""
     return any(Path(item['repo']).resolve() == repo.resolve() for item in stale_hooks(root)) or _other_kit_here(repo)
@@ -954,9 +993,9 @@ def wiring_summary(name, old, new):
 QUIET_HINT = 'Full diff: ws start --diff (asks before applying), or ws start --dry-run (no writes).'
 
 
-def show_wiring(name, old, new, quiet):
-    if quiet and old and old != new:
-        print(f'Local edits may be replaced: {name}; compare with ws start --diff before approving.', file=sys.stderr)
+def show_wiring(name, old, new, quiet, replaced=()):
+    if replaced:
+        print(f'Local edits will be replaced in {name}: {"; ".join(replaced)}. Compare with ws start --diff before approving.', file=sys.stderr)
     print(wiring_summary(name, old, new) if quiet else wiring_diff(name, old, new), file=sys.stderr)
 
 
@@ -1139,7 +1178,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
             print('  ' + str(target) + (' (new)' if name in new or not target.exists() else ''), file=sys.stderr)
             if name in HOOK_FILES and name in state['files'] and target.exists() and hashlib.sha256(old).hexdigest() != state['files'][name]['sha']:
                 print('User-edited hooks will be refreshed: ' + name, file=sys.stderr)
-            show_wiring(name, old, data, quiet)
+            show_wiring(name, old, data, quiet, replaced_edits(name, state['files'].get(name), old, data))
         for name in gone:
             print('  ' + str(repo / name) + ' (ws entries removed)', file=sys.stderr)
             old = path(repo, name).read_bytes()
@@ -1147,7 +1186,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
             original = base64.b64decode(entry['before']) if entry.get('before') else b''
             rest = stripped(name, old, original) if name in JSON_FILES else None
             data = _dump_json(rest, old) if rest is not None else original
-            show_wiring(name, old, data, quiet)
+            show_wiring(name, old, data, quiet, replaced_edits(name, entry, old, data))
         if quiet: print(QUIET_HINT, file=sys.stderr)
         tracked = subprocess.run(['git', '-C', str(repo), 'ls-files', '--', LINK, *changes, *gone], capture_output=True, encoding='utf-8', errors='replace', check=True).stdout.strip()
         if tracked: raise core.WsError('Start will not change tracked local files: ' + tracked.replace('\n', ', ') + (hint if off and set(WITHOUT_PLUGIN) & set(tracked.splitlines()) else ''))  # same rule as first setup

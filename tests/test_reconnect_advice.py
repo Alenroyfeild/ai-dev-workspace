@@ -113,6 +113,6 @@ class ReconnectAdviceTests(unittest.TestCase):
         before = path.read_bytes()
         with mock.patch('builtins.input', return_value='n'):
             _, _, preview = self.start()
-        self.assertIn('Local edits may be replaced: .mcp.json', preview)
+        self.assertIn('Local edits will be replaced in .mcp.json: the ai-dev-workspace MCP entry (command)', preview)
         self.assertIn('ws start --diff', preview)
         self.assertEqual(path.read_bytes(), before)
