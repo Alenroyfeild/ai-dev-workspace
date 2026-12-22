@@ -1,6 +1,12 @@
 # Install AI Dev Workspace for your assistant
 
-**Start with the [offline demo](../README.md#quick-start).** It runs without opening an assistant. The `ws` CLI and per-repo setup are still required for a real handoff. A marketplace listing, plugin installation, hook approval, and a successful fresh-session handoff are four different things.
+**Start with the offline demo.** On macOS or Linux, with Python 3.9+, Git and [pipx](https://pipx.pypa.io/stable/installation/):
+
+```bash
+pipx install ai-dev-workspace && ws demo
+```
+
+Already installed? Run `ws demo`. Installation needs internet; the demo runs offline without opening an assistant. For other systems or install methods, see [Setup](SETUP.md). When ready, use the [throwaway repo exercise](TUTORIAL.md#1-install-and-make-a-demo-repo) and review the setup preview before approving it. The `ws` CLI and per-repo setup are still required for a real handoff. A marketplace listing, plugin installation, hook approval, and a successful fresh-session handoff are four different things.
 
 | Client | Best route today | What is verified or missing |
 |---|---|---|
@@ -43,3 +49,10 @@ These commands add the project's own marketplace. They do not replace installing
 - [Grok Build plugin submission](https://docs.grok.com/build/agents-window/reference/plugins#submitting-a-plugin) and [Antigravity plugin docs](https://antigravity.google/docs/plugins/?tab=cli): provider intake or direct-install capability does not establish that Workspace has passed review or loaded in a real session.
 
 See the [client verification matrix](CLIENT-VERIFICATION.md) for dated evidence. Prefer the existing repo setup over new packaging until a user needs a particular route and a maintainer can reproduce a fresh-session handoff.
+
+## Parked plugin experiments
+
+- PLG3: a common Agent Plugins manifest is parked until Codex can load it without losing the plugin hooks.
+- PLG5: bundled Codex MCP through roots is parked. The earlier codex-cli 0.155.1 observation did not expose the needed roots/path expansion; use repo setup for MCP and check current compatibility before claiming this preview works.
+
+These are unavailable paths, not installation steps.

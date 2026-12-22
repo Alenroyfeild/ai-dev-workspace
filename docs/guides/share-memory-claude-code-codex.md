@@ -2,7 +2,7 @@
 
 When you switch between Claude Code and Codex on the same project, each assistant starts fresh. Decisions made in one session get lost in the other, leading to repeated questions, conflicting approaches, or discarded conventions.
 
-`ai-dev-workspace` connects both tools to a shared, local Markdown memory vault. Both assistants receive the same task brief, remember saved decisions, and know what not to retry.
+`ai-dev-workspace` connects both tools to a shared, local Markdown memory vault. Both clients can read the same saved note: the task, saved decisions, the next action and what not to retry. Loading at startup is best-effort. If a session misses the note, check the branch and run `ws brief`.
 
 ## Quick start
 
@@ -10,15 +10,25 @@ Install the package and initialize your repository:
 
 ```sh
 pipx install ai-dev-workspace
-cd ~/code/myproject && git switch -c fix-auth-refresh   # the branch is the task
+cd ~/code/myproject &&
+git switch -c fix-auth-refresh &&
 ws start
 ```
 
-*Without pipx:* create a private environment in `~/.ws`. This stops without changing anything if `~/.ws` already exists. Add `~/.ws/bin` to your `PATH` afterwards.
+The branch is the task. If the branch already exists, leave out `-c`.
+
+*Without pipx:* create a private environment in `~/.ws`. This stops without changing anything if `~/.ws` already exists. Add `~/.ws/bin` to your `PATH` after the command succeeds.
 
 ```sh
 if [ -e ~/.ws ] || [ -L ~/.ws ]; then echo "Stop: ~/.ws already exists, so nothing was changed." >&2; false
-else python3 -m venv ~/.ws && ~/.ws/bin/pip install ai-dev-workspace; fi
+else
+    python3 -m venv ~/.ws &&
+    ~/.ws/bin/pip install ai-dev-workspace &&
+    { [ -f ~/.ws/bin/ws ] && [ -x ~/.ws/bin/ws ] ||
+      { echo 'Stop: ~/.ws/bin/ws is missing or not executable after installation.' >&2
+        echo 'Move the ~/.ws this run just created to an unused name, then retry with PYTHONPATH unset or use pipx.' >&2
+        false; }; }
+fi
 ```
 
 If you made `~/.ws` with this command before, upgrade it with `~/.ws/bin/pip install --upgrade ai-dev-workspace`; if it is something else, use another folder name in the command.
@@ -71,11 +81,11 @@ Launch Codex in the same directory:
 codex
 ```
 
-Codex's startup hook injects the exact same brief from the vault. Codex sees:
+With its hooks trusted, Codex's startup hook builds a brief from the same saved task. It should show:
 - The active task and the saved token-renewal rule.
 - The next action left by Claude Code ("Implement token refresh in client.py").
 
-Both tools work against the same source of truth without copy-pasting notes or re-prompting.
+Both tools read the same saved task. If the note is missing, check the branch and run `ws brief`.
 
 ## 4. Inspect or remove
 

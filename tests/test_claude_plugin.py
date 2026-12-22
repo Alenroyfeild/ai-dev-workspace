@@ -8,7 +8,7 @@ from ws import core
 KIT = Path(__file__).resolve().parents[1]
 
 
-CLAUDE_DESC = 'Restart Claude Code without re-explaining the task. Recover branch decisions, next steps, and dead ends from local Markdown. Repo-marketplace Preview; requires the ws CLI and ws start.'
+CLAUDE_DESC = 'Reopen your branch handoff in Claude Code. Recover branch decisions, next steps, and dead ends from local Markdown. Repo-marketplace Preview; requires the ws CLI and ws start.'
 
 
 def load(path):

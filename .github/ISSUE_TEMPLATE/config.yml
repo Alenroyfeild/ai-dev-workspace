@@ -1,8 +1,8 @@
 blank_issues_enabled: false
 contact_links:
   - name: Privacy and what ws stores
-    url: https://github.com/Alenroyfeild/ai-dev-workspace/blob/dev/docs/PRINCIPLES.md
-    about: Your notes stay local and nothing is sent without a yes. Read this before filing.
+    url: https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/PRINCIPLES.md
+    about: Notes stay local by default. Session-start update and linked-issue checks may contact GitHub; WS_OFFLINE=1 disables those checks. Review before sharing or filing.
   - name: Overview and setup docs
-    url: https://github.com/Alenroyfeild/ai-dev-workspace/blob/dev/docs/OVERVIEW.md
+    url: https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/OVERVIEW.md
     about: Check the docs first; many questions are answered there.

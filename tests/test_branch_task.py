@@ -19,6 +19,7 @@ class BranchTaskTests(unittest.TestCase):
         patch = mock.patch.dict(os.environ, HOME=str(self.home), USERPROFILE=str(self.home), CODEX_HOME=str(self.home / '.codex'), WS_OFFLINE='1')
         patch.start(); self.addCleanup(patch.stop)
         core.init(self.root, 'synthetic', repos=[str(self.root)], clients=[])
+        self.addCleanup(os.chdir, os.getcwd()); os.chdir(self.tmp.name)  # not inside an unrelated Git repository
         self.git('init', '-q', '-b', 'feature/a')
         (self.root / 'app.py').write_text('value = 1\n'); self.git('add', 'app.py')
         self.git('-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid', 'commit', '-qm', 'fixture')

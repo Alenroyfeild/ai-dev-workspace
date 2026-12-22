@@ -1,6 +1,7 @@
 """Private repo wiring; workspace memory stays outside the code checkout."""
 import base64
 import difflib
+import errno
 import hashlib
 import json
 import os
@@ -14,7 +15,11 @@ from pathlib import Path
 from . import core, setup, upgrade, memory_import, safe_delete, codex_rules
 
 LINK = '.ws-start.json'
-FILES = ('CLAUDE.local.md', 'AGENTS.override.md', '.claude/settings.local.json', '.codex/hooks.json', '.mcp.json', '.codex/config.toml', '.codex/config.toml.ws-backup', '.cursor/hooks.json', '.cursor/mcp.json', '.cursor/rules/ws-current-task.mdc', '.github/hooks/ws.json', '.github/copilot-instructions.md', '.vscode/mcp.json', '.gemini/settings.json', 'GEMINI.md', '.agents/mcp_config.json', '.agents/hooks.json', codex_rules.NAME)
+CLAUDE_RULE = '.claude/rules/ai-dev-workspace.md'
+RULES_MARK = b'Private task memory: '  # first line of the instruction text ws writes
+# Written up to 0.4.1 and now removed on refresh: either one stops its client from reading the project's AGENTS.md.
+RETIRED = {'CLAUDE.local.md': 'claude', 'AGENTS.override.md': 'codex'}
+FILES = (CLAUDE_RULE, 'CLAUDE.local.md', 'AGENTS.override.md', '.claude/settings.local.json', '.codex/hooks.json', '.mcp.json', '.codex/config.toml', '.codex/config.toml.ws-backup', '.cursor/hooks.json', '.cursor/mcp.json', '.cursor/rules/ws-current-task.mdc', '.github/hooks/ws.json', '.github/copilot-instructions.md', '.vscode/mcp.json', '.gemini/settings.json', 'GEMINI.md', '.agents/mcp_config.json', '.agents/hooks.json', codex_rules.NAME)
 
 
 def path(repo, name):
@@ -42,6 +47,7 @@ def record_file(repo, state, name, data):
         entry = dict(before=base64.b64encode(previous).decode() if previous is not None else None)
         state['files'][name] = entry
     entry['sha'] = hashlib.sha256(data).hexdigest()
+    if name in JSON_FILES: entry['owned'] = _owned_digest(name, data)
     core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
     core.atomic_write(target, data)
 
@@ -89,13 +95,21 @@ def exclusions(repo, state):
     return exclude, block
 
 
-def restore_file(repo, state, name):
-    """Put one recorded file back as it was before ws wrote it and drop it from the record; False if it was edited since."""
+def restore_file(repo, state, name, outside=False, tracked=False):
+    """Put one recorded file back as it was before ws wrote it and drop it from the record; False if it was edited since.
+    A file the user deleted stays deleted; its earlier text is backed up (`outside` the workspace when that is being deleted).
+    A `tracked` file is never deleted: where restoring would delete it, it is emptied if it is a JSON or TOML file holding
+    only what ws wrote, unchanged; otherwise it is left as it is and False is returned."""
     entry = state['files'][name]
+    if name in (CLAUDE_RULE, *RETIRED) and off_limits(repo, name).startswith('it is a symlink'):  # never write through a link
+        if entry['before'] is not None: return False
+        del state['files'][name]
+        return True
     target = path(repo, name)
     old = base64.b64decode(entry['before']) if entry['before'] is not None else None
     current = target.read_bytes() if target.exists() else None
-    if name in JSON_FILES and current is None:  # the user deleted it: no ws entries are left to take out
+    if current is None:  # the user deleted it; their earlier text is never dropped
+        if old: print(f'{name}: you deleted it, so it stays deleted. Your text from before `ws start` is saved in {_backup(Path(state["workspace"]), name, old, outside)}', file=sys.stderr)
         del state['files'][name]
         return True
     if name in JSON_FILES:  # the sha cannot tell: refresh records merged bytes, so always take out only ws's entries
@@ -105,34 +119,88 @@ def restore_file(repo, state, name):
         base = stripped(name, old) if old else {}  # a zero-byte original is no JSON, and restores as zero bytes
         # ws added the version; a different value is the user's, and the version stays once the user's own hooks need it.
         if name == '.cursor/hooks.json' and rest.get('version') == WS_CURSOR_VERSION and 'version' not in (base or {}) and rest.get('hooks') == (base or {}).get('hooks'): del rest['version']
-        if old is None and not rest: target.unlink(missing_ok=True)
+        if old is None and not rest:
+            if not tracked: target.unlink(missing_ok=True)
+            elif entry.get('owned') != _owned_digest(name, current) and hashlib.sha256(current).hexdigest() != entry['sha']: return False  # the user changed ws's entries
+            else: core.atomic_write(target, _dump_json(rest, current))
         elif old is not None and rest == base: core.atomic_write(target, old)  # no user additions: byte-exact restore
         else: core.atomic_write(target, _dump_json(rest, current))
         del state['files'][name]
         return True
-    if (current is None and old is not None) or (current is not None and current != old and hashlib.sha256(current).hexdigest() != entry['sha']): return False
-    if old is None: target.unlink(missing_ok=True)
+    if current != old and hashlib.sha256(current).hexdigest() != entry['sha']: return False
+    if old is None:
+        if not tracked: target.unlink(missing_ok=True)
+        elif name == '.codex/config.toml': core.atomic_write(target, b'')  # unchanged since ws created it, so all of it is ws's
+        else: return False
     else: core.atomic_write(target, old)
     del state['files'][name]
     return True
 
 
-def undo(repo, state):
+def setup_command(arguments):
+    """Shell-copyable recovery commands; Windows examples are for PowerShell."""
+    if not core.WINDOWS:
+        return core.command_line(arguments)
+    return ' '.join(arg if i == 0 or (i == 1 and arguments[0] == 'ws') or arg.startswith('--') else "'" + arg.replace("'", "''") + "'"
+                    for i, arg in enumerate(arguments))
+
+
+def reconnect_commands(project, state=None):
+    """Keep the original checkout, private workspace and selected clients in the undo/reconnect plan."""
+    try:
+        project = Path(project).resolve()
+        state = load(project) if state is None else state
+        root = state.get('workspace')
+        clients = state.get('assistants', ['claude', 'codex'])
+        if (not isinstance(root, str) or not Path(root).is_absolute()
+                or core.LINE_BREAK_RE.search(root) or core.LINE_BREAK_RE.search(str(project))
+                or not isinstance(clients, list) or not clients
+                or any(not isinstance(c, str) or c not in setup.assistant_names() or c == 'ollama' for c in clients)
+                or not (Path(root) / 'workspace.json').is_file()):
+            return []
+        cfg = core.config(Path(root))
+        if not isinstance(cfg, dict) or str(project) not in cfg.get('repos', []):
+            return []
+        return [setup_command(['cd', str(project)]), 'ws start --undo',
+                setup_command(['ws', 'start', '--workspace', root, '--assistants', ','.join(clients), '--no-import'])]
+    except (OSError, ValueError, TypeError, RuntimeError, RecursionError):
+        return []
+
+
+def reconnect_text(project, state=None):
+    commands = reconnect_commands(project, state)
+    if not commands:
+        return 'Review the recorded workspace and assistant selection first; do not reconnect to a different workspace.'
+    return '\n'.join('  ' + command for command in commands)
+
+
+def undo(repo, state, outside=False):
+    reconnect = reconnect_commands(repo, state)
+    gone = not os.path.exists(state['workspace'])  # before any backup below recreates the folder
     for name in state['files']:  # a file too deeply nested to read stops the undo before anything is removed
         if name in JSON_FILES and path(repo, name).is_file(): stripped(name, path(repo, name).read_bytes())
     exclude, block = exclusions(repo, state)
-    kept = []
+    listed = subprocess.check_output(['git', '-C', str(repo), 'ls-files', '-z', '--', LINK, *state['files']], encoding='utf-8', errors='replace')
+    tracked = set(listed.split('\0'))
+    if LINK in tracked: raise core.WsError(f'Git tracks {LINK}, so ws removed nothing; run `git rm --cached {LINK}`, then ws start --undo again.')
+    kept, left = [], {}
+    for name in state.get('left', []):  # tracked files an earlier, unfinished undo could not clear
+        if name in FILES and (what := _ws_left(repo, name)): left[name] = what
     config = state['files'].get('.codex/config.toml')
     backup = '.codex/config.toml.ws-backup'
     if config and backup in state['files']:
         target = path(repo, '.codex/config.toml')
         old = base64.b64decode(config['before']) if config['before'] is not None else None
         current = target.read_bytes() if target.exists() else None
-        if current is None or (current != old and hashlib.sha256(current).hexdigest() != config['sha']):
-            kept.append(backup)
+        if current is not None and current != old and hashlib.sha256(current).hexdigest() != config['sha']:
+            if '.codex/config.toml' in tracked: del state['files'][backup]  # the config stays, so its backup does too
+            else: kept.append(backup)
     for name in list(state['files']):
-        if name not in kept and not restore_file(repo, state, name): kept.append(name)
+        if name in tracked:
+            if what := _release_tracked(repo, state, name, outside): left[name] = what
+        elif name not in kept and not restore_file(repo, state, name, outside): kept.append(name)
     if kept:
+        state['left'] = sorted(left)
         state['complete'] = False  # the files undo removed are gone: a later ws start must not say "Already set up"
         core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
         print('Kept edited local files: ' + ', '.join(kept) + '; restore or delete them, then run ws start --undo again.', file=sys.stderr)
@@ -140,9 +208,43 @@ def undo(repo, state):
         if exclude.exists(): core.atomic_write(exclude, exclude.read_bytes().replace(block, b'', 1))
         path(repo, LINK).unlink()
         for name in state.get('directories', []):
+            if core.is_link(repo / name): continue  # the user linked a folder here since setup; leave it
             directory = path(repo, name)
             if directory.exists() and not any(directory.iterdir()): directory.rmdir()
-    return dict(root=state['workspace'], already=True, assistants=[], task='', branch=setup.branch(repo), partial=bool(kept), undone=True)
+    return dict(root=state['workspace'], already=True, assistants=[], task='', branch=setup.branch(repo), partial=bool(kept), undone=True, memory_gone=gone, reconnect=reconnect if kept else reconnect[::2],
+                left=[f'{name} ({what})' for name, what in left.items()])
+
+
+def _ws_left(repo, name):
+    """What of ws a tracked file that undo could not clear still holds, as words for the user; '' when nothing."""
+    target = repo / name
+    if core.is_link(target) or any(core.is_link(p) for p in target.parents if repo in p.parents): return 'a symlink, so not read; check it for ws entries'
+    if not target.is_file() or name == '.codex/config.toml.ws-backup': return ''
+    raw = target.read_bytes()
+    if name in JSON_FILES:
+        if owned := _ws_owned(name, raw): return 'the ' + ', the '.join(owned)
+        unread = stripped(name, raw) is None and (b'ai-dev-workspace' in raw or b'--workspace-root' in raw)
+        return 'the ws hooks and the ai-dev-workspace MCP entry' if unread else ''
+    if name == '.codex/config.toml':
+        return 'the [mcp_servers.ai-dev-workspace] table' if core._toml_has_workspace_entry(raw.decode('utf-8', 'replace')) else ''
+    if name == codex_rules.NAME: return 'the rules under the "Written by `ws start`" comment' if b'Written by `ws start`' in raw else ''
+    return f'the instructions from the line "{RULES_MARK.decode().strip()}"' if RULES_MARK in raw else ''
+
+
+def _release_tracked(repo, state, name, outside):
+    """Undo for a file Git tracks: take out ws's own part when that is safe, else leave it, and stop recording it either way.
+    Returns what of ws is still in the file."""
+    if core.is_link(repo / name) or any(core.is_link(p) for p in (repo / name).parents if repo in p.parents):  # never read or write through a link
+        del state['files'][name]
+        print(f'Kept {name} because Git tracks it, so ws left it unchanged.', file=sys.stderr); return _ws_left(repo, name)
+    target = path(repo, name)
+    before = target.read_bytes() if target.exists() else None
+    cleared = restore_file(repo, state, name, outside, tracked=True)
+    if not cleared: del state['files'][name]
+    if before is None: return ''  # the user deleted it; there is nothing to keep
+    how = 'so ws left it unchanged.' if target.read_bytes() == before else 'and took only the ws part out of it. Commit that change.'
+    print(f'Kept {name} because Git tracks it, {how}', file=sys.stderr)
+    return '' if cleared else _ws_left(repo, name)
 
 
 def _memory_deletion_details(repo, state):
@@ -177,7 +279,9 @@ def _memory_deletion_details(repo, state):
             blocker = 'Another listed repo is inside this workspace; memory was kept.'
             break
         if not other.is_dir():
-            blocker = 'Another listed repo cannot be inspected; memory was kept.'
+            blocker = (f'Another listed repo cannot be inspected; memory was kept. The folder {other} is missing or unreadable. '
+                       f'If you removed it (git worktree remove), delete its entry from "repos" in {root / "workspace.json"}, '
+                       'then run ws start --undo --delete-memory again.')
             break
         link = other / LINK
         if core.is_link(link):
@@ -219,7 +323,7 @@ def _undo_and_delete_memory(repo, state, yes):
     if not yes:
         print('Undo repo wiring and permanently delete this workspace? [y/N] ', end='', file=sys.stderr)
         try:
-            answer = input().strip().lower()
+            answer = _answer('nothing was changed')
         except EOFError:
             print(file=sys.stderr)
             answer = ''
@@ -229,7 +333,7 @@ def _undo_and_delete_memory(repo, state, yes):
     def checked_undo():
         if _memory_deletion_details(repo, state) != preview or core.retry_file_access(record_path.read_bytes) != recorded:
             raise core.WsError('Repo wiring or workspace changed; nothing was undone. Review both, then retry `ws start --undo --delete-memory`.')
-        return undo(repo, state)
+        return undo(repo, state, outside=True)
 
     with safe_delete.guard(root, protect_lock=True) as pinned:
         if os.name == 'nt':
@@ -252,11 +356,49 @@ def _undo_and_delete_memory(repo, state, yes):
     return result
 
 
-def confirm(yes, dry_run, imports=False):
+def repair_plan(repo, root, state, clients, quiet):
+    """Show, reading only, what redoing an interrupted setup would write: the files it would undo, then set up afresh."""
+    def current(name):
+        target = path(repo, name)
+        return target.read_bytes() if target.exists() else None
+    stops = []
+    def restored(name):
+        entry, data = state['files'].get(name), current(name)
+        if entry is None or data is None: return data
+        old = base64.b64decode(entry['before']) if entry['before'] is not None else None
+        if name in JSON_FILES:
+            rest = stripped(name, data, old)
+            if rest is not None: return None if old is None and not rest else _dump_json(rest, data)
+        elif data == old or hashlib.sha256(data).hexdigest() == entry['sha']: return old
+        if name not in stops: stops.append(name)
+        return data
+    desired = render(repo, root, clients, restored, claude_plugin_enabled(repo))
+    if 'codex' in clients and not core.client_connected(root, 'codex', global_only=True) and restored('.codex/config.toml') is None:
+        desired['.codex/config.toml'] = core.codex_mcp_config(root).encode()
+    print('Plan:', file=sys.stderr)
+    for name in sorted({*state['files'], *desired}):
+        old, new = current(name), desired.get(name, restored(name))
+        note = ' (new)' if old is None and new is not None else ' (removed)' if new is None else ' (unchanged)' if new == old else ''
+        print('  ' + str(repo / name) + note, file=sys.stderr)
+        if name in desired and new != old: show_wiring(name, old or b'', new, quiet)
+    if stops: print('Edited since ws wrote them, so the repair stops and keeps them: ' + ', '.join(stops), file=sys.stderr)
+    if quiet: print(QUIET_HINT, file=sys.stderr)
+
+
+def _answer(outcome):
+    """One line typed at a [y/N] prompt. Ctrl-C ends the run with one line saying what `outcome` holds, not a traceback."""
+    try: return input().strip().lower()
+    except KeyboardInterrupt:
+        print(f'\nws: Stopped; {outcome}.', file=sys.stderr)
+        raise SystemExit(130) from None
+
+
+def confirm(yes, dry_run, imports=False, outcome='this step was not applied'):
+    """`outcome` is what Ctrl-C leaves behind; only a caller with no earlier write may say nothing was changed."""
     if dry_run: return False
     if yes: return True
     print('Apply this setup' + (' and previewed private memory imports' if imports else '') + '? [y/N] ', end='', file=sys.stderr)
-    try: return input().strip().lower() in ('y', 'yes')
+    try: return _answer(outcome) in ('y', 'yes')
     except EOFError: print(file=sys.stderr); raise core.WsError('No confirmation; use ws start --yes or --dry-run.')  # newline: end the prompt line
 
 
@@ -320,21 +462,34 @@ def plugin_missing(root):
     return [str(p) for p in core.read_roots(root)[1:] if (p / LINK).is_file() and plugin_state(p) and not plugin_on(p)]
 
 
-def wiring_status(root):
+def wiring_status(root, observed=False, projects=None):
     """Inspect recorded repo versions and edited refresh blockers without writes."""
     result = []
     current_version = core.kit_meta()['version']
-    try:
-        projects = core.read_roots(root)[1:]
-    except (OSError, ValueError):
-        return result
+    if projects is None:
+        try: projects = core.read_roots(root)[1:]
+        except (OSError, ValueError): return result
     for project in projects:
         version, blockers, missing, started = None, [], [], True
+        record_state = 'unreadable'
         try:
             if not path(project, LINK).exists():
+                if observed: record_state = 'not_started' if project.is_dir() else 'missing_checkout'
                 started = False  # declared but never wired: nothing is blocking it, ws start there wires it
                 raise FileNotFoundError(LINK)
             state = load(project)
+            if observed:
+                stopped = state.get('complete')
+                record_state = 'complete' if stopped is True else 'interrupted' if stopped is False else 'unknown'
+                linked = state.get('workspace')
+                try:
+                    linked_ok = isinstance(linked, str) and Path(linked).is_absolute() and Path(linked).resolve() == root.resolve()
+                except (OSError, RuntimeError):
+                    linked_ok = False
+                if not linked_ok:
+                    record_state = 'mismatched_link'
+                elif stopped is True and not state['files']:
+                    record_state = 'unknown'
             version = state.get('kit_version')
             if not isinstance(version, str):
                 version = None
@@ -343,7 +498,7 @@ def wiring_status(root):
                     raise ValueError('Invalid file entry')
                 target = path(project, name)
                 if not target.is_file():
-                    missing.append(name)  # ws start recreates it; nothing for the user to fix first
+                    missing.append(name)  # undo then start covers missing generated files that a refresh alone cannot restore
                     continue
                 raw = target.read_bytes()
                 if hashlib.sha256(raw).hexdigest() == entry.get('sha'):
@@ -356,9 +511,11 @@ def wiring_status(root):
         except (OSError, ValueError, TypeError, KeyError):
             if started:
                 blockers.append(LINK)
-        result.append(dict(repo=str(project), kit_version=version,
-                           current=version == current_version, blocked_by=sorted(set(blockers)),
-                           missing=sorted(set(missing)), started=started))
+        row = dict(repo=str(project), kit_version=version, current=version == current_version,
+                   blocked_by=sorted(set(blockers)), missing=sorted(set(missing)), started=started)
+        if observed:
+            row['record_state'] = record_state
+        result.append(row)
     return result
 
 
@@ -370,12 +527,16 @@ def wiring_hints(states):
         if not version or core._vtuple(version) >= core._vtuple(core.kit_meta()['version']):
             continue
         project = state['repo']
-        line = f'Repo wiring for {project}: {version} -> run: cd {core.command_line([project])} && ws start'
+        line = f'Repo wiring for {project}: {version}'
+        missing = state.get('missing', [])
         for name in state['blocked_by']:
             fix = ': ws connect codex prints the expected block' if name == '.codex/config.toml' else ''
             line += f' (first fix {name}{fix})'
-        if state.get('missing'):
-            line += f" ({len(state['missing'])} recorded file(s) missing; ws start recreates them)"
+        if missing:
+            line += f" ({len(missing)} recorded file(s) missing; review the local changes, then restore wiring with these commands):"
+            line += '\n' + reconnect_text(project)
+        else:
+            line += '\n  ' + setup_command(['cd', project]) + '\n  ws start'
         lines.append(line)
     return lines
 
@@ -415,7 +576,8 @@ def _ws_hook_parts(command, *, diagnose=False):
         idx = parts.index('--workspace-root')
         if not diagnose and idx + 1 >= len(parts): return None
         interpreter = re.split(r'[\\/]', parts[0])[-1]
-        if parts[0] != core.python_command() and not re.fullmatch(r'(?:python(?:w|[0-9.]+)?|pypy[0-9.]*|py)(?:\.exe)?', interpreter, re.I):
+        ours = core.python_command()  # Claude's Windows hooks spell it with forward slashes
+        if (parts[0].replace('\\', '/') != ours.replace('\\', '/') if core.WINDOWS else parts[0] != ours) and not re.fullmatch(r'(?:python(?:w|[0-9.]+)?|pypy[0-9.]*|py)(?:\.exe)?', interpreter, re.I):
             # A missing custom launcher is diagnostic evidence, never removal authority.
             launcher = Path(parts[0])
             if not diagnose or not launcher.is_absolute() or launcher.exists() or shutil.which(parts[0]): return None
@@ -499,13 +661,52 @@ def stripped(name, raw, before=None):
     return data
 
 
+def _ws_owned(name, raw):
+    """The MCP entry and hooks ws wrote in a merged file, keyed by the label a person would look for."""
+    try: data = core.json_loads(raw.decode('utf-8-sig'))
+    except (ValueError, UnicodeError, RecursionError, core.JsonTooDeep): return {}
+    if not isinstance(data, dict): return {}
+    owned = {}
+    servers = data.get(MCP_KEYS.get(name))
+    if isinstance(servers, dict) and isinstance(servers.get('ai-dev-workspace'), dict):
+        owned['ai-dev-workspace MCP entry'] = servers['ai-dev-workspace']
+    hooks = data.get('hooks') if isinstance(data.get('hooks'), dict) else {}
+    for event, entries in hooks.items():
+        for entry in entries if isinstance(entries, list) else []:
+            grouped = isinstance(entry, dict) and isinstance(entry.get('hooks'), list)
+            for hook in entry['hooks'] if grouped else [entry]:
+                if not _is_ws_hook(hook): continue
+                extra = {k: v for k, v in entry.items() if k != 'hooks'} if grouped else {}  # ws writes none; a matcher here is the user's
+                owned[f'ai-dev-workspace {event} {_hook_subcommand(hook["command"]) or "ws"} hook'] = {**extra, **hook}
+    return owned
+
+
+def _owned_digest(name, raw):
+    return hashlib.sha256(json.dumps(_ws_owned(name, raw), sort_keys=True).encode()).hexdigest()
+
+
+def replaced_edits(name, entry, old, new):
+    """What a refresh would overwrite that ws did not write: fields of its own entries in a merged file.
+    Other recorded files are kept when edited, and everything else in a merged file is carried over."""
+    if not entry or name not in JSON_FILES or hashlib.sha256(old).hexdigest() == entry.get('sha'): return []
+    if entry.get('owned') == _owned_digest(name, old): return []  # only the user's own keys changed
+    fresh, lost = _ws_owned(name, new), []
+    for label, value in _ws_owned(name, old).items():
+        want = fresh.get(label)
+        # With no replacement (the plugin takes over), only fields ws never writes count as the user's.
+        fields = [k for k, v in value.items() if (want.get(k) != v if want is not None else k not in _SAFE_KEYS | {'command', 'args'})]
+        if fields: lost.append(f'the {label} ({", ".join(sorted(fields))})')
+    return lost
+
+
 def _stale_here(root, repo):
     """This repo's ws-written hooks point to a moved kit, so a plain rerun should refresh them."""
-    return any(Path(item['repo']).resolve() == repo.resolve() for item in stale_hooks(root)) or _other_kit_here(repo)
+    return any(Path(item['repo']).resolve() == repo.resolve() for item in stale_hooks(root)) or _outdated_here(repo)
 
 
-def _other_kit_here(repo):
-    """This repo's ws-written hooks run another installed copy (for example pipx, then uv tool): ws start moves them to this one."""
+def _outdated_here(repo):
+    """This repo's ws-written hooks run another installed copy (for example pipx, then uv tool), or are a Claude hook
+    as an older ws wrote it (no missing-ws guard; on Windows a quoted program, which PowerShell cannot start): ws start rewrites them."""
     try: names = [n for n in load(repo)['files'] if n in HOOK_FILES]
     except (OSError, ValueError, core.WsError): return False
     mine = (core.KIT / 'bin/ws').resolve()
@@ -515,6 +716,8 @@ def _other_kit_here(repo):
         for command in _strings(data.get('hooks') if isinstance(data, dict) else None):
             parts = _ws_hook_parts(command)
             if parts and Path(parts[1]).name == 'ws' and Path(parts[1]).exists() and Path(parts[1]).resolve() != mine: return True
+            old = command.startswith('"') if core.WINDOWS else command.endswith(('--hook', '--client claude', '--client "claude"'))
+            if parts and name == '.claude/settings.local.json' and old: return True
     return False
 
 
@@ -596,7 +799,7 @@ def relink_tasks(root, old, new):
 
 def rehome(repo, root, state, yes, dry_run):
     """The repo folder was moved or copied: link this path to its workspace (memory and hooks stay as they are)."""
-    if not (root / 'workspace.json').is_file(): raise core.WsError('Linked workspace is missing; run ws start --undo here, then ws start.')
+    if not (root / 'workspace.json').is_file(): raise core.WsError('Linked workspace is missing; restore the recorded workspace before retrying ws start.')
     old = moved(repo, state)  # '' when a retry finds the repo already listed
     exclude, _ = exclusions(repo, dict(state, exclude=str(own_exclude(repo))))
     print(f'This repo was moved or copied. Link {repo} to private workspace {root}:', file=sys.stderr)
@@ -615,18 +818,13 @@ def rehome(repo, root, state, yes, dry_run):
 
 
 def branch_task(root, repo, branch):
-    matches = []
-    for task in core.task_list(root) if root.exists() else []:
-        if task['branch'] != branch: continue
-        value = core.task_read(root, task['id'], ['Next action'])['meta'].get('repo', '')
-        location = Path(value)
-        if not location.is_absolute(): location = root / location
-        if location.resolve() == repo: matches.append(task['id'])
+    matches, has_memory = [], not empty_folder(root) and root.exists()
+    if has_memory: matches = [task['id'] for task in core.branch_matches(root, repo, branch, core.task_list(root))]
     if len(matches) > 1: raise core.WsError('Several tasks match this repo and branch; resolve them before ws start.')
     if matches: return matches[0]
     name = (re.sub(r'[^A-Za-z0-9._-]+', '-', branch).strip('._-') or 'branch')[:80].rstrip('._-')
     if re.fullmatch(r'(?i)(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\..*)?', name): name = 'branch-' + name[:73]
-    if root.exists() and core.task_path(root, name).exists():
+    if has_memory and core.task_path(root, name).exists():
         name = name[:71] + '-' + core.digest_text(str(repo) + '\0' + branch)[:8]
         if core.task_path(root, name).exists(): raise core.WsError('Branch task name collision; resolve existing records before ws start.')
     return name
@@ -653,10 +851,61 @@ def _json(text, name):
     except ValueError as exc: raise core.WsError(f'Repo setup stopped; nothing was changed. {name} is not valid JSON ({exc}); JSON comments are not supported. Fix or move that file, then run ws start again.') from None
 
 
-def memory_instructions(where, command):
+def memory_instructions(where, command, at_start=True):
     """The instruction text ws start writes into each client's rules file; `where` names the memory, `command` runs ws."""
-    return (f'Private task memory: {where}\nAt session start, run `{command} brief` unless saved task memory is already in context. Follow the current request. Save verified decisions and next actions with `{command} checkpoint`.\n'
+    first = f'At session start, run `{command} brief` unless saved task memory is already in context. ' if at_start else ''
+    return (f'{RULES_MARK.decode()}{where}\n{first}Follow the current request. Save verified decisions and next actions with `{command} checkpoint`.\n'
             'When the user states a decision or corrects an earlier one, call the MCP `remember` tool with it; for a correction, say what it replaces.\n')
+
+
+def repo_instructions(root, at_start=True):
+    """memory_instructions with this kit's own launch command."""
+    return memory_instructions(root, core.command_line([core.python_command(), str(core.KIT / 'bin/ws'), '--workspace-root', str(root)]), at_start)
+
+
+def rules_owners(path, root):
+    """(the file carries this workspace's rules, the first other workspace its rules name or '')."""
+    try: lines = path.read_bytes().splitlines()
+    except OSError: return False, ''
+    named = [line[len(RULES_MARK):].decode('utf-8', 'replace').strip() for line in lines if line.startswith(RULES_MARK)]
+    mine = os.path.normcase(os.path.realpath(root))
+    ours = [n for n in named if os.path.normcase(os.path.realpath(n)) == mine]
+    return bool(ours), '' if ours or not named else named[0]
+
+
+def claude_hook_rules(root, cwd):
+    """The rules text for Claude's SessionStart hook when a wired repo has no file that loads it: skipped, or a linked worktree."""
+    try:
+        here = Path(cwd or os.getcwd()).resolve()
+        top = core.git_read(here, 'rev-parse', '--show-toplevel').strip()
+        if not top: return ''
+        shared = core._common_dir(Path(top))
+        if not any((r / LINK).is_file() and core._common_dir(r) == shared and 'claude' in load(r).get('assistants', ['claude', 'codex'])
+                   for r in core.read_roots(root)[1:]): return ''
+        for folder in (here, *here.parents):  # Claude also loads these files from above the start folder
+            for name in (CLAUDE_RULE, 'CLAUDE.local.md'):  # never both: an older setup still has the second
+                if rules_owners(folder / name, root)[0]: return ''
+        return repo_instructions(root, at_start=False)
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError): return ''
+
+
+def off_limits(repo, name):
+    """Why ws must not write or remove this instruction file, or ''. Such a file is skipped and the rest of setup goes on."""
+    target = repo / name
+    if any(core.is_link(p) for p in (target, *target.parents) if repo in p.parents): return 'it is a symlink, or sits under one'
+    if subprocess.check_output(['git', '-C', str(repo), 'ls-files', '--', name], encoding='utf-8', errors='replace').strip(): return 'it is tracked in Git'
+    folder = next(p for p in target.parents if p.exists())
+    if not folder.is_dir() or not os.access(folder, os.W_OK | os.X_OK): return 'it cannot be written'
+    return ''
+
+
+def report_skipped(repo, name, why, root):
+    if name in RETIRED:
+        print(f'Left {name} as it is ({why}); it stops {RETIRED[name].title()} from reading AGENTS.md, so move your own lines elsewhere and remove it.', file=sys.stderr); return
+    ours, other = rules_owners(repo / name, root)
+    if other: print(f"Left {name} as it is ({why}), but it names another workspace ({other}) and Claude still reads it here beside this repo's own rules from the session-start hook; remove or unshare that file.", file=sys.stderr)
+    elif ours: print(f'Left {name} as it is ({why}).', file=sys.stderr)
+    else: print(f'Skipped {name} ({why}); Claude gets the task-memory rules from the session-start hook instead.', file=sys.stderr)
 
 
 def plugin_where():
@@ -738,6 +987,15 @@ def hook_file_state(repo, root, client, plugin):
     return ('ok', '') if _has_every_ws_hook(data, generated, repo) else ('unwired', '')
 
 
+def claude_selected(root):
+    """Whether Claude reads this workspace from a started repo: it was chosen, or the plugin feeds it there."""
+    for repo in core.read_roots(root)[1:]:
+        try:
+            if 'claude' in load(repo).get('assistants', ['claude', 'codex']) or plugin_on(repo): return True
+        except (OSError, ValueError, TypeError): continue
+    return False
+
+
 def hook_file_report(root, only=None):
     """Per started repo and selected client: the state of the hook file ws start wrote. Doctor reads it; ws start repairs from it."""
     found = []
@@ -757,12 +1015,12 @@ def hook_file_report(root, only=None):
 
 def render(repo, root, clients, prior, plugin=False):
     """Repo wiring for this kit, built on each file's bytes from before ws (prior(name) -> bytes or None)."""
-    command = core.command_line([core.python_command(), str(core.KIT / 'bin/ws'), '--workspace-root', str(root)])
-    instructions = memory_instructions(root, command)
+    instructions = repo_instructions(root)
     desired = {}
-    for name, prefix in (('CLAUDE.local.md', '@AGENTS.md\n' if (repo / 'AGENTS.md').is_file() else ''), ('AGENTS.override.md', 'Read AGENTS.md for repo rules when it exists.\n')):
-        if (name == 'CLAUDE.local.md' and 'claude' not in clients) or (name == 'AGENTS.override.md' and 'codex' not in clients): continue
-        desired[name] = (prior(name) or b'') + ('\n' + prefix + instructions).encode()
+    # A rules file leaves AGENTS.md loading alone; Codex has no such file, so its SessionStart hook carries the instructions.
+    if 'claude' in clients and not off_limits(repo, CLAUDE_RULE):
+        previous = prior(CLAUDE_RULE) or b''
+        desired[CLAUDE_RULE] = previous + (('\n' if previous else '') + instructions).encode()
     for client, name in (('cursor', '.cursor/rules/ws-current-task.mdc'), ('copilot', '.github/copilot-instructions.md'), ('gemini', 'GEMINI.md'), ('antigravity', 'GEMINI.md')):
         if client not in clients: continue
         if subprocess.check_output(['git', '-C', str(repo), 'ls-files', '--', name], encoding='utf-8', errors='replace').strip():
@@ -821,6 +1079,13 @@ def _without_stale_block(data, digest, exclude):
     return cleaned
 
 
+def _save_record_after_exclude(repo, state, exclude, previous):
+    """Record an exclude change; if the record cannot be written, put the old exclude back so the two still agree."""
+    try: core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
+    except BaseException:
+        core.atomic_write(exclude, previous); raise
+
+
 def extend_exclude(repo, state, names):
     """Add files ws newly writes to its Git-exclude block and the start record (also its directories, for undo)."""
     exclude, block = exclusions(repo, state)
@@ -829,11 +1094,12 @@ def extend_exclude(repo, state, names):
     lines = block.decode().splitlines()
     extra = b''.join(('/' + n).encode() + nl for n in names if '/' + n not in lines)
     grown = block[:-len(end)] + extra + end
-    core.atomic_write(exclude, exclude.read_bytes().replace(block, grown, 1))
+    previous = exclude.read_bytes()
+    core.atomic_write(exclude, previous.replace(block, grown, 1))
     state['exclude_block'] = base64.b64encode(grown).decode()
     new_dirs = {p.relative_to(repo).as_posix() for n in names for p in (repo / n).parents if repo in p.parents and not p.exists()}
     state['directories'] = sorted(set(state.get('directories', [])) | new_dirs, key=lambda n: n.count('/'), reverse=True)
-    core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
+    _save_record_after_exclude(repo, state, exclude, previous)
 
 
 def shrink_exclude(repo, state, names):
@@ -841,9 +1107,10 @@ def shrink_exclude(repo, state, names):
     exclude, block = exclusions(repo, state)
     drop = {'/' + n for n in names}
     shrunk = b''.join(line for line in block.splitlines(keepends=True) if line.rstrip(b'\r\n').decode() not in drop)
-    core.atomic_write(exclude, exclude.read_bytes().replace(block, shrunk, 1))
+    previous = exclude.read_bytes()
+    core.atomic_write(exclude, previous.replace(block, shrunk, 1))
     state['exclude_block'] = base64.b64encode(shrunk).decode()
-    core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
+    _save_record_after_exclude(repo, state, exclude, previous)
 
 
 WITHOUT_PLUGIN = ('.claude/settings.local.json', '.mcp.json')  # Claude files the plugin replaces; render() stops producing them in plugin mode
@@ -886,17 +1153,19 @@ def codex_refresh(raw, entry, root, remove=False):
 
 
 def wiring_summary(name, old, new):
-    """One line per file for a --yes run: the same masked diff, counted instead of printed."""
+    """One line per file for a summary-first preview: the same masked diff, counted instead of printed."""
     lines = wiring_diff(name, old, new).splitlines()
     added = sum(1 for l in lines if l.startswith('+') and not l.startswith('+++'))
     removed = sum(1 for l in lines if l.startswith('-') and not l.startswith('---'))
     return f'  {name}: +{added} -{removed}'
 
 
-QUIET_HINT = 'Full diff: ws start --dry-run (before applying), or ws start --yes --diff.'
+QUIET_HINT = 'Full diff: ws start --diff (asks before applying), or ws start --dry-run (no writes).'
 
 
-def show_wiring(name, old, new, quiet):
+def show_wiring(name, old, new, quiet, replaced=()):
+    if replaced:
+        print(f'Local edits will be replaced in {name}: {"; ".join(replaced)}. Compare with ws start --diff before approving.', file=sys.stderr)
     print(wiring_summary(name, old, new) if quiet else wiring_diff(name, old, new), file=sys.stderr)
 
 
@@ -906,9 +1175,10 @@ def wiring_diff(name, old, new):
     def canonical(text):
         # JSON/TOML double-quoted absolute paths, including Windows escaping.
         def resolve(match):
-            try: value = json.loads(match[0])
-            except ValueError: return match[0]
-            return json.dumps(str(Path(value).resolve())) if Path(value).is_absolute() else match[0]
+            try:
+                value = json.loads(match[0])
+                return json.dumps(str(Path(value).resolve())) if Path(value).is_absolute() else match[0]
+            except (OSError, ValueError): return match[0]  # a command line, not a path: Python 3.9 on Windows refuses it
         return re.sub(r'"(?:[^"\\]|\\.)*"', resolve, text)
     label = '  (symlink-only path resolution)\n' if old != new and canonical(old) == canonical(new) else ''
     return label + _mask_preview(''.join(difflib.unified_diff(_mask_lines(old, name), _mask_lines(new, name), fromfile=name, tofile=name, n=8)))
@@ -943,11 +1213,16 @@ def _owned_value(value):
         return [_owned_value(v) for v in value]
     if not isinstance(value, str):
         return value
+    tail = ''
     try:
+        if guard := core.MISSING_WS_GUARD.search(value):  # shown only as core.hook_command writes it: whole, last, with the ws path of this command
+            path, ending = shlex.split(value[:guard.start()])[1:2], ' || { r=$?; [ -f %s ] || exit 1; exit $r; }'
+            if path and guard.group() == ending % core.command_line(path):
+                value, tail = value[:guard.start()], ending % (path[0] if _ws_token(path[0]) else _EDITED)
         parts = shlex.split(value)
     except ValueError:
         return _EDITED
-    return ' '.join(p if _ws_token(p) else _EDITED for p in parts) if parts else value
+    return ' '.join(p if _ws_token(p) else _EDITED for p in parts) + tail if parts else value
 
 
 def _mask_json(value, owned=False, key=''):
@@ -1032,6 +1307,25 @@ def _mask_preview(text):
     return core.redact(text)
 
 
+def _claude_skips_agents(repo, local):
+    """True when the user's own Claude files (`local`: CLAUDE.local.md without ws) hide AGENTS.md and do not import it."""
+    if not (repo / 'AGENTS.md').is_file(): return False
+    texts = [local] if local else []
+    for name in ('CLAUDE.md', '.claude/CLAUDE.md'):
+        try: texts.append((repo / name).read_bytes())
+        except OSError: pass
+    return bool(texts) and not any(re.search(rb'(?m)^\s*(?:[-*]\s+)?@(?:\.{1,2}/)?AGENTS\.md[ \t\r]*$', text.removeprefix(BOM)) for text in texts)
+
+
+def _backup(root, name, data, outside=False):
+    """Keep bytes ws can no longer restore in a private backup, beside the workspace when `outside`; returns the file."""
+    folder = root.parent / (root.name + '-kept-files') if outside else root / '.ws/backups'
+    if any(core.is_link(p) for p in ((folder,) if outside else (folder.parent, folder))): raise core.WsError('Start refuses symlinked backups; replace the link, then run ws start again.')
+    target = folder / (core.now().replace(':', '').replace('+', '-') + '-' + core.uuid.uuid4().hex[:6]) / name
+    core.atomic_write(core.long_path(target), data)
+    return target
+
+
 def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None, diff=False):
     """Bring ws-written files in line with this kit version, packs and Claude plugin: rewrite those still unchanged since ws wrote them, create ones now needed, restore ones no longer needed."""
     plugin = claude_plugin_enabled(repo, state.get('claude_config_dir', ''))
@@ -1045,7 +1339,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
             if data is not None: return _bom_run(basis[name]) + json.dumps(data).encode()
         return base64.b64decode(entry['before']) if entry.get('before') else None
     off = bool(state.get('plugin')) and not plugin  # the plugin was switched off since ws start: its Claude files must come back
-    hint = ' The Claude plugin is no longer enabled, so ws must restore its Claude hooks and MCP entry: enable the plugin again, or move your file aside (or run ws start --undo) and rerun ws start.'
+    hint = ' The Claude plugin is no longer enabled, so ws must restore its Claude hooks and MCP entry: enable the plugin again, or move your file aside and rerun ws start. If you need to undo and reconnect, use these commands:\n' + reconnect_text(repo, state)
     clients = selected if selected is not None else state.get('assistants', ['claude', 'codex'])
     try: desired = render(repo, root, clients, before, plugin)
     except core.WsError as exc: raise core.WsError(str(exc) + (hint if off else ''))
@@ -1068,9 +1362,12 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
     changes = {n: data for n, data in desired.items() if n not in keep and (n in new or not path(repo, n).is_file() or path(repo, n).read_bytes() != data)}  # a recorded file that is gone is rewritten
     gone = [n for n in WITHOUT_PLUGIN if 'claude' in clients and n in state['files'] and n not in desired and n not in keep]
     gone += [n for n in (codex_rules.NAME,) if 'codex' in clients and n in state['files'] and n not in desired and n not in keep]  # guards pack removed
+    gone += [n for n, client in RETIRED.items() if client in clients and n in state['files'] and n not in keep and not off_limits(repo, n)]
     for name in keep:
         if name not in current: print('Kept your edits, not refreshed: ' + str(repo / name), file=sys.stderr)
-    quiet = yes and not dry_run and not diff
+        if name in RETIRED and path(repo, name).is_file():
+            print(f'{name} stops {RETIRED[name].title()} from reading your AGENTS.md, and ws no longer needs it: move your own lines elsewhere, delete the file, then run ws start again.', file=sys.stderr)
+    quiet = not dry_run and not diff
     if changes or gone:
         print('Refresh repo setup for this ai-dev-workspace version (saved memory is kept):', file=sys.stderr)
         for name, data in changes.items():
@@ -1079,15 +1376,21 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
             print('  ' + str(target) + (' (new)' if name in new or not target.exists() else ''), file=sys.stderr)
             if name in HOOK_FILES and name in state['files'] and target.exists() and hashlib.sha256(old).hexdigest() != state['files'][name]['sha']:
                 print('User-edited hooks will be refreshed: ' + name, file=sys.stderr)
-            show_wiring(name, old, data, quiet)
+            show_wiring(name, old, data, quiet, replaced_edits(name, state['files'].get(name), old, data))
         for name in gone:
-            print('  ' + str(repo / name) + ' (ws entries removed)', file=sys.stderr)
+            if name in RETIRED and not path(repo, name).is_file() and not state['files'][name].get('before'): continue  # nothing to say or keep
+            note = ('(ws entries removed)' if name not in RETIRED else '(you deleted it; it stays deleted)' if not path(repo, name).is_file()
+                    else '(your own content restored)' if state['files'][name].get('before') else '(removed, no longer needed)')
+            print('  ' + str(repo / name) + ' ' + note, file=sys.stderr)
+            if not path(repo, name).is_file(): continue
             old = path(repo, name).read_bytes()
             entry = state['files'][name]
             original = base64.b64decode(entry['before']) if entry.get('before') else b''
             rest = stripped(name, old, original) if name in JSON_FILES else None
             data = _dump_json(rest, old) if rest is not None else original
-            show_wiring(name, old, data, quiet)
+            show_wiring(name, old, data, quiet, replaced_edits(name, entry, old, data))
+            if name == 'CLAUDE.local.md' and b'@AGENTS.md' in old and _claude_skips_agents(repo, original):
+                print('Claude got AGENTS.md through this file, and your own CLAUDE.md or CLAUDE.local.md makes it skip AGENTS.md. To keep those rules, add the line @AGENTS.md to that file.', file=sys.stderr)
         if quiet: print(QUIET_HINT, file=sys.stderr)
         tracked = subprocess.run(['git', '-C', str(repo), 'ls-files', '--', LINK, *changes, *gone], capture_output=True, encoding='utf-8', errors='replace', check=True).stdout.strip()
         if tracked: raise core.WsError('Start will not change tracked local files: ' + tracked.replace('\n', ', ') + (hint if off and set(WITHOUT_PLUGIN) & set(tracked.splitlines()) else ''))  # same rule as first setup
@@ -1119,7 +1422,104 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
     return sorted({*changes, *gone})
 
 
-def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=None, no_import=False, delete_memory=False, assistants=None, diff=False):
+def _rerun(assistants, workspace, memory_dir, no_import):
+    """A ready `ws start` command that keeps the options of this run."""
+    options = (['--assistants', ','.join(assistants)] if assistants else []) + (['--workspace', str(workspace)] if workspace else [])
+    options += (['--memory-dir', str(memory_dir)] if memory_dir else []) + (['--no-import'] if no_import else [])
+    return setup_command(['ws', 'start', *options])
+
+
+def _free_workspace(root, repo):
+    """An unused folder beside `root` (or beside the default location when `root` is the home folder or above)."""
+    home = Path.home().resolve()
+    base = home / '.ai-dev-workspace' / repo.name if not root.name or root == home or root in home.parents else root
+    number = 2
+    while True:
+        free = base.with_name(f'{base.name}-{number}')
+        if not os.path.lexists(free) and free != repo and repo not in free.parents: return free
+        number += 1
+
+
+def _tracked_refusal(tracked, clients, workspace, memory_dir, no_import):
+    """Why first setup stops on files in Git, naming who needs each and, when one exists, a selection that avoids them all."""
+    def writers(name):
+        found = [c for c in clients if (c, name) in HOOK_TABLE or (c != 'codex' and core.MCP_LOCATIONS['vscode' if c == 'copilot' else c][0] == name)]
+        return found + (['codex'] if 'codex' in clients and name in ('.codex/config.toml', codex_rules.NAME) and 'codex' not in found else [])
+    needs = {name: writers(name) for name in tracked}
+    blocked = {c for found in needs.values() for c in found}
+    message = 'Start will not change tracked local files: ' + ', '.join(
+        name + (f' (written for {" and ".join(c.title() for c in found)})' if found else '') for name, found in needs.items()) + '.'
+    rest = [c for c in clients if c not in blocked]
+    if rest and all(needs.values()):
+        return (message + f' Next: to set up without {" and ".join(c.title() for c in clients if c in blocked)}, run:\n  '
+                + _rerun(rest, workspace, memory_dir, no_import))
+    return message + ' Next: ws does not edit files that are in Git; untrack them (only if your team agrees), then run ws start again.'
+
+
+def workspace_path(candidate):
+    """The resolved workspace folder; refuses a link that leads nowhere, above the folder too (an unmounted disk)."""
+    try:
+        candidate = Path(candidate).expanduser()
+        for part in (*reversed(candidate.parents), candidate):
+            if core.is_link(part) and not part.exists():
+                raise core.WsError(f'Workspace path has a broken link: {part}. Restore or create the folder it links to and retry, or use '
+                                   '`ws start --workspace "NEW-WORKSPACE-PATH"` outside this repo.')
+        return candidate.resolve()
+    except (OSError, RuntimeError) as exc:  # unknown ~user, link loop, name too long, no permission
+        raise core.WsError(f'Cannot use the workspace path {candidate}. Retry with '
+                           '`ws start --workspace "NEW-WORKSPACE-PATH"` outside this repo.') from exc
+
+
+EMPTY_CHECK = 'If you expected saved work there, stop and check that its disk is connected.'
+
+
+def empty_folder(folder):
+    try: return folder.is_dir() and not any(folder.iterdir())
+    except OSError: return False
+
+
+def _lists(root, repo):
+    """True when the workspace at root already names this checkout."""
+    try: return str(repo) in core.config(root).get('repos', [])
+    except (OSError, ValueError, AttributeError, TypeError, RecursionError): return False
+
+
+def own_workspace_note(repo, own):
+    """Says so, with the commands to switch, when this linked worktree keeps a workspace other than the one its repository shares."""
+    if not (repo / '.git').is_file(): return
+    found, _ = core.repository_setups(repo)
+    if not found or any(root == own for root, _ in found): return
+    shared, other = found[0]
+    undo_first = ['ws start --undo'] if (repo / LINK).exists() else []  # nothing to undo until a setup is recorded here
+    commands = [setup_command(['cd', str(repo)]), *undo_first, setup_command(['ws', 'start', '--workspace', str(shared)])]
+    print(f'This worktree keeps its own memory in {own}; {other} uses {shared}. Nothing was merged. To switch:\n'
+          + '\n'.join('  ' + command for command in commands), file=sys.stderr)
+
+
+def _linked_here():
+    """(checkout, workspace of its finished setup) for the folder we are in, or (None, None)."""
+    try: top = core.checkout_top(Path.cwd())
+    except OSError: return None, None
+    try:
+        state = load(top)
+        return top, Path(state['workspace']) if state.get('complete') else None
+    except (core.WsError, OSError, ValueError, KeyError, TypeError, AttributeError): return top, None
+
+
+def start(*args, **kwargs):
+    """`ws start`, then note on this computer that the checkout holds a link: a later clone there has none."""
+    repo, before = _linked_here()
+    result = _start(*args, **kwargs)
+    if repo and result:  # None: a dry run or a refused confirmation
+        if result.get('undone'):
+            if before and not path(repo, LINK).exists(): core.note_link(before, repo, False)
+        else:
+            after = _linked_here()[1]
+            if after: core.note_link(after, repo)
+    return result
+
+
+def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=None, no_import=False, delete_memory=False, assistants=None, diff=False, approved=None):
     if delete_memory and not remove: raise core.WsError('Use --delete-memory only with --undo.')
     if remove and dry_run: raise core.WsError('Use --undo or --dry-run separately.')
     selected = None
@@ -1138,8 +1538,11 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
         if remove:
             return _undo_and_delete_memory(repo, state, yes) if delete_memory else undo(repo, state)
         root = Path(state['workspace'])
-        if workspace is not None and Path(workspace).expanduser().resolve() != root.resolve():
+        try: same = workspace is None or Path(workspace).expanduser().resolve() == root.resolve()
+        except (OSError, RuntimeError): same = False
+        if not same:
             raise core.WsError(f'This repo is linked to {root}. Retry without --workspace, or undo setup before choosing another workspace.')
+        own_workspace_note(repo, root.resolve())
         listed = str(repo) in core.config(root).get('repos', [])
         # Listed but the record still names another exclude file: an interrupted relink; finish it (rehome only ever writes this repo's own path).
         if not listed or Path(state['exclude']).resolve() != own_exclude(repo).resolve():
@@ -1150,11 +1553,24 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
         if state.get('complete') is False and not core._vtuple(state.get('kit_version') or '0.0.0') > core._vtuple(core.kit_meta()['version']):
             # An interrupted setup is redone from the start: undo returns ws's files, then a clean first run finishes it (saved memory is kept).
             print('Setup was interrupted; ws redoes it from the start (your own file content and saved memory are kept).', file=sys.stderr)
+            clients = list(dict.fromkeys(previous_clients + (selected or [])))
+            repair_plan(repo, root, state, clients, quiet=not dry_run and not diff)
+            # A repair imports only what this run asks for: --memory-dir, or a yes to its own question.
+            importing = bool(memory_dir) and not no_import
+            ours = [repo / n for n in state['files']]  # ws's own files leave with the undo: never an import source
+            rows = memory_import.preview(repo, memory_dir, dry_run=dry_run, skip=ours) if importing else []
             if dry_run or not confirm(yes, dry_run): return None
+            if not importing and not no_import and state.get('import_memory') is True:
+                if yes: print('This repair imports no memory; to import it, run `ws start --undo`, then `ws start`.', file=sys.stderr)
+                elif rows := memory_import.preview(repo, skip=ours):
+                    print('Also import these files into private memory? The repair works without it. [y/N] ', end='', file=sys.stderr)
+                    try: importing = _answer('the repair was not applied') in ('y', 'yes')
+                    except EOFError: print(file=sys.stderr)
+            if importing: memory_import.unchanged(repo, memory_dir, rows, ours)  # before the undo: a refusal changes nothing
             undone = undo(repo, state)
             if undone.get('partial'):
-                print('Setup is incomplete or local files changed; review them, then ws start --undo before retrying.', file=sys.stderr); return undone
-            return start(True, False, root, False, memory_dir, no_import, assistants=','.join(dict.fromkeys(previous_clients + (selected or []))), diff=diff)
+                print('Setup is incomplete or local files changed; review them before using this recovery:\n' + reconnect_text(repo, state), file=sys.stderr); return undone
+            return start(True, False, root, False, memory_dir, not importing, assistants=','.join(clients), diff=diff, approved=rows if importing else None)
         task = branch_task(root, repo, current)
         if not core.task_path(root, task).exists(): task = ''
         plugin_now = claude_plugin_enabled(repo, state.get('claude_config_dir', ''))
@@ -1167,20 +1583,22 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
             where, detail = hook_file_state(repo, root, client, plugin_now)
             if where == 'unreadable' or (where == 'unwired' and detail):
                 blocked[client] = name; blocked_why[client] = detail
-            elif where in ('missing', 'unwired') or (client == 'codex' and 'AGENTS.override.md' not in state['files']):
+            elif where in ('missing', 'unwired'):
                 repairs.append(name)
         for client, name in blocked.items():
             if blocked_why.get(client) == 'symlink':
                 print(f'{name} is a symlink (or sits under one), and ws will not write through a symlink, so {client} is not wired. Replace it with a regular file or remove it, then run ws start --yes again.', file=sys.stderr); continue
             print(f'{name} cannot be merged into (it is not valid JSON, or its "hooks" has the wrong shape), so ws left it untouched and {client} is not wired. Fix or move that file, then run ws start --yes again.', file=sys.stderr)
-        aside = set(repairs) | set(blocked.values())  # ws does not look through a symlink, nor judge a file it left alone
-        incomplete = any(not path(repo, n).is_file() for n in state['files'] if n not in aside)
+        skipped = {n: why for n in (CLAUDE_RULE, *RETIRED) if (n in state['files'] or n == CLAUDE_RULE and 'claude' in wanted) and (why := off_limits(repo, n))}
+        for name, why in skipped.items(): report_skipped(repo, name, why, root)
+        aside = set(repairs) | set(blocked.values()) | set(skipped)  # ws does not look through a symlink, nor judge a file it left alone
+        incomplete = any(not path(repo, n).is_file() for n in state['files'] if n not in aside and n not in RETIRED)
         edited = [n for n, e in state['files'].items() if n not in aside and path(repo, n).is_file() and hashlib.sha256(path(repo, n).read_bytes()).hexdigest() != e['sha']
                   and not (n in JSON_FILES and stripped(n, path(repo, n).read_bytes()) is not None)]  # valid JSON is merged, not kept
         intact = [n for n in edited if n == '.codex/config.toml' and codex_block_current(root, path(repo, n).read_bytes())]  # customized, but ws's own entry is intact
         customized = [n for n in edited if n not in intact and not (n == '.codex/config.toml' and codex_refresh(path(repo, n).read_bytes(), state['files'][n], root) is not None)]
         partial = incomplete or bool(customized) or bool(blocked)
-        if incomplete: print('Setup is incomplete or local files changed; review them, then ws start --undo before retrying.', file=sys.stderr)
+        if incomplete: print('Setup is incomplete or local files changed; review them before using this recovery:\n' + reconnect_text(repo, state), file=sys.stderr)
         for n in intact: print(f'{n}: kept your customization; its ai-dev-workspace entry is current; nothing to do.', file=sys.stderr)
         for n in customized:
             if n == '.codex/config.toml': print(f'{n}: kept your edits, but its ai-dev-workspace entry differs from this version (or the file cannot be read as TOML), so it was not changed and the repo setup stays pending. Run ws connect codex to print the expected block, then fix that entry by hand.', file=sys.stderr)
@@ -1194,7 +1612,7 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
         if additions and (incomplete or newer):  # no refresh below, so do not commit a selection we cannot install
             raise core.WsError(f"Could not add {', '.join(additions)}. Resolve the setup warning above and retry with --assistants {','.join(selected)}.")
         refresh_for = [c for c in wanted if c not in blocked] if blocked else selected  # a client whose file ws cannot read is left out of the merge
-        refreshed = refresh(repo, root, state, yes, dry_run, keep=edited, current=intact, selected=refresh_for, diff=diff) if not incomplete and not newer and (repairs or state.get('kit_version') != core.kit_meta()['version'] or state.get('hook_packs', []) != hook_packs(root) or state.get('plugin', False) != claude_plugin_enabled(repo, state.get('claude_config_dir', '')) or (claude_dir() and state.get('claude_config_dir', '') != claude_dir()) or customized or additions or _stale_here(root, repo)) else []
+        refreshed = refresh(repo, root, state, yes, dry_run, keep=edited, current=intact, selected=refresh_for, diff=diff) if not incomplete and not newer and (repairs or state.get('kit_version') != core.kit_meta()['version'] or state.get('hook_packs', []) != hook_packs(root) or state.get('plugin', False) != claude_plugin_enabled(repo, state.get('claude_config_dir', '')) or (claude_dir() and state.get('claude_config_dir', '') != claude_dir()) or customized or additions or set(RETIRED) & set(state['files']) or _stale_here(root, repo)) else []
         if refreshed is None: return None
         if additions and not dry_run:
             state['assistants'] = list(dict.fromkeys(previous_clients + additions))
@@ -1210,12 +1628,40 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
         partial = partial or bool(unconfigured)
         return dict(root=str(root), repo=str(repo), already=True, partial=partial, unconfigured=unconfigured, refreshed=refreshed, assistants=state.get('assistants', ['claude', 'codex']), task=task, branch=current, codex_status=state.get('codex_status', 'connected'), cli_found=core.cli_found())
     if remove: raise core.WsError('No repo setup to undo; run ws start first.')
-    root = Path(workspace).expanduser().resolve() if workspace else (Path.home() / '.ai-dev-workspace' / repo.name).resolve()
+    root = workspace_path(workspace or Path.home() / '.ai-dev-workspace' / repo.name)
+    shared = None  # the checkout whose workspace this worktree joins
+    older = False  # this worktree keeps its own workspace; say so once the answer and the setup record are known
+    found, problem = core.repository_setups(repo)
+    if workspace:
+        shared = next((other for used, other in found if used == root), None)
+    elif (repo / '.git').is_file() and _lists(root, repo):
+        older = True  # an older version gave this worktree its own memory
+    elif found or problem:
+        root, shared = core.repository_workspace(repo)
     if root == repo or repo in root.parents: raise core.WsError('Choose a workspace outside the repo with ws start --workspace <dir>.')
-    if root.exists() and (not (root / 'workspace.json').is_file() or str(repo) not in core.config(root).get('repos', [])):
-        raise core.WsError(
-            'Workspace belongs elsewhere or is not a workspace. Leave it unchanged and retry with '
-            '`ws start --workspace "NEW-WORKSPACE-PATH"`, replacing NEW-WORKSPACE-PATH with an unused path outside this repo.')
+    fresh = not root.exists() or empty_folder(root)  # an empty folder holds no memory, so it is set up like a missing one
+    if not shared and (found or problem) and (repo / '.git').is_file() and empty_folder(root):
+        if not found: raise core.WsError(problem)
+        raise core.WsError(f'This repository already has memory in {found[0][0]}, so the empty folder {root} was not set up. '
+                           'Run ws start without --workspace to join it.')
+    if not fresh:
+        config_file = root / 'workspace.json'
+        if config_file.is_file():
+            try:
+                cfg = core.config(root)
+                repos = cfg.get('repos', []) if isinstance(cfg, dict) else None
+                if not isinstance(repos, list) or any(not isinstance(name, str) for name in repos):
+                    raise ValueError('Invalid workspace repos')
+            except (OSError, ValueError, RecursionError) as exc:
+                raise core.WsError(
+                    f'Cannot use {config_file}. Leave it unchanged and restore it from a known backup if it is yours, '
+                    'or choose an unused location with `ws start --workspace "NEW-WORKSPACE-PATH"`.') from exc
+        else:
+            repos = []
+        if str(repo) not in repos and not shared:
+            raise core.WsError(
+                f'Workspace belongs elsewhere or is not a workspace: {root}. Leave it unchanged. Next: use an unused folder:\n  '
+                + _rerun(selected, _free_workspace(root, repo), memory_dir, no_import))
     task = branch_task(root, repo, current)
     clients = ['claude', 'codex'] + [d['assistant'] for d in setup.detect() if d['assistant'] in ('cursor', 'copilot', 'gemini', 'antigravity') and (d['cli_available'] or d['apps'])]
     if selected is not None: clients = selected
@@ -1223,16 +1669,22 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
     desired = render(repo, root, clients, lambda n: path(repo, n).read_bytes() if path(repo, n).exists() else None, plugin)
     if 'codex' in clients: desired.update(codex_files(repo, root))
     tracked = subprocess.run(['git', '-C', str(repo), 'ls-files', '--', LINK, *desired], capture_output=True, encoding='utf-8', errors='replace', check=True).stdout.strip()
-    if tracked: raise core.WsError('Start will not change tracked local files: ' + tracked.replace('\n', ', '))
+    if tracked: raise core.WsError(_tracked_refusal(tracked.splitlines(), clients, workspace and root, memory_dir, no_import))
     exclude = repo / subprocess.check_output(['git', '-C', str(repo), 'rev-parse', '--git-path', 'info/exclude'], encoding='utf-8', errors='replace').strip()  # root-anchored; absolute output wins
     if exclude.is_symlink(): raise core.WsError('Start refuses a symlinked Git exclude file. Replace it with a plain file, then rerun `ws start`.')
     block = ('\n# ws:start:' + core.digest_text(str(repo))[:12] + '\n' + '\n'.join('/' + n for n in (LINK, *desired, '.claude/worktrees/')) + '\n# /ws:start\n').encode()  # Claude Code's linked worktrees live under .claude/worktrees/
     before = {n: path(repo, n).read_bytes() if path(repo, n).exists() else None for n in desired}
     print('Preview: local repo files (Git-excluded) and private workspace ' + str(root), file=sys.stderr)
+    if shared: print(f'Another worktree of this repository ({shared}) uses this workspace; this folder joins it and shares its memory.', file=sys.stderr)
+    emptied = fresh and root.exists()  # a disconnected disk can leave an empty folder where saved memory was expected
+    if emptied: print(f'{root} is empty: this creates a NEW memory. {EMPTY_CHECK}', file=sys.stderr)
     print('Assistant files: Claude and Codex by default, plus detected assistants; use ws start --assistants to select.', file=sys.stderr)
+    if set(desired) & set(HOOK_FILES):
+        print('Local hooks can run automatically after approval in a supported assistant; review ws start --diff before applying.', file=sys.stderr)
     if 'copilot' in clients: print('Copilot instructions are normally shared; these stay private for local VS Code. Cloud agents require a committed copy; ask before sharing.', file=sys.stderr)
-    quiet = yes and not dry_run and not diff
+    quiet = not dry_run and not diff
     for name in (LINK, *desired): print('  ' + str(repo / name), file=sys.stderr)
+    if 'claude' in clients and CLAUDE_RULE not in desired: report_skipped(repo, CLAUDE_RULE, off_limits(repo, CLAUDE_RULE), root)
     for name, data in desired.items():
         show_wiring(name, before[name] or b'', data, quiet)
     if quiet: print(QUIET_HINT, file=sys.stderr)
@@ -1240,26 +1692,47 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
     yours = [n for n, data in before.items() if data is not None]  # existing untracked files join the exclude block
     if yours: print('Hidden from git status until ws start --undo (already yours): ' + ', '.join(yours), file=sys.stderr)
     outside = {'.ws/lock', '.ws/claims/' + task + '.json', 'vault/Tasks/' + task + '.md'}
-    if not root.exists(): outside |= {p.relative_to(core.KIT / 'template').as_posix() for p in (core.KIT / 'template').rglob('*') if p.is_file()} - {'routing-presets.json'} | set(upgrade.skills()) | set(upgrade.pointer_files()) | {'workspace.json', 'routing.json', 'vault/Project/Codebase map.md'}
+    if fresh: outside |= {p.relative_to(core.KIT / 'template').as_posix() for p in (core.KIT / 'template').rglob('*') if p.is_file()} - {'routing-presets.json'} | set(upgrade.skills()) | set(upgrade.pointer_files()) | {'workspace.json', 'routing.json', 'vault/Project/Codebase map.md'}
     if dry_run:
         for name in sorted(outside): print('  ' + str(root / name), file=sys.stderr)
     else:  # the private files are ws's own; --dry-run lists each one
         print(f'  plus {len(outside)} private workspace files (ws start --dry-run lists them)', file=sys.stderr)
-    imports = [] if no_import else memory_import.preview(repo, memory_dir, dry_run=dry_run)
-    if not confirm(yes, dry_run, bool(imports)): return None
-    memory_import.verify(imports)
+    # A repair hands on the rows its user approved; apply() writes their stored text and never reads the sources again.
+    imports = approved if approved is not None else [] if no_import else memory_import.preview(repo, memory_dir, dry_run=dry_run)
+    unset = 'nothing was set up' + (f'. To set up without importing, run `{_rerun(selected, workspace and root, None, True)}`' if imports else '')
+    try: agreed = confirm(yes, dry_run, bool(imports), outcome=unset)
+    except core.WsError:  # the input ended at the question
+        raise core.WsError(f'No confirmation; use ws start --yes or --dry-run. N{unset[1:]}.') from None
+    if not agreed:
+        if not dry_run: print('N' + unset[1:] + '.', file=sys.stderr)
+        if older: own_workspace_note(repo, root)
+        return None
+    if approved is None: memory_import.verify(imports)  # approved rows were checked before the undo
     if 'codex' in clients and '.codex/config.toml' not in desired and not core.client_connected(root, 'codex', global_only=True) and not path(repo, '.codex/config.toml').is_file(): raise core.WsError('Codex config disappeared during confirmation; retry ws start.')
     if path(repo, LINK).exists(): raise core.WsError('Setup record appeared during confirmation; keep it safe and review before ws start.')
     if any((path(repo, n).read_bytes() if path(repo, n).exists() else None) != data for n, data in before.items()): raise core.WsError('Local config changed during confirmation; review it before retrying.')
     tracked = subprocess.run(['git', '-C', str(repo), 'ls-files', '--', LINK, *desired], capture_output=True, encoding='utf-8', errors='replace', check=True).stdout.strip()
-    if tracked: raise core.WsError('Start will not change tracked local files: ' + tracked.replace('\n', ', '))
+    if tracked: raise core.WsError(_tracked_refusal(tracked.splitlines(), clients, workspace and root, memory_dir, no_import))
     previous_exclude = exclude.read_bytes() if exclude.exists() else b''
     leftover = _without_stale_block(previous_exclude, core.digest_text(str(repo))[:12], exclude)  # refuses before anything is written
-    if not root.exists(): core.init(root, repo.name, repos=[str(repo)], clients=[])
+    if not shared and (not root.exists() or empty_folder(root)):  # a joined workspace is never created here
+        try: core.init(root, repo.name, repos=[str(repo)], clients=[])
+        except OSError as exc:
+            if not isinstance(exc, PermissionError) and exc.errno != errno.EROFS:
+                raise
+            raise core.WsError(f'Workspace path is not writable: {root}. Choose an unused writable location with '
+                               '`ws start --workspace "NEW-WORKSPACE-PATH"` outside this repo.') from exc
     owned = {n: dict(before=base64.b64encode(data).decode() if data is not None else None, sha=hashlib.sha256(data or b'').hexdigest()) for n, data in before.items()}
     directories = {p.relative_to(repo).as_posix() for n in desired for p in (repo / n).parents if repo in p.parents and not p.exists()}
     if leftover != previous_exclude: core.atomic_write(exclude, leftover); previous_exclude = leftover
-    state = dict(kit_version=core.kit_meta()['version'], hook_packs=hook_packs(root), plugin=plugin, claude_config_dir=claude_dir(), codex_status='connected' if '.codex/config.toml' in desired else 'connected via global config' if core.client_connected(root, 'codex', global_only=True) else 'manual step pending', workspace=str(root), files=owned, complete=False, exclude_previous='', exclude_before=base64.b64encode(previous_exclude).decode(), assistants=clients, directories=sorted(directories, key=lambda n: n.count('/'), reverse=True), exclude=str(exclude), exclude_block=base64.b64encode(block).decode())
+    state = dict(kit_version=core.kit_meta()['version'], hook_packs=hook_packs(root), plugin=plugin, claude_config_dir=claude_dir(), codex_status='connected' if '.codex/config.toml' in desired else 'connected via global config' if core.client_connected(root, 'codex', global_only=True) else 'manual step pending', workspace=str(root), files=owned, import_memory=not no_import, complete=False, exclude_previous='', exclude_before=base64.b64encode(previous_exclude).decode(), assistants=clients, directories=sorted(directories, key=lambda n: n.count('/'), reverse=True), exclude=str(exclude), exclude_block=base64.b64encode(block).decode())
+    if shared:  # list this checkout, after confirmation, if the other one still vouches for it
+        if (root, shared) not in core.repository_setups(repo)[0]: raise core.WsError('The other worktree setup changed during setup; review it before retrying ws start.')
+        with core.lock(root):
+            cfg = core.config(root)
+            if str(repo) not in cfg['repos']:
+                cfg['repos'].append(str(repo))
+                core.atomic_write(root / 'workspace.json', json.dumps(cfg, indent=2) + '\n')
     registration = safe_delete.guard(root) if os.name == 'nt' else core.lock(root)
     with registration:
         if not (root / 'workspace.json').is_file() or str(repo) not in core.config(root).get('repos', []):
@@ -1282,4 +1755,5 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
                 core.atomic_write(target, core.set_meta(core.set_section(text, 'Next action', ''), {'status': 'in_progress'}))
     memory_import.apply(root, repo, task, imports)
     state['complete'] = True; core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
-    return dict(root=str(root), repo=str(repo), already=False, assistants=[c for c in clients if not (plugin and c == 'claude')] + (['claude (plugin)'] if plugin else []), task=task, branch=current, codex_status=state['codex_status'], cli_found=core.cli_found(), starter=starter(repo, root))
+    if older: own_workspace_note(repo, root)
+    return dict(root=str(root), repo=str(repo), already=False, assistants=[c for c in clients if not (plugin and c == 'claude')] + (['claude (plugin)'] if plugin else []), task=task, branch=current, codex_status=state['codex_status'], cli_found=core.cli_found(), starter=starter(repo, root), new_memory=emptied)

@@ -59,7 +59,7 @@ class PluginDuplicateTests(Base):
         self.assertNotIn('.claude/settings.local.json', state['files'])
         self.assertNotIn('.mcp.json', state['files'])
         self.assertIn('.codex/hooks.json', state['files'])  # other clients keep their wiring
-        self.assertTrue((repo / 'CLAUDE.local.md').is_file())
+        self.assertTrue((repo / '.claude/rules/ai-dev-workspace.md').is_file())
         self.assertEqual(repo_setup.plugin_duplicates(root), [])
 
     def test_start_output_names_the_plugin(self):
@@ -183,7 +183,7 @@ class PluginDuplicateTests(Base):
         self.assertFalse((repo / '.mcp.json').exists())
         state = self.state(repo)
         self.assertNotIn('.mcp.json', state['files']); self.assertTrue(state['plugin'])
-        self.assertIn('.codex/hooks.json', state['files']); self.assertTrue((repo / 'CLAUDE.local.md').is_file())
+        self.assertIn('.codex/hooks.json', state['files']); self.assertTrue((repo / '.claude/rules/ai-dev-workspace.md').is_file())
         self.assertEqual(repo_setup.plugin_duplicates(root), [])
         self.assertEqual(self.start_here(repo, '--undo'), 0)
         self.assertFalse((repo / '.claude').exists())
@@ -219,13 +219,13 @@ class PluginDuplicateTests(Base):
                 cli.main(['start', '--dry-run'])
         finally: os.chdir(cwd)
         self.assertIn(str(repo.resolve() / '.claude/settings.local.json'), err.getvalue())
-        self.assertFalse((repo / '.claude').exists())
+        self.assertFalse((repo / '.claude/settings.local.json').exists())
         self.assertEqual(self.state(repo)['hook_packs'], [])
 
     def test_a_tracked_claude_settings_file_is_not_created_by_a_rerun(self):
         self.enable(Path.home() / '.claude/settings.json')
         repo, root = self.started_repo()
-        (repo / '.claude').mkdir(); (repo / '.claude/settings.local.json').write_text('{}')
+        (repo / '.claude').mkdir(exist_ok=True); (repo / '.claude/settings.local.json').write_text('{}')
         subprocess.run(['git', 'add', '-f', '.claude/settings.local.json'], cwd=repo, check=True)
         core.pack_add(root, 'guards')
         self.assertEqual(self.start_here(repo), 2)  # refused: tracked
@@ -234,7 +234,7 @@ class PluginDuplicateTests(Base):
     # --- pre-review fixes: a user-edited file must not freeze the plugin/pack refresh ---
 
     def edit_local_note(self, repo):
-        with (repo / 'CLAUDE.local.md').open('a') as handle: handle.write('\nmy note\n')
+        with (repo / '.claude/rules/ai-dev-workspace.md').open('a') as handle: handle.write('\nmy note\n')
 
     def settings_user(self):
         return Path.home() / '.claude/settings.json'
@@ -247,7 +247,7 @@ class PluginDuplicateTests(Base):
         self.enable(self.settings_user(), False); self.start_here(repo)
         self.assertIn('SessionStart', self.hooks(repo))
         self.assertIn('ai-dev-workspace', json.loads((repo / '.mcp.json').read_text())['mcpServers'])
-        self.assertEqual(self.start_here(repo, '--undo'), 2)  # CLAUDE.local.md stays: it is edited
+        self.assertEqual(self.start_here(repo, '--undo'), 2)  # .claude/rules/ai-dev-workspace.md stays: it is edited
 
     def test_kept_file_does_not_block_plugin_on_after_off(self):
         self.enable(self.settings_user())

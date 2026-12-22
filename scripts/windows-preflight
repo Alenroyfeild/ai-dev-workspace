@@ -18,6 +18,51 @@ def changed_files():
     return [Path(line) for line in result.stdout.splitlines() if line.strip()]
 
 
+def commit_identity_findings(text, tree):
+    """Detect direct, literal Git commits in tests that depend on inherited identity."""
+    found = []
+    lines = text.splitlines()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not node.args:
+            continue
+        func = node.func
+        if (not isinstance(func, ast.Attribute) or func.attr not in ('run', 'Popen', 'check_call', 'check_output', 'call')
+                or not isinstance(func.value, ast.Name) or func.value.id != 'subprocess'):
+            continue
+        argv = node.args[0]
+        if not isinstance(argv, (ast.List, ast.Tuple)):
+            continue
+        args = [part.value if isinstance(part, ast.Constant) and isinstance(part.value, str) else None for part in argv.elts]
+        if not args or args[0] != 'git' or 'commit' not in args:
+            continue
+        index = args.index('commit')
+        prior = args[:index]
+        # An argument named "commit" to a different git command is not a commit subcommand.
+        pos = 1
+        while pos < len(prior):
+            arg = prior[pos]
+            if arg in ('-C', '-c', '--git-dir', '--work-tree', '--namespace', '--config-env'):
+                pos += 2
+            elif isinstance(arg, str) and (arg.startswith(('--git-dir=', '--work-tree=', '--namespace=', '--config-env='))
+                                          or arg in ('--no-pager', '--literal-pathspecs')):
+                pos += 1
+            else:
+                break
+        if pos != index:
+            continue
+        options = [prior[i + 1] for i, arg in enumerate(prior[:-1]) if arg == '-c' and prior[i + 1]]
+        if (any(opt.startswith('user.name=') and opt.removeprefix('user.name=') for opt in options)
+                and any(opt.startswith('user.email=') and opt.removeprefix('user.email=') for opt in options)):
+            continue
+        # Deliberate fixtures that supply identity via an explicit environment may use a nearby reason.
+        lead = lines[max(0, node.lineno - 2):node.lineno]
+        if any(line.lstrip().startswith('#') and rule == 'W004' and len(reason.strip()) >= 8
+               for line in lead for rule, reason in ALLOW.findall(line)):
+            continue
+        found.append((node.lineno, 'W004', 'Literal subprocess git commit needs explicit synthetic user.name and user.email.'))
+    return found
+
+
 def findings(path):
     try:
         text = path.read_text(encoding='utf-8')
@@ -42,6 +87,7 @@ def findings(path):
         except SyntaxError:
             tree = None
         if tree is not None:
+            found.extend(commit_identity_findings(text, tree))
             for node in ast.walk(tree):
                 if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) or not node.name.startswith('test_'):
                     continue
@@ -56,7 +102,7 @@ def findings(path):
                     continue
                 found.append((node.lineno, 'W002', 'POSIX rollout entry point or path-audit fixture needs a Windows skip guard.'))
 
-    return [(line, rule, reason) for line, rule, reason in found if rule not in allowed]
+    return [(line, rule, reason) for line, rule, reason in found if rule == 'W004' or rule not in allowed]
 
 
 def main(argv=None):

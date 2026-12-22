@@ -1,5 +1,7 @@
 """One-time, consented copies of local memory; never interpret source instructions."""
+import contextlib
 import hashlib
+import io
 import json
 import os
 import re
@@ -47,7 +49,7 @@ def _newest(paths):
     return sorted(paths, key=key)
 
 
-def preview(repo, memory_dir=None, dry_run=False):
+def preview(repo, memory_dir=None, dry_run=False, skip=()):
     paths = [(repo / name, repo, name, None) for name in ('CLAUDE.md', '.claude/CLAUDE.md', 'AGENTS.md', '.cursorrules')]
     rules = repo / '.cursor/rules'
     if rules.is_dir() and not core.is_link(rules):
@@ -64,7 +66,7 @@ def preview(repo, memory_dir=None, dry_run=False):
     rows = []; total = 0; taken = {}; over = {}
     for path, parent, label, group in paths:
         label = _label(label)
-        if not path.exists() and not core.is_link(path): continue
+        if path in skip or not path.exists() and not core.is_link(path): continue
         raw, text, why = _usable(path, parent)
         if why: _skipped(label, why); continue
         if group and taken.get(group, 0) >= 16: over[group] = over.get(group, 0) + 1; continue  # cap counts accepted files only
@@ -77,6 +79,13 @@ def preview(repo, memory_dir=None, dry_run=False):
     for group, n in over.items():
         print(f'Memory import: {n} {group} file(s) skipped: 16-file limit.', file=sys.stderr)
     return rows
+
+
+def unchanged(repo, memory_dir, rows, skip=()):
+    """Stop unless a fresh preview finds exactly these sources with this content; prints nothing of its own."""
+    with contextlib.redirect_stderr(io.StringIO()): found = preview(repo, memory_dir, skip=skip)
+    if {(r['path'], r['sha']) for r in found} != {(r['path'], r['sha']) for r in rows}:
+        raise core.WsError('Memory files changed after the preview, so nothing was imported or changed; run the same `ws start` command again.')
 
 
 def verify(rows):

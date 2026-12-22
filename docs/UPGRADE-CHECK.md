@@ -4,6 +4,8 @@
 
 Upgrade the CLI, private workspace and each repo's wiring separately. Before changes, record `ws --version`, `ws update --check`, `ws status --text` and `ws stats`. Status reports repo wiring versions and edited blockers. Stats reports local counts, record sizes and capture health; keep the output for comparison. These are configuration checks, not live assistant or hook proof.
 
+To recheck after closing the terminal, run `ws status --versions --text` (or `--json`). It compares local records only and notes pending proposals, missing recorded files and interrupted setup. It does not verify expected hook or guard activation; run `ws doctor` for wiring diagnostics. A matching version is not proof that a client has reloaded. This command does not fetch the latest release or change any files.
+
 ### Back up first
 
 Replace the paths below with your private workspace, CLI source checkout and code repo. Keep the backup outside all three. Copy each additional code repo to a separate directory. For a package installation, record the version and install method instead of copying a source checkout.
@@ -24,10 +26,10 @@ Copy complete directories, including dotfiles, Git history, ignored client setti
 For pipx, run `pipx upgrade ai-dev-workspace`. For a venv, use that environment's pip and original install source. For a source installation, inspect the checkout first:
 
 ```sh
-cd "/path/to/cli-source-checkout"
-git status -sb
-git remote -v
-git branch -vv
+cd "/path/to/cli-source-checkout" &&
+git status -sb &&
+git remote -v &&
+git branch -vv &&
 ws update --check
 ```
 
@@ -55,6 +57,10 @@ Compare client settings and hook commands with the backup. Check both the interp
 Compare the saved decision and next action with the task record. Verify custom hooks through the client's normal hook inspection; a current version label alone does not prove execution.
 
 If verification fails, stop affected sessions and keep the upgraded copies for comparison. Move them aside before restoring the matching CLI version and workspace/repo backups to their recorded original paths. Restart and repeat the checks. Avoid copying a backup into a nonempty destination, where files would be mixed.
+
+### Go back to 0.4.1
+
+0.4.1 cannot read the setup record of a newer version and stops with `Invalid start record`. In each code repo, run `ws start --undo` with the newer version first, then install 0.4.1 and run the `ws start --workspace ... --assistants ... --no-import` command that undo printed. Undo must finish first: if it stops with `Kept edited local files`, deal with those files and run it again, because 0.4.1 still rejects the record until then. Saved memory stays in the private workspace, and undo restores the text you had in your own files.
 
 ## Disposable upgrade check
 

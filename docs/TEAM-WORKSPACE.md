@@ -12,11 +12,14 @@ Create an empty private repository. On GitHub or GitLab, the installed `gh` or
 `glab` can verify privacy; otherwise attest that the exact remote is private.
 
 ```bash
-cd ~/code/myapp && ws start           # once per code repository
-ws team init <private-repo> --attest-private
-ws know add "Payments API rejects floats; send integer cents" --category domain --team
-ws sync                               # first sync also publishes the team manifest
+cd ~/code/myapp &&
+ws start &&
+ws team init <private-repo> --attest-private &&
+ws know add "Payments API rejects floats; send integer cents" --category domain --team &&
+ws sync
 ```
+
+Run `ws start` once per code repository. The first `ws sync` also publishes the team manifest.
 
 `--attest-private` is needed unless `gh`/`glab` can verify a GitHub/GitLab remote.
 At a terminal each command shows a short summary and asks `[y/N]`; in scripts and

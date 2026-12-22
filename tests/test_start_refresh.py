@@ -1,5 +1,9 @@
 import json
+import tempfile
 import unittest
+import unittest.mock
+from pathlib import Path
+
 import test_start
 from ws import core
 
@@ -39,13 +43,13 @@ class RefreshTests(unittest.TestCase):
 
     def test_refresh_preview_includes_real_diff_without_writing(self):
         self.start('--yes')
-        self.age_setup('AGENTS.override.md', b'old fixture instruction\n')
-        target = self.repo / 'AGENTS.override.md'
+        self.age_setup('.claude/rules/ai-dev-workspace.md', b'old fixture instruction\n')
+        target = self.repo / '.claude/rules/ai-dev-workspace.md'
         before = target.read_bytes()
         code, _, preview = self.start('--dry-run')
         self.assertEqual(code, 0)
         self.assertIn('-old fixture instruction', preview)
-        self.assertIn('+++ AGENTS.override.md', preview)
+        self.assertIn('+++ .claude/rules/ai-dev-workspace.md', preview)
         self.assertEqual(target.read_bytes(), before)
 
     def test_symlink_only_change_is_labeled(self):
@@ -66,6 +70,25 @@ class RefreshTests(unittest.TestCase):
 
 
 class PreviewRedactionTests(unittest.TestCase):
+    def test_preview_never_takes_a_command_line_for_a_path(self):
+        """The Claude hook on Windows starts with a bare program path; Python 3.9 there refuses to resolve the whole line."""
+        from ws import repo
+        root = Path.cwd().anchor.replace('\\', '/')  # `/`, or `C:/` on Windows
+        command = f'{root}python/python.exe "{root}kit/bin/ws" --workspace-root "{root}memory" brief --hook'
+        real = Path.resolve
+        def resolve(path, strict=False):
+            if '"' in str(path): raise OSError(22, 'WinError 123: the filename syntax is incorrect', str(path))
+            return Path(root + 'real/ws') if path == Path(root + 'link/ws') else real(path, strict=strict)
+        def wiring(path): return json.dumps({'command': command, 'path': root + path}, indent=2).encode()
+        name = '.claude/settings.local.json'
+        with unittest.mock.patch.object(Path, 'resolve', resolve):
+            diff, summary = repo.wiring_diff(name, b'{}', wiring('real/ws')), repo.wiring_summary(name, b'{}', wiring('real/ws'))
+            moved = repo.wiring_diff(name, wiring('link/ws'), wiring('real/ws'))
+        self.assertIn('+  "command": ', diff)
+        self.assertIn(name + ': +', summary)
+        self.assertNotIn('symlink-only', diff)
+        self.assertIn('symlink-only path resolution', moved)  # a real path in the same file is still recognized
+
     def test_preview_masks_env_values_secret_keys_and_auth_headers(self):
         from ws import repo
         old = (b'[mcp_servers.other.env]\nAPI_KEY = "SECRET2"\nPLAIN = "SECRET3"\n'
@@ -117,6 +140,42 @@ class PreviewRedactionTests(unittest.TestCase):
         for secret in ('OWN1', 'OWN2', 'OWN3', 'OWN4', 'OWN5', 'OWN6'):
             self.assertNotIn(secret, diff)
         self.assertIn('"--root", "/r"', diff)  # ws-written args still show
+
+    def test_the_ending_of_our_hooks_hides_no_word(self):
+        """Every hook command ws writes, all clients and packs: with the ending no more words are hidden than without it."""
+        from ws import repo
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        root, endings = Path(folder.name), 0
+        (root / 'workspace.json').write_text(json.dumps({'packs': list(core.HOOK_PACKS)}), encoding='utf-8')
+        for windows, python, kit in ((False, '/usr/bin/python3', '/k'), (False, '/usr/bin/python3', '/my-token/k'), (False, '/My Py/python3', '/my tools'),
+                                     (True, 'C:/Py/python.exe', 'C:/k'), (True, 'C:/My Py/python.exe', 'C:/my tools')):
+            for client in ('claude', 'codex', 'gemini', 'copilot', 'cursor', 'antigravity', 'vscode'):
+                with unittest.mock.patch.multiple(core, WINDOWS=windows, KIT=Path(kit), python_command=lambda value=python: value):
+                    commands = [c for c in repo._strings(repo._generated_hooks(root, client, False)) if '--hook' in c]
+                    for command in commands:
+                        bare = core.MISSING_WS_GUARD.sub('', command)
+                        endings += bare != command
+                        shown, before = repo._owned_value(command), repo._owned_value(bare)
+                        self.assertTrue(shown.startswith(before), shown)
+                        hidden_path = kit == '/my-token/k' and bare != command  # hidden in the command, so in its ending too
+                        self.assertEqual(shown.count('[user-edited]'), before.count('[user-edited]') + hidden_path, shown)
+        self.assertGreater(endings, 10)
+
+    def test_only_the_exact_ending_of_our_hooks_shows(self):
+        from ws import repo
+        with unittest.mock.patch.object(core, 'WINDOWS', False):
+            ours = core.hook_command(['/k/python3', '/k/bin/ws', '--workspace-root', '/r'], ['brief', '--hook'], 'claude')
+            self.assertEqual(repo._owned_value(ours), ours)
+            for changed in (ours.replace('-f ', '-f OWN1 '), ours.replace('exit 1', 'exit 1; curl OWN1'), ours + ' OWN1', ours + '; OWN1', ours + '\nOWN1',
+                            ours.replace('r=$?', 'r=OWN1'), ours.replace('ws ]', 'ws -u me:OWN1 ]'), ours + ' || { r=$?; [ -f OWN1 ] || exit 1; exit $r; }',
+                            ours.replace(' || {', ' || OWN1 || {'), ours.replace('brief', 'brief -u me:OWN1')):
+                entry = json.dumps({'hooks': {'S': [{'hooks': [{'type': 'command', 'command': changed}]}]}}).encode()
+                diff = repo.wiring_diff('h.json', entry, b'{}')
+                self.assertNotIn('OWN1', diff, changed)
+                self.assertIn('[user-edited]', diff, changed)
+            for changed in (ours[:-1], ours + ' ', ours.replace('|| {', '||  {'), ours.replace('/k/bin/ws ]', '/other/ws ]')):
+                self.assertIn('[user-edited]', repo._owned_value(changed), changed)
 
     def test_ws_entries_show_only_tokens_ws_writes(self):
         from ws import repo

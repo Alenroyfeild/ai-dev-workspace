@@ -2,10 +2,10 @@
 import codecs
 import collections
 import datetime
+import functools
 import glob
 import os
 import re
-import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -55,53 +55,46 @@ def _prune(path, task_id):
         except OSError: pass
 
 
+_SEAM_TAIL = 512  # longer than any closing </private ...> tag or private-key END ending
+
+
 def _is_open(text):
-    """True while text holds a private-key BEGIN without its END, or an unclosed <private> span."""
+    """'key' while text holds a private-key BEGIN without its END, 'private' for an unclosed <private> span, else ''."""
     pos = 0
     while (begin := core.PRIVATE_KEY_BEGIN_RE.search(text, pos)):
         end = text.find(f"-----END {' '.join(begin[1].split())}-----", begin.end())
-        if end < 0: return True
+        if end < 0: return 'key'
         pos = end
     depth = 0
     for tag in core.PRIVATE_TAG_RE.finditer(text):
         depth = depth + 1 if not tag[1] else max(0, depth - 1)
-    return depth > 0
+    return 'private' if depth > 0 else ''
 
 
-class _Redactor:
-    """Redact streamed text with core.redact + strip_private. Those work on a whole text, and every pattern except
-    two is confined to one line, so complete lines are redacted one by one. The two multi-line ones (private-key
-    blocks, <private> spans) are held back until closed, up to BLOCK_CAP; past that the rest of the output is
-    dropped and replaced by one marker (fail closed)."""
+def _stays_open(state, tail, line):
+    """True when `line`, added to a block found open (`tail` ends the text before it), cannot close it: no rescan needed."""
+    if not tail.endswith(('\n', '\r')): return False
+    if state == 'key':  # an END marker (or a new BEGIN) would have to end in this line
+        seam = tail[-9:] + line
+        return 'KEY-----' not in seam and 'BLOCK-----' not in seam
+    if state != 'private': return False
+    return '>' not in line or not any(tag[1] and tag.end() > len(tail) for tag in core.PRIVATE_TAG_RE.finditer(tail + line))
 
-    def __init__(self):
-        self.pending = ''
-        self.dropping = False
+
+class _Seams:
+    """What one redaction function sees across lone CRs and line ends."""
+
+    def __init__(self, redact):
+        self.redact = redact
         self.carry = ''  # Redacted context across lone CRs, with those CRs removed.
         self.line_tail = ''  # Redacted context across LF/CRLF, with whitespace preserved.
         self.continuing = False
         self.quoted_field = False
         self.env_quote = ''
 
-    def feed(self, line):
-        if self.dropping: return ''
-        self.pending += line
-        if _is_open(self.pending):
-            if len(self.pending) <= BLOCK_CAP: return ''
-            self.pending, self.dropping = '', True
-            return '[REDACTED: unclosed secret block; rest of output dropped]\n'
-        text, self.pending = self.pending, ''
-        return self._redact(text)
-
-    def finish(self):
-        if self.dropping or not self.pending: return ''
-        text, self.pending = self.pending, ''
-        return self._redact(text)
-
-    def _redact(self, text):
-        """Keep whole-text redaction, then check the CR seams on the remaining text."""
-        safe = core.strip_private(text)
-        shown = core.redact(safe)
+    def frames(self, safe):
+        """Keep whole-text redaction, then check the CR seams on the remaining text: (shown, ending) for each frame."""
+        shown = self.redact(safe)
         # An unfinished .env quote might close in the next progress frame. The
         # first frame is about to be written, so hide it before reading further.
         body = safe.rstrip('\r\n')
@@ -116,9 +109,9 @@ class _Redactor:
             elif opened:
                 self.env_quote = opened[1] or opened[2]
         flat = _LONE_CR_RE.sub('', shown)
-        if quote or self.env_quote or (flat != shown and core.redact(flat) != flat):
+        if quote or self.env_quote or (flat != shown and self.redact(flat) != flat):
             shown = '[REDACTED]' + ending
-        return ''.join(self._redact_segment(frame) for frame in _CR_FRAME_RE.split(shown) if frame)
+        return [self._redact_segment(frame) for frame in _CR_FRAME_RE.split(shown) if frame]
 
     def _redact_segment(self, shown):
         body = shown.rstrip('\r\n')
@@ -131,7 +124,7 @@ class _Redactor:
             window = self.carry
         tail = body if _LONG_START_RE.search(window) else body[:SEAM_AFTER]
         cr_joined = window + tail
-        found = bool(window and core.redact(cr_joined) != cr_joined)
+        found = bool(window and self.redact(cr_joined) != cr_joined)
         # An opening quote followed by padding is still waiting for its value.
         found |= self.quoted_field and _SECRET_CHAR_RE.match(body.lstrip()) is not None
         # Track the rendered end, so a run remains hidden through multiple CR rewrites.
@@ -140,7 +133,7 @@ class _Redactor:
         # LF or CRLF. Keep that separator in the detection context.
         if self.line_tail:
             neighbors = self.line_tail + window + body
-            found |= core.redact(neighbors) != neighbors
+            found |= self.redact(neighbors) != neighbors
         result = '[REDACTED]' if found else body
         self.continuing = ending == '\r' and result.endswith('[REDACTED]')
         self.quoted_field = ending == '\r' and (
@@ -154,7 +147,51 @@ class _Redactor:
         elif ending != '\r' or found:
             self.line_tail = ''
         self.carry = (self.carry + body)[-CARRY_CAP:] if ending == '\r' else ''
-        return result + ending
+        return result, ending
+
+
+class _Redactor:
+    """Redact streamed text with core.redact + strip_private. Those work on a whole text, and every pattern except
+    two is confined to one line, so complete lines are redacted one by one. The two multi-line ones (private-key
+    blocks, <private> spans) are held back until closed, up to BLOCK_CAP; past that the rest of the output is
+    dropped and replaced by one marker (fail closed)."""
+
+    def __init__(self):
+        self.held, self.size = [], 0  # lines of a block still open, joined only when it may have closed
+        self.tail, self.state = '', ''
+        self.dropping = False
+        # Two views of the same output; a frame is hidden when either hides it. The first reads context redacted without
+        # core's added spans, so a label glued after a token still counts for the value on the next line or CR segment.
+        views = functools.lru_cache(maxsize=4)(lambda text: core.redact_views(text))  # both mostly ask for the same text
+        self.earlier = _Seams(lambda text: views(text)[0])
+        self.full = _Seams(lambda text: views(text)[1])
+
+    def feed(self, line):
+        if self.dropping: return ''
+        self.held.append(line)
+        self.size += len(line)
+        if not _stays_open(self.state, self.tail, line): self.state = _is_open(''.join(self.held))
+        if not self.state: return self._redact(self._take())
+        self.tail = (self.tail + line[-_SEAM_TAIL:])[-_SEAM_TAIL:]
+        if self.size <= BLOCK_CAP: return ''
+        self.held, self.dropping = [], True
+        return '[REDACTED: unclosed secret block; rest of output dropped]\n'
+
+    def finish(self):
+        if self.dropping or not self.held: return ''
+        return self._redact(self._take())
+
+    def _take(self):
+        text = ''.join(self.held)
+        self.held, self.size, self.tail = [], 0, ''
+        return text
+
+    def _redact(self, text):
+        safe = core.strip_private(text)
+        earlier, full = self.earlier.frames(safe), self.full.frames(safe)
+        if [ending for _, ending in earlier] != [ending for _, ending in full]:  # one view hid a line break: hide it all
+            return '[REDACTED]' + (earlier[-1][1] if earlier else '')  # no line end the earlier view did not print
+        return ''.join(('[REDACTED]' if '[REDACTED]' == old else new) + ending for (old, ending), (new, _) in zip(earlier, full))
 
 
 _LONE_CR_RE = re.compile(r'\r(?!\n)')
@@ -215,6 +252,7 @@ def _stream(command):
     pending, over = bytearray(), False  # pending: the unfinished last line; it never grows past LINE_CAP
     try:
         while (chunk := os.read(fd, PIECE)):
+            if state['truncated']: continue  # nothing more is printed: drain without redacting
             if over:  # past the line cap: discard until the line ends
                 found = _BREAK_RE.search(chunk)
                 if not found: continue
@@ -230,11 +268,13 @@ def _stream(command):
                 end = max(pending.rfind(b'\n'), pending.rfind(b'\r')) + 1
                 done = bytes(pending[:end]); del pending[:end]
                 for match in _SEGMENT_RE.finditer(done):
+                    if state['truncated']: break
                     segment = match[0]
                     write(redactor.feed(LINE_DROPPED + '\n' if len(segment) > LINE_CAP else decoder.decode(segment)))
             flush()
-        if pending: write(redactor.feed(decoder.decode(bytes(pending), final=True)))
-        write(redactor.finish())
+        if not state['truncated']:
+            if pending: write(redactor.feed(decoder.decode(bytes(pending), final=True)))
+            write(redactor.finish())
     finally:
         process.stdout.close()
     if state['truncated']:
@@ -315,13 +355,14 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
 
     log_ref = None
     repo = core._task_repo(root, task_id)
-    before = None
+    saved = snapshot['meta'].get('repo')
+    core.require_task_checkout(root, task_id, repo or (core.repo_path(root, saved).resolve() if saved else None))
+    before, why = None, []
     if repo is not None:  # the tested files: fingerprint them before the command can change anything
         try:
             same = os.path.realpath(core._git_out(Path.cwd(), 'rev-parse', '--show-toplevel')) == os.path.realpath(core._git_out(repo, 'rev-parse', '--show-toplevel'))
         except (OSError, subprocess.SubprocessError):
             same = False  # the command does not run in the task's repo, so nothing here says what it tested
-        why = []
         before = core.tree_fingerprint(root, repo, budget=120, why=why) if same else None
         if same and before is None and why: print(f'ws check: the tested files cannot be recorded ({why[0]}); freshness will read as unknown.', file=sys.stderr)
     try:
@@ -330,25 +371,32 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         else:
             code, log_ref = _stream_tail(root, task_id, command, tail)
     except CommandNotStarted as exc:
-        detail = core.redact(str(exc.__cause__ or exc))
+        cause = exc.__cause__ or exc
+        if core.hide_argv(command[:1]) != command[:1]:  # one quoted command line: the error would repeat it, secret and all
+            detail = getattr(cause, 'strerror', None) or type(cause).__name__
+        else:
+            detail = core.redact(str(cause))
         hint = ' Pass the words unquoted after --.' if len(command) == 1 and any(c.isspace() for c in command[0]) else ''
         print(f'ws check: command did not start: {detail}; nothing ran and nothing was saved.{hint}', file=sys.stderr)
         return 127
     note_values = dict(notes or {})
     if code:
-        detail = core.redact(core.strip_private(shlex.join(command)))[:160]
-        note_values['Failures'] = f'Check failed with exit code {code}: {detail}'
+        detail = core.command_text(command)[:160]
+        failure = f'Check failed with exit code {code}: {detail}'
+        own = note_values.get('Failures', '').strip()  # the caller's own note stays, above the automatic entry
+        if own.lower().rstrip('.') in ('none', 'none yet'): own = ''
+        note_values['Failures'] = f'{own}\n{failure}' if own else failure
     status = 'in_progress'
     try:
         after = core.task_read(root, task_id, ['Next action', 'Evidence'])  # the check may have run long: use the task as it is now
         if after.get('conflicted'):
             raise core.WsError(core.conflict_hint(task_id))
         sha = expected_sha if expected_sha is not None else after['sha']
-        detail = " ".join(core.redact(core.strip_private(shlex.join(command))).splitlines())[:160]
+        detail = " ".join(core.command_text(command).splitlines())[:160]
         head = core._task_git(root, task_id, 'rev-parse', 'HEAD').strip()
         stamp = core.now().replace('+00:00', 'Z')
         if code == 0:
-            tag = core.check_fingerprint_tag(root, task_id, before, core.tree_fingerprint(root, repo, budget=120) if before else None)
+            tag = core.check_fingerprint_tag(root, task_id, before, core.tree_fingerprint(root, repo, budget=120, why=why) if before else None)
             if not tag and repo is not None and head: tag = ' [files-v1 unrecorded]'  # a new record, but the tested files could not be read
             line = f'{CHECK_LINE}{detail} at {head[:7] or "no-git"} on {stamp}{tag}'
         else:
@@ -361,6 +409,9 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         if code == 0:
             status = 'done' if after['meta'].get('status') == 'done' else 'review'
         core.checkpoint(root, task_id, status, next_action, sha, worker, token, note_values)
+        if why and line.endswith(' [files-v1 unrecorded]'):
+            try: core.save_check_reason(root, task_id, line, why[0])
+            except OSError: pass  # the check is saved; freshness then just names no reason
         print(f'ws check: checkpoint saved with status {status}.', file=sys.stderr)
     except (core.WsError, OSError) as exc:
         print(f'ws check: checkpoint not saved: {core.redact(str(exc))}', file=sys.stderr)

@@ -132,7 +132,7 @@ def render(path, data, clip, python):
 
 
 YOUTUBE = re.compile(r'https://(?:www\.youtube\.com/watch\?v=|youtu\.be/)([A-Za-z0-9_-]{11})')
-LINKED = ('README.md', 'docs/TUTORIAL.md')
+LINKED = ('docs/video/README.md', 'docs/TUTORIAL.md')
 START, END = '<!-- videos:start -->', '<!-- videos:end -->'
 
 
@@ -160,7 +160,9 @@ def links_block(data):
              and e['explainer'] != latest.get('explainer')]  # editions sharing the latest video add nothing
     if older:
         items.append('- Earlier editions: ' + ' · '.join(older))
-    return f'### Watch (videos for {data["latest"]})\n\n' + '\n'.join(items) + '\n' if items else ''
+    # The heading names no release: a release without new videos must not look outdated.
+    note = 'A version in a video title is the release it was recorded with; titles without one are from earlier releases.'
+    return f'### Watch\n\n{note}\n\n' + '\n'.join(items) + '\n' if items else ''
 
 
 def write_links(data, root=ROOT):
@@ -174,33 +176,51 @@ def write_links(data, root=ROOT):
         path.write_text(head + START + '\n' + block + END + tail, encoding='utf-8')
 
 
+def version_key(version):
+    """Sort key for a PyPI-style version; None when it is not one."""
+    match = re.fullmatch(r'(\d+)\.(\d+)(?:\.(\d+))?(?:b(\d+))?', version)
+    if not match:
+        return None
+    major, minor, patch, beta = match.groups()
+    return int(major), int(minor), int(patch or 0), 0 if beta else 1, int(beta or 0)
+
+
+def video_note(data, version):
+    """'newest videos: X' when the release has no videos of its own and the newest are older; else ''."""
+    newest, release = version_key(data['latest']), version_key(version)
+    older = version not in data['releases'] and newest and release and newest < release
+    return f'newest videos: {data["latest"]}' if older else ''
+
+
 def release_check(data, version, read=None):
-    """Video rules for a release: an edition for this version, the explainer uploaded, README in sync.
+    """Video rules for a release: the newest edition is this version's (or an older one, when this release
+    has none), its explainer is uploaded and the video guides are in sync.
 
     `read(name)` returns a linked file's text; it defaults to the local checkout.
     """
     read = read or (lambda name: (ROOT / name).read_text(encoding='utf-8'))
     problems = []
-    entry = data['releases'].get(version)
-    if data['latest'] != version or entry is None:
+    edition = data['latest'] if video_note(data, version) else version
+    entry = data['releases'].get(edition)
+    if data['latest'] != edition or entry is None:
         problems.append(f'videos.json latest is {data["latest"]}, release is {version}')
     elif not entry.get('explainer'):
-        problems.append(f'{version}: explainer not uploaded (paste its YouTube URL)')
+        problems.append(f'{edition}: explainer not uploaded (paste its YouTube URL)')
     else:
         explainer = YOUTUBE.fullmatch(entry['explainer'])
         reused = []
         for older, release in data['releases'].items():
-            if older == version or not release.get('explainer'):
+            if older == edition or not release.get('explainer'):
                 continue
             candidate = YOUTUBE.fullmatch(release['explainer'])
             if explainer and candidate and explainer[1] == candidate[1]:
                 reused.append(older)
         source = entry.get('explainer_reused_from')
         if reused and source not in reused:
-            problems.append(f'{version}: explainer matches {", ".join(reused)}. '
+            problems.append(f'{edition}: explainer matches {", ".join(reused)}. '
                             'Set explainer_reused_from to the matching edition if reuse is intentional.')
         elif not reused and 'explainer_reused_from' in entry:
-            problems.append(f'{version}: explainer_reused_from must name an edition with the same video.')
+            problems.append(f'{edition}: explainer_reused_from must name an edition with the same video.')
     block = links_block(data)
     for name in LINKED:
         text = read(name)
@@ -213,7 +233,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true', help='validate only; never run lesson commands')
     parser.add_argument('--ws-python', type=Path, default=Path(sys.executable), help='Python in the released ws venv')
-    parser.add_argument('--links', action='store_true', help='rewrite the README/TUTORIAL video block from docs/video/videos.json')
+    parser.add_argument('--links', action='store_true', help='rewrite the video guide/TUTORIAL blocks from docs/video/videos.json')
     parser.add_argument('--release-check', metavar='VERSION', help='list missing video steps for this release; exit 1 if any')
     args = parser.parse_args(argv)
     try:
@@ -223,7 +243,8 @@ def main(argv=None):
                 write_links(data); print('video links updated')
             if args.release_check:
                 problems = release_check(data, args.release_check)
-                print('\n'.join(problems) or f'videos ready for {args.release_check}')
+                note = video_note(data, args.release_check)
+                print('\n'.join(problems) or f'videos ready for {args.release_check}' + (f' ({note})' if note else ''))
                 return 1 if problems else 0
             return 0
         lessons = [(p, parse(p)) for p in sorted((ROOT / 'docs/video').glob('[0-9][0-9]-*.md'))]

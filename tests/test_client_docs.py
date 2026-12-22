@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from ws import core, cli
+from ws import core, cli, repo
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -35,10 +35,13 @@ class ClientDocShapeTests(unittest.TestCase):
             with mock.patch.object(core, 'find_root', return_value=ROOT), \
                     mock.patch.object(core, 'brief_and_summary', return_value=('Saved next action.', 'Remembered: 1 decision')), \
                     mock.patch.object(cli.assist, 'observe'), \
+                    mock.patch('ws.handover.record'), \
                     mock.patch('sys.stdin', io.StringIO('{"hook_event_name":"SessionStart"}')), \
                     mock.patch('sys.stdout', output):
                 self.assertEqual(cli.main(['brief', '--hook', '--client', client]), 0)
-            expected_output = {'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': 'Saved next action.'}}
+            context = 'Saved next action.'
+            if client == 'codex': context += '\n\n' + repo.repo_instructions(ROOT, at_start=False)  # Codex has no rules file
+            expected_output = {'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': context}}
             if client in ('claude', 'codex'): expected_output['systemMessage'] = 'Remembered: 1 decision'
             expected = {'injectSteps': [{'systemMessage': {'systemMessage': 'Saved next action.'}}]} if client == 'antigravity' else {'additional_context': 'Saved next action.'} if client == 'cursor' else expected_output
             self.assertEqual(json.loads(output.getvalue()), expected)

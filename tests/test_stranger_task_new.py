@@ -1,7 +1,9 @@
 """A new task's printed next steps must not save into an older branch task."""
 import json
+import os
 import shlex
 import unittest
+from unittest import mock
 
 import test_start
 from testutil import run_ws
@@ -25,7 +27,8 @@ class StrangerTaskNewTests(unittest.TestCase):
             args = shlex.split(line)
             self.assertEqual(args.pop(0), 'ws')
             args = ['Write retry coverage' if arg == '<exact next step>' else arg for arg in args]
-            saved = run_ws(*args)
+            with mock.patch.dict(os.environ, USER="fixture", USERNAME="fixture"):
+                saved = run_ws(*args)
             self.assertEqual(saved.returncode, 0, saved.stderr)
             self.assertEqual(json.loads(saved.stdout)['task'], 'RETRY-1')
         workspace = self.home / '.ai-dev-workspace' / self.repo.name

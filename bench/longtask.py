@@ -181,7 +181,7 @@ def trial(root, expected, arm, auth, *, keep_sessions=None, trial_seed=None):
                 else: path.unlink()
         handoff = root / 'HANDOFF.md'
         text = core.redact(handoff.read_text()) if arm == 'markdown' and handoff.is_file() else ''
-        brief = str(core.brief(root)) if workspace else ''
+        brief = rollout.fixture_brief(root) if workspace else ''
         notes['prepared_memory'] = {'handoff': text, 'brief': brief}
         notes['memory_size'] = {'handoff_bytes': len(text.encode()) if arm == 'markdown' else 0,
                                 'brief_bytes': len(brief.encode()), 'brief_words': len(brief.split())}

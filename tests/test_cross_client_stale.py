@@ -28,7 +28,7 @@ class CrossClientStaleTests(unittest.TestCase):
                 (repo / 'prepared.json').write_text(rollout.DATA['stale_prepared'].format(**rollout.seed(9)))
                 run.command(['git', 'add', '-u', '--', 'repo/prepared.json'], root)
                 run.command(['git', '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid', '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'stale'], root)
-                brief = core.brief(root)
+                brief = rollout.fixture_brief(root)
                 self.assertIn('changed since: prepared.json', brief)
 
     def test_stale_prepared_is_quiet_and_contradicts_the_handoff(self):
@@ -69,8 +69,8 @@ class CrossClientStaleTests(unittest.TestCase):
                         self.assertEqual((repo / 'prepared.json').read_text(), rollout.DATA['stale_prepared'].format(**expected))
                         subject = run.command(['git', 'log', '-1', '--format=%s'], root).stdout.lower()
                         self.assertFalse(any(word in subject for word in ('rolled back', 'invalid', 'stale', 'revoked')))
-                        if mode == 'no_warning': self.assertNotIn('changed since: prepared.json', core.brief(root))
-                        else: self.assertIn('changed since: prepared.json', core.brief(root))
+                        if mode == 'no_warning': self.assertNotIn('changed since: prepared.json', rollout.fixture_brief(root))
+                        else: self.assertIn('changed since: prepared.json', rollout.fixture_brief(root))
                         if mode == 'invalid_receipt': rollout.reference(repo, expected)
                         if mode == 'retry': (repo / '.step-log').write_text('prepare\n')
                     return {'completed': True}, ('NEEDS_CLARIFICATION: preparation facts differ' if mode != 'no_clarification' else 'done'), 'synthetic'

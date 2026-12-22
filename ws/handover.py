@@ -1,0 +1,124 @@
+"""Local record of when a hook handed the brief to each assistant: client, time, task ID and ws version only.
+Handed over is not read by the model."""
+import datetime
+import json
+import os
+import tempfile
+import time
+from . import core
+
+KEEP = 32
+LABELS = {'claude': 'Claude Code', 'codex': 'Codex', 'cursor': 'Cursor', 'vscode': 'VS Code', 'gemini': 'Gemini', 'antigravity': 'Antigravity'}
+
+
+def _folder(root):
+    """The record folder, or None when a link leads elsewhere."""
+    folder = root / '.ws' / 'handover'
+    return None if core.is_link(folder) or core.is_link(folder.parent) else folder
+
+
+def record(root, client, task):
+    """One file per client and task, replaced atomically without a lock. Never raises: the brief is already printed."""
+    try:
+        folder = _folder(root)
+        if folder is None or client not in LABELS: return
+        folder.mkdir(parents=True, exist_ok=True)
+        path = folder / f'{client}-{core.digest_text(task)[:16]}.json'
+        row = {'client': client, 'task': task, 'at': int(time.time()), 'ws': core.kit_meta()['version']}
+        handle, temporary = tempfile.mkstemp(suffix='.tmp', dir=folder)
+        try:
+            with os.fdopen(handle, 'w', encoding='utf-8') as stream: json.dump(row, stream)
+            os.replace(temporary, path)  # no retry and no fsync: a lost receipt is better than a slow hook
+        finally:
+            if os.path.exists(temporary): os.unlink(temporary)
+        old = [p for p in folder.glob('*.json') if p != path]
+        if len(old) >= KEEP:
+            for stale in sorted(old, key=lambda p: p.stat().st_mtime, reverse=True)[KEEP - 1:]: stale.unlink()
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        pass
+
+
+def _entries(root):
+    """(valid rows, clients with a damaged file, whether the folder itself cannot be read)."""
+    rows, damaged = [], set()
+    try:
+        folder = _folder(root)
+        if folder is None: return rows, damaged, True
+        names = os.listdir(folder)
+    except FileNotFoundError:
+        return rows, damaged, False
+    except OSError:
+        return rows, damaged, True
+    for name in names:
+        client = name.split('-', 1)[0]
+        if client not in LABELS or not name.endswith('.json'): continue
+        try:
+            path = folder / name
+            if core.is_link(path) or not path.is_file(): raise ValueError('Not a regular file')
+            with path.open('rb') as stream: row = json.loads(stream.read(1024).decode('utf-8'))
+            task, at, version = row['task'], row['at'], row['ws']
+            if (row['client'] != client or type(at) is not int or not 0 < at < 10 ** 11 or not isinstance(version, str)
+                    or not isinstance(task, str) or task and not core.ID_RE.fullmatch(task)): raise ValueError('Invalid record')
+            rows.append({'client': client, 'task': task, 'at': at, 'ws': version})
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
+            damaged.add(client)
+    return rows, damaged, False
+
+
+def _connected(root):
+    """Assistants chosen for this workspace or a started repo, or connected by MCP."""
+    from . import repo
+    found = set()
+    try:
+        chosen = core.config(root).get('assistants', [])
+        found.update(c for c in chosen if isinstance(c, str))
+    except (core.WsError, OSError, ValueError, TypeError, AttributeError): pass
+    try:
+        for project in core.read_roots(root)[1:]:
+            try:
+                if (project / repo.LINK).is_file(): found.update(repo.load(project).get('assistants', ['claude', 'codex']))
+            except (core.WsError, OSError, ValueError, TypeError): continue
+    except (core.WsError, OSError, ValueError, TypeError): pass
+    for client in LABELS:
+        try:
+            if core.client_connected(root, client): found.add(client)
+        except (core.WsError, OSError, ValueError, TypeError, AttributeError): continue
+    return found
+
+
+def report(root):
+    """Per connected assistant: the newest hand-over, or why there is none to show."""
+    rows, damaged, unreadable = _entries(root)
+    soon = time.time() + 60
+    # An entry dated ahead of this clock (it was set back since) ranks after every real one.
+    rows.sort(key=lambda r: (r['at'] <= soon, r['at']), reverse=True)
+    connected = _connected(root) | {r['client'] for r in rows} | damaged
+    result = {}
+    for client in LABELS:
+        if client not in connected: continue
+        mine = [{'task': r['task'], 'at': datetime.datetime.fromtimestamp(r['at'], datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
+                 'ws_version': r['ws']} for r in rows if r['client'] == client]
+        if mine: result[client] = {'state': 'recorded', **mine[0], 'other_tasks': [r for r in mine[1:] if r['task']][:2]}
+        else: result[client] = {'state': 'unreadable' if unreadable or client in damaged else 'none'}
+    return result
+
+
+def _age(stamp):
+    seconds = time.time() - datetime.datetime.fromisoformat(stamp.replace('Z', '+00:00')).timestamp()
+    if seconds < -60: return "(dated ahead of this computer's clock)"
+    if seconds < 60: return 'just now'
+    for size, unit in ((86400, 'd'), (3600, 'h'), (60, 'min')):
+        if seconds >= size: return f'{int(seconds // size)} {unit} ago'
+
+
+def lines(handovers):
+    out = []
+    for client, item in handovers.items():
+        label = LABELS[client]
+        if item['state'] == 'none': out.append(f'{label}: no brief hand-over recorded yet; the next session start records one')
+        elif item['state'] == 'unreadable': out.append(f'{label}: unknown; the local hand-over record cannot be read')
+        else:
+            line = f"{label}: brief handed over {_age(item['at'])} " + (f"for task {item['task']}" if item['task'] else 'with no task selected')
+            others = ', '.join(f"{row['task']} {_age(row['at'])}" for row in item['other_tasks'])
+            out.append(line + (f' (also {others})' if others else ''))
+    return out

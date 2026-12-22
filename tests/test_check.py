@@ -1,4 +1,5 @@
 import json
+import os
 import shlex
 import subprocess
 import sys
@@ -54,6 +55,7 @@ class CheckFuseTests(Base):
         core.task_new(self.root, 'GIT-1', 'Fixture with a repo', repo='repo')
         core.claim(self.root, 'GIT-1', 'synthetic')
         core.checkpoint(self.root, 'GIT-1', 'in_progress', 'Run the focused check.')
+        self.addCleanup(os.chdir, os.getcwd()); os.chdir(repo)  # a check starts only in the task's repository
         result = run_ws('--workspace-root', self.root, 'check', '--task', 'GIT-1', '--',
                         sys.executable, '-c', 'pass', 'first\nsecond')
         self.assertEqual(result.returncode, 0, result.stderr)

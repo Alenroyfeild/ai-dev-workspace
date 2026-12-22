@@ -3,6 +3,18 @@
 The pre-1.0 tool is usable for personal session memory and consent-based team sharing.
 Compatibility claims stay limited to tested behavior; see the [client table](CLIENT-VERIFICATION.md).
 
+## 0.4.2 (released)
+
+See [the 0.4.2 changelog](../CHANGELOG.md#042-2026-12-23) for the full release and its limits.
+
+- [x] Without a task ID, a task is picked only where the repository is clear.
+- [x] Git worktrees of one repository share one private workspace.
+- [x] `ws status` and `ws doctor` show when a session hook last handed over the brief.
+- [x] `ws status --versions` reports local versions, and `ws doctor` shows observed Claude hook settings.
+- [x] Three short guides: worktrees, AGENTS.md and CLAUDE.md, and moving a half-done task.
+- [x] `ws start` no longer hides `AGENTS.md`; setup, repair and undo are safer.
+- [x] The Claude Code hooks on Windows are written so they also start without Git Bash.
+
 ## 0.4.1 (released)
 
 See [the 0.4.1 changelog](../CHANGELOG.md#041-2026-12-22) for the full release and its limits.

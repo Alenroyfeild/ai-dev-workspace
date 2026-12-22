@@ -1,5 +1,69 @@
 # Changelog
 
+## 0.4.2 (2026-12-23)
+
+Without a task ID, `ws` now shows and saves a task only where the repository is clear. Git worktrees of one repository share one memory. The Windows hooks of Claude Code are now written so they also start without Git Bash. `ws start` no longer hides your `AGENTS.md`, and setup, repair and undo are safer.
+
+### New
+
+- Git worktrees of one repository share one private workspace: `ws` commands find the same memory in a linked worktree, one `ws start` there lets the assistant load it by itself, and a branch keeps its task when it moves to another worktree.
+- `ws status` and `ws doctor` show per assistant when a session hook last handed over the brief and for which task. This records that it was printed, not that the model read it.
+- `ws status --versions` reports local CLI, workspace and repo wiring versions without changing files or checking the network.
+- `ws doctor` shows the Claude hook settings it observed, by file. It does not claim what a running session actually uses.
+- Three short guides: [Git worktrees with one memory](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/guides/git-worktrees-claude-code-one-memory.md), [which assistant reads AGENTS.md and CLAUDE.md](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/guides/which-assistant-reads-agents-md.md), and [moving a half-done task when a limit hits](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/guides/move-a-half-done-task-when-a-limit-hits.md). The worktree guide also says what to do in worktrees made by the Codex app, which start without a branch. The guide about briefs no longer has "fewer tokens" in its title, because we have not measured that.
+
+### Improved
+
+- Without a task ID, `ws` picks a task only where the repository is clear. In an unlisted repository, in a new clone or with a broken link of a started one, on a detached HEAD or with several claims on the branch, nothing is shown or saved: name the task or run `ws start`. One exception remains: a call from a Git hook, see Known limits. A task you name by its ID still works in another repository, with a note that it belongs elsewhere. If the task belongs to a repository, `ws check` does not start its command in a different Git repository. Outside Git and in the private workspace a named task still works.
+- `ws start` previews setup changes as a short summary by default. The full masked diff is available before you approve.
+- `ws start` now sets up memory in an existing empty workspace folder instead of refusing it. It now stops at a workspace path that links to a missing folder, where 0.4.1 created the target: restore or create that folder and retry, or choose another path with `--workspace`.
+- 0.4.1 cannot read the new setup record. To go back, run `ws start --undo` before you install 0.4.1 ([Upgrade check](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/UPGRADE-CHECK.md#go-back-to-041)).
+- After a partial `ws start`, the closing lines name the assistant that was not set up first. A warning in `ws doctor` about a missing or broken hook names `ws brief`. The recovery line asks you to paste only the lines you need.
+- README and tutorial: the README opens with compaction and new sessions, shows the demo animation earlier, and says what automatic capture misses. It says before setup that hooks read local transcripts, and it asks for the task name at restart. README and tutorial use one first-handoff exercise, and other references hold feature, plugin and video details. The offline demo and the client install guide lead into the disposable tutorial and the setup preview before a real project.
+- Other docs: the README names two limits (see Known limits). The docs ask for what was ruled out after a restart, offer `ws start --undo --delete-memory` instead of deleting memory by hand, and say "configured" for `ws doctor`. The Claude plugin text and the feedback form use plainer words. The Claude Code and Codex guide no longer promises that both receive the same brief.
+
+### Fixed
+
+- `ws start` no longer hides your `AGENTS.md` from Codex or Claude. It writes a Claude rules file, gives Codex its task-memory rules through the session-start hook, and removes the `CLAUDE.local.md` and `AGENTS.override.md` it wrote before. If your repo has its own `CLAUDE.md`, add the line `@AGENTS.md` there, because the old setup imported it.
+- In a workspace that lists several repositories, `ws brief`, `remember`, `checkpoint`, `check`, `resume` and `nudge` in one of them no longer pick a task of another, except when a Git hook calls them (see Known limits).
+- `ws brief` and the session-start text always say whether the last passing check still holds. With long decisions that line was missing, so an old "Check passed" could look current. In a very full session-start brief, "Do not redo" is shown whole or named with the place to read it, never silently left out.
+- If `ws` is uninstalled before `ws start --undo`, the hooks left for Claude Code now warn instead of blocking prompts, tool calls and stops on macOS and Linux. On Windows, the Claude Code hooks are now written so they also start when Git Bash is not installed. Run `ws start` once in each repo to update older hooks.
+- Automatic capture keeps working on session logs above 50 MB by taking text from the last 20 MB. It keeps what the session already saved, and tells you once (at Stop, in Claude Code and Codex) when it had to skip. Saving captured decisions at the end of a very long session now cleans only the assistant message it keeps: a 50 MB transcript took about 47 seconds, past the 10-second hook limit, and now takes about 3.
+- A slow team pull at session start no longer loses the brief: the wait for Git is limited to a few seconds. If Git needs longer, the hook still gives the brief and leaves Git running until it finishes. The next successful pull rebuilds the index if needed. An automatic team pull that runs out of time no longer stops Git in the middle of updating the team folder, which left a lock file and half-written files and blocked every later team pull.
+- `ws start --undo` no longer deletes a file that Git tracks: it takes out only its own part where that is safe, otherwise leaves the file as it is, and names it. It takes the `ws` hooks and MCP entry out of tracked JSON and Codex config files that only `ws` wrote. Where something of `ws` stays in a tracked file, the last line names it instead of saying all wiring was removed.
+- `ws start --undo` finishes after you delete a file that `ws start` wrote. The file stays deleted and your earlier text is saved in a private backup.
+- Repairing an interrupted `ws start` no longer imports memory on its own: it keeps `--no-import`, and asks separately when the first setup was going to import. It shows its plan, with `--dry-run` and `--diff` too, before it asks or changes anything. It imports only the memory sources its preview showed; if one is changed, added or removed while it asks, it stops and changes nothing.
+- Setup recovery keeps the recorded workspace and assistants, previews the risks of replacing files, and labels version observations without assuming that hooks are active.
+- First-run messages in `ws start`: a tracked `.mcp.json` or Claude settings file and a taken workspace folder now print a command you can run. Declining the setup question says that nothing was set up (and how to skip the import). Ctrl-C at the setup and delete-memory questions no longer prints a traceback. `--undo` says when private memory is already gone, and `--dry-run` no longer says "Already set up" while a refresh is pending.
+- First-time setup explains how to retry when the workspace path is unwritable, its metadata is invalid, or its link is broken. An unknown `~user` or a link loop in `--workspace` is reported as one line with a next step instead of a traceback.
+- `ws doctor` now says "Needs attention", with the command that repairs it, when an instruction or Codex rules file that `ws start` wrote is gone or cannot load. The wiring hint for missing connected files now says to run `ws start --undo`, then `ws start`, instead of saying `ws start` recreates them.
+- `ws status --versions --text` prints each recovery command alone on its line. `ws start` warns about replaced edits only when you changed its own entry in a merged file, and names what will be replaced.
+- `ws check` no longer saves or prints the value of secret options such as `--password VALUE`, `--token VALUE` or `curl -u name:VALUE`. Free text in `--next` and `--note`, and the output of your command, are not covered by this.
+- Many provider tokens followed directly by `_` or other word characters are now hidden, and PyPI upload tokens (`pypi-AgE...`) are hidden without a label. Not covered: an AWS key ID followed by a capital or a digit, a GitHub or npm name without a digit that is not a token's length, a Hugging Face name that is not exactly a token's length, and a Stripe-like name inside a longer word (`task_test_...`).
+- The Claude Code paste guard no longer blocks large subagent reports, reminders or messages from other sessions. `Stop` no longer asks for a checkpoint while background work or a one-time wakeup is pending and the task had a `ws checkpoint` or `ws remember` in the last 30 minutes (a claim alone does not count).
+- When a `ws check` command fails, your own `--note "Failures=..."` is kept and the automatic entry is added below it; before, it was replaced.
+- `ws check` no longer slows down with the square of the output while a `<private>` or private-key block is open, and stops redacting output it no longer prints after the 64 KiB limit. File scans are skipped for checks whose tested state was not recorded, file read and write failures are told apart from Git failures, and the reason saved at check time is still shown.
+- Saving a decision the task already holds no longer adds the same line again; an older one moves to the newest place, so going back to it counts.
+- `ws task new` always writes the new task's own ID, also when your workspace's task template has a fixed one, and one record with a wrong ID no longer stops `ws brief`.
+- Saved dead ends use consistent Markdown bullets, and an unverified capture can no longer hide an earlier explicit dead end.
+- The quick start of the Claude Code and Codex guide now works when pasted into zsh, the default Mac shell, and stops if the folder or branch step fails.
+- Demo recipes use a disposable user profile in Git Bash as well as a disposable shell home. `scripts/demo.sh` runs to the end in Git Bash on Windows, where its stand-in for Codex was not found.
+- The no-pipx instructions report failure if the new private environment has no executable `ws` command.
+- Issue chooser links now open released documentation and tell local notes apart from optional network checks.
+- Pilot scoring rejects a wrong task, repository or branch, checks the rejected approach as well as the decision and next step, and verifies that a declined setup leaves no changes.
+
+### Known limits
+
+- Without a task ID, `ws` picks none in a Git repository the workspace does not list, in a new clone or with a broken link where `ws start` ran, on a detached HEAD, or with several claims on the branch. This prevents mix-ups; it is not access control. A setup made with 0.4.1 keeps working, but a new clone in its place is noticed only after one `ws start` with 0.4.2. A repository you listed by hand and never set up with `ws start` is recognised by its path alone.
+- After `ws release`, `ws start` in a new folder does not mention the old task of a removed worktree. Find it with `ws task list` and read it with `ws task show <ID>`.
+- `ws` called from a Git hook in a linked worktree or a submodule, or by `git rebase --exec` in a worktree, can still take another project's task, as in 0.4.1: Git tells every command there that its own repository is the current one. Call it as `env -u GIT_DIR ws ...` there.
+- The new Windows hooks have not been tried by a person on a real computer without Git Bash. The Claude Code plugin's own hooks still need Git for Windows.
+- In a script that uses `redis-cli -a`, `ws check` also hides a later `-a` value of another command; the same goes for `curl -u` and a later `-u name:value`.
+- `ws check` still saves a secret value that starts with `-`, and secrets that an older version saved stay in your notes.
+- The task is chosen once per command: if you switch branches during a long `ws check`, the result goes to the task from the start.
+- Secret hiding is best-effort. The gaps of this release's redaction fixes are listed under Fixed.
+- The Claude Code plugin's live check dates from beta.7 and was not repeated for 0.4.2.
+
 ## 0.4.1 (2026-12-22)
 
 This release makes the tutorial safer to run and says more plainly what `ws` does. The tutorial now builds its demo in a fresh temporary folder instead of an existing one, and its first step clears every inherited `GIT_` variable and `WS_ROOT` and stops unless Git is using the new demo repo. On Windows, readers retry briefly while another `ws` process saves the same task. Two first-run errors, from `ws check` with no claimed task and `ws start` with a taken default workspace folder, now say more clearly how to retry. The README, install guide and listing copy are clearer: see the [install-by-client guide](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/INSTALL-BY-CLIENT.md).

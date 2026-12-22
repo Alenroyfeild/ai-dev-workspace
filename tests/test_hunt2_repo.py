@@ -72,7 +72,7 @@ class Hunt2RepoTests(unittest.TestCase):
             code, _, err = self.ws('start', '--yes')
             self.assertEqual(code, 2); self.assertIn('line break', err)
             self.assertFalse((self.repo / '.ws-start.json').exists())
-            self.assertFalse((self.repo / 'CLAUDE.local.md').exists())
+            self.assertFalse((self.repo / '.claude/rules/ai-dev-workspace.md').exists())
 
     def test_relink_drops_only_the_moved_from_path_and_keeps_a_missing_other_repo(self):
         self.assertEqual(self.ws('start', '--yes')[0], 0)
