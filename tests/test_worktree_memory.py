@@ -7,6 +7,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 from ws import core
 import test_start
 import test_worktree_branch
@@ -481,6 +482,47 @@ class SharedWorkspaceOfTwoRepositories(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn('ALPHA next', out)
         self.assertIn('ALPHA next', self.ok(self.root, 'brief'))
+
+
+    def test_task_reads_and_repository_lookups_do_not_grow_with_the_task_count(self):
+        b = self.other('feature-z')
+        text = self.text(self.a)
+        def add(numbers):
+            for i in numbers:
+                core.atomic_write(core.task_path(self.root, f'bulk-{i:03d}'), core.set_meta(text, {
+                    'id': f'bulk-{i:03d}', 'branch': f'other-{i}', 'repo': str(b if i % 2 else self.repo.resolve())}))
+        def counted():
+            self.addCleanup(os.chdir, os.getcwd())
+            found = []
+            for folder, call in [(folder, call) for folder in (self.repo, self.root) for call in (
+                    lambda: core.current_task(self.root), lambda: core.nudge(self.root),
+                    lambda: core.other_task_note(self.root, self.a, 'resume'))]:
+                os.chdir(folder)
+                with mock.patch.object(core, 'task_read', wraps=core.task_read) as reads, \
+                        mock.patch.object(core, 'several_repositories', wraps=core.several_repositories) as listed, \
+                        mock.patch.object(core, 'git_read', wraps=core.git_read) as calls:
+                    call()
+                found.append((reads.call_count, listed.call_count, calls.call_count))
+            return found
+        add(range(4))
+        counted()  # fill the per-process lookups that a path never changes
+        few = counted()
+        add(range(4, 24))
+        self.assertEqual([c[:2] for c in counted()], [c[:2] for c in few])
+
+    def test_a_long_lived_process_follows_a_changed_config_and_folder(self):
+        b = self.other('feature-z')
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(b)
+        note = lambda: core.other_repository_note(self.root, self.a)
+        self.assertIn('belongs to', note())
+        cfg = core.config(self.root)
+        core.atomic_write(self.root / 'workspace.json', json.dumps(dict(cfg, repos=cfg['repos'][:1])) + '\n')
+        self.assertEqual(note(), '')
+        core.atomic_write(self.root / 'workspace.json', json.dumps(cfg) + '\n')
+        self.assertIn('belongs to', note())
+        os.chdir(self.repo)
+        self.assertEqual(note(), '')
 
 
 def _writable(function, path, _):
