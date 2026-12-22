@@ -2,13 +2,14 @@
 import io
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from unittest import mock
 from test_ws import Base
 from ws import core, guards, repo as repo_setup, upgrade
@@ -52,8 +53,38 @@ class HookLauncherTests(unittest.TestCase):
                 subs = ['brief --hook', 'nudge --hook', 'nudge --hook'] + (['nudge --hook'] if client == 'cursor' else []) + ['paste --hook']
                 if client == 'codex': subs += ['guard --hook', 'discipline --hook', 'digest-hint --hook']
                 # Byte for byte: Codex asks the user to trust a hook again when its definition changes.
-                base = Path('/kit/bin/ws')
+                base = core.command_line([str(Path('/kit/bin/ws'))])  # backslashes on real Windows, so quoted there
                 self.assertEqual(hooks, [f'python3 {base} --workspace-root {root} {sub} --client {client}' for sub in subs])
+
+    def test_every_client_but_claude_keeps_the_exact_0_4_1_commands(self):
+        # A changed byte asks Codex users to trust their hooks again. `*name` marks a pack hook.
+        wanted = {'codex': {'SessionStart': ['brief'], 'PreCompact': ['nudge'], 'Stop': ['nudge'], 'UserPromptSubmit': ['paste'],
+                            'PreToolUse': ['*guard'], 'PostToolUse': ['*discipline', '*digest-hint']},
+                  'cursor': {'sessionStart': ['brief'], 'preCompact': ['nudge'], 'stop': ['nudge'], 'sessionEnd': ['nudge'], 'beforeSubmitPrompt': ['paste']},
+                  'gemini': {'SessionStart': ['brief'], 'PreCompress': ['nudge'], 'AfterAgent': ['nudge'], 'SessionEnd': ['nudge'], 'BeforeAgent': ['paste'],
+                             'BeforeTool': ['*guard']},
+                  'vscode': {'SessionStart': ['brief'], 'PreCompact': ['nudge'], 'Stop': ['nudge']},
+                  'antigravity': {'SessionStart': ['brief'], 'PreToolUse': ['*guard']}}
+        root = str(self.root)
+        for windows in (True, False):
+            python, kit = (r'C:\py\python.exe', PureWindowsPath(r'C:\kit')) if windows else ('python3', PurePosixPath('/kit'))
+            with mock.patch.object(core, 'WINDOWS', windows), mock.patch.object(core, 'python_command', return_value=python), mock.patch.object(core, 'KIT', kit):
+                for client, events in wanted.items():
+                    data = core.memory_hooks(self.root, client)['hooks']
+                    data.update(core.pack_hooks(self.root, client))
+                    found = {event: [h['command'] for g in groups for h in g.get('hooks', [g])] for event, groups in data.items()}
+                    expected = {}
+                    for event, names in events.items():
+                        expected[event] = []
+                        for name in names:
+                            sub, pack = name.lstrip('*'), name.startswith('*')
+                            if not windows: text = f'python3 /kit/bin/ws --workspace-root {shlex.quote(root)} {sub} --hook --client {client}'
+                            else:
+                                text = f'"C:\\py\\python.exe" "C:\\kit\\bin\\ws" --workspace-root "{root}" '
+                                text += f'"{sub}" --hook --client "{client}"' if pack else f'{sub} --hook --client {client}'
+                            expected[event].append(text)
+                    with self.subTest(client=client, windows=windows):
+                        self.assertEqual(found, expected)
 
     def test_windows_hooks_have_no_posix_tail_and_are_not_reported_as_old(self):
         repo = self.base / 'app'; (repo / '.claude').mkdir(parents=True)
@@ -95,17 +126,15 @@ class OldHookRefreshTests(Base):
     def test_ws_start_rewrites_an_old_claude_hook_and_leaves_codex_bytes(self):
         repo = self.root.parent / 'app'; repo.mkdir()
         subprocess.run(['git', '-C', str(repo), 'init', '-q'], check=True)
-        with mock.patch.object(core, 'hook_command', lambda arguments, suffix, client: core.command_line(arguments) + ' ' + ' '.join(suffix)):
-            self.start(repo)  # what an older ws wrote: the same command without the guard, same kit version
+        with mock.patch.object(core, 'hook_command', lambda arguments, suffix, client: ' '.join([core.command_line(arguments), *suffix])):
+            self.start(repo)  # what 0.4.1 wrote (pack hooks arrive whole, so quoted on Windows), same kit version
         claude, codex = repo / '.claude/settings.local.json', repo / '.codex/hooks.json'
         self.assertNotIn('exit 1', claude.read_text())
-        before, old = codex.read_bytes(), claude.read_bytes()
+        before = codex.read_bytes()
         self.start(repo)
-        if core.WINDOWS:  # Windows never gets the tail, so the old hook is already the current one
-            self.assertEqual(claude.read_bytes(), old)
-        else:
-            for command in commands(json.loads(claude.read_text())):
-                self.assertRegex(command, core.MISSING_WS_GUARD)
+        for command in commands(json.loads(claude.read_text())):
+            if core.WINDOWS: self.assertFalse(command.startswith('"') or '||' in command, command)
+            else: self.assertRegex(command, core.MISSING_WS_GUARD)
         self.assertEqual(len(commands(json.loads(claude.read_text()))), 4)  # replaced, not added beside the old ones
         self.assertEqual(codex.read_bytes(), before)
         after = claude.read_bytes()
@@ -201,26 +230,42 @@ class WindowsShellHookTests(Base):
         with mock.patch.object(core, 'python_command', return_value=python or core.python_command()):
             return core.memory_hooks(self.root, 'claude')['hooks']['SessionStart'][0]['hooks'][0]['command']
 
-    def run_in(self, shell, command):
-        start = ['powershell.exe', '-NoProfile', '-NonInteractive', '-Command'] if shell == 'powershell' else [shell, '-c']
-        return subprocess.run([*start, command], input=json.dumps({'hook_event_name': 'SessionStart', 'cwd': str(self.root)}),
+    def run_in(self, shell, command, root=None):
+        start = [shell, '-NoProfile', '-NonInteractive', '-Command'] if Path(shell).stem.lower() in ('powershell', 'pwsh') else [shell, '-c']
+        return subprocess.run([*start, command], input=json.dumps({'hook_event_name': 'SessionStart', 'cwd': str(root or self.root)}),
                               capture_output=True, encoding='utf-8', errors='replace', timeout=60)
 
-    def check(self, shell, command):
-        run = self.run_in(shell, command)
+    def check(self, shell, command, root=None):
+        run = self.run_in(shell, command, root)
         self.assertEqual(run.returncode, 0, command + '\n' + run.stdout + run.stderr)
         self.assertIn('No in-progress task', run.stdout)
 
     def test_powershell_starts_it(self):
-        self.check('powershell', self.command())
+        self.check('powershell.exe', self.command())
+
+    def test_powershell_7_starts_it(self):
+        if not (pwsh := shutil.which('pwsh')): self.skipTest('PowerShell 7 not installed')
+        self.check(pwsh, self.command())
 
     def test_git_bash_starts_it(self):
         if not (bash := git_bash()): self.skipTest('Git Bash not found')
         self.check(bash, self.command())
 
+    def test_a_space_and_an_apostrophe_in_the_kit_and_workspace_folders(self):
+        base = self.root.parent / "it's here"
+        kit, root = base / 'kit', base / 'work'
+        for name in ('bin', 'ws', 'template', 'packs', 'skills', 'rules'): shutil.copytree(core.KIT / name, kit / name, ignore=shutil.ignore_patterns('__pycache__'))
+        shutil.copy(core.KIT / 'kit.json', kit / 'kit.json')
+        core.init(root, 'demo', [])
+        with mock.patch.object(core, 'KIT', kit):
+            command = core.memory_hooks(root, 'claude')['hooks']['SessionStart'][0]['hooks'][0]['command']
+        for shell in ('powershell.exe', shutil.which('pwsh'), git_bash()):
+            if shell:
+                with self.subTest(shell): self.check(shell, command, root)
+
     def test_control_the_quoted_form_of_0_4_1_does_not_start_in_powershell(self):
         arguments = [core.python_command(), str(core.KIT / 'bin/ws'), '--workspace-root', str(self.root)]
-        run = self.run_in('powershell', core.command_line(arguments) + ' brief --hook')
+        run = self.run_in('powershell.exe', core.command_line(arguments) + ' brief --hook')
         self.assertNotIn('No in-progress task', run.stdout)
 
     def test_a_program_path_with_a_space_starts(self):
@@ -228,5 +273,5 @@ class WindowsShellHookTests(Base):
         subprocess.run([sys.executable, '-m', 'venv', '--without-pip', str(venv)], check=True, capture_output=True, timeout=120)
         command = self.command(str(venv / 'Scripts' / 'python.exe'))
         self.assertTrue(command.startswith('powershell.exe '), command)
-        self.check('powershell', command)
+        self.check('powershell.exe', command)
         if bash := git_bash(): self.check(bash, command)
