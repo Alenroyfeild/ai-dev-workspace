@@ -46,9 +46,10 @@ Create the branch in that worktree first (in the app or as below), then set it u
 
 ```sh
 git switch -c my-task &&
-ws start --assistants codex &&
-ws brief
+ws start --assistants codex
 ```
+
+Answer `y`. If you press Enter instead, nothing is set up and `ws` says so. After the setup, `ws brief` shows the task of this branch.
 
 Do not copy `.ws-start.json` from the main checkout. We tried the commands with plain Git, not in the Codex app.
 
