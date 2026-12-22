@@ -98,7 +98,8 @@ def exclusions(repo, state):
 def restore_file(repo, state, name, outside=False, tracked=False):
     """Put one recorded file back as it was before ws wrote it and drop it from the record; False if it was edited since.
     A file the user deleted stays deleted; its earlier text is backed up (`outside` the workspace when that is being deleted).
-    A `tracked` file is never deleted: where restoring would delete it, it is left as it is and False is returned."""
+    A `tracked` file is never deleted: where restoring would delete it, it is emptied if it is a JSON or TOML file holding
+    only what ws wrote, unchanged; otherwise it is left as it is and False is returned."""
     entry = state['files'][name]
     if name in (CLAUDE_RULE, *RETIRED) and off_limits(repo, name).startswith('it is a symlink'):  # never write through a link
         if entry['before'] is not None: return False
@@ -119,16 +120,18 @@ def restore_file(repo, state, name, outside=False, tracked=False):
         # ws added the version; a different value is the user's, and the version stays once the user's own hooks need it.
         if name == '.cursor/hooks.json' and rest.get('version') == WS_CURSOR_VERSION and 'version' not in (base or {}) and rest.get('hooks') == (base or {}).get('hooks'): del rest['version']
         if old is None and not rest:
-            if tracked: return False
-            target.unlink(missing_ok=True)
+            if not tracked: target.unlink(missing_ok=True)
+            elif entry.get('owned') != _owned_digest(name, current) and hashlib.sha256(current).hexdigest() != entry['sha']: return False  # the user changed ws's entries
+            else: core.atomic_write(target, _dump_json(rest, current))
         elif old is not None and rest == base: core.atomic_write(target, old)  # no user additions: byte-exact restore
         else: core.atomic_write(target, _dump_json(rest, current))
         del state['files'][name]
         return True
     if current != old and hashlib.sha256(current).hexdigest() != entry['sha']: return False
     if old is None:
-        if tracked: return False
-        target.unlink(missing_ok=True)
+        if not tracked: target.unlink(missing_ok=True)
+        elif name == '.codex/config.toml': core.atomic_write(target, b'')  # unchanged since ws created it, so all of it is ws's
+        else: return False
     else: core.atomic_write(target, old)
     del state['files'][name]
     return True
@@ -180,7 +183,9 @@ def undo(repo, state, outside=False):
     listed = subprocess.check_output(['git', '-C', str(repo), 'ls-files', '-z', '--', LINK, *state['files']], encoding='utf-8', errors='replace')
     tracked = set(listed.split('\0'))
     if LINK in tracked: raise core.WsError(f'Git tracks {LINK}, so ws removed nothing; run `git rm --cached {LINK}`, then ws start --undo again.')
-    kept = []
+    kept, left = [], {}
+    for name in state.get('left', []):  # tracked files an earlier, unfinished undo could not clear
+        if name in FILES and (what := _ws_left(repo, name)): left[name] = what
     config = state['files'].get('.codex/config.toml')
     backup = '.codex/config.toml.ws-backup'
     if config and backup in state['files']:
@@ -191,9 +196,11 @@ def undo(repo, state, outside=False):
             if '.codex/config.toml' in tracked: del state['files'][backup]  # the config stays, so its backup does too
             else: kept.append(backup)
     for name in list(state['files']):
-        if name in tracked: _release_tracked(repo, state, name, outside)
+        if name in tracked:
+            if what := _release_tracked(repo, state, name, outside): left[name] = what
         elif name not in kept and not restore_file(repo, state, name, outside): kept.append(name)
     if kept:
+        state['left'] = sorted(left)
         state['complete'] = False  # the files undo removed are gone: a later ws start must not say "Already set up"
         core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
         print('Kept edited local files: ' + ', '.join(kept) + '; restore or delete them, then run ws start --undo again.', file=sys.stderr)
@@ -204,20 +211,40 @@ def undo(repo, state, outside=False):
             if core.is_link(repo / name): continue  # the user linked a folder here since setup; leave it
             directory = path(repo, name)
             if directory.exists() and not any(directory.iterdir()): directory.rmdir()
-    return dict(root=state['workspace'], already=True, assistants=[], task='', branch=setup.branch(repo), partial=bool(kept), undone=True, memory_gone=gone, reconnect=reconnect if kept else reconnect[::2])
+    return dict(root=state['workspace'], already=True, assistants=[], task='', branch=setup.branch(repo), partial=bool(kept), undone=True, memory_gone=gone, reconnect=reconnect if kept else reconnect[::2],
+                left=[f'{name} ({what})' for name, what in left.items()])
+
+
+def _ws_left(repo, name):
+    """What of ws a tracked file that undo could not clear still holds, as words for the user; '' when nothing."""
+    target = repo / name
+    if core.is_link(target) or any(core.is_link(p) for p in target.parents if repo in p.parents): return 'a symlink, so not read; check it for ws entries'
+    if not target.is_file() or name == '.codex/config.toml.ws-backup': return ''
+    raw = target.read_bytes()
+    if name in JSON_FILES:
+        if owned := _ws_owned(name, raw): return 'the ' + ', the '.join(owned)
+        unread = stripped(name, raw) is None and (b'ai-dev-workspace' in raw or b'--workspace-root' in raw)
+        return 'the ws hooks and the ai-dev-workspace MCP entry' if unread else ''
+    if name == '.codex/config.toml':
+        return 'the [mcp_servers.ai-dev-workspace] table' if core._toml_has_workspace_entry(raw.decode('utf-8', 'replace')) else ''
+    if name == codex_rules.NAME: return 'the rules under the "Written by `ws start`" comment' if b'Written by `ws start`' in raw else ''
+    return f'the instructions from the line "{RULES_MARK.decode().strip()}"' if RULES_MARK in raw else ''
 
 
 def _release_tracked(repo, state, name, outside):
-    """Undo for a file Git tracks: take out ws's own part when that is safe, else leave it, and stop recording it either way."""
+    """Undo for a file Git tracks: take out ws's own part when that is safe, else leave it, and stop recording it either way.
+    Returns what of ws is still in the file."""
     if core.is_link(repo / name) or any(core.is_link(p) for p in (repo / name).parents if repo in p.parents):  # never read or write through a link
         del state['files'][name]
-        print(f'Kept {name} because Git tracks it, so ws left it unchanged.', file=sys.stderr); return
+        print(f'Kept {name} because Git tracks it, so ws left it unchanged.', file=sys.stderr); return _ws_left(repo, name)
     target = path(repo, name)
     before = target.read_bytes() if target.exists() else None
-    if not restore_file(repo, state, name, outside, tracked=True): del state['files'][name]
-    if before is None: return  # the user deleted it; there is nothing to keep
-    how = 'so ws left it unchanged' if target.read_bytes() == before else 'and took only the ws part out of it'
-    print(f'Kept {name} because Git tracks it, {how}.', file=sys.stderr)
+    cleared = restore_file(repo, state, name, outside, tracked=True)
+    if not cleared: del state['files'][name]
+    if before is None: return ''  # the user deleted it; there is nothing to keep
+    how = 'so ws left it unchanged.' if target.read_bytes() == before else 'and took only the ws part out of it. Commit that change.'
+    print(f'Kept {name} because Git tracks it, {how}', file=sys.stderr)
+    return '' if cleared else _ws_left(repo, name)
 
 
 def _memory_deletion_details(repo, state):

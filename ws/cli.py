@@ -728,7 +728,9 @@ def _main(argv=None):
             except core.WsError: raise  # already says what to do; the prefix below is for unexpected file errors
             except (OSError, ValueError) as exc: raise core.WsError('Repo setup stopped; review local files before retrying: ' + str(exc))
             if result and result.get('undone'):
-                message = ('Kept edited repo wiring; ' if result.get('partial') else 'Removed repo wiring; ')
+                left = result.get('left')
+                message = ('Kept edited repo wiring; ' if result.get('partial') else
+                           'Removed repo wiring except from files Git tracks; ' if left else 'Removed repo wiring; ')
                 if result.get('memory_gone'):
                     message += 'the private memory folder was already gone (deleted, or its disk is not connected): '
                 else:
@@ -741,6 +743,7 @@ def _main(argv=None):
                              else 'Reconnect this memory with:') + '\n' + '\n'.join('  ' + command for command in commands))
                     else:
                         out('Review the recorded workspace and assistant selection before reconnecting.')
+                if left: out('Still in files Git tracks; take these out yourself, then commit: ' + '; '.join(left))
                 return 2 if result.get('partial') else 0
             if result:
                 pending = a.dry_run and result.get('refreshed')
