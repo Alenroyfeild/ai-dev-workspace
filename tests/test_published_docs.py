@@ -24,6 +24,18 @@ class PublishedDocsTests(unittest.TestCase):
                 self.assertNotRegex(text, pattern)
         self.assertIn(f'v{PUBLISHED_VERSION} on PyPI', (ROOT / 'README.md').read_text())
 
+    def test_pasted_shell_blocks_work_in_zsh_and_stop_on_a_failed_step(self):
+        # Interactive zsh, the Mac default, passes "# note" to the command; and ws must not run after a failed cd or git switch.
+        for path in [ROOT / 'README.md', *sorted((ROOT / 'docs').rglob('*.md'))]:
+            for block in re.findall(r'(?ms)^```(?:sh|bash|shell|zsh)\n(.*?)^```', path.read_text(encoding='utf-8')):
+                loose = step = ''  # loose: a line since the cd or switch that does not hand its failure on
+                for line in block.splitlines():
+                    with self.subTest(file=path.relative_to(ROOT).as_posix(), line=line):
+                        self.assertNotRegex(line, r'^\s*[^#\s].*\s#\s')
+                        self.assertFalse(loose and line.startswith('ws '), 'join the lines with &&: ' + loose)
+                    step = step or re.match(r'(cd|git switch|git worktree add) ', line)
+                    if step and line.strip() and not line.startswith('#') and not line.rstrip().endswith(('&&', '\\')): loose = loose or line
+
     def test_readme_badge_names_the_same_version_as_the_text(self):
         # A badge that asks PyPI for the version was served six hours old after 0.4.1.
         text = (ROOT / 'README.md').read_text(encoding='utf-8')

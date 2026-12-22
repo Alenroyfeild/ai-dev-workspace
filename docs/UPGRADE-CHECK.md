@@ -26,10 +26,10 @@ Copy complete directories, including dotfiles, Git history, ignored client setti
 For pipx, run `pipx upgrade ai-dev-workspace`. For a venv, use that environment's pip and original install source. For a source installation, inspect the checkout first:
 
 ```sh
-cd "/path/to/cli-source-checkout"
-git status -sb
-git remote -v
-git branch -vv
+cd "/path/to/cli-source-checkout" &&
+git status -sb &&
+git remote -v &&
+git branch -vv &&
 ws update --check
 ```
 

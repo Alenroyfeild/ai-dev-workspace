@@ -97,12 +97,14 @@ You get links between notes, the graph view and full-text search. The assistants
 Cheap mechanical jobs (log triage, extraction) can run on your machine at no token cost.
 
 ```bash
-brew install ollama            # or see https://ollama.com/download
-ollama serve &                 # or start the Ollama app
-ollama pull qwen3.5:4b         # small model, ~3 GB; any small instruct model works
+brew install ollama
+ollama serve &
+ollama pull qwen3.5:4b
 ws pack add local-llm
 python3 ~/ai-dev-workspace/packs/local-llm/summarize.py build.log
 ```
+
+Without Homebrew, see https://ollama.com/download; instead of `ollama serve` you can start the Ollama app. The model above needs about 3 GB; any small instruct model works.
 
 The model only sees the deterministic digest, and its answer is checked against the source file.
 

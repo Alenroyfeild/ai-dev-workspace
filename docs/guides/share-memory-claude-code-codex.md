@@ -10,9 +10,12 @@ Install the package and initialize your repository:
 
 ```sh
 pipx install ai-dev-workspace
-cd ~/code/myproject && git switch -c fix-auth-refresh   # the branch is the task
+cd ~/code/myproject &&
+git switch -c fix-auth-refresh &&
 ws start
 ```
+
+The branch is the task. If the branch already exists, leave out `-c`.
 
 *Without pipx:* create a private environment in `~/.ws`. This stops without changing anything if `~/.ws` already exists. Add `~/.ws/bin` to your `PATH` after the command succeeds.
 
