@@ -4,10 +4,11 @@ import argparse
 import importlib.machinery
 import importlib.util
 import json
+import os
 from pathlib import Path
 import re
 import sys
-from urllib.error import HTTPError, URLError
+import time
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
@@ -32,11 +33,17 @@ DOCS = ('README.md', 'llms.txt', 'llms-full.txt')
 # For a final version, main must not still read as a pre-release (missed after 0.2.0; RELEASE-CHECKLIST section C).
 PRE_RELEASE_DOCS = DOCS + ('docs/ROADMAP.md', 'docs/SETUP.md', 'docs/TUTORIAL.md', 'docs/guides/share-memory-claude-code-codex.md')
 PRE_RELEASE_WORDING = re.compile(r"""public beta|in the beta\b|--pip-args=['"]?--pre\b|pip install --pre\b""", re.I)
+# A badge that asks PyPI for the version stays old for hours (shields.io CDN), so README carries it in the address.
+VERSION_BADGE = 'https://img.shields.io/badge/pypi-v{}-blue'
+RETRY_SECONDS = 300
 LIVE_LABEL = re.compile(r'Live-checked on ((?:beta\.\d+|\d+\.\d+\.\d+)(?: \([^\n)]*\))?)', re.I)
 
 
 def fetch_json(url):
     request = Request(url, headers={'User-Agent': 'ai-dev-workspace-release-verify/1'})
+    token = os.environ.get('GH_TOKEN')
+    if token and url.startswith('https://api.github.com/'):  # avoids the shared limit of anonymous calls; never follows a redirect
+        request.add_unredirected_header('Authorization', 'Bearer ' + token)
     with urlopen(request, timeout=15) as response:
         return json.loads(response.read().decode('utf-8'))
 
@@ -55,6 +62,14 @@ def pypi_to_tag_version(version):
     if not match:
         raise ValueError('version must use the PyPI form, for example 0.1.0b7 or 0.2.0')
     return match.group(1) + '-beta.' + match.group(2)
+
+
+def tag_to_pypi_version(tag):
+    """GitHub tag to the PyPI version: v0.1.0-beta.7 -> 0.1.0b7; v0.2.0 -> 0.2.0."""
+    match = re.fullmatch(r'v(\d+\.\d+\.\d+)(?:-beta\.(\d+))?', tag if isinstance(tag, str) else '')
+    if not match:
+        raise ValueError('no release tag of the form vX.Y.Z or vX.Y.Z-beta.N (found ' + str(tag) + ')')
+    return match.group(1) + ('b' + match.group(2) if match.group(2) else '')
 
 
 def manifest_versions(data, kind):
@@ -102,6 +117,9 @@ def verify(version, fetch_json=fetch_json, fetch_text=fetch_text,
             detail = check(text)
             if detail:
                 stale.append(label + ': ' + detail)
+            badge = VERSION_BADGE.format(version)
+            if label == 'README.md' and badge not in text:
+                stale.append(label + ': version badge does not name ' + version + ' (expected ' + badge + ')')
             labels = sorted(set(LIVE_LABEL.findall(text)), key=str.lower)
             if labels:
                 notices.append(label + ' plugin live-check label: ' + ', '.join(labels))
@@ -155,9 +173,11 @@ def verify(version, fetch_json=fetch_json, fetch_text=fetch_text,
 
     try:
         status, output = video_check(version)
+        detail = ' '.join(output.split())
         if status:
-            detail = ' '.join(output.split())
             stale.append('Videos: ' + (detail or 'scripts/make-video --release-check failed'))
+        elif detail.startswith('newest videos:'):
+            notices.append(detail)
     except Exception as error:
         stale.append('Videos: unable to verify (' + str(error).replace('\n', ' ') + ')')
     return stale, notices
@@ -169,24 +189,53 @@ def run_video_check(version, fetch_data, fetch_file):
     spec = importlib.util.spec_from_loader(loader.name, loader)
     module = importlib.util.module_from_spec(spec)
     loader.exec_module(module)
-    problems = module.release_check(fetch_data('docs/video/videos.json'), version, fetch_file)
-    return (1 if problems else 0), '\n'.join(problems)
+    data = fetch_data('docs/video/videos.json')
+    problems = module.release_check(data, version, fetch_file)
+    if problems:
+        return 1, '\n'.join(problems)
+    return 0, module.video_note(data, version)
 
 
-def main(argv=None):
+def parse_wait(text):
+    match = re.fullmatch(r'(\d+)([smh])', text)
+    if not match:
+        raise argparse.ArgumentTypeError('use a number and s, m or h, for example 30m')
+    return int(match.group(1)) * {'s': 1, 'm': 60, 'h': 3600}[match.group(2)]
+
+
+def main(argv=None, check=verify, fetch_json=fetch_json, sleep=time.sleep, clock=time.monotonic):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('version', help='PyPI version, e.g. 0.1.0b7 or 0.2.0')
+    parser.add_argument('version', nargs='?',
+                        help='PyPI version, e.g. 0.1.0b7 or 0.2.0 (default: the latest GitHub release)')
+    parser.add_argument('--wait', type=parse_wait, default=0, metavar='TIME',
+                        help='check again every 5 minutes until all is current or TIME (e.g. 30m) is over')
     args = parser.parse_args(argv)
-    try:
-        stale, notices = verify(args.version)
-    except ValueError as error:
-        parser.error(str(error))
+    version, deadline = args.version, clock() + args.wait
+    while True:
+        notices = []
+        try:
+            if version is None:
+                tag = fetch_json(RELEASE_URL).get('tag_name')
+                version = tag_to_pypi_version(tag)
+                print('info: checking ' + version + ' (latest GitHub release ' + tag + ')')
+            stale, notices = check(version)
+        except Exception as error:
+            if args.version is not None and isinstance(error, ValueError):
+                parser.error(str(error))
+            stale = ['could not check the latest GitHub release (' + str(error).replace('\n', ' ') + ')']
+        remaining = deadline - clock()
+        if not stale or remaining <= 0:
+            break
+        pause = min(RETRY_SECONDS, remaining)
+        print('waiting: ' + str(len(stale)) + ' not current yet; checking again in ' +
+              str(int(pause)) + ' seconds', flush=True)
+        sleep(pause)
     for line in stale:
         print('stale: ' + line)
     for line in notices:
         print('info: ' + line)
     if not stale:
-        print('release surfaces are current for ' + args.version)
+        print('release surfaces are current for ' + version)
     return 1 if stale else 0
 
 

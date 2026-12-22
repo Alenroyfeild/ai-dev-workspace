@@ -5,7 +5,9 @@
 These recordings are labelled by their edition; older examples are not evidence of a new release or a new signed-in assistant run.
 
 <!-- videos:start -->
-### Watch (videos for 0.3.0)
+### Watch
+
+A version in a video title is the release it was recorded with; titles without one are from earlier releases.
 
 - [Watch the 2-minute explainer](https://youtu.be/sfcBNSELq-8)
 - [Under the hood: real commands, real output](https://youtu.be/ZmwwgYzZUJY)
@@ -15,9 +17,9 @@ These recordings are labelled by their edition; older examples are not evidence 
 
 ## Rendering
 
-Before recording, the maintainer supplies an isolated venv with the released version being recorded (currently 0.1.0b7):
+Before recording, the maintainer supplies an isolated venv with the released version being recorded (replace VERSION, for example 0.4.1):
 `python3 -m venv /tmp/video-venv`, then
-`/tmp/video-venv/bin/python -m pip install ai-dev-workspace==0.1.0b7`.
+`/tmp/video-venv/bin/python -m pip install ai-dev-workspace==VERSION`.
 The renderer never installs anything. Use `--ws-python /tmp/video-venv/bin/python`:
 
 ```sh
@@ -37,6 +39,6 @@ Rules:
 Steps:
 1. Re-render after the release is tagged, so the videos match the published package.
 2. Upload (maintainer), then paste the URLs into a new `videos.json` entry for the version and set `"latest"`.
-3. Run `scripts/make-video --links`. It rewrites the `<!-- videos:start -->` blocks in docs/video/README.md and docs/TUTORIAL.md (a test fails if they drift).
-4. Run `scripts/make-video --release-check <version>`. It exits 1 and lists what is missing until the edition, the explainer and the video guide links are all in place.
+3. Run `scripts/make-video --links`. It rewrites the marked video blocks in docs/video/README.md and docs/TUTORIAL.md (a test fails if they drift).
+4. Run `scripts/make-video --release-check <version>`. It exits 1 and lists what is missing until the newest edition, its explainer and the video guide links are all in place. A release without its own videos passes and is reported as `newest videos: X`.
 5. Earlier editions stay in `videos.json` and appear under "Earlier editions".

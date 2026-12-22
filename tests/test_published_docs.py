@@ -24,6 +24,12 @@ class PublishedDocsTests(unittest.TestCase):
                 self.assertNotRegex(text, pattern)
         self.assertIn(f'v{PUBLISHED_VERSION} on PyPI', (ROOT / 'README.md').read_text())
 
+    def test_readme_badge_names_the_same_version_as_the_text(self):
+        # A badge that asks PyPI for the version was served six hours old after 0.4.1.
+        text = (ROOT / 'README.md').read_text(encoding='utf-8')
+        self.assertNotIn('img.shields.io/pypi/v', text)
+        self.assertEqual(re.findall(r'img\.shields\.io/badge/pypi-v([0-9][0-9a-z.]*)-blue', text), [PUBLISHED_CANONICAL])
+
     def test_pypi_readme_passes_the_final_release_metadata_gate(self):
         text = (ROOT / 'README.md').read_text().casefold()
         self.assertNotIn(f'coming in {PUBLISHED_BETA}'.casefold(), text)

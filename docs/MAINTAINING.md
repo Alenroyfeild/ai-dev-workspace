@@ -41,14 +41,15 @@ The release workflow uses two promotion steps and tags the merge commit on `main
    - Bump version in `kit.json`, `server.json` (2 fields), the five plugin manifests (`.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json`, `.codex-plugin/plugin.json`, `.cursor-plugin/plugin.json`, `.cursor-plugin/marketplace.json`), and `tests/test_packaging.py`.
    - Save this release's record corpus under `tests/fixtures/records/v<version>/` (see `docs/UPGRADE-CHECK.md`).
    - Add a video script per `### New` feature under `docs/video/`; make README and `llms.txt`/`llms-full.txt` name each new feature (a `## Released in beta.N` section, or `## Released in X.Y.Z` for a final release, and every backticked `ws` command from New in README), enforced by `tests/test_release_sync.py`.
-   - Update documentation: add new capabilities to `docs/ROADMAP.md` under "Available in the beta", update `docs/CLIENT-VERIFICATION.md` to `## beta.N release coverage` (`## X.Y.Z release coverage` for a final release), and update preview labels in `docs/SETUP.md` and `docs/DISCOVERY.md` to `Preview in beta.N` (`Preview in X.Y.Z`). For a final version only the last beta's labels (the highest `## X.Y.Z-beta.N` heading in `CHANGELOG.md`) stay valid as the previous release; older or newer beta labels are errors.
+   - `scripts/release-prep <version>` makes the version bumps and fragment folding above, and moves the `docs/CLIENT-VERIFICATION.md` coverage heading and its "not repeated for" version. It then prints what is left to a person, with file names.
+   - Update documentation: add new capabilities to `docs/ROADMAP.md` under "Available in the beta", check the text under `## beta.N release coverage` (`## X.Y.Z release coverage` for a final release) in `docs/CLIENT-VERIFICATION.md`, and update preview labels in `docs/SETUP.md` and `docs/DISCOVERY.md` to `Preview in beta.N` (`Preview in X.Y.Z`). For a final version only the last beta's labels (the highest `## X.Y.Z-beta.N` heading in `CHANGELOG.md`) stay valid as the previous release; older or newer beta labels are errors.
    - Run the full test suite in a temp HOME and `scripts/release-smoke` on the built wheel. Open the RC PR to `dev` and merge once peer-reviewed and CI is green.
 
 2. **Dating PR to `dev`:**
    - Run `scripts/release-prep <version> --date YYYY-MM-DD` for the mechanical edits; it prints the steps that remain.
    - Freeze `dev`.
    - Open a PR that replaces `## <version> (Unreleased)` with `## <version> (<YYYY-MM-DD>)` in `CHANGELOG.md` and moves the published-version text (next bullet).
-   - In the same PR, move all published-version text to the new version: README `v<version> on PyPI`, `llms.txt` and `llms-full.txt` `published <canonical-version>`, the `docs/DISCOVERY.md` PyPI link and `PUBLISHED_VERSION` in `tests/test_published_docs.py`. The tagged tree is what PyPI and GitHub show, so this cannot wait until after the upload.
+   - In the same PR, move all published-version text to the new version: README `v<version> on PyPI`, `llms.txt` and `llms-full.txt` `published <canonical-version>`, the `docs/DISCOVERY.md` PyPI link and `PUBLISHED_VERSION` in `tests/test_published_docs.py`, plus the README version badge. The tagged tree is what PyPI and GitHub show, so this cannot wait until after the upload.
    - Verify `changelog.d/` contains only `README.md`.
    - Merge to `dev` after review and green CI.
 
@@ -81,14 +82,16 @@ The release workflow uses two promotion steps and tags the merge commit on `main
    - The namespace is case-sensitive and each version can be published only once; a 400 duplicate-version means it is already published.
 
 8. **Release-surface verification:**
-   - Run `scripts/release-verify <canonical-version>` (`0.1.0b7` for a beta, `0.2.0` for a final release) after publication surfaces have been updated. This read-only check compares the latest PyPI release, latest non-draft GitHub Release, latest MCP Registry version, all package/plugin manifests on `main`, and README/LLMS version text on `main`.
+   - Run `scripts/release-verify <canonical-version>` (`0.1.0b7` for a beta, `0.2.0` for a final release) after publication surfaces have been updated. Without a version it checks the latest GitHub release and says which one. This read-only check compares the latest PyPI release, latest non-draft GitHub Release, latest MCP Registry version, all package/plugin manifests on `main`, and README/LLMS version text on `main`, including the README version badge.
+   - Right after a release, `scripts/release-verify --wait 30m` checks again every 5 minutes until everything is current or the time is over.
+   - The README PyPI badge is a static `badge/pypi-v<version>-blue` address that `release-prep` moves: a badge that asks PyPI stays at the old version for up to six hours (shields.io CDN), a new address cannot.
    - A stale surface exits nonzero and prints one line naming each mismatch. Plugin `Live-checked on beta.N` (or `X.Y.Z`) labels are informational; do not change them without a live plugin check.
-   - The video release check is included. Run this step again after step 9 if videos were not ready yet.
+   - The video release check is included. A release without videos of its own passes while the newest edition is older, and prints `newest videos: X` as information.
 
 9. **Videos after PyPI:**
    - Owner: maintainer. Complete this post-tag follow-up within 3 days of the tag.
    - Record and upload a short per `### New` feature (scripts in `docs/video/`, written in the RC PR), add the edition to `docs/video/videos.json`, then run `scripts/make-video --links`.
-   - `scripts/make-video --release-check <canonical-version>` must exit 0.
+   - `scripts/make-video --release-check <canonical-version>` must exit 0. It also exits 0 when `videos.json` `latest` is older than the release, so check that it no longer prints `newest videos:`.
 
 10. **Plugin live check:**
    - Owner: maintainer. Complete this post-tag follow-up within 3 days of the tag.
@@ -100,10 +103,23 @@ The release workflow uses two promotion steps and tags the merge commit on `main
    - The full pre/release/post list lives in the coordination repo's release checklist; tick every item with evidence.
 
 12. **If PyPI failed or was delayed:** verify the target release and both expected artifact hashes on PyPI first. If publication is not complete, keep the GitHub Release draft and do not publish to the MCP Registry. If main already contains the dating changes, open a reviewed documentation correction that restores the last verified published version and removes every claim that the candidate shipped:
-   - In `README.md` and `docs/DISCOVERY.md`, restore current-version copy, installation links and PyPI metadata references to the last verified release. Restore the matching `PUBLISHED_VERSION` baseline in `tests/test_published_docs.py`.
+   - In `README.md` and `docs/DISCOVERY.md`, restore current-version copy, the version badge, installation links and PyPI metadata references to the last verified release. Restore the matching `PUBLISHED_VERSION` baseline in `tests/test_published_docs.py`.
    - In both `llms.txt` and `llms-full.txt`, restore the Stable published-version labels and remove or move the candidate's “Released in” section out of the published history.
    - In `docs/ROADMAP.md`, move the candidate back to “in release candidate” and use the matching changelog link. In `CHANGELOG.md`, restore the candidate's “Unreleased” heading and keep its notes. In `docs/CLIENT-VERIFICATION.md`, remove the implication that candidate coverage describes a live release; retain the actual verification evidence.
    - Run the release recovery docs test to catch other recognized publication claims; search for the candidate version and review every remaining public reference. Keep the code and version manifests at the candidate version. Do not move or reuse a tag, delete uploaded artifacts, or mark any distribution as live during recovery. Fix or retry publication through the owner-approved release procedure, and restore publication copy only after the expected artifacts are verified.
+
+### Release watch
+
+`.github/workflows/release-watch.yml` runs `scripts/release-verify` when a release is published (waiting up to 30 minutes), once a day and by hand (`gh workflow run release-watch.yml`), both waiting up to 10 minutes. It only reads, has no secrets and does not run in forks. The schedule and the manual run start working once the file is on `main`; the release trigger uses the file in the tagged commit.
+
+When a run fails, GitHub mails the owner. Open the run log and take each `stale:` line:
+
+- PyPI, GitHub Release or MCP Registry: finish steps 5-7. A release run fails if the MCP Registry is not published within the 30 minutes.
+- A manifest or a file on `main`: fix it in a PR and land it on `main` (steps 2, 3 and 11). Between the dating promotion and the published release, the daily run fails because `main` already names the next version; no action is needed then.
+- Videos: run `scripts/make-video --links` and land the change.
+- `unable to verify` or `could not check`: a network or rate-limit problem; run the workflow again.
+
+Then run `scripts/release-verify` again, or the workflow by hand, until it passes.
 
 **Landing:** merge a PR only at 7/7 checks, with `gh pr merge <n> --merge --match-head-commit <reviewed sha>`. Land one PR at a time and wait for each post-merge CI before the next.
 
@@ -125,9 +141,9 @@ Run `scripts/release-smoke` (stdlib, offline, throwaway HOME) on the final candi
 | `changelog.d/*` | Fragment files deleted, keeping only `README.md` | RC PR / Dating PR | `tests/test_release_sync.py` |
 | `tests/fixtures/records/v<version>/` | Record corpus generated for release version | RC PR | `tests/test_release_sync.py`, `tests/test_record_corpus.py` |
 | `docs/ROADMAP.md` | New features added under "Available in the beta" | RC PR | `tests/test_release_sync.py` |
-| `docs/CLIENT-VERIFICATION.md` | Release coverage heading updated to `beta.N release coverage` (`X.Y.Z release coverage` for a final release) | RC PR | `tests/test_release_sync.py` |
+| `docs/CLIENT-VERIFICATION.md` | Release coverage heading updated to `beta.N release coverage` (`X.Y.Z release coverage` for a final release); `release-prep` moves it, a person checks the text under it | RC PR | `tests/test_release_sync.py` |
 | `docs/SETUP.md`, `docs/DISCOVERY.md` | Preview labels updated to `Preview in beta.N` (`Preview in X.Y.Z`) | RC PR | `tests/test_release_sync.py` |
-| `README.md` | Update PyPI version string `v<version> on PyPI`; name each new `ws` command and feature | Dating PR (features: RC PR) | `tests/test_published_docs.py`, `tests/test_release_sync.py` |
+| `README.md` | Update PyPI version string `v<version> on PyPI` and the `pypi-v<canonical-version>-blue` badge; name each new `ws` command and feature | Dating PR (features: RC PR) | `tests/test_published_docs.py`, `tests/test_release_sync.py` |
 | `llms.txt`, `llms-full.txt` | Update `published <canonical-version>`; add `## Released in beta.N` (`## Released in X.Y.Z` for a final release) | Dating PR (section: RC PR) | `tests/test_published_docs.py`, `tests/test_release_sync.py` |
 | `docs/DISCOVERY.md` | Update PyPI link to release version | Dating PR | `tests/test_published_docs.py` |
 | `tests/test_published_docs.py` | Bump `PUBLISHED_VERSION` constant | Dating PR | `tests/test_release_sync.py` (release mode) |

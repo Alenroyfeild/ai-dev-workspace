@@ -36,7 +36,8 @@ def build_fixture(root):
         'CHANGELOG.md': '# Changelog\n\n## 0.2.0 (2026-01-01)\n\nOld summary.\n\n### New\n\n- Old bullet.\n',
         'changelog.d/README.md': 'Fragments.\n',
         'tests/test_packaging.py': PACKAGING_TEST,
-        'README.md': 'Intro.\n\n`pkg` is pre-1.0 (v0.2.0 on PyPI).\n',
+        'README.md': ('[![PyPI version](https://img.shields.io/badge/pypi-v0.2.0-blue)](https://pypi.org/)\n\n'
+                      '`pkg` is pre-1.0 (v0.2.0 on PyPI).\n'),
         'llms.txt': '## Stable - published 0.2.0\n',
         'llms-full.txt': '## Stable - published 0.2.0\n',
         'docs/DISCOVERY.md': ('The published 0.2.0 package metadata.\n'
@@ -120,6 +121,7 @@ class ReleasePrepTests(unittest.TestCase):
         self.assertIn('## 9.9.0 (2030-01-02)\n', changelog)
         self.assertNotIn('(Unreleased)', changelog.split(f'## {OLD}')[0])
         self.assertIn('v9.9.0 on PyPI', (self.root / 'README.md').read_text(encoding='utf-8'))
+        self.assertIn('/badge/pypi-v9.9.0-blue', (self.root / 'README.md').read_text(encoding='utf-8'))
         for name in ('llms.txt', 'llms-full.txt'):
             text = (self.root / name).read_text(encoding='utf-8')
             self.assertIn('published 9.9.0', text)
@@ -138,6 +140,37 @@ class ReleasePrepTests(unittest.TestCase):
         self.assertIn('published 9.9.0b2', (self.root / 'llms.txt').read_text(encoding='utf-8'))
         self.assertIn('ai-dev-workspace/9.9.0b2/', (self.root / 'docs/DISCOVERY.md').read_text(encoding='utf-8'))
         self.assertIn('v9.9.0-beta.2 on PyPI', (self.root / 'README.md').read_text(encoding='utf-8'))
+        self.assertIn('/badge/pypi-v9.9.0b2-blue', (self.root / 'README.md').read_text(encoding='utf-8'))
+
+    def test_rc_mode_moves_the_client_verification_version_texts(self):
+        path = self.root / 'docs/CLIENT-VERIFICATION.md'
+        path.write_text('## 0.2.0 release coverage\n\nThe check was not repeated for 0.2.0.\n'
+                        'The hook added in 0.2.0 is fixture-tested.\n', encoding='utf-8')
+        result = self.run_prep(VERSION)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(path.read_text(encoding='utf-8'),
+                         '## 9.9.0 release coverage\n\nThe check was not repeated for 9.9.0.\n'
+                         'The hook added in 0.2.0 is fixture-tested.\n')
+        self.assertIn('  docs/CLIENT-VERIFICATION.md\n', result.stdout)
+
+    def test_to_do_lists_name_the_files_left_to_a_person(self):
+        rc = self.run_prep(VERSION).stdout.split('Manual steps that remain:')[1]
+        for name in ('README.md', 'llms.txt', 'docs/ROADMAP.md', 'docs/CLIENT-VERIFICATION.md',
+                     'docs/SETUP.md', 'docs/DISCOVERY.md', 'docs/video/'):
+            self.assertIn(name, rc)
+        dated = self.run_prep(VERSION, '--date', '2030-01-02').stdout.split('Manual steps that remain:')[1]
+        for text in ('Live-checked', 'README.md', 'llms-full.txt', 'docs/CLIENT-VERIFICATION.md',
+                     'docs/video/videos.json', 'docs/ROADMAP.md', 'scripts/release-verify --wait 30m'):
+            self.assertIn(text, dated)
+
+    def test_date_mode_refuses_a_readme_without_the_version_badge(self):
+        self.assertEqual(self.run_prep(VERSION).returncode, 0)
+        (self.root / 'README.md').write_text('`pkg` is pre-1.0 (v0.2.0 on PyPI).\n', encoding='utf-8')
+        before = tree_hashes(self.root)
+        result = self.run_prep(VERSION, '--date', '2030-01-02')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('pypi-v0.2.0-blue', result.stderr)
+        self.assertEqual(tree_hashes(self.root), before)
 
     def test_refuses_version_not_greater(self):
         before = tree_hashes(self.root)
