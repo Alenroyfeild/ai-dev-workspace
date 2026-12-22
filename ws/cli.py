@@ -293,9 +293,10 @@ def harness_prompt(prompt):
 
 
 def waiting_on_background(payload):
-    """True when Claude's Stop input lists in-flight background tasks or scheduled wakeups."""
-    return any(isinstance(entries, list) and any(isinstance(entry, dict) for entry in entries)
-               for entries in (payload.get('background_tasks'), payload.get('session_crons')))
+    """True when Claude's Stop input lists a background task or a one-time wakeup; a recurring cron is not waiting."""
+    tasks, crons = payload.get('background_tasks'), payload.get('session_crons')
+    return (isinstance(tasks, list) and any(isinstance(entry, dict) for entry in tasks)
+            or isinstance(crons, list) and any(isinstance(entry, dict) and entry.get('recurring') is False for entry in crons))
 
 
 def claude_tool_uses(transcript_path):
@@ -1103,7 +1104,8 @@ def _main(argv=None):
                 if payload.get('hook_event_name') == 'Stop':
                     uses = claude_tool_uses(payload.get('transcript_path'))
                     idle = uses == []
-                    if waiting_on_background(payload): message = core.repeat_guard(root)  # not done yet: ask at a later stop
+                    if waiting_on_background(payload) and core.saved_recently(root, core.sole_local_claim(root)):
+                        message = core.repeat_guard(root)  # not done yet and saved lately: ask at a later stop
                     else: message = message or unrecorded_work(root, uses or [])
                     out({'decision': 'block', 'reason': message} if message and not payload.get('stop_hook_active') and not idle else {})
                 elif payload.get('hook_event_name') == 'PreCompact' and message:

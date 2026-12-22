@@ -179,6 +179,16 @@ class PasteGuardTests(unittest.TestCase):
                 self.assertEqual((code, stdout, stderr), (0, '{}\n', ''))
         self.assertFalse(list((self.root / '.ws/inbox').glob('*.log')))
 
+    def test_wrapper_shapes_seen_in_real_sessions_pass(self):
+        report = 'finding\n' * 200
+        prompts = (f'<task-notification>\n<task-id>a1</task-id>\n<result>{report}</result>\n</task-notification>',
+                   f'<agent-message from="builder">\n{report}</agent-message>',
+                   f'Another Claude session sent a message:\n<agent-message from="builder">\n{report}</agent-message>')
+        for prompt in prompts:
+            with self.subTest(prompt=prompt[:60]):
+                code, stdout, stderr = self.invoke_hook('claude', {'hook_event_name': 'UserPromptSubmit', 'prompt': prompt})
+                self.assertEqual((code, stdout, stderr), (0, '{}\n', ''))
+
     def test_large_pastes_that_only_mention_a_wrapper_are_still_blocked(self):
         log = 'error line\n' * 200
         prompts = (log,
