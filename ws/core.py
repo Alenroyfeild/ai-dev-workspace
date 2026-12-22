@@ -2828,6 +2828,23 @@ def _task_git(root, task_id, *args, meta=None):
 
 
 _COMMON_DIRS = {}
+_SPELLINGS = []  # one name per folder met in this process
+
+
+def _same_folder(a, b):
+    """One folder, also when the disk ignores upper and lower case and the two paths are written differently."""
+    if os.path.normcase(str(a)) == os.path.normcase(str(b)): return True
+    try: return os.path.samefile(a, b)
+    except (OSError, ValueError): return False
+
+
+def _one_spelling(path):
+    """The same name for the same folder, so names can be compared: macOS opens `~/Apps` for `~/apps`, and Git, the shell
+    and a list written by hand may each spell it differently."""
+    if path in _SPELLINGS: return path
+    known = next((p for p in _SPELLINGS if _same_folder(p, path)), None)
+    if known is None: _SPELLINGS.append(path)
+    return known or path
 
 
 def _common_dir(path):
@@ -2835,12 +2852,12 @@ def _common_dir(path):
     key = str(path)
     if key not in _COMMON_DIRS:  # fixed for a path, so read it once per process
         out = git_read(path, 'rev-parse', '--git-common-dir').strip()
-        _COMMON_DIRS[key] = str((Path(path) / out).resolve()) if out else ''
+        _COMMON_DIRS[key] = _one_spelling(str((Path(path) / out).resolve())) if out else ''
     return _COMMON_DIRS[key]
 
 
 def _same_dir(a, b):
-    return bool(a) and os.path.normcase(a) == os.path.normcase(b)
+    return bool(a) and _same_folder(a, b)
 
 
 def _task_common(root, task_id, declared):
@@ -2872,7 +2889,7 @@ def task_checkout(root, task_id, meta, here=None):
 def _repository_of(path):
     """What names the repository holding path: its Git common dir, else the folder itself."""
     top = checkout_top(path)
-    return os.path.normcase((top and _common_dir(top)) or str(path))
+    return os.path.normcase((top and _common_dir(top)) or _one_spelling(str(path)))
 
 
 def several_repositories(root):
@@ -2929,17 +2946,10 @@ def note_link(root, repo, linked=True):
     if not (root / 'workspace.json').is_file(): return
     with lock(root):
         old = _linked_notes(root)
-        new = [p for p in old if os.path.normcase(p) != os.path.normcase(str(repo))] + ([str(repo)] if linked else [])
+        new = [p for p in old if not _same_folder(p, repo)] + ([str(repo)] if linked else [])
         if sorted(new) == sorted(old): return
         (root / LINKED).parent.mkdir(parents=True, exist_ok=True)
         atomic_write(root / LINKED, json.dumps(sorted(new)) + '\n')
-
-
-def _same_folder(a, b):
-    """One folder, also when the disk ignores upper and lower case and the two paths are written differently."""
-    if os.path.normcase(str(a)) == os.path.normcase(str(b)): return True
-    try: return os.path.samefile(a, b)
-    except (OSError, ValueError): return False
 
 
 def _moved_here(root, here):
@@ -2947,7 +2957,7 @@ def _moved_here(root, here):
     try:
         repos, link = [repo_path(root, r) for r in config(root).get('repos', [])], here / '.ws-start.json'
         if link.is_symlink() or not link.is_file() or all(r.is_dir() for r in repos): return False
-        if any(checkout_top(r) == here for r in repos if r.is_dir()): return False  # listed itself, so not the moved one
+        if any(_same_folder(checkout_top(r) or r, here) for r in repos if r.is_dir()): return False  # listed itself, so not the moved one
         return Path(json.loads(retry_file_access(link.read_text, encoding='utf-8-sig'))['workspace']).resolve() == root.resolve()
     except (WsError, OSError, ValueError, KeyError, TypeError, RuntimeError, RecursionError): return False
 
@@ -3150,7 +3160,7 @@ class _Elsewhere:
                 self.seen[repo] = _repository_of(declared) != self.here
                 return self.seen[repo]
             theirs = _task_common(self.root, task_id, declared)  # a removed worktree, known per task
-            if theirs: return os.path.normcase(theirs) != self.here
+            if theirs: return not _same_folder(theirs, self.here)
             return not any(_repository_of(r) == self.here for r in self.repos if r in declared.parents)
         except (WsError, OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError):
             return False
@@ -3167,7 +3177,7 @@ def _on_current_branch(root, task, elsewhere=None, meta=None):
     try:  # cwd in another worktree of the task's repo: that checkout's branch is the one that counts
         repo = (meta if meta is not None else task_read(root, task['id'], ['Objective'])['meta']).get('repo')
         theirs = _task_common(root, task['id'], repo_path(root, repo)) if repo else ''
-        if theirs and theirs == _common_dir(Path.cwd()):
+        if theirs and _same_dir(theirs, _common_dir(Path.cwd())):
             return current_branch(Path.cwd()) == task['branch']
     except (WsError, OSError, ValueError, subprocess.SubprocessError): pass
     current = _task_git(root, task['id'], 'symbolic-ref', '--quiet', '--short', 'HEAD', meta=meta).strip()

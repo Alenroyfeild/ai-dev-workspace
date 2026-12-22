@@ -165,6 +165,23 @@ class TaskProofTests(unittest.TestCase):
         for folder in (self.a, self.tmp / 'wt'): self.check(folder, True)
         self.refused(self.repo('b'), 'is not in the workspace')
 
+    def test_two_repositories_listed_in_other_letters_keep_their_own_tasks(self):
+        listed, b = [self.tmp / 'A', self.tmp / 'B'], self.repo('b')
+        if not listed[0].exists(): self.skipTest('this disk tells upper and lower case apart')
+        config = self.mem / 'workspace.json'
+        data = json.loads(config.read_text(encoding='utf-8'))
+        config.write_text(json.dumps(dict(data, repos=[str(path) for path in listed])), encoding='utf-8')
+        record = self.mem / 'vault' / 'Tasks' / f'{self.task}.md'
+        record.write_text(record.read_text(encoding='utf-8').replace(str(self.a), str(listed[0])), encoding='utf-8')
+        self.git(b, 'worktree', 'add', '-q', '-b', 'side', str(self.tmp / 'wt-b'))
+        before = record.read_bytes()
+        for folder in (b, self.tmp / 'wt-b', listed[1]):
+            self.assertNotIn(TEXT, self.ok(self.ws(folder, 'brief')))
+            self.ok(self.ws(folder, 'remember', f'Only for {folder.name}'))
+            self.assertEqual(record.read_bytes(), before)
+        self.git(self.a, 'worktree', 'add', '-q', '--detach', str(self.tmp / 'wt-a'))
+        for folder in (self.a, listed[0]): self.assertIn(TEXT, self.ok(self.ws(folder, 'brief')))
+
     def test_a_new_clone_in_other_letters_is_refused_too(self):
         self.a.rename(self.tmp / 'original')
         self.git(self.tmp, 'clone', '-q', str(self.tmp / 'original'), str(self.tmp / 'A'))
