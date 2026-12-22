@@ -59,6 +59,7 @@ Without a task ID, `ws` now shows and saves a task only where the repository is 
 - The new Windows hooks have not been tried by a person on a real computer without Git Bash. The Claude Code plugin's own hooks still need Git for Windows.
 - In a script that uses `redis-cli -a`, `ws check` also hides a later `-a` value of another command.
 - `ws check` still saves a secret value that starts with `-`, and secrets that an older version saved stay in your notes.
+- With many worktrees set up in one workspace, the hooks at session start and after each answer take longer, because `ws` asks Git once per worktree. With 25 worktrees on a Mac the hook after an answer took 0.5 seconds instead of 0.2; Windows was not measured.
 - The task is chosen once per command: if you switch branches during a long `ws check`, the result goes to the task from the start.
 - Secret hiding is best-effort. The gaps of this release's redaction fixes are listed under Fixed.
 - The Claude Code plugin's live check dates from beta.7 and was not repeated for 0.4.2.
