@@ -650,11 +650,12 @@ def replaced_edits(name, entry, old, new):
 
 def _stale_here(root, repo):
     """This repo's ws-written hooks point to a moved kit, so a plain rerun should refresh them."""
-    return any(Path(item['repo']).resolve() == repo.resolve() for item in stale_hooks(root)) or _other_kit_here(repo)
+    return any(Path(item['repo']).resolve() == repo.resolve() for item in stale_hooks(root)) or _outdated_here(repo)
 
 
-def _other_kit_here(repo):
-    """This repo's ws-written hooks run another installed copy (for example pipx, then uv tool): ws start moves them to this one."""
+def _outdated_here(repo):
+    """This repo's ws-written hooks run another installed copy (for example pipx, then uv tool), or are a Claude hook
+    exactly as an older ws wrote it, without the missing-ws guard: ws start rewrites them."""
     try: names = [n for n in load(repo)['files'] if n in HOOK_FILES]
     except (OSError, ValueError, core.WsError): return False
     mine = (core.KIT / 'bin/ws').resolve()
@@ -664,6 +665,7 @@ def _other_kit_here(repo):
         for command in _strings(data.get('hooks') if isinstance(data, dict) else None):
             parts = _ws_hook_parts(command)
             if parts and Path(parts[1]).name == 'ws' and Path(parts[1]).exists() and Path(parts[1]).resolve() != mine: return True
+            if parts and name == '.claude/settings.local.json' and command.endswith(('--hook', '--client claude', '--client "claude"')): return True
     return False
 
 

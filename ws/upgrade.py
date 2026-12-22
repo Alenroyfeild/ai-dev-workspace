@@ -44,7 +44,7 @@ def managed_command(command):
     """Our hook command, in the old `env WS_ROOT=<dir> python bin/ws ...` form or the portable
     `python bin/ws --workspace-root <dir> ...` form (Windows-safe)."""
     try:
-        parts = shlex.split(command, posix=not core.WINDOWS)  # posix splitting eats the backslashes of Windows paths
+        parts = shlex.split(core.MISSING_WS_GUARD.sub('', command), posix=not core.WINDOWS)  # posix splitting eats the backslashes of Windows paths
         if core.WINDOWS: parts = [p[1:-1] if len(p) > 1 and p[0] == p[-1] == '"' else p for p in parts]
         if parts[:1] == ['powershell.exe']: parts = core.encoded_hook_args(parts)
     except ValueError: return False

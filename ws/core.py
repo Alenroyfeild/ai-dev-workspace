@@ -936,9 +936,18 @@ def codebase_map(root, repo=None, allow_external=False):
     return {'repo': str(repo), 'path': path.relative_to(root).as_posix(), 'words': len(rendered.split())}
 
 
+MISSING_WS_GUARD = re.compile(r' \|\| \{ r=\$\?; \[ -f .+ \] \|\| exit 1; exit \$r; \}$')
+
+
+def hook_command(arguments, suffix, client):
+    """One hook command line. A removed ws makes python exit 2, which blocks Claude Code; the tail turns that into a warning (1)."""
+    if needs_encoded_launcher(arguments): return encoded_hook_command(arguments + suffix)
+    command = command_line(arguments) + ' ' + ' '.join(suffix)
+    return command + ' || { r=$?; [ -f ' + command_line(arguments[1:2]) + ' ] || exit 1; exit $r; }' if client == 'claude' else command
+
+
 def memory_hooks(root, client='claude'):
     arguments = [python_command(), str(KIT / 'bin/ws'), '--workspace-root', str(root)]
-    command = command_line(arguments)
     events = ('SessionStart',) if client == 'antigravity' else ('sessionStart', 'preCompact', 'stop', 'sessionEnd') if client == 'cursor' else ('SessionStart', 'PreCompress', 'AfterAgent', 'SessionEnd') if client == 'gemini' else ('SessionStart', 'PreCompact', 'Stop')
     prompt_event = {'claude': 'UserPromptSubmit', 'codex': 'UserPromptSubmit', 'cursor': 'beforeSubmitPrompt', 'gemini': 'BeforeAgent'}.get(client)
     result = {'hooks': {}}
@@ -946,12 +955,12 @@ def memory_hooks(root, client='claude'):
     for event in events:
         suffix = ['brief' if event.lower() == 'sessionstart' else 'nudge', '--hook'] + ([] if client == 'claude' else ['--client', client])
         hook = {'type': 'command', 'timeout': 10000 if client == 'gemini' else 10,
-                'command': encoded_hook_command(arguments + suffix) if needs_encoded_launcher(arguments) else command + ' ' + ' '.join(suffix)}
+                'command': hook_command(arguments, suffix, client)}
         result['hooks'][event] = [hook if client in ('cursor', 'vscode', 'antigravity') else {'hooks': [hook]}]
     if prompt_event:
         suffix = ['paste', '--hook', '--client', client]
         hook = {'type': 'command', 'timeout': 10000 if client == 'gemini' else 10,
-                'command': encoded_hook_command(arguments + suffix) if needs_encoded_launcher(arguments) else command + ' ' + ' '.join(suffix)}
+                'command': hook_command(arguments, suffix, client)}
         result['hooks'][prompt_event] = [hook if client == 'cursor' else {'hooks': [hook]}]
     return result
 
@@ -963,9 +972,9 @@ def pack_hooks(root, client):
     """Hooks for the opt-in guards, discipline and digest packs (repo setup only, so the kit fingerprint stays config-free)."""
     if client not in ('claude', 'codex', 'antigravity', 'gemini') or not (Path(root) / 'workspace.json').is_file(): return {}
     packs = config(root).get('packs', [])
-    def hook(*suffix):
-        arguments = [python_command(), str(KIT / 'bin/ws'), '--workspace-root', str(root), *suffix, '--hook', '--client', client]
-        return {'type': 'command', 'timeout': 10000 if client == 'gemini' else 10, 'command': encoded_hook_command(arguments) if needs_encoded_launcher(arguments) else command_line(arguments)}
+    def hook(name):
+        arguments = [python_command(), str(KIT / 'bin/ws'), '--workspace-root', str(root)]
+        return {'type': 'command', 'timeout': 10000 if client == 'gemini' else 10, 'command': hook_command(arguments, [name, '--hook', '--client', client], client)}
     result = {}
     if 'guards' in packs:  # Codex: every tool; the guard allows tools it cannot read
         result['BeforeTool' if client == 'gemini' else 'PreToolUse'] = [{'matcher': 'Bash|PowerShell|Write|Edit|MultiEdit|Monitor|NotebookEdit', 'hooks': [hook('guard')]} if client == 'claude' else {'matcher': 'run_shell_command|write_file|replace', 'hooks': [hook('guard')]} if client == 'gemini' else {'hooks': [hook('guard')]}]

@@ -144,7 +144,7 @@ class PasteGuardTests(unittest.TestCase):
                 handler = hooks[event][0] if client == 'cursor' else hooks[event][0]['hooks'][0]
                 command = handler['command']
                 self.assertIn(' paste --hook --client ' + client, command)
-                argv = shlex.split(command)
+                argv = shlex.split(core.MISSING_WS_GUARD.sub('', command))  # Claude's shell tail is not part of argv
                 if argv[0] == 'powershell.exe': argv = core.encoded_hook_args(argv)
                 payload = {'prompt': prompt, 'hook_event_name': event}
                 if client == 'cursor': payload['attachments'] = []

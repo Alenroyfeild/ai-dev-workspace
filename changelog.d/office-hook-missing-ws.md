@@ -1,0 +1,1 @@
+Fixed: if `ws` is uninstalled before `ws start --undo`, the hooks left for Claude Code now warn instead of blocking prompts, tool calls and stops; run `ws start` once in each repo to update older hooks.
