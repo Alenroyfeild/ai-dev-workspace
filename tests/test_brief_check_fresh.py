@@ -188,3 +188,42 @@ class BriefCheckFreshTests(Base):
         self.assertIn('Check passed (exit 0)', text)
         self.assertIn(self.RERUN, text)
         self.assertLessEqual(len(text.split()), core.BRIEF_WORDS + 5)  # plus the truncation line
+
+    # Found by Dot: the words kept for the warning pushed out what not to repeat, while the raw evidence text stayed.
+    DEAD_END = 'Never retry the raw request after a timeout; it created a duplicate transaction.'
+    RULES = ('Never reuse a fixture identifier after changing the database schema. Keep a distinct idempotency key for each test case and reset the test environment between independent runs.',
+             'Always keep request identifiers and recovery evidence local to the synthetic fixture. Record the exact failing condition and check the migration result before reopening any previously blocked task.')
+
+    def pressed_task(self, next_words, rules=2, dead_end=DEAD_END):
+        repo = self.setup_task()
+        core.checkpoint(self.root, 'CF-1', 'in_progress', ' '.join(['Write'] * next_words),
+                        notes={'Blockers': 'Wait for the fixture migration before testing.', 'Do not redo': dead_end})
+        for rule in self.RULES[:rules]: core.lesson_add(self.root, rule, always=True)
+        for name in ('one', 'two'): self.remember_words(38, name)
+        log = self.root / 'capture.jsonl'
+        log.write_text('\n'.join(json.dumps(row) for row in (
+            {'type': 'user', 'message': {'content': 'Correction: use the persisted outbox instead of direct retries; never repeat the duplicate write.'}},
+            {'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'name': 'Read'}, {'type': 'text', 'text': 'Next step: implement the alternate queue consumer.'}]}})), encoding='utf-8')
+        self.assertTrue(core.capture_decisions(self.root, str(log), 'claude', task_id='CF-1'))
+        (repo / 'a.py').write_text('edited\n')
+        text = core.brief(self.root, 'CF-1')
+        self.assertIn('older items: ws task show CF-1 --item', text)
+        for line in (self.RERUN, 'use the persisted outbox instead of direct retries', 'Next action: ' + ' '.join(['Write'] * next_words),
+                     'Blockers: Wait for the fixture migration before testing.', core.PLAN_WARNING):
+            self.assertIn(line, text)
+        self.assertLessEqual(len(text.split()), 194, text)
+        return text
+
+    def test_full_long_form_keeps_what_not_to_repeat_and_the_rules_whole(self):
+        text = self.pressed_task(15)
+        self.assertIn('Do not redo: ' + self.DEAD_END, text)
+        for rule in self.RULES: self.assertIn('Standing rule: ' + rule, text)
+
+    def test_what_not_to_repeat_is_shown_whole_or_named_never_silently_gone(self):
+        long = 'Never ' + ' '.join(f'retry{i}' for i in range(22)) + '.'
+        for next_words, dead_end in ((30, self.DEAD_END), (45, self.DEAD_END), (45, long)):
+            with self.subTest(next_words=next_words, words=len(dead_end.split())):
+                self.tearDown(); self.setUp()
+                text = self.pressed_task(next_words, dead_end=dead_end)
+                line = next((l for l in text.splitlines() if l.startswith('Do not redo:')), '')
+                self.assertIn(line, ('Do not redo: ' + dead_end, 'Do not redo: ' + core.DEAD_ENDS_SAVED), text)

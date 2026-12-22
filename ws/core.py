@@ -3506,6 +3506,7 @@ CAPTURE_CONSTRAINT_PREFIX = f'Captured last session (unverified): {CAPTURE_CONST
 # These fields hold the newest next step and corrections; lower-priority fields give way to them.
 PLAN_WARNING = 'Captured plan differs from saved checkpoint; verify before replacing.'
 CHECK_FRESH = 'Last passing check'  # how every line of _check_freshness starts
+DEAD_ENDS_SAVED = 'see the task record before retrying'  # when the entries themselves do not fit
 _MEMORY_INSTRUCTION_RE = re.compile(r'(?:Re-read [^\n]{1,40}? before acting\. )?(?:Re-read|Check what replaced) [^\n]{1,40}? before acting; if it contradicts this handoff, stop and ask\.')
 _BRIEF_PRIORITY = ('Memory check:', 'Next action:', 'Captured next step (unverified):', CAPTURE_CORRECTION_LABEL, CAPTURE_CONSTRAINT_PREFIX)
 
@@ -3530,7 +3531,7 @@ def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, i
     for index, (prefix, value, limit) in enumerate(fields):
         if value and (prefix in _BRIEF_PRIORITY or value == PLAN_WARNING):
             pending[index] = len(prefix.split()) + min(limit, len(value.split()))
-        elif not prefix and value.startswith(CHECK_FRESH) or prefix == 'Blockers:' and 0 < len(value.split()) <= 40:
+        elif not prefix and value.startswith(CHECK_FRESH) or prefix == 'Blockers:' and 0 < len(value.split()) <= 40 or prefix == 'Do not redo:' and value:
             late[index] = len(prefix.split()) + min(limit, len(value.split()))
     for index, (prefix, value, limit) in enumerate(fields):
         if not value: continue
@@ -3538,7 +3539,9 @@ def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, i
         value = plain_text(value) if prefix in verbatim else redact(strip_private(value))
         held = sum(pending.values())  # later priority fields keep their words, even from earlier ones
         if not (prefix.startswith('Task ') or prefix in ('Status:', 'Claim:', CAPTURE_CORRECTION_LABEL) or not prefix and index < 3):
-            held += sum(late.values())
+            # Rules, the next action and blockers stay whole; they leave "Do not redo" at least the words that name it.
+            named = len(('Do not redo: ' + DEAD_ENDS_SAVED).split()) if prefix in ('Standing rule:', 'Blockers:', *_BRIEF_PRIORITY) else budget
+            held += sum(min(words, named) if fields[at][0] == 'Do not redo:' else words for at, words in late.items())
         allowance = min(limit, max(0, remaining - held - len(prefix.split())))
         if not allowance:
             truncated = True; continue
@@ -3560,6 +3563,7 @@ def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, i
             if not clipped and verbatim[prefix]:
                 # Old records can hold a whole session in a single paragraph.
                 clipped = _capture_words(plain_text(verbatim[prefix]), allowance)
+            if not clipped and prefix == 'Do not redo:' and len(DEAD_ENDS_SAVED.split()) <= allowance: clipped = DEAD_ENDS_SAVED
         elif prefix == 'Imported context (unverified):':
             clipped = _imported_items(value, allowance)
         else:
@@ -3958,7 +3962,7 @@ def _brief_once(root, task_id=None, hint=False):
                ('Next action:', shown_next, 45),
                ('Repeated lesson:', lesson_rules.hint(root), 8),
                ('Blockers:', sections['Blockers'], 8),
-               ('Do not redo:', _dead_ends(sections, template), 32),
+               ('Do not redo:', dead_ends := _dead_ends(sections, template), 32),
                ('', plan_warning, 11),
                ('Captured next step (unverified):', captured_step, CAPTURED_STEP_WORDS),
                ('', fresh, 40)]
@@ -4011,7 +4015,7 @@ def _brief_once(root, task_id=None, hint=False):
         primary += [f for f in compact_fields if f[0] not in placed and (f[0] or f not in primary)]
         base = _bounded_brief(primary, verbatim={handoff_label: '',
             'Next action:': '', 'Blockers:': '', 'Do not redo:': '', CAPTURE_CORRECTION_LABEL: ''},
-            budget=155 + min(24, len(fresh.split())))  # the index below gives way to the check line
+            budget=min(181 - len(split_hint.split()), 155 + len(f'{dead_ends} {plan_warning} {fresh}'.split())))  # the index below gives way to these
         if latest and latest[1] not in base: latest = None
         candidates = [(i, item) for i, item in reversed(visible) if not latest or i != latest[0]]
         index = []
