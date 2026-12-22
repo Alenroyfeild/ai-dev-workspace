@@ -24,6 +24,24 @@ class PublishedDocsTests(unittest.TestCase):
                 self.assertNotRegex(text, pattern)
         self.assertIn(f'v{PUBLISHED_VERSION} on PyPI', (ROOT / 'README.md').read_text())
 
+    def test_pasted_shell_blocks_work_in_zsh_and_stop_on_a_failed_step(self):
+        # Interactive zsh, the Mac default, passes "# note" to the command; and ws must not run after a failed cd or git switch.
+        for path in [ROOT / 'README.md', *sorted((ROOT / 'docs').rglob('*.md'))]:
+            for block in re.findall(r'(?ms)^```(?:sh|bash|shell|zsh)\n(.*?)^```', path.read_text(encoding='utf-8')):
+                loose = step = ''  # loose: a line since the cd or switch that does not hand its failure on
+                for line in block.splitlines():
+                    with self.subTest(file=path.relative_to(ROOT).as_posix(), line=line):
+                        self.assertNotRegex(line, r'^\s*[^#\s].*\s#\s')
+                        self.assertFalse(loose and line.startswith('ws '), 'join the lines with &&: ' + loose)
+                    step = step or re.match(r'(cd|git switch|git worktree add) ', line)
+                    if step and line.strip() and not line.startswith('#') and not line.rstrip().endswith(('&&', '\\')): loose = loose or line
+
+    def test_readme_badge_names_the_same_version_as_the_text(self):
+        # A badge that asks PyPI for the version was served six hours old after 0.4.1.
+        text = (ROOT / 'README.md').read_text(encoding='utf-8')
+        self.assertNotIn('img.shields.io/pypi/v', text)
+        self.assertEqual(re.findall(r'img\.shields\.io/badge/pypi-v([0-9][0-9a-z.]*)-blue', text), [PUBLISHED_CANONICAL])
+
     def test_pypi_readme_passes_the_final_release_metadata_gate(self):
         text = (ROOT / 'README.md').read_text().casefold()
         self.assertNotIn(f'coming in {PUBLISHED_BETA}'.casefold(), text)
@@ -74,7 +92,7 @@ class PublishedDocsTests(unittest.TestCase):
 
     def test_release_labels_follow_the_candidate_changelog(self):
         # Each row may sit in the README (1.0 promise) or docs/EXPERIMENTAL.md, with the same label.
-        text = (ROOT / 'README.md').read_text() + '\n' + (ROOT / 'docs/EXPERIMENTAL.md').read_text()
+        text = (ROOT / 'README.md').read_text() + '\n' + (ROOT / 'docs/EXPERIMENTAL.md').read_text() + '\n' + (ROOT / 'docs/OVERVIEW.md').read_text()
         for name, label in (('Lesson promotion', 'Stable'), ('Skills packaging', 'Stable'),
                             ('`digest_file` MCP tool', 'Preview')):
             with self.subTest(feature=name):

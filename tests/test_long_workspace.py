@@ -45,8 +45,10 @@ class LongWorkspaceTests(unittest.TestCase):
                         WS_OFFLINE='1', PYTHONDONTWRITEBYTECODE='1', GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull)
         patch = mock.patch.dict(os.environ, self.env, clear=True)
         patch.start(); self.addCleanup(patch.stop)
+        self.start_cwd = os.getcwd(); os.chdir(self.repo)  # not inside an unrelated Git repository
 
     def tearDown(self):
+        os.chdir(self.start_cwd)
         rmtree_owned(self.temp.name, self.temp.name)
         self.temp.cleanup()
 
@@ -272,7 +274,7 @@ class LongWorkspaceTests(unittest.TestCase):
             f'Repo: {core.localize_paths(str(self.repo), self.workspace)}\n'
             'Explicit Handoff (saved task record): Decision: Keep the small record.\n'
             'Next action: Review the synthetic handoff before continuing.\nBlockers: None yet.\n'
-            'Do not redo: - Do not repeat the synthetic rejected step.\n'
+            'Do not redo: Do not repeat the synthetic rejected step.\n'
             + ''.join(f'Checkpoint: {line}\n' for line in resume.checkpoint_commands(  # platform quoting
                 'main', 'Review the synthetic handoff before continuing.')))
 

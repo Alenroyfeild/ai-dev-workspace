@@ -37,7 +37,7 @@ class ClientFilesCase(unittest.TestCase):
                 'CODEX_HOME': str(self.home / '.codex'), 'WS_OFFLINE': '1'}
 
     def ws(self, *args):
-        return subprocess.run([sys.executable, str(BIN), *args], cwd=self.repo,
+        return subprocess.run([sys.executable, '-B', str(BIN), *args], cwd=self.repo,
                               env=dict(os.environ, **self.env), text=True,
                               encoding='utf-8', errors='replace', capture_output=True, timeout=60)
 
@@ -54,12 +54,15 @@ class DamagedClientFilesTests(ClientFilesCase):
         path = self.repo / '.mcp.json'
         path.write_text(NESTED_JSON, encoding='utf-8')
         before = self.snapshot()
-        result = self.ws('start', '--yes', '--assistants', 'claude')
+        cache = self.home / 'Library/Caches/com.apple.python'
+        with mock.patch.dict(os.environ, PYTHONPYCACHEPREFIX=str(cache)):
+            result = self.ws('start', '--yes', '--assistants', 'claude')
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
         message = result.stdout + result.stderr
         self.assertIn('.mcp.json', message)
         self.assertIn('nested too deeply', message.lower())
         self.assertNotIn('RecursionError', message)
+        self.assertFalse(cache.exists(), 'the child must not write Python cache files in the fixture home')
         self.assertEqual(self.snapshot(), before)
 
     def test_undo_with_deep_client_json_is_actionable_exit_two_and_read_only(self):

@@ -1,5 +1,8 @@
 import json
 import unittest
+import unittest.mock
+from pathlib import Path
+
 import test_start
 from ws import core
 
@@ -39,13 +42,13 @@ class RefreshTests(unittest.TestCase):
 
     def test_refresh_preview_includes_real_diff_without_writing(self):
         self.start('--yes')
-        self.age_setup('AGENTS.override.md', b'old fixture instruction\n')
-        target = self.repo / 'AGENTS.override.md'
+        self.age_setup('.claude/rules/ai-dev-workspace.md', b'old fixture instruction\n')
+        target = self.repo / '.claude/rules/ai-dev-workspace.md'
         before = target.read_bytes()
         code, _, preview = self.start('--dry-run')
         self.assertEqual(code, 0)
         self.assertIn('-old fixture instruction', preview)
-        self.assertIn('+++ AGENTS.override.md', preview)
+        self.assertIn('+++ .claude/rules/ai-dev-workspace.md', preview)
         self.assertEqual(target.read_bytes(), before)
 
     def test_symlink_only_change_is_labeled(self):
@@ -66,6 +69,25 @@ class RefreshTests(unittest.TestCase):
 
 
 class PreviewRedactionTests(unittest.TestCase):
+    def test_preview_never_takes_a_command_line_for_a_path(self):
+        """The Claude hook on Windows starts with a bare program path; Python 3.9 there refuses to resolve the whole line."""
+        from ws import repo
+        root = Path.cwd().anchor.replace('\\', '/')  # `/`, or `C:/` on Windows
+        command = f'{root}python/python.exe "{root}kit/bin/ws" --workspace-root "{root}memory" brief --hook'
+        real = Path.resolve
+        def resolve(path, strict=False):
+            if '"' in str(path): raise OSError(22, 'WinError 123: the filename syntax is incorrect', str(path))
+            return Path(root + 'real/ws') if path == Path(root + 'link/ws') else real(path, strict=strict)
+        def wiring(path): return json.dumps({'command': command, 'path': root + path}, indent=2).encode()
+        name = '.claude/settings.local.json'
+        with unittest.mock.patch.object(Path, 'resolve', resolve):
+            diff, summary = repo.wiring_diff(name, b'{}', wiring('real/ws')), repo.wiring_summary(name, b'{}', wiring('real/ws'))
+            moved = repo.wiring_diff(name, wiring('link/ws'), wiring('real/ws'))
+        self.assertIn('+  "command": ', diff)
+        self.assertIn(name + ': +', summary)
+        self.assertNotIn('symlink-only', diff)
+        self.assertIn('symlink-only path resolution', moved)  # a real path in the same file is still recognized
+
     def test_preview_masks_env_values_secret_keys_and_auth_headers(self):
         from ws import repo
         old = (b'[mcp_servers.other.env]\nAPI_KEY = "SECRET2"\nPLAIN = "SECRET3"\n'

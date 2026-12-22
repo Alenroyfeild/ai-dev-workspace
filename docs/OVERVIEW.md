@@ -49,14 +49,7 @@ The decision was captured from the conversation and the session-start brief brou
 
 ## Quick start (2 minutes)
 
-```bash
-pipx install git+https://github.com/Alenroyfeild/ai-dev-workspace
-cd ~/code/myapp && ws start
-```
-
-`ws start` creates local memory in this repository, connects detected assistants and claims a task named for your git branch. It previews project files before one confirmation; user files are preserved and conflicts are reported. Repeating it shows status. Use `--dry-run` for preview only or `--yes` for automation. Open this code repo in your assistant and trust project hooks/MCP when asked. Memory is saved by hooks and checkpoints; `/handoff` and `/pickup` (Codex: `$handoff`, `$pickup`) are there when you want to be explicit. No pipx? Clone the repo and put its `bin/` on your PATH. Windows: `python bin/ws <command>`, see [Windows notes](WINDOWS.md). For a separate workspace, use `ws init`; full guide: [SETUP.md](SETUP.md).
-
-Hands-on walkthrough with a throwaway repo: [TUTORIAL.md](TUTORIAL.md).
+Use the single [README demo and tutorial route](../README.md#quick-start) to try the published package first, then save and recover a decision in a disposable repo. Advanced installs and client-specific setup are in [SETUP.md](SETUP.md).
 
 ## What you get
 
@@ -82,12 +75,57 @@ Hands-on walkthrough with a throwaway repo: [TUTORIAL.md](TUTORIAL.md).
 - `ws audit` scores a repo's AI setup (instructions and their size, broken file references, memory, hooks, MCP server count, stale tasks) and lists up to 3 fixes. Read-only and offline.
 
 **Trust**
-- Plain files you can read, diff, commit and share. Existing files are never overwritten; proposals go beside them as `.ws-new`.
+- Plain files you can read, diff, commit and share. Setup previews local changes and merges supported files; ambiguous workspace updates go beside them as `.ws-new`. Read the diff before approving.
 - Captures are redacted (keys, tokens, credential URLs), home paths become `~`, `<private>` text is never stored, and `"capture": false` turns capture off.
 - A confirmation prompt with no input (an assistant running `ws sync` without `--yes`) stops with a message instead of a traceback.
 - Big pastes go to a local inbox instead of your context (`ws paste`, `ws digest --focus`).
 
 All commands: [docs/COMMANDS.md](COMMANDS.md). Plain-language guide: [docs/CONCEPTS.md](CONCEPTS.md).
+
+## Feature reference
+
+| Feature | Status | What it does | Docs link |
+|---|---|---|---|
+| Session brief | Stable | Injects bounded task memory at session start; transcript captures are unverified | [Overview](OVERVIEW.md) |
+| Decisions & handoffs | Stable | Saves status, next action, and explicit rulings (`ws checkpoint`, `ws remember`); automatic capture is best-effort | [Commands](COMMANDS.md) |
+| Dead ends | Stable | Records failed approaches and displays a bounded `Do not redo:` in the brief | [Concepts](CONCEPTS.md) |
+| Lessons | Stable | Records cross-task guidance through the lesson tools; tools should save only when the user asks or approves | [Commands](COMMANDS.md) |
+| MCP server | Stable | Exposes 7 core tools by default; others by name on request via stdio | [MCP](MCP.md) |
+| Guards pack | Stable | PreToolUse hook denies risky commands and secrets before they run, including git push options; a safety net, not a security boundary | [Packs](PACKS.md) |
+| Skills packaging | Stable | Format checked; third-party installer not verified; CLI and setup still required | [Skills](SKILLS.md) |
+| Compact MCP recall | Stable | MCP search returns short ID, title and date cards first; sanitized detail only on request, labelled untrusted | [Advanced](ADVANCED.md#compact-mcp-recall) |
+
+Not in the 1.0 promise: see [Experimental features](EXPERIMENTAL.md).
+
+## How it works
+
+```text
+Claude Code / Codex / Cursor / Copilot / Gemini ── startup & capture hooks ──┐
+Antigravity ── startup hook only; no automatic capture ─────────────────────┤
+        (Cursor, Copilot, Gemini and Antigravity are fixture-tested)          ▼
+~/.ai-dev-workspace/<repo-name>/           (private, outside repo)
+  ├── workspace.json                       (settings, active task, packs)
+  └── vault/
+      ├── Tasks/<id>.md                    (status, next action, decisions, blockers)
+      └── Learnings.md                     (reusable cross-task lessons & dead ends)
+        ▲
+        │ (MCP stdio connection: 7 core tools by default; others by name)
+  Local Assistant (MCP client)
+```
+
+Memory storage makes no background model calls. Task memory is plain Markdown you own.
+
+## Additional commands and updating
+
+Commands beyond the [core commands](COMMANDS.md#core) are [Experimental](EXPERIMENTAL.md) and may change or be removed.
+
+Updating? `ws update` updates the ws software (a package install prints the `pipx upgrade` command instead). Then `ws upgrade --dry-run` previews managed private-workspace updates and `ws upgrade --yes` applies them. Then run `ws start` in each repo to refresh its wiring. Running assistant sessions and MCP servers keep the old code until you start a new session or reload MCP connections.
+
+| Feature | Release status | What it does | Docs link |
+|---|---|---|---|
+| `ws demo` | Stable | Creates an isolated sandbox repo to test commands safely | [Tutorial](TUTORIAL.md) |
+| `ws lesson review` | Stable | Read-only list of lessons with old date stamps (`--days N`); changes or deletes nothing | [Commands](COMMANDS.md#search-and-lessons) |
+| Native imports | Stable | Reads existing Claude and Codex memory files (`ws import native`) | [Commands](COMMANDS.md#import-existing-memory) |
 
 ## How it compares
 
@@ -133,6 +171,8 @@ not submitted, with no verified install command. See [plugin limits](ADVANCED.md
 **Does it cost tokens?** The brief is under 280 words. In the benchmark a completion session cost about $0.05 to $0.06 more with the workspace ($0.047 and $0.058 in the two Claude runs in [MEASUREMENTS.md](MEASUREMENTS.md)); the gain is correctness across sessions, not lower spend.
 
 **Can a team share it?** The workspace is plain files: commit it to a private repo. Claims show who is working on which task. A team can also link a synced folder and read its shared notes, read-only (`ws team link /path/to/shared-folder --folder --attest-private`). See [docs/TEAM.md](TEAM.md).
+
+**Worktrees, `AGENTS.md` or a usage limit?** Short guides: [Git worktrees with one memory](guides/git-worktrees-claude-code-one-memory.md), [which assistant reads AGENTS.md](guides/which-assistant-reads-agents-md.md) and [moving a half-done task](guides/move-a-half-done-task-when-a-limit-hits.md).
 
 ## Optional packs
 

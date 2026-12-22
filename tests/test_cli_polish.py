@@ -106,7 +106,7 @@ class CliPolishTests(unittest.TestCase):
                 script += (f'ws() {{ "{sys.executable}" "{CLI}" "$@"; }}\n'
                            'ws start --yes --assistants codex --no-import >/dev/null &&\n'
                            'ws remember "Use argon2 for password hashing, not bcrypt" >/dev/null &&\n'
-                           'ws checkpoint fix-login --status in_progress --next "Add the rate limit" >/dev/null\n')
+                           'ws checkpoint my-first-task --status in_progress --next "Add the rate limit" >/dev/null\n')
             env = {'PATH': path, 'HOME': str(home), 'TMPDIR': str(tmp), 'LANG': 'C.UTF-8'}
             if with_ws: env['WS_ROOT'] = str(workspace)
             else: env.update(GIT_DIR=str(sentinel / '.git'), GIT_WORK_TREE=str(sentinel), GIT_INDEX_FILE=str(sentinel / '.git/index'))
@@ -119,7 +119,7 @@ class CliPolishTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, detail)
             demo = result.stdout.strip().splitlines()[-1].removeprefix('Demo ready: ')
             self.assertEqual(self._clean_git('rev-parse', '--show-toplevel', cwd=demo), str(Path(demo).resolve()), detail)
-            self.assertEqual(self._clean_git('symbolic-ref', '--short', 'HEAD', cwd=demo), 'fix-login', detail)
+            self.assertEqual(self._clean_git('symbolic-ref', '--short', 'HEAD', cwd=demo), 'my-first-task', detail)
             self.assertEqual(self._clean_git('log', '--format=%s', cwd=demo), 'Start demo', detail)
             if with_ws:
                 self.assertTrue(list((home / '.ai-dev-workspace').glob('demo-app*/workspace.json')), detail)
@@ -142,8 +142,8 @@ class CliPolishTests(unittest.TestCase):
         lines = readme.splitlines()
         self.assertLessEqual(len(lines), 180)
         first_12 = '\n'.join(lines[:12])
-        self.assertIn('**Restart or switch AI coding assistants and reopen the right Git task:** its decisions, next step '
-                      'and what not to retry. No background AI; local Markdown you control.', first_12)
+        self.assertIn('**Lost a decision or your next step after compaction or a new session?** Save it once with `ws`: the next session '
+                      'on that Git branch starts with it, and with what not to retry. Local Markdown, for Claude Code and Codex.', first_12)
         self.assertIn('## Quick start', first_12)
         self.assertIn('<!-- Demo GIF -->', readme)
         sections = ('## Quick start', '## The 5 commands', '## Results', '## Compatibility', '## Example', '## Features',
@@ -153,8 +153,10 @@ class CliPolishTests(unittest.TestCase):
                          [readme.index(section) for section in sections])
         self.assertLessEqual(readme.index('## Results'), len('\n'.join(lines[:45])))  # the first screen ends at Results
         self.assertIn('docs/OVERVIEW.md', readme)
-        self.assertIn('cd ~/code/myapp && git switch -c my-first-task', readme)
-        self.assertIn('The branch is the task: create a branch first.', readme)
+        self.assertIn('cd "${demo_dir:?', readme)  # `cd ""` stays in the current folder, so an unset name must stop the block
+        self.assertNotIn('git switch -c', readme.split('## Quick start',1)[1].split('## The 5 commands',1)[0])
+        self.assertIn('tutorial step 1', readme)
+        self.assertIn('The branch name becomes the task name.', (ROOT / 'docs/TUTORIAL.md').read_text())
         compatibility = readme.split('## Compatibility', 1)[1].split('\n## ', 1)[0]
         for status in ('Claude Code | supported, tested live on macOS | CI-tested',
                        'Codex | supported, tested live on macOS | CI-tested'):

@@ -1,4 +1,4 @@
-# Get better results from Claude Code and Codex with fewer tokens
+# Ten habits for clear briefs in Claude Code and Codex
 
 Most wasted tokens come from three things: a vague request, context the task does not need, and work done twice. `ai-dev-workspace` has no token-saving mode. What it has is a task record outside the chat, so you can write a tight brief, keep it, and check the result without a model. This guide maps ten habits to the `ws` commands that support them. It makes no savings promise; section 3 shows how to measure your own.
 
@@ -83,11 +83,11 @@ Task detail: not here. Run ws brief, or ws task show ID --start-here
 
 ## 3. Measure it yourself
 
-One synthetic workspace; your sizes will differ. On `dev` with PR #654 (2026-12-19), `ws brief` printed 697 characters (11 lines) for a task with 1 decision, 1 standing rule, 1 next action, 1 Do not redo and 1 criterion. The generated `AGENTS.override.md` was 747 bytes, `CLAUDE.local.md` 701 bytes and `GEMINI.md` 700 bytes. The sizes include the workspace path, so they vary with path length (for example 683 to 828 bytes for the same setup). Reproduce them in your repo:
+One synthetic workspace; your sizes will differ. On `dev` with PR #654 (2026-12-19), `ws brief` printed 697 characters (11 lines) for a task with 1 decision, 1 standing rule, 1 next action, 1 Do not redo and 1 criterion. The generated `AGENTS.override.md` was 747 bytes, `CLAUDE.local.md` 701 bytes and `GEMINI.md` 700 bytes. The sizes include the workspace path, so they vary with path length (for example 683 to 828 bytes for the same setup). Newer setups write `.claude/rules/ai-dev-workspace.md` instead of the first two files, and Codex gets the text from its session-start hook. Reproduce the sizes in your repo:
 
 ```sh
 ws brief | wc -c
-wc -c AGENTS.override.md CLAUDE.local.md
+wc -c .claude/rules/ai-dev-workspace.md
 ```
 
 Injected text size is not total cost. The 1.33x total tokens in [Measurements](../MEASUREMENTS.md) came from one synthetic benchmark task with Codex, where the pass difference (30 of 30 against 27 of 30) was not clear at the 95% level. It does not say what your tasks will cost.

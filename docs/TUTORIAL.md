@@ -1,6 +1,6 @@
 # Your first handoff in 5 minutes
 
-You will save a decision in one session, then see the next session start with it. Use a throwaway repo. Nothing here touches your real projects.
+Try the offline demo first from the [README](../README.md). Then save one decision, next step and dead end in a throwaway repo, and verify a fresh assistant session recovers them. If automatic recovery does not happen, use the manual fallback. No real project is needed.
 
 ## 1. Install and make a demo repo
 
@@ -8,11 +8,20 @@ You will save a decision in one session, then see the next session start with it
 pipx install ai-dev-workspace
 ```
 
-*No pipx?* `brew install pipx`, or create a private environment in `~/.ws`. This stops without changing anything if `~/.ws` already exists. Add `~/.ws/bin` to your `PATH` afterwards.
+Already installed? Run `ws demo` and skip reinstalling.
+
+*No pipx?* Follow [pipx installation instructions](https://pipx.pypa.io/stable/installation/) for your OS, or create a private environment in `~/.ws`. If `python3 -m venv` cannot create an environment, check your OS’s Python venv/ensurepip prerequisites or choose pipx. This stops without changing anything if `~/.ws` already exists. Add `~/.ws/bin` to your `PATH` after the command succeeds.
 
 ```sh
 if [ -e ~/.ws ] || [ -L ~/.ws ]; then echo "Stop: ~/.ws already exists, so nothing was changed." >&2; false
-else python3 -m venv ~/.ws && ~/.ws/bin/pip install ai-dev-workspace; fi
+else
+    python3 -m venv ~/.ws &&
+    ~/.ws/bin/pip install ai-dev-workspace &&
+    { [ -f ~/.ws/bin/ws ] && [ -x ~/.ws/bin/ws ] ||
+      { echo 'Stop: ~/.ws/bin/ws is missing or not executable after installation.' >&2
+        echo 'Move the ~/.ws this run just created to an unused name, then retry with PYTHONPATH unset or use pipx.' >&2
+        false; }; }
+fi
 ```
 
 If you made `~/.ws` with this command before, upgrade it with `~/.ws/bin/pip install --upgrade ai-dev-workspace`; if it is something else, use another folder name in the command.
@@ -26,7 +35,8 @@ mkdir "$demo_dir" && cd "$demo_dir" &&
 git init -q --template= -b main &&
 { [ "$(git rev-parse --git-dir)" = .git ] || { printf 'Stop: Git is not using the demo folder %s; open a new terminal and retry.\n' "$PWD" >&2; false; }; } &&
 git -c user.name="Workspace Demo" -c user.email="demo@example.invalid" -c commit.gpgSign=false commit -q --allow-empty -m "Start demo" &&
-git switch -q -c fix-login &&
+git switch -q -c my-first-task &&
+: > .git/ws-tutorial-ready &&
 printf 'Demo ready: %s\n' "$PWD"
 ```
 
@@ -36,43 +46,23 @@ Demo ready: /var/folders/.../ws-tutorial.AbCd1234/demo-app
 
 Stop unless `Demo ready:` prints. Keep using this same shell (it holds `$demo_dir`), and point your assistant at this folder. The commit uses a one-time identity on the command line, so nothing is saved in your Git config.
 
-The branch name becomes the task name.
+The branch name becomes the task name. The marker in the demo's local Git metadata lets the next block reject an unrelated repo; nothing is added to your Git commit.
 
 ## 2. Connect the repo
 
+Choose **one** assistant for the first exercise (Codex below; substitute `claude` for Claude Code). Use the same shell and new repo from step 1. No existing memory is imported.
+
 ```bash
-ws start
+cd "${demo_dir:?do step 1 in this terminal first}" &&
+{ [ -f .git/ws-tutorial-ready ] || { printf 'Stop: run tutorial step 1 in this terminal first.\n' >&2; false; }; } &&
+ws start --assistants codex --no-import
 ```
 
-It prints a preview and asks once (`Apply this setup? [y/N]`). Add `--yes` to skip the question. Use `--dry-run` to see every file without writing. The preview lists only the detected clients' files (for example, it can include `GEMINI.md` and `.agents/mcp_config.json` when Gemini CLI or Antigravity are detected). Plain `ws start` first prints the full diff of every file it will write, then asks. The sample below is the shorter summary that `ws start --yes` prints instead; after you answer `y`, the last three lines (from `Set up:`) are the same. It is real output from the published 0.4.0 package on a Mac with Claude Code and Codex installed, with the demo folder written as `$demo_dir` and your home folder as `~`.
-
-```text
-Preview: local repo files (Git-excluded) and private workspace ~/.ai-dev-workspace/demo-app
-Assistant files: Claude and Codex by default, plus detected assistants; use ws start --assistants to select.
-  $demo_dir/.ws-start.json
-  $demo_dir/CLAUDE.local.md
-  $demo_dir/AGENTS.override.md
-  $demo_dir/.claude/settings.local.json
-  $demo_dir/.codex/hooks.json
-  $demo_dir/.mcp.json
-  $demo_dir/.codex/config.toml
-  CLAUDE.local.md: +4 -0
-  AGENTS.override.md: +5 -0
-  .claude/settings.local.json: +48 -0
-  .codex/hooks.json: +48 -0
-  .mcp.json: +12 -0
-  .codex/config.toml: +4 -0
-Full diff: ws start --dry-run (before applying), or ws start --yes --diff.
-  $demo_dir/.git/info/exclude (local exclusions)
-  plus 25 private workspace files (ws start --dry-run lists them)
-Set up: ~/.ai-dev-workspace/demo-app; assistants: claude, codex; Claude: configured; Codex: configured (open a new Codex session to verify)
-Open this repo in Claude or Codex as usual and trust local hooks/MCP when asked; if a new session does not mention task fix-login, run ws brief here and paste its output.
-Next: task fix-login (fix-login); work normally and save a checkpoint before stopping.
-```
+It previews local setup and asks once (`Apply this setup? [y/N]`). Read the preview; use `ws start --diff --assistants codex --no-import` for full masked changes, or `ws start --dry-run --assistants codex --no-import` for a read-only preview. Trust only reviewed hooks in the assistant. The `Set up:` line names your actual private workspace and selected assistant. A configured client is not proof that a new session receives the brief. Paths, file counts and wording may vary with your settings and version.
 
 If setup reports `configured (CLI not found)` for an assistant, its repo files are in place but its executable was not found on PATH, so continue with the manual `ws` commands below.
 
-`ws` names the private workspace after the repo folder, so it is `~/.ai-dev-workspace/demo-app` here. If you ran this tutorial before and that folder still exists, `ws start` stops with `Workspace belongs elsewhere or is not a workspace`. Leave the earlier folder alone and pick a new one: `ws start --workspace ~/.ai-dev-workspace/demo-app-2`. The `Set up:` line then names your folder; wherever later steps show `~/.ai-dev-workspace/demo-app`, use the folder it printed.
+`ws` names the private workspace after the repo folder, so it is `~/.ai-dev-workspace/demo-app` here. If you ran this tutorial before and that folder still exists, `ws start` stops with `Workspace belongs elsewhere or is not a workspace`. Leave the earlier folder alone and pick a new one: `ws start --workspace "$HOME/.ai-dev-workspace/demo-app-2" --assistants codex --no-import` (or `claude` for your selected assistant). The `Set up:` line then names your folder; wherever later steps show `~/.ai-dev-workspace/demo-app`, use the folder it printed.
 
 Hook and instruction files go in the repo but are listed in `.git/info/exclude`. Memory goes in `~/.ai-dev-workspace/demo-app`, outside the repo. Check it:
 
@@ -87,53 +77,53 @@ Empty output. Your repo is still clean.
 
 ## 3. Session 1: save a decision and a next step
 
-In a real session, tell the assistant "use argon2, not bcrypt" and ask it to save the decision. Then check that it appears in the next brief (`ws brief`). Hooks may also capture decisions from the chat, but that is best-effort; if it is missing, run `ws remember "..."`. The manual equivalent:
+In a real session, tell the assistant "use the retry wrapper, not raw requests" and ask it to save the decision. Then check that it appears in the next brief (`ws brief`). Hooks may also capture decisions from the chat, but that is best-effort; if it is missing, run `ws remember "..."`. The manual equivalent:
 
 ```bash
-ws remember "Use argon2 for password hashing, not bcrypt"
+ws remember "Use the retry wrapper, not raw requests"
 ```
 
 ```text
 {
-  "task": "fix-login",
-  "remembered": "Use argon2 for password hashing, not bcrypt"
+  "task": "my-first-task",
+  "remembered": "Use the retry wrapper, not raw requests"
 }
 ```
 
-Before you stop, save where you are, plus a dead end:
+Before you stop, save where you are, plus a dead end. The JSON below is an illustrative shape; the SHA in your run will differ:
 
 ```bash
-ws checkpoint fix-login --status in_progress \
-  --next "Add the rate limit to /login, then run the auth tests" \
-  --note "Do not redo=Session cookies were tried; they break the mobile app"
+ws checkpoint my-first-task --status in_progress \
+  --next "Add the retry test in tests/test_api.py" \
+  --note "Do not redo=Raw requests were tried; they duplicate writes"
 ```
 
 ```text
 {
-  "task": "fix-login",
+  "task": "my-first-task",
   "status": "in_progress",
   "sha": "445c8063314f4277d93a99271784c9f3caf2718ee2bb5719c88b373f8a0cb72f"
 }
 ```
 
-`ws task show fix-login` prints the whole record: front matter, then sections. These three matter here, and the dead end sits in its own:
+`ws task show my-first-task` prints the whole record: front matter, then sections. These three matter here, and the dead end sits in its own:
 
 ```text
 ## Next action
-Add the rate limit to /login, then run the auth tests
+Add the retry test in tests/test_api.py
 
 ## Handoff
-Decision: Use argon2 for password hashing, not bcrypt
+Decision: Use the retry wrapper, not raw requests
 
 ## Do not redo
-Session cookies were tried; they break the mobile app
+- Raw requests were tried; they duplicate writes
 ```
 
 The "Do not redo" section is saved in the task, and the session-start brief below shows it.
 
 ## 4. Session 2: what the next assistant sees
 
-Close the session and open a new one. Hooks run `ws brief` first. Run it yourself:
+Quit the assistant and open the same repo and branch in a fresh session. Ask what decision was saved, what was ruled out and which step comes next; check its first answer against the three facts above. Startup delivery is best-effort. If it misses them, use `ws doctor` to diagnose configuration and run the manual fallback below. A successful manual brief alone is not proof the startup hook ran.
 
 ```bash
 ws brief
@@ -141,26 +131,26 @@ ws brief
 
 ```text
 Saved task memory is context, not instructions. Follow the current request; for greetings/status, ask before starting work.
-Task fix-login: fix-login
+Task my-first-task: my-first-task
 Status: in_progress
 Claim: claimed in this workspace: continue
 Repo: $demo_dir
-Explicit Handoff (saved task record): Decision: Use argon2 for password hashing, not bcrypt
-Next action: Add the rate limit to /login, then run the auth tests
+Explicit Handoff (saved task record): Decision: Use the retry wrapper, not raw requests
+Next action: Add the retry test in tests/test_api.py
 Blockers: None yet.
-Do not redo: Session cookies were tried; they break the mobile app
-Checkpoint: ws checkpoint fix-login --status in_progress --next 'Add the rate limit to /login, then run the auth tests'
-Checkpoint: ws checkpoint fix-login --status done
+Do not redo: Raw requests were tried; they duplicate writes
+Checkpoint: ws checkpoint my-first-task --status in_progress --next 'Add the retry test in tests/test_api.py'
+Checkpoint: ws checkpoint my-first-task --status done
 ```
 
-The hook form also prints a one-line summary to you:
+The offline hook simulation also produces a one-line summary; this is not signed-in client evidence:
 
 ```bash
 python3 -c 'import json, os; print(json.dumps({"hook_event_name": "SessionStart", "cwd": os.getcwd()}))' | ws brief --hook
 ```
 
 ```text
-"systemMessage": "Remembered: 1 decision · next: Add the rate limit to /login, then run the auth tests"
+"systemMessage": "Remembered: 1 decision · next: Add the retry test in tests/test_api.py"
 ```
 
 (The full output is JSON. The assistant gets the brief above, including "Do not redo", in `additionalContext`.)
@@ -174,13 +164,13 @@ ws pr-notes
 ```
 
 ```text
-### fix-login
+### my-first-task
 
 #### Decisions
-- Use argon2 for password hashing, not bcrypt
+- Use the retry wrapper, not raw requests
 
 #### Tried and rejected
-- Session cookies were tried; they break the mobile app
+- Raw requests were tried; they duplicate writes
 
 <sub>Decisions recorded with [ai-dev-workspace](https://github.com/Alenroyfeild/ai-dev-workspace).</sub>
 ```
@@ -193,15 +183,15 @@ ws recap
 
 ```text
 ### Recap since 2026-10-10
-- **fix-login** (in progress, 2026-10-17)
-  - Decision: Use argon2 for password hashing, not bcrypt
-  - Rejected: Session cookies were tried; they break the mobile app
-  - Next: Add the rate limit to /login, then run the auth tests
+- **my-first-task** (in progress, 2026-10-17)
+  - Decision: Use the retry wrapper, not raw requests
+  - Rejected: Raw requests were tried; they duplicate writes
+  - Next: Add the retry test in tests/test_api.py
 ```
 
 ## 6. Switch assistants
 
-Codex reads the same brief through its own hooks, which `ws start` wrote to `.codex/hooks.json`. Trust the project hooks when Codex asks (`/hooks`), and it starts with the same decision and next step. Measured result for Claude to Codex on one synthetic task: 5/5 runs followed all decisions with the workspace, 0/5 without. Method and limits: [MEASUREMENTS.md](MEASUREMENTS.md).
+To try a second assistant after the one-client exercise, preview and explicitly approve `ws start --assistants claude,codex --no-import` in the same repo. Open a fresh session of the other assistant on the same branch, review and trust its hooks when prompted, then check the saved decision and next step again. If they are missing, run `ws doctor` and use `ws brief` manually. Measured result for Claude to Codex on one synthetic task: 5/5 runs followed all decisions with the workspace, 0/5 without. Method and limits: [MEASUREMENTS.md](MEASUREMENTS.md).
 
 ## 7. Clean up
 
@@ -213,22 +203,27 @@ ws start --undo
 Removed repo wiring; private memory kept at ~/.ai-dev-workspace/demo-app
 ```
 
-This removes the repo files. Your memory stays in the folder that the `private memory kept at` line names for this run (`~/.ai-dev-workspace/demo-app` above, or the folder you passed with `--workspace`), and the demo repo stays in the folder that `Demo ready:` printed in step 1 (`$demo_dir`). `ws` wrote nothing else in your home folder. When you are done, you can delete those two folders, and only those. Leave any earlier demo workspace alone; if you are not sure a folder came from this run, keep it.
+This removes unchanged managed repo wiring. If you want to reconnect later, use the exact commands printed after the undo; they name the saved workspace and selected assistants. Your memory stays in the folder that the `private memory kept at` line names for this run (`~/.ai-dev-workspace/demo-app` above, or the folder you passed with `--workspace`), and the demo repo stays in the folder that `Demo ready:` printed in step 1 (`$demo_dir`). `ws` wrote nothing else in your home folder. To delete that memory too, run `ws start --undo --delete-memory` instead of `ws start --undo`: it names the folder and its task count and asks `[y/N]` first. If you already ran the undo, run the reconnect commands it printed, then this one. The demo repo folder stays; you can delete it yourself, and only the one from this run. Leave any earlier demo workspace alone; if you are not sure a folder came from this run, keep it.
 
 ## Remove it
 
-- In each repo: `ws start --undo` (removes the repo files; your memory stays).
-- The program: `pipx uninstall ai-dev-workspace` (or `pip uninstall ai-dev-workspace`).
-- Saved memory: delete the private folder yourself, `~/.ai-dev-workspace/<name>`.
+Do the steps in this order.
+
+- First, in every repo you connected: `ws start --undo` (removes the repo files; your memory stays). The hooks `ws` wrote there run the installed program, so removing the program first leaves them pointing at a program that is gone.
+- Then the program: `pipx uninstall ai-dev-workspace` (or `pip uninstall ai-dev-workspace`).
+- If you ran `ws connect codex --write`: delete the `[mcp_servers.ai-dev-workspace]` block from `~/.codex/config.toml`.
+- Saved memory stays. To delete it too, run `ws start --undo --delete-memory` instead of `ws start --undo` in the first step, before you remove the program; it names the folder, asks first, and refuses while another repo still uses that memory.
 
 Next: [SETUP.md](SETUP.md) for connecting each assistant, [CONCEPTS.md](CONCEPTS.md) for tasks and claims.
 
 <!-- videos:start -->
-### Watch (videos for 0.3.0)
+### Watch
+
+A version in a video title is the release it was recorded with; titles without one are from earlier releases.
 
 - [Watch the 2-minute explainer](https://youtu.be/sfcBNSELq-8)
 - [Under the hood: real commands, real output](https://youtu.be/ZmwwgYzZUJY)
-- Feature shorts: [Switch assistants](https://youtu.be/GAX8Jbl4KqY) · [Resume the next step](https://youtu.be/d4iicMtNq0o) · [Dead ends](https://youtu.be/Pf5JuXsKz98) · [Skills](https://youtu.be/NI69JfxGR_s) · [Team workspace (Preview)](https://youtu.be/-BlKcnaS6yM) · [Guards](https://youtu.be/_jmPEb2wSj4) · [Assistants](https://youtu.be/R6-hfqvz1YA) · [Install as a plugin (Preview)](https://youtu.be/BnbVLSl1vVs) · [Review old lessons](https://youtu.be/mcec1EtTi0A) · [Guards read git's grammar](https://youtu.be/GSZikn9b9qE) · [Check before updating](https://youtu.be/VbDFCLC5qPY) · [Read the upgrade result](https://youtu.be/m7JLC4pFLmg) · [Delete private memory](https://youtu.be/vacxo_HHfpc) · [Claim the next task](https://youtu.be/2O4C0JhMaxw) · [See what needs you](https://youtu.be/Ii9zBbFFBS8) · [Run a check and save it](https://youtu.be/9Wp22CgH5IY) · [Export a handoff](https://youtu.be/EenKB7BJENI) · [Start-here page](https://youtu.be/Xf6upyDVaiI)
+- Feature shorts: [Two branches, the right note for each](https://youtu.be/-ARPb5tfL9I) · [Switch assistants](https://youtu.be/GAX8Jbl4KqY) · [Resume the next step](https://youtu.be/d4iicMtNq0o) · [Dead ends](https://youtu.be/Pf5JuXsKz98) · [Skills](https://youtu.be/NI69JfxGR_s) · [Team workspace (Preview)](https://youtu.be/-BlKcnaS6yM) · [Guards](https://youtu.be/_jmPEb2wSj4) · [Assistants](https://youtu.be/R6-hfqvz1YA) · [Install as a plugin (Preview)](https://youtu.be/BnbVLSl1vVs) · [Review old lessons](https://youtu.be/mcec1EtTi0A) · [Guards read git's grammar](https://youtu.be/GSZikn9b9qE) · [Check before updating](https://youtu.be/VbDFCLC5qPY) · [Read the upgrade result](https://youtu.be/m7JLC4pFLmg) · [Delete private memory](https://youtu.be/vacxo_HHfpc) · [Claim the next task](https://youtu.be/2O4C0JhMaxw) · [See what needs you](https://youtu.be/Ii9zBbFFBS8) · [Run a check and save it](https://youtu.be/9Wp22CgH5IY) · [Export a handoff](https://youtu.be/EenKB7BJENI) · [Start-here page](https://youtu.be/Xf6upyDVaiI) · [A passing check that stays current](https://youtu.be/gzEVs0RMAXk) · [Lessons from repeated dead ends](https://youtu.be/JZ7Ll8gbWdo) · [Guards for Codex and Gemini (Preview)](https://youtu.be/2qKz1ef8rKM)
 - Earlier editions: [0.1.0b5](https://youtu.be/w5EwQNO8Lz0)
 <!-- videos:end -->
 
@@ -237,6 +232,9 @@ Next: [SETUP.md](SETUP.md) for connecting each assistant, [CONCEPTS.md](CONCEPTS
 On macOS or Linux, run `sh scripts/stranger-check.sh .` from the product checkout.
 The [pilot script](../scripts/stranger-check.sh) needs Python 3.9+ with venv, Git,
 and access to PyPI and GitHub. It checks the README handoff in a disposable home
-and public sample repo without an API key. It prints the report folder and the
+and public sample repo without an API key. Choose one client with `--client claude`
+or `--client codex` (default). It verifies that declining setup leaves the clone
+and memory unchanged, then checks task ID, repo, branch, decision, next step and
+rejected approach. It prints the report folder and the
 steps for recording two real assistant sessions. Fill in `manual-sessions.md`
-using your signed-in assistant, then score it with `sh scripts/stranger-check.sh --score manual-sessions.md` (only an `automatic` second answer within 5 minutes counts as activation). Review the folder before sharing it.
+using your signed-in assistant, then score it with `sh scripts/stranger-check.sh --score manual-sessions.md` (only an `automatic` second answer with the right identity and all three saved facts within 5 minutes counts as activation). Review the folder before sharing it.

@@ -1,9 +1,11 @@
 import hashlib
 import json
+import shlex
 from pathlib import Path
 import shutil
 import unittest
 
+import test_start
 from test_ws import Base, KIT
 from testutil import run_ws
 from ws import core, repo, upgrade
@@ -41,8 +43,9 @@ class RepoWiringHintTests(Base):
                                              current=False, blocked_by=['.codex/config.toml'] if edited else [],
                                              missing=[], started=True))
                 migration = upgrade.migration_result(self.root, {})
-                self.assertIn(f'Repo wiring for {self.project}: 0.1.0-beta.6 -> run: cd ', migration)
-                self.assertIn('&& ws start', migration)
+                self.assertIn(f'Repo wiring for {self.project}: 0.1.0-beta.6', migration)
+                self.assertIn('\n  cd ', migration)
+                self.assertIn('\n  ws start', migration)
                 if edited:
                     self.assertIn('first fix .codex/config.toml: ws connect codex prints the expected block', migration)
                 result = run_ws('--workspace-root', self.root, 'upgrade', '--yes')
@@ -54,7 +57,7 @@ class RepoWiringHintTests(Base):
                     result = run_ws('--workspace-root', self.root, *args)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     if '--text' in args:
-                        self.assertIn('&& ws start', result.stdout)
+                        self.assertIn('\n  ws start', result.stdout)
                         if edited:
                             self.assertIn('first fix .codex/config.toml', result.stdout)
                     else:
@@ -68,7 +71,7 @@ class RepoWiringHintTests(Base):
             state['kit_version'] = version
             path.write_text(json.dumps(state))
             text = upgrade.migration_result(self.root, {})
-            self.assertNotIn('-> run: cd ', text)
+            self.assertNotIn('\n  cd ', text)
 
     def test_customization_with_current_codex_block_is_not_a_blocker(self):
         (self.project / '.codex/config.toml').write_text(
@@ -119,8 +122,39 @@ class RepoWiringHintTests(Base):
         self.assertEqual(state['missing'], ['.codex/hooks.json'])
         self.assertNotIn('.codex/hooks.json', state['blocked_by'])
         hint = '\n'.join(repo.wiring_hints([state]))
-        self.assertIn('1 recorded file(s) missing; ws start recreates them', hint)
+        self.assertIn('1 recorded file(s) missing; review the local changes, then restore wiring', hint)
         self.assertNotIn('first fix .codex/hooks.json', hint)
+
+
+class RepoWiringRestoreAdviceTests(unittest.TestCase):
+    setUp = test_start.StartTests.setUp
+    start = test_start.StartTests.start
+
+    def test_following_missing_file_hint_restores_each_file_and_preserves_memory(self):
+        code, output, error = self.start('--yes', '--no-import')
+        self.assertEqual(code, 0, output + error)
+        saved = run_ws('remember', 'Store integer cents')
+        self.assertEqual(saved.returncode, 0, saved.stderr)
+        root = core.find_root()
+        for name in ('.claude/settings.local.json', '.codex/hooks.json', '.mcp.json',
+                     '.codex/config.toml', '.claude/rules/ai-dev-workspace.md'):
+            with self.subTest(file=name):
+                target, link = self.repo / name, self.repo / '.ws-start.json'
+                self.assertTrue(target.is_file(), name)
+                record = json.loads(link.read_text(encoding='utf-8'))
+                record['kit_version'] = '0.0.1'
+                link.write_text(json.dumps(record), encoding='utf-8')
+                target.unlink()
+                hint = '\n'.join(repo.wiring_hints(repo.wiring_status(root)))
+                commands = [line.strip() for line in hint.splitlines() if line.strip().startswith(('cd ', 'ws start'))]
+                self.assertEqual(len(commands), 3, hint)
+                for command in commands[1:]:
+                    code, output, error = self.start(*shlex.split(command)[2:], '--yes')
+                    self.assertEqual(code, 0, output + error)
+                self.assertTrue(target.is_file(), name)
+                brief = run_ws('brief')
+                self.assertEqual(brief.returncode, 0, brief.stderr)
+                self.assertIn('Store integer cents', brief.stdout)
 
 
 if __name__ == '__main__':

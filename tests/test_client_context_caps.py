@@ -80,6 +80,9 @@ class ClientContextCapTests(unittest.TestCase):
         for client in ('claude', 'codex', 'cursor'):
             out = self.hook(client)
             field = out.get('additional_context') or out.get('hookSpecificOutput', {}).get('additionalContext') or ''
+            if client == 'codex':  # the fixed rules block Claude gets from its rules file; bounded here, then measured apart
+                field, mark, rules = field.partition('\n\nPrivate task memory: ')
+                self.assertTrue(mark and len(rules) < 1000, rules)
             self.assertTrue(field, client)
             self.assertNotIn('Not saved yet', field, f'{client}: the brief read an empty task, not the worst-case record')
             self.assertGreater(len(field), 300, f'{client}: the brief is too small to be the worst-case record')

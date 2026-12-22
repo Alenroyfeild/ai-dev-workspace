@@ -10,18 +10,22 @@ Each new Claude Code session starts without the last one's decisions. Two tools 
 
 ## Try the explicit way
 
-On Windows, run this block in WSL, not in Git Bash: there, `ws` reads `USERPROFILE` instead of `HOME`, so the demo workspace would be saved in your real `~/.ai-dev-workspace`.
+On Windows, use Git Bash or WSL with `ws` available in that shell. This block sets both `HOME` and `USERPROFILE` to a throwaway location.
 
 ```sh
 sh -c 'unset WS_ROOT $(command env | LC_ALL=C command sed -n "s/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p") &&
 h=$(mktemp -d) && r=$(mktemp -d) && cd "$r" && git init -q --template= &&
 { [ "$(git rev-parse --git-dir)" = .git ] || { echo "Stop: Git is not using the new demo folder; open a new terminal and retry." >&2; false; }; } &&
-HOME="$h" && export HOME &&
+HOME="$h" && USERPROFILE="$h" &&
+{ if command -v cygpath >/dev/null 2>&1; then
+    USERPROFILE=$(command cygpath -w "$h")
+  fi; } &&
+export HOME USERPROFILE &&
 ws start --yes && ws remember "Prices are integer cents" &&
 ws checkpoint --status in_progress --next "Add the rate limit to /login" && ws brief'
 ```
 
-On macOS, Linux and WSL, this uses a throwaway HOME and repo, clears inherited `GIT_` variables and `WS_ROOT`, and stops if a temp folder cannot be made. In your own repo run `ws start` (it previews first), then the `remember`, `checkpoint` and `brief` lines. The next session, in any connected assistant, starts with the brief:
+This uses a throwaway home and repo, clears inherited `GIT_` variables and `WS_ROOT`, and stops if a temp folder cannot be made. In your own repo run `ws start` (it previews first), then the `remember`, `checkpoint` and `brief` lines. The next session, in any connected assistant, starts with the brief:
 
 ```text
 Explicit Handoff (saved task record): Decision: Prices are integer cents

@@ -22,7 +22,7 @@ class SeveralClaimsTests(unittest.TestCase):
         first = core.sole_local_claim(self.root)
         self.assertTrue(first)
         core.task_new(self.root, 'by-hand', 'By hand', branch='feature/synthetic', repo=str(self.repo))
-        self.assertEqual(self.run_ws('claim', 'by-hand')[0], 0)
+        self.assertEqual(self.run_ws('claim', 'by-hand', '--worker', 'fixture')[0], 0)
         return first
 
     def test_save_names_the_claimed_tasks(self):

@@ -170,7 +170,7 @@ class StartRepairTests(unittest.TestCase):
         self.assertEqual(self.start('--assistants', 'claude')[0], 0)
         record = self.repo / '.ws-start.json'
         before = record.read_bytes()
-        local = self.repo / 'CLAUDE.local.md'
+        local = self.repo / '.claude/rules/ai-dev-workspace.md'
         held = self.home / 'held'
         local.rename(held)
         code, out, err = self.start('--assistants', 'codex')
@@ -180,7 +180,7 @@ class StartRepairTests(unittest.TestCase):
         held.rename(local)
         self.assertEqual(self.start('--assistants', 'codex')[0], 0)
         self.assertEqual(json.loads(record.read_text())['assistants'], ['claude', 'codex'])
-        for name in (CLAUDE, CODEX, 'AGENTS.override.md', '.codex/config.toml'):
+        for name in (CLAUDE, CODEX, '.claude/rules/ai-dev-workspace.md', '.codex/config.toml'):
             self.assertTrue((self.repo / name).is_file(), name)
         self.assertEqual(self.hook_states(), {'claude': 'ok', 'codex': 'ok'})
 
@@ -199,7 +199,7 @@ class StartRepairTests(unittest.TestCase):
         self.assertFalse((self.repo / CODEX).exists())
         self.full()
         self.assertEqual(self.hook_states()['codex'], 'ok')
-        self.assertTrue((self.repo / 'AGENTS.override.md').is_file())
+        self.assertTrue((self.repo / '.claude/rules/ai-dev-workspace.md').is_file())
         self.assertTrue((self.repo / '.codex/config.toml').is_file())
         self.assertEqual(self.start('--undo')[0], 0)
         self.assertFalse((self.repo / CODEX).exists())
@@ -244,7 +244,7 @@ class StartRepairTests(unittest.TestCase):
     def test_conflicting_workspace_fails_before_undo(self):
         root = self.interrupted_custom_workspace()
         other = self.home / 'elsewhere'
-        files = [self.repo / n for n in ('.ws-start.json', '.git/info/exclude', 'CLAUDE.local.md')]
+        files = [self.repo / n for n in ('.ws-start.json', '.git/info/exclude')]
         before = [f.read_bytes() for f in files]
         for flag in ('--dry-run', '--yes'):
             code, out, err = self.run_ws('start', flag, '--workspace', str(other))
@@ -254,6 +254,79 @@ class StartRepairTests(unittest.TestCase):
             self.assertFalse(other.exists())
         self.assertEqual(self.start('--workspace', str(root), '--assistants', 'claude,codex')[0], 0)
         self.assertIn('Add retry test', self.run_ws('brief')[1])
+
+    def broken_setup(self, *args):
+        """A first setup that stopped before it imported anything."""
+        with mock.patch('ws.repo.memory_import.apply', side_effect=OSError('fixture interrupted import')):
+            self.assertEqual(self.start('--assistants', 'codex', *args)[0], 2)
+
+    def imported(self):
+        root = Path(json.loads((self.repo / '.ws-start.json').read_text(encoding='utf-8'))['workspace'])
+        return list((root / 'vault/Knowledge').glob('import-*.md'))
+
+    def answer(self, *replies, args=()):
+        seen, out, err = [], io.StringIO(), io.StringIO()
+        queue = list(replies)
+        def reply(*_):
+            seen.append(err.getvalue()); return queue.pop(0)
+        with mock.patch('builtins.input', reply), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            code = cli.main(['start', *args])
+        return code, out.getvalue() + err.getvalue(), seen
+
+    def snapshot(self):
+        return {p.relative_to(self.repo).as_posix(): p.read_bytes() for p in self.repo.rglob('*') if p.is_file()}
+
+    def test_a_repair_keeps_no_import(self):
+        for drop in (False, True):  # a record from an older version has no import choice
+            with self.subTest(drop=drop):
+                self.broken_setup('--no-import')
+                if drop:
+                    record = json.loads((self.repo / '.ws-start.json').read_text(encoding='utf-8')); record.pop('import_memory', None)
+                    (self.repo / '.ws-start.json').write_text(json.dumps(record), encoding='utf-8')
+                code, output, seen = self.answer('y', 'y', 'y')
+                self.assertEqual((code, len(seen)), (0, 1), output)
+                self.assertEqual(self.imported(), [], output)
+                self.assertEqual(self.start('--undo')[0], 0)
+
+    def test_a_repair_asks_separately_before_importing(self):
+        question = 'Also import these files into private memory? The repair works without it. [y/N] '
+        for replies, wanted in ((('y', 'n'), False), (('y', ''), False), (('y', 'y'), True)):
+            with self.subTest(replies=replies):
+                self.broken_setup()
+                code, output, seen = self.answer(*replies)
+                self.assertEqual((code, len(seen)), (0, 2), output)
+                self.assertIn('AGENTS.md', seen[1]); self.assertIn(question, output)
+                self.assertEqual(bool(self.imported()), wanted, output)
+                for path in self.imported(): path.unlink()
+                self.assertEqual(self.start('--undo')[0], 0)
+        self.broken_setup()
+        code, out, err = self.start()
+        self.assertEqual(code, 0, out + err)
+        self.assertIn('This repair imports no memory; to import it, run `ws start --undo`, then `ws start`.', err)
+        self.assertEqual(self.imported(), [])
+
+    def test_ctrl_c_at_the_import_question_applies_no_repair(self):
+        self.broken_setup()
+        before, replies, err = self.snapshot(), ['y'], io.StringIO()
+        def reply(*_):
+            if replies: return replies.pop()
+            raise KeyboardInterrupt
+        with mock.patch('builtins.input', reply), contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as stopped:
+            cli.main(['start'])
+        self.assertEqual(stopped.exception.code, 130)
+        self.assertEqual(err.getvalue().splitlines()[-1], 'ws: Stopped; the repair was not applied.')
+        self.assertEqual((self.snapshot(), self.imported()), (before, []))
+
+    def test_a_repair_shows_its_plan_before_it_asks_or_changes_anything(self):
+        self.broken_setup()
+        (self.repo / CODEX).unlink()
+        before = self.snapshot()
+        code, out, err = self.run_ws('start', '--dry-run')
+        self.assertEqual((code, self.snapshot()), (0, before), out + err)
+        self.assertIn(CODEX, err); self.assertIn('+++ ', err)
+        code, output, seen = self.answer('n', args=('--diff',))
+        self.assertEqual(self.snapshot(), before, output)
+        self.assertEqual(len(seen), 1); self.assertIn('+++ ', seen[0]); self.assertIn(CODEX, seen[0])
 
     def test_session_start_requires_hook_mode_and_keeps_other_user_hooks(self):
         self.full()
@@ -346,14 +419,15 @@ class StartRepairTests(unittest.TestCase):
 
     def test_undo_right_after_an_interrupted_setup_restores_the_repo(self):
         import subprocess
-        (self.repo / 'CLAUDE.local.md').write_bytes(b'mine\n')
+        (self.repo / '.claude/rules').mkdir(parents=True)
+        (self.repo / '.claude/rules/ai-dev-workspace.md').write_bytes(b'mine\n')
         before = subprocess.check_output(['git', 'status', '--porcelain']); kept = (self.repo / 'AGENTS.md').read_bytes()
         with mock.patch('ws.repo.record_file', side_effect=OSError('fixture interrupted write')):
             self.assertEqual(self.start()[0], 2)
         code, out, err = self.run_ws('start', '--undo', '--yes')
         self.assertEqual(code, 0, out + err)
         self.assertEqual(subprocess.check_output(['git', 'status', '--porcelain']), before)
-        self.assertEqual((self.repo / 'CLAUDE.local.md').read_bytes(), b'mine\n'); self.assertEqual((self.repo / 'AGENTS.md').read_bytes(), kept)
+        self.assertEqual((self.repo / '.claude/rules/ai-dev-workspace.md').read_bytes(), b'mine\n'); self.assertEqual((self.repo / 'AGENTS.md').read_bytes(), kept)
         self.assertFalse((self.repo / '.ws-start.json').exists()); self.assertFalse((self.repo / CODEX).exists())
 
     def test_hook_file_problem_beats_a_pending_codex_manual_step_in_the_verdict(self):

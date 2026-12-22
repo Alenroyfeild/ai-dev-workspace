@@ -49,7 +49,7 @@ class WorktreeBranchTests(unittest.TestCase):
         main_task = self.started_with_worktree()
         core.task_new(self.root, 'wt-task', 'wt', branch='worktree-wt', repo=str(self.worktree))
         os.chdir(self.worktree)
-        self.assertEqual(self.run_ws('claim', 'wt-task')[0], 0)
+        self.assertEqual(self.run_ws('claim', 'wt-task', '--worker', 'fixture')[0], 0)
         self.assertEqual(core.sole_local_claim(self.root), 'wt-task')
         os.chdir(self.repo)
         self.assertEqual(core.sole_local_claim(self.root), main_task)

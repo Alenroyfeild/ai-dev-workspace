@@ -2,6 +2,8 @@ import contextlib
 import io
 import json
 import plistlib
+import subprocess
+import time
 import unittest
 from unittest import mock
 import test_sharing
@@ -21,13 +23,21 @@ class TeamAutoTests(unittest.TestCase):
             self.assertTrue(team_auto.pull(self.root,automatic=True)['skipped'])
         with self.assertRaises(core.WsError):team_auto.schedule(self.root,'09:15')
 
-    def test_pull_only_updates_despite_unapproved_note_and_never_pushes(self):
-        from ws import team_auto
+    def remote_notice(self):
+        """The team remote is one commit ahead of the local clone."""
         team._git(self.clone,'add','team.json');team._git(self.clone,'-c','user.name=Synthetic','-c','user.email=synthetic@example.invalid','commit','-qm','fixture');team._git(self.clone,'push','-q','origin','HEAD')
         peer=self.base/'peer';team._git(self.base,'clone','-q',str(self.remote),str(peer));(peer/'notice.md').write_text('Remote notice.')
         team._git(peer,'add','notice.md');team._git(peer,'-c','user.name=Synthetic','-c','user.email=synthetic@example.invalid','commit','-qm','notice');team._git(peer,'push','-q')
+
+    def deadline_in(self, seconds):
+        """Automatic pulls get this many seconds instead of 4, so a slow machine cannot decide the result."""
+        return mock.patch('ws.team_auto.time',mock.Mock(monotonic=lambda:time.monotonic()+seconds-4))
+
+    def test_pull_only_updates_despite_unapproved_note_and_never_pushes(self):
+        from ws import team_auto
+        self.remote_notice()
         (self.clone/'private-note.md').write_text('Unapproved local note.');self.consent();before=team._git(self.remote,'show-ref')
-        result=team_auto.pull(self.root,automatic=True)
+        with self.deadline_in(60):result=team_auto.pull(self.root,automatic=True)
         self.assertTrue(result['updated']);self.assertFalse(result['pushed']);self.assertEqual(before,team._git(self.remote,'show-ref'))
         self.assertEqual((self.clone/'private-note.md').read_text(),'Unapproved local note.')
 
@@ -97,6 +107,33 @@ class TeamAutoTests(unittest.TestCase):
             with mock.patch('ws.team_sync.subprocess.run',side_effect=AssertionError('expired command must not spawn')):
                 with self.assertRaises(core.WsError):team_sync._git(self.clone,'status')
         finally:team_sync.AUTO_DEADLINE.reset(token)
+
+    def test_deadline_never_cuts_a_started_write_short(self):
+        from ws import team_auto
+        self.remote_notice();(self.clone/'INDEX.md').write_text('derived');self.consent();real=subprocess.run;limits={};locks=set()
+        def run(cmd,*args,**kwargs):
+            limits[cmd[cmd.index('-C')+2]]=kwargs['timeout'];locks.add(kwargs['env'].get('GIT_OPTIONAL_LOCKS'));return real(cmd,*args,**kwargs)
+        from ws import team_sync
+        finish,waits=team_sync._finish,{}
+        def wait_for(cmd,env,wait):
+            waits[cmd[cmd.index('-C')+2]]=wait;locks.add(env.get('GIT_OPTIONAL_LOCKS'));return finish(cmd,env,wait)
+        with self.deadline_in(20),mock.patch('ws.team_sync.subprocess.run',side_effect=run),mock.patch('ws.team_sync._finish',side_effect=wait_for):
+            result=team_auto.pull(self.root,automatic=True)
+        self.assertTrue(result['updated']);self.assertEqual(locks,{'0'});self.assertNotIn('merge',limits)  # no time limit can kill it
+        self.assertTrue(19<waits['merge']<=21,waits);self.assertTrue(limits);self.assertLessEqual(max(limits.values()),20)
+
+    def test_no_time_left_for_the_merge_changes_nothing_and_the_next_pull_works(self):
+        from ws import team_auto,team_sync
+        self.remote_notice();(self.clone/'INDEX.md').write_text('derived');self.consent();real=subprocess.run;head=team._git(self.clone,'rev-parse','HEAD')
+        def run(cmd,*args,**kwargs):
+            self.assertNotIn('merge',cmd);out=real(cmd,*args,**kwargs)
+            if 'status' in cmd:team_sync.AUTO_DEADLINE.set(0)
+            return out
+        with self.deadline_in(60),mock.patch('ws.team_sync.subprocess.run',side_effect=run),mock.patch('ws.team_sync._finish',side_effect=AssertionError('the merge must not start')):
+            self.assertIn('warning',team_auto.maybe_pull(self.root))
+        self.assertEqual(head,team._git(self.clone,'rev-parse','HEAD'));self.assertEqual((self.clone/'INDEX.md').read_text(),'derived')
+        self.assertFalse((self.clone/'.git/index.lock').exists())
+        with self.deadline_in(60):self.assertTrue(team_auto.pull(self.root,automatic=True)['updated'])
 
     def test_invalid_calendar_is_preserved_and_reschedule_exposes_old_time(self):
         from ws import team_auto

@@ -4,12 +4,20 @@ set -eu
 KIT_ROOT=$(CDPATH= cd "$(dirname "$0")/.." && pwd)
 TMP_ROOT=$(mktemp -d "${TMPDIR:-/tmp}/ws-demo.XXXXXX")
 trap 'rm -rf "$TMP_ROOT"' EXIT HUP INT TERM
-export HOME="$TMP_ROOT/home"
+HOME="$TMP_ROOT/home"
+USERPROFILE="$HOME"
+if command -v cygpath >/dev/null 2>&1; then
+    USERPROFILE=$(command cygpath -w "$HOME")
+fi
+export HOME USERPROFILE
 mkdir -p "$HOME" "$TMP_ROOT/bin" "$TMP_ROOT/fixture"
 printf '# Synthetic fixture\nA throwaway repo for the workspace demo.\n' > "$TMP_ROOT/fixture/README.md"
 FAKE_CALLED="$TMP_ROOT/fake-codex-called"
 printf '#!/bin/sh\nprintf called > "%s"\nexit 97\n' "$FAKE_CALLED" > "$TMP_ROOT/bin/codex"
 chmod +x "$TMP_ROOT/bin/codex"
+if command -v cygpath >/dev/null 2>&1; then  # Windows finds codex.cmd, not a shell script
+    printf '@echo called> "%s"\r\n@exit /b 97\r\n' "$(command cygpath -w "$FAKE_CALLED")" > "$TMP_ROOT/bin/codex.cmd"
+fi
 export PATH="$TMP_ROOT/bin:$KIT_ROOT/bin:$PATH"
 export WS_ROOT="$TMP_ROOT/workspace"
 

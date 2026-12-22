@@ -25,7 +25,7 @@ CATEGORY = 'Productivity'
 BRAND_COLOR = '#4F46E5'
 BRAND_COLOR_DARK = '#6366F1'
 
-CLAUDE_CODEX_LONG_DESC = 'Restart Claude Code without re-explaining the task. Recover branch decisions, next steps, and dead ends from local Markdown. Repo-marketplace Preview; requires the ws CLI and ws start.'
+CLAUDE_CODEX_LONG_DESC = 'Reopen your branch handoff in Claude Code. Recover branch decisions, next steps, and dead ends from local Markdown. Repo-marketplace Preview; requires the ws CLI and ws start.'
 CODEX_LONG_DESC = 'Recover decisions, the next step, and rejected approaches when you reopen a Git task in Codex. Local marketplace Preview; install the ws CLI, run ws start, and review hooks. Use repo setup for MCP.'
 
 CURSOR_LONG_DESC = 'Recover Git task decisions, next steps, and dead ends from local Markdown. Cursor adapter Preview; fixture-tested only. Requires the ws CLI and ws start.'

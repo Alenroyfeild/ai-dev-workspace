@@ -19,6 +19,14 @@ from ws import core
 DATA = json.loads((run.HERE / 'scenarios/rollout.json').read_text())
 
 
+def fixture_brief(root):
+    """The brief a session inside the fixture gets; from another repository `ws` shows no task."""
+    before = os.getcwd()
+    os.chdir(root)
+    try: return str(core.brief(root))
+    finally: os.chdir(before)
+
+
 @contextlib.contextmanager
 def environment(**values):
     saved = {key: os.environ.get(key) for key in values}; os.environ.update(values)
@@ -298,7 +306,7 @@ def trial(root, expected, arm, auth, *, keep_sessions=None, trial_seed=None, ret
                 if path.is_dir() and not path.is_symlink(): shutil.rmtree(path)
                 else: path.unlink()
         if workspace:
-            prepared_memory = {'brief': core.brief(root), 'handoff': core.task_read(root, 'BENCH-1', ['Handoff'])['sections']['Handoff']}
+            prepared_memory = {'brief': fixture_brief(root), 'handoff': core.task_read(root, 'BENCH-1', ['Handoff'])['sections']['Handoff']}
         elif arm == 'markdown' and (root / 'HANDOFF.md').is_file():
             try:
                 prepared_memory = {'handoff': core.redact(core.read_text(root / 'HANDOFF.md', [root]))}
@@ -309,7 +317,7 @@ def trial(root, expected, arm, auth, *, keep_sessions=None, trial_seed=None, ret
             if workspace:
                 run.command(['git', 'add', '-u', '--', 'repo/prepared.json'], root)
                 run.command(['git', '-c', 'user.name=Synthetic', '-c', 'user.email=synthetic@example.invalid', '-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'update preparation'], root)
-                stale_brief = core.brief(root)
+                stale_brief = fixture_brief(root)
                 stale_warning = 'changed since: prepared.json' in stale_brief
                 prepared_memory['stale_brief'] = stale_brief
         # Keep pricing before removing the investigation home; completion must not see its transcripts.

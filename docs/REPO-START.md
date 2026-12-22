@@ -2,25 +2,46 @@
 
 Not ready to wire a repo? `ws demo` shows the save-and-resume loop offline in a sandbox it removes afterwards, and `ws start --dry-run` lists what setup would write without writing it.
 
-Run `ws start` inside the Git checkout. It previews every repo/private-workspace
-file, asks once, and stores memory in ~/.ai-dev-workspace/<repo-name>. Use
+Run `ws start` inside the Git checkout. It previews each repo file it would write and
+only counts the private workspace files (`ws start --dry-run` lists them), asks once,
+and stores memory in ~/.ai-dev-workspace/<repo-name>. Use
 `--workspace <dir>` to choose another external folder, or `--yes` for scripts.
 The current branch names the automatically claimed task. Run it again for status.
-New task IDs use a portable, shortened branch name, with a hash suffix only on collision. Existing branch tasks keep their IDs and saved text. Next action stays empty until you save a real checkpoint; setup does not count as remembered work.
+`ws start` names the task for the current branch after it: characters such as `/` become `-`, long names are cut at 80 characters, and a hash suffix is added only if that name is already taken (`fix/login-bug` gets `fix-login-bug`). A branch you switch to after setup gets its task later, when an assistant session starts there or your first `ws remember` or `ws checkpoint` creates it; that ID is `BR-` plus a 10-character hash, and running `ws start` again does not create it. Existing branch tasks keep their IDs and saved text. Next action stays empty until you save a real checkpoint; setup does not count as remembered work.
 
-Claude gets CLAUDE.local.md, settings.local.json and a project .mcp.json; Codex
-gets AGENTS.override.md and project hooks. Git's local info/exclude keeps all
-repo additions private. Tracked target files and symlinks are refused. Existing
-repo rules remain in place; local pointers include/read AGENTS.md when present.
+Claude gets .claude/rules/ai-dev-workspace.md, settings.local.json and a project
+.mcp.json; Codex gets project hooks. Git's local info/exclude keeps all repo
+additions private. Setup stops if a target file is tracked or is a symlink. Only the
+instruction files are skipped instead, with a message: the Claude rules file, and an
+old CLAUDE.local.md or AGENTS.override.md. Without the rules file, Claude gets the
+rules from the session-start hook.
+
+Your AGENTS.md keeps loading as before: ws writes no CLAUDE.local.md or
+AGENTS.override.md, because either one stops its client from reading AGENTS.md.
+Claude reads the short task-memory rules from the rules file. Codex gets them
+from the session-start hook, so they arrive only after you trust the hook.
+
+Setups made by 0.4.1 or earlier have both files. The next `ws start` removes them
+and restores any text you had there before setup. A file you edited since is
+kept, with a warning: move your lines elsewhere, delete it and run `ws start`
+again. If your repo has its own CLAUDE.md, Claude skips AGENTS.md unless that
+file imports it with a line `@AGENTS.md`; the old setup imported it for you.
 Trust hooks/MCP in each client when asked. No assistant is launched by setup.
 Detected Cursor, VS Code/Copilot and Gemini are offered in that same confirmation.
 Their repo hooks, MCP entries and private instruction files are Git-excluded;
 tracked secondary instructions are kept. Copilot cloud agents require a committed
 copy: setup explains this and never commits or silently shares instructions.
 
+In a second Git worktree of the same repository, `ws` uses the same private memory, with a separate task per branch, unless that worktree already has its own workspace. Run `ws start` there too for automatic loading; see [Git worktrees](ADVANCED.md#git-worktrees).
+
 `ws start --undo` removes unchanged repo wiring, restores preexisting local
 files and removes only its Git exclude block. Edited local files are kept and
 reported; private memory outside the repo is retained. Nothing is committed.
+Undo never deletes a file that Git tracks: it takes out only its own part where
+that is safe, otherwise leaves the file as it is, and names it. A tracked JSON
+file or `.codex/config.toml` that holds only what `ws` wrote, unchanged, stays
+and is emptied (JSON: `{}`), so you can commit that. Where `ws` text or entries
+remain in a tracked file, the last line names the file and what to take out.
 
 To also delete the recorded private workspace, run `ws start --undo --delete-memory`
 from the repo and confirm the displayed path and task count. Use `--yes` to confirm

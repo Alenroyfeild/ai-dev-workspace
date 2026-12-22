@@ -83,14 +83,14 @@ class BranchTaskOnSaveTests(unittest.TestCase):
         before = {t['id'] for t in core.task_list(self.root)}
         code, out, err = self.run_ws('remember', 'Nope')
         self.assertNotEqual(code, 0)
-        self.assertIn('No single claimed task', err)
+        self.assertIn('HEAD is detached', err)
         self.assertEqual({t['id'] for t in core.task_list(self.root)}, before)
 
     def test_two_claimed_tasks_on_one_branch_keep_the_error(self):
         self.second_branch()
         self.assertEqual(self.run_ws('remember', 'First')[0], 0)
         core.task_new(self.root, 'second-task', 'second-task', branch='second-task', repo=str(self.repo))
-        self.assertEqual(self.run_ws('claim', 'second-task')[0], 0)
+        self.assertEqual(self.run_ws('claim', 'second-task', '--worker', 'fixture')[0], 0)
         before = {t['id'] for t in core.task_list(self.root)}
         code, out, err = self.run_ws('remember', 'Which one?')
         self.assertNotEqual(code, 0)

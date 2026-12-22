@@ -13,7 +13,7 @@ body:
         - idea
         - praise
     validations:
-      required: true
+      required: false
   - type: dropdown
     id: outcome
     attributes:
@@ -32,6 +32,22 @@ body:
       label: What were you trying to do, and what happened? (optional)
       description: One sentence is enough, even if it worked. This is public. Redact secrets and private data; do not paste a transcript or repository URL.
       placeholder: I tried …, but …
+    validations:
+      required: false
+  - type: input
+    id: heard
+    attributes:
+      label: Where did you hear about this project? (optional)
+    validations:
+      required: false
+  - type: dropdown
+    id: second_use
+    attributes:
+      label: Did you use it a second time? (optional)
+      options:
+        - "yes"
+        - "not yet"
+        - "no"
     validations:
       required: false
   - type: input

@@ -117,6 +117,8 @@ def text_status(report):
                      f"current: {str(state['current']).lower()}; blocked_by: {blocked}"
                      + (f"; missing: {', '.join(state['missing'])}" if state.get('missing') else ''))
     lines.extend(repo.wiring_hints(report.get('repo_wiring', [])))
+    from . import handover
+    lines.extend(handover.lines(report.get('brief_handovers', {})))
     return '\n'.join(lines)
 
 
@@ -169,7 +171,16 @@ def hook_files_verdict(item, names):
         fix = 'replace it with a regular file or remove it, then rerun `ws start --yes` in that repo.'
     elif item['state'] == 'unreadable' or item.get('detail'): fix = 'fix or move that file by hand (ws will not overwrite it), then run `ws start --yes` in that repo.'
     else: fix = 'run `ws start --yes --assistants ' + ','.join(item.get('assistants') or [item['client']]) + '` in that repo.'
-    return f"Needs attention: {label} hook file {item['file']} {what} in {item['repo']}, so {label} gets no automatic memory. Next: " + fix
+    return f"Needs attention: {label} hook file {item['file']} {what} in {item['repo']}, so {label} gets no automatic memory. Next: " + fix + ' Until then, run `ws brief` in that repo on the same branch.'
+
+
+def instruction_file_verdict(item):
+    what, fix = {'missing': 'is missing', 'no_block': 'is empty or has lost the ws block', 'unreadable': 'cannot be read'}[item['state']], f"run `{item['command']}`" if item['command'] else item['note']
+    return f"Needs attention: {item['client'].title()} instruction file {item['file']} {what} in {item['repo']}. Next: {fix}"
+
+
+def claude_connected(report):
+    return bool(report.get('configured_clients', {}).get('claude') or report.get('claude_selected'))
 
 
 def doctor_verdict(report):
@@ -184,14 +195,19 @@ def doctor_verdict(report):
     if not report.get('valid'): return 'Needs attention: workspace invalid. Next: run ws validate.'
     if report.get('upgrade_due'): return 'Needs attention: workspace was written by an older kit. Next: ws upgrade --dry-run to preview, then ws upgrade.'
     bad_files = [i for i in report.get('repo_hook_files', []) if i['state'] != 'ok']
-    if bad_files: return hook_files_verdict(bad_files[0], names)
+    damaged = report.get('repo_instruction_files', [])
+    if bad_files and (not damaged or any(i['state'] == 'unreadable' or i.get('detail') for i in bad_files)): return hook_files_verdict(bad_files[0], names)
+    if damaged: return instruction_file_verdict(damaged[0])
     if report.get('codex_manual_pending'): return 'Needs attention: Codex needs a manual step. Next: paste the printed Codex config block (see below).'
     if report.get('stale_hooks'):
         if any(i.get('missing') == '--workspace-root' for i in report['stale_hooks']):
             return 'Needs attention: repo hook command is malformed. Next: edit it by hand in that repo.'
         return 'Needs attention: repo hooks point to something missing. Next: run ws start again in that repo.'
-    if report.get('unwired_hooks'): return 'Needs attention: a repo hook file is not wired (' + report['unwired_hooks'][0]['file'] + '). Next: fix it by hand, or ws start --undo then ws start.'
+    if report.get('unwired_hooks'): return 'Needs attention: a repo hook file is not wired (' + report['unwired_hooks'][0]['file'] + '). Next: inspect the local hook file; see the repo guidance below.'
     if not connected: return 'Needs attention: no assistant connected. Next: run ws start in your repo, or ws connect claude.'
+    settings = report.get('claude_settings', {})
+    if settings.get('attention') and claude_connected(report):
+        return 'Needs attention: Claude settings files: ' + settings['attention'] + '. Effective hook state is unknown.'
     found = report.get('cli_found', {})
     labels = {names.get(c, c): c for c in report.get('configured_clients', {})}
     return 'OK: workspace valid; ' + '; '.join(n + ' ' + client_state(n, found.get(labels.get(n))) for n in connected)
@@ -214,12 +230,25 @@ def text_doctor(report):
         if item.get('missing') == '--workspace-root':
             lines.append(f"Hook command is malformed — {item['repo']}/{item['file']}: {item['missing']}; edit it by hand in that repo")
         else:
-            lines.append(f"Hooks point to a missing kit or workspace — {item['repo']}/{item['file']}: {item['missing']}; run ws start again in that repo (if you edited that file, ws start --undo then ws start)")
+            lines.append(f"Hooks point to a missing kit or workspace — {item['repo']}/{item['file']}: {item['missing']}; run ws start again in that repo (review any local edits first)")
     for item in (i for i in report.get('repo_hook_files', []) if i['state'] != 'ok'): lines.append(hook_files_verdict(item, {'claude': 'Claude', 'codex': 'Codex'}).replace('Needs attention: ', 'Hook file: ', 1))
+    for item in report.get('repo_instruction_files', []): lines.append(instruction_file_verdict(item).replace('Needs attention: ', 'Instruction file: ', 1))
     for item in report.get('unwired_hooks', []):
+        from . import repo
         lines.append(f"Hooks not wired — {item['repo']}/{item['file']}: {item['problem']}, so no hook runs; fix it by hand (ws leaves the file untouched)")
+        lines.append('After reviewing local edits, optional recovery:\n' + repo.reconnect_text(item['repo']))
     for path in report.get('claude_plugin_duplicates', []): lines.append('Claude: plugin and ws start hooks both active (two briefs per session) — ' + path + '; disable one')
     for path in report.get('claude_plugin_missing', []): lines.append('Claude: the plugin was enabled when ws start ran but is not now, so Claude has no memory hooks — ' + path + '; run ws start to restore Claude hooks')
+    settings = report.get('claude_settings')
+    if settings:
+        lines.append('Claude settings files (' + settings['worktree'] + '; file observations only):')
+        for row in settings['files']:
+            lines.append(f"  {row['scope']}: {row['file']} (disableAllHooks: {row['state']})")
+        lines.append(settings['note'])
+        if settings.get('attention') and report.get('configured_clients') and not claude_connected(report):
+            lines.append('Note: Claude settings files: ' + settings['attention'] + '. Claude is not connected to this workspace, so the first line does not count this.')
+    from . import handover
+    lines.extend(handover.lines(report.get('brief_handovers', {})))
     if report.get('half_migrated'): lines.append('Half-migrated store: pending .ws-new proposals await review; review them and run ws upgrade')
     clients = report.get('configured_clients', {})
     if clients:
@@ -268,6 +297,24 @@ def claude_tool_calls(transcript_path):
     """Return Claude Code tool-use count, or None when the transcript is unusable."""
     uses = claude_tool_uses(transcript_path)
     return None if uses is None else len(uses)
+
+
+# Claude Code also runs UserPromptSubmit for turns it starts itself, and the hook input names no source.
+HARNESS_TAG_RE = re.compile(r'<(task-notification|system-reminder|agent-message)(?=[\s>])')
+
+
+def harness_prompt(prompt):
+    """True for a prompt no person typed: a wrapper at the very start, with its closing tag, or another session's message."""
+    if prompt.startswith('Another Claude session sent a message'): return True
+    tag = HARNESS_TAG_RE.match(prompt)
+    return bool(tag) and f'</{tag.group(1)}>' in prompt
+
+
+def waiting_on_background(payload):
+    """True when Claude's Stop input lists a background task or a one-time wakeup; a recurring cron is not waiting."""
+    tasks, crons = payload.get('background_tasks'), payload.get('session_crons')
+    return (isinstance(tasks, list) and any(isinstance(entry, dict) for entry in tasks)
+            or isinstance(crons, list) and any(isinstance(entry, dict) and entry.get('recurring') is False for entry in crons))
 
 
 def claude_tool_uses(transcript_path):
@@ -385,8 +432,14 @@ class _CleanStream:
 def main(argv=None):
     stderr = sys.stderr
     if stderr is not None: sys.stderr = _CleanStream(stderr)  # fd 2 closed: sys.stderr is None and print() skips it
+    try: folder = os.getcwd()
+    except OSError: folder = None
     try: return _main(argv)
-    finally: sys.stderr = stderr
+    finally:
+        sys.stderr = stderr
+        if folder:  # a hook may have moved to the folder its payload names
+            try: os.chdir(folder)
+            except OSError: pass
 
 
 def _main(argv=None):
@@ -412,6 +465,7 @@ def _main(argv=None):
     s.add_argument('--from', dest='source', help='private pack folder (kept outside the kit)')
     s = sub.add_parser('stats', help='local health numbers for long-lived memory: task sizes, checkpoints, capture, versions (no memory text)'); s.add_argument('--text', action='store_true', help='show a human-readable summary')
     s = sub.add_parser('status', help='workspace overview'); s.add_argument('--text', action='store_true', help='show a human-readable summary')
+    s.add_argument('--versions', action='store_true', help='show local CLI, workspace and repo versions without changing anything')
     s.add_argument('--json', action='store_true', help='print JSON even in a terminal')
     s = sub.add_parser('trace-check', help='run fast behavior checks on one saved session transcript; read-only, prints no command text')
     s.add_argument('transcript'); s.add_argument('--client', choices=('claude', 'codex')); s.add_argument('--protect', action='append', help='glob of paths agents must not edit (repeatable)')
@@ -449,7 +503,7 @@ def _main(argv=None):
                        epilog='Examples:\n  ws start --dry-run   preview only\n  ws start             preview, then confirm\n  ws start --undo      remove the repo wiring again')
     s.add_argument('--yes', action='store_true', help='apply the printed preview without prompting')
     s.add_argument('--dry-run', action='store_true', help='preview without writing anything')
-    s.add_argument('--diff', action='store_true', help='with --yes, print the full diff of every file instead of a one-line summary')
+    s.add_argument('--diff', action='store_true', help='print the full masked diff instead of a summary; still asks unless --yes')
     s.add_argument('--workspace', help='private workspace folder (default ~/.ai-dev-workspace/<repo-name>)')
     s.add_argument('--undo', action='store_true', help='remove unchanged repo wiring; keep memory unless --delete-memory is also set')
     s.add_argument('--delete-memory', action='store_true', help='with --undo, delete the recorded private workspace after confirmation')
@@ -674,18 +728,44 @@ def _main(argv=None):
             except core.WsError: raise  # already says what to do; the prefix below is for unexpected file errors
             except (OSError, ValueError) as exc: raise core.WsError('Repo setup stopped; review local files before retrying: ' + str(exc))
             if result and result.get('undone'):
-                message = ('Kept edited repo wiring; ' if result.get('partial') else 'Removed repo wiring; ')
-                message += ('private memory deleted at ' if result.get('memory_deleted') else 'private memory kept at ') + result['root']
-                out(message)
+                left = result.get('left')
+                message = ('Kept edited repo wiring; ' if result.get('partial') else
+                           'Removed repo wiring except from files Git tracks; ' if left else 'Removed repo wiring; ')
+                if result.get('memory_gone'):
+                    message += 'the private memory folder was already gone (deleted, or its disk is not connected): '
+                else:
+                    message += 'private memory deleted at ' if result.get('memory_deleted') else 'private memory kept at '
+                out(message + result['root'])
+                if not result.get('memory_deleted') and not result.get('memory_gone'):
+                    commands = result.get('reconnect', [])
+                    if commands:
+                        out(('After reviewing kept wiring, complete undo before reconnecting:' if result.get('partial')
+                             else 'Reconnect this memory with:') + '\n' + '\n'.join('  ' + command for command in commands))
+                    else:
+                        out('Review the recorded workspace and assistant selection before reconnecting.')
+                if left: out('Still in files Git tracks; take these out yourself, then commit: ' + '; '.join(left))
                 return 2 if result.get('partial') else 0
             if result:
-                out(('Partial setup: ' if result.get('partial') else 'Already set up: ' if result['already'] else 'Set up: ') + result['root'] + '; assistants: ' + (', '.join(result['assistants']) or 'none detected') + start_summary(result))
+                pending = a.dry_run and result.get('refreshed')
+                out(('Partial setup: ' if result.get('partial') else 'Refresh pending (preview only, run ws start to apply it): ' if pending else 'Already set up: ' if result['already'] else 'Set up: ') + result['root'] + '; assistants: ' + (', '.join(result['assistants']) or 'none detected') + start_summary(result))
+                if result.get('new_memory'): out(f"{result['root']} was empty, so this is a NEW memory. {repo.EMPTY_CHECK}")
                 if result['already'] and a.assistants is None and not {'claude', 'codex'}.issubset(result['assistants']):
                     out('To add assistants, run ws start --assistants claude,codex (include the assistants you want).')
-                recover = f"; if a new session does not mention task {result['task']}, run ws brief here and paste its output" if result['task'] else ''
-                chosen = [n for n in ('Claude', 'Codex') if n.lower() in [c.split(' ')[0] for c in result['assistants']]]
-                out('Open this repo in ' + (' or '.join(chosen) or 'your assistant') + ' as usual and trust local hooks/MCP when asked' + recover + '.')
-                out('Next: ' + ('task ' + result['task'] if result['task'] else 'no saved task') + ' (' + result['branch'] + '); work normally and save a checkpoint before stopping.')
+                recover = f"; if a new session does not mention task {result['task']}, run ws brief here and paste only the lines the assistant needs" if result['task'] else ''
+                failed = result.get('unconfigured') or {}
+                ready = [c.split(' ')[0] for c in result['assistants'] if c.split(' ')[0] not in failed]
+                chosen = [n for n in ('Claude', 'Codex') if n.lower() in ready]
+                opening = 'Open this repo in ' + (' or '.join(chosen) or 'your assistant') + ' as usual and trust local hooks/MCP when asked' + recover + '.'
+                following = 'task ' + result['task'] if result['task'] else 'no saved task'
+                following += ' (' + result['branch'] + '); work normally and save a checkpoint before stopping.'
+                if failed:  # name what failed first, and offer only the assistants that are wired
+                    names = {'claude': 'Claude', 'codex': 'Codex', 'cursor': 'Cursor', 'vscode': 'VS Code', 'gemini': 'Gemini', 'antigravity': 'Antigravity'}
+                    broken = ', '.join(f'{names.get(c, c)} ({name})' for c, name in failed.items())
+                    if not chosen: opening = 'Until then, run ws brief here and give your assistant only the lines it needs.' if result['task'] else ''
+                    opening = f'Not set up: {broken}; see the messages above. {opening}'.rstrip()
+                    following = f'fix {broken}, then run ws start --yes; {following}'
+                out(opening)
+                out('Next: ' + following)
                 if result.get('starter'): out(f"Looks like {repo.STARTERS[result['starter']]}: ws pack add {result['starter']} adds a few starter rules (optional).")
                 if repo.plugin_duplicates(Path(result['root']), only=result.get('repo')):
                     print('Note: the ai-dev-workspace Claude Code plugin is also enabled, so Claude gets two briefs per session. Disable the plugin, or run ws start --undo here.', file=sys.stderr)
@@ -752,7 +832,8 @@ def _main(argv=None):
                 else: problem = f'workspace.json is unreadable ({exc}); fix or restore it, or run ws start --undo in a started repo.'
                 report = core.doctor(None, a.mcp)
             if problem: report['workspace_error'] = problem
-            from . import rules_audit
+            from . import claude_settings, rules_audit
+            report['claude_settings'] = claude_settings.observe(Path.cwd())
             report['broad_allows'] = rules_audit.broad_allows()  # user-level allows apply to every project; advice only, the verdict stays
             if a.json and not a.text: print(json.dumps(core.printable_tree(report), indent=2, ensure_ascii=False))
             else: out(text_doctor(report) if a.text or human() else report)
@@ -814,11 +895,26 @@ def _main(argv=None):
             else:
                 out(user_standing.remove(a.number))
             return 0
+        if a.cmd == 'status' and a.versions:
+            from . import versions
+            report = versions.observe(a.workspace_root, RELOAD_NOTE)
+            if a.json: print(json.dumps(core.printable_tree(report), indent=2, ensure_ascii=False))
+            else: out(versions.text(report) if a.text or human() else report)
+            return 0
         try: root = core.find_root(a.workspace_root)
         except core.WsError as exc:
             if a.cmd != 'pack' or not str(exc).startswith('No workspace.json found'): raise
             name = a.name or '<name>'  # a pack needs a workspace, which `ws start` creates
             raise core.WsError(f'No workspace.json found here or above. In a git repo run `ws start` first, then `ws pack {a.action} {name}` and `ws start` again to wire it; otherwise `ws init <dir>`, or set WS_ROOT.')
+        explicit = (getattr(a, 'task', None) if a.cmd in ('remember', 'export') else
+                    getattr(a, 'id', None) if a.cmd in ('checkpoint', 'check', 'resume', 'pr-notes', 'release', 'claim') or a.cmd == 'task' and getattr(a, 'action', None) == 'show' else None)
+        if explicit and (note := core.other_repository_note(root, explicit)): print(note, file=sys.stderr)
+        if not explicit and a.cmd in ('remember', 'checkpoint', 'check', 'pr-notes', 'resume', 'export'):  # the command picks the task
+            from . import resume
+            picked = '' if a.cmd in ('resume', 'export') else core.sole_local_claim(root)
+            if not picked and a.cmd in ('pr-notes', 'resume', 'export'): picked = (resume._task(root, None) or {}).get('id')
+            if not picked and a.cmd in ('pr-notes', 'resume', 'export') and (hint := core.unlisted_hint(root) or core.several_claims_hint(root)): print(hint, file=sys.stderr)
+            if note := core.foreign_task_note(root, picked): print(note, file=sys.stderr)
         def brief_with_commands(task_id):
             from . import resume
             message, summary = core.brief_and_summary(root, task_id, hint=True)
@@ -1005,6 +1101,10 @@ def _main(argv=None):
             branch_task = None
             if not isinstance(payload, dict):
                 raise core.WsError('Hook input must be a JSON object; check the client hook config (ws connect).')
+            cwd = payload.get('cwd')  # a client may start the hook elsewhere: answer for the folder it names
+            if isinstance(cwd, str) and os.path.isabs(cwd):
+                try: os.chdir(cwd)
+                except OSError: pass
             if a.cmd == 'nudge' and (a.pause or a.resume):
                 if a.hook and not payload.get('session_id'):
                     raise core.WsError('--pause/--resume --hook requires a non-empty session_id; check the client hook config (ws connect).')
@@ -1035,33 +1135,55 @@ def _main(argv=None):
                 core.nudge_pause(root, payload.get('session_id'), paused=False)
             elif a.hook and a.cmd == 'nudge':
                 core.nudge_pause(root, payload.get('session_id'))
+            def handed_over():
+                from . import handover
+                sys.stdout.flush()  # record only what really left the hook
+                handover.record(root, a.client, core.brief_task())
+            notice = ''
+            def capture(client):
+                nonlocal notice
+                if core.unlisted_repository(root): return  # an unproven folder's session is not saved into a task
+                reasons = []
+                core.capture_decisions(root, payload.get('transcript_path'), client,
+                                       assist.session_task(root, payload.get('session_id')), payload.get('session_id'), _reasons=reasons)
+                # Only a Stop reply reaches the user; PreCompact stdout steers the compaction summary.
+                if payload.get('hook_event_name') == 'Stop' and client in ('claude', 'codex') and reasons:
+                    notice = core.capture_notice(root, reasons[0], payload.get('session_id') or payload.get('transcript_path'))
             if a.hook and a.client != 'claude':
-                if a.client == 'codex' and a.cmd == 'brief' and payload.get('hook_event_name') == 'SessionStart':
+                if a.client == 'codex' and a.cmd == 'brief' and payload.get('hook_event_name') == 'SessionStart' and not core.unlisted_repository(root):
                     core.codex_catchup(root, branch_task or assist.session_task(root, payload.get('session_id')),
                                        session_selected=bool(branch_task))
                 if a.cmd == 'nudge' and payload.get('hook_event_name') in ('PreCompact', 'Stop', 'preCompact', 'stop', 'sessionEnd', 'PreCompress', 'AfterAgent', 'SessionEnd'):
-                    core.capture_decisions(root, payload.get('transcript_path'), a.client,
-                                           assist.session_task(root, payload.get('session_id')), payload.get('session_id'))
+                    capture(a.client)
                 message, summary = brief_with_commands(branch_task) if a.cmd == 'brief' else ('', '')
+                delivered = bool(message)
                 if a.client == 'antigravity':
                     out({'injectSteps': [{'systemMessage': {'systemMessage': message}}]} if message else {})
+                    if delivered: handed_over()
                     return 0
                 summary = summary if message and a.client == 'codex' else ''
+                if a.client == 'codex' and a.cmd == 'brief' and payload.get('hook_event_name') == 'SessionStart':
+                    from . import repo as repo_setup  # an instruction file would replace the project's AGENTS.md in Codex
+                    message = (message + '\n\n' if message else '') + repo_setup.repo_instructions(root, at_start=False)  # the brief is right above
                 out({'additional_context': message} if a.client == 'cursor' and message else
                     {'systemMessage': summary, 'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': message}} if summary else
-                    {'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': message}} if message else {})
+                    {'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': message}} if message else
+                    {'systemMessage': notice} if notice else {})
+                if delivered: handed_over()
                 return 0
             if a.hook and a.cmd == 'nudge' and payload.get('hook_event_name') in ('PreCompact', 'Stop', 'SessionEnd'):
-                core.capture_decisions(root, payload.get('transcript_path'), 'claude',
-                                       assist.session_task(root, payload.get('session_id')), payload.get('session_id'))
+                capture('claude')
             if a.cmd == 'brief' and a.refresh: core.refresh_native(root)
             message, summary = brief_with_commands(branch_task) if a.cmd == 'brief' else (core.nudge(root, payload.get('session_id') if a.hook else None), '')
             if a.hook and a.cmd == 'nudge':
                 if payload.get('hook_event_name') == 'Stop':
                     uses = claude_tool_uses(payload.get('transcript_path'))
                     idle = uses == []
-                    message = message or unrecorded_work(root, uses or [])
-                    out({'decision': 'block', 'reason': message} if message and not payload.get('stop_hook_active') and not idle else {})
+                    if waiting_on_background(payload) and core.saved_recently(root, core.sole_local_claim(root)):
+                        message = core.repeat_guard(root)  # not done yet and saved lately: ask at a later stop
+                    else: message = message or unrecorded_work(root, uses or [])
+                    reply = {'decision': 'block', 'reason': message} if message and not payload.get('stop_hook_active') and not idle else {}
+                    out({**reply, 'systemMessage': notice} if notice else reply)
                 elif payload.get('hook_event_name') == 'PreCompact' and message:
                     stale = re.fullmatch(r'Please checkpoint (' + core.ID_RE.pattern + r') with its current progress and exact next action before stopping\.', message)
                     suffix = (f' After compaction, run `ws checkpoint {stale.group(1)} --status in_progress --next "<exact next step>"`.'
@@ -1071,7 +1193,12 @@ def _main(argv=None):
                     out({'systemMessage': message})
             elif message:
                 summary = summary if a.hook and a.cmd == 'brief' and a.client == 'claude' else ''
+                if a.hook and a.cmd == 'brief' and a.client == 'claude' and payload.get('hook_event_name') == 'SessionStart':
+                    from . import repo as repo_setup
+                    rules = repo_setup.claude_hook_rules(root, payload.get('cwd'))
+                    if rules: message += '\n\n' + rules
                 out({'systemMessage': summary, 'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': message}} if a.client == 'claude' and summary else message)
+                if a.hook and a.cmd == 'brief': handed_over()
         elif a.cmd == 'connect':
             result = core.connect(root, a.client, a.write, skills=a.skills, verify=True)
             if a.client in ('claude', 'codex'):
@@ -1182,7 +1309,9 @@ def _main(argv=None):
             if result['status'] == 'done' and (hint := native.goal_hint(root, a.id)): print(hint, file=sys.stderr)  # stderr keeps stdout JSON clean
         elif a.cmd == 'remember':
             result = core.remember(root, a.text, a.task, a.replaces)
-            out(f"Remembered in {result['task']}: {result['remembered']}" + (f" (replaced: {result['replaced']})" if 'replaced' in result else '') if human() else result)
+            said = ('Already saved in' if 'already_saved' in result else 'Remembered in') + f" {result['task']}: {result['remembered']}"
+            said += f" (replaced: {result['replaced']})" if 'replaced' in result else ' (nothing changed)' if 'already_saved' in result else ''
+            out(said if human() else result)
             if not a.task and (note := core.other_task_note(root, result['task'], 'ws remember "<decision>" --task {id}')): print(note, file=sys.stderr)
             if a.team:
                 from . import sharing
@@ -1273,7 +1402,7 @@ def _main(argv=None):
                     out({}); return 0
                 prompt = payload.get('prompt', '')
                 lines = prompt.splitlines() if isinstance(prompt, str) else []
-                if not core.prompt_is_large(prompt) or lines and lines[0].strip() == '!raw':
+                if not core.prompt_is_large(prompt) or lines and lines[0].strip() == '!raw' or a.client == 'claude' and harness_prompt(prompt):
                     out({}); return 0
                 try:
                     path = core.paste_save(root, prompt)['path'].relative_to(root).as_posix()

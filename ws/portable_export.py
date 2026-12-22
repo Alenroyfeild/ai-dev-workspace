@@ -130,7 +130,7 @@ def _render(root, task_id, goal=None):
         add('Next action', 'No saved next step.')
     add('Blockers', section('Blockers') or 'None recorded.', quoted=True)
     rejected = '\n\n'.join(filter(None, (section('Do not redo'), section('Failures'))))
-    add('Do not redo', rejected or 'None recorded.', quoted=True)
+    add('Do not redo', core._shown_dead_ends(rejected) or 'None recorded.', quoted=True)
     add('Last evidence', section('Evidence'), quoted=True)
     handoff = _handoff_parts(section('Handoff'))
     imported = handoff['Imported context (unverified)']

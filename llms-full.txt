@@ -61,6 +61,19 @@ Commands beyond the core list are Experimental and may change or be removed. Exp
 - Codex plugin and Cursor plugin (Preview), MCP plugin roots discovery (Preview), Codex SessionStart catch-up (Preview).
 - Cursor, Copilot (VS Code), Gemini CLI and Antigravity: fixture-tested (CI); [live reports welcome](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml).
 
+## Released in 0.4.2
+
+Labels in the release sections below are as published in that release; the current split between the 1.0 promise and Experimental is in the sections above.
+
+- Without a task ID, `ws` shows and saves a task only where the repository is clear; a task named by its ID still works elsewhere, with a note.
+- Git worktrees of one repository share one private workspace.
+- `ws start` no longer hides your `AGENTS.md`; if your repo has its own `CLAUDE.md`, add the line `@AGENTS.md` there.
+- The Windows hooks of Claude Code are now written so they also start without Git Bash. Run `ws start` once in each repo to update older hooks.
+- Setup, repair and `ws start --undo` are safer; `ws start --undo` no longer deletes a file that Git tracks.
+- `ws status` and `ws doctor` show when a session hook last handed over the brief; `ws status --versions` reports local versions; `ws doctor` shows observed Claude hook settings.
+- To go back to 0.4.1, run `ws start --undo` before you install it.
+- Docs: three short guides on worktrees, AGENTS.md and CLAUDE.md, and moving a half-done task. Full list: [CHANGELOG](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/CHANGELOG.md).
+
 ## Released in 0.4.1
 
 Labels in the release sections below are as published in that release; the current split between the 1.0 promise and Experimental is in the sections above.
@@ -161,7 +174,7 @@ plugin MCP paths, so use `ws start` for MCP. Clients that offer roots get the be
 - [Keep decisions without a background AI](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/guides/keep-decisions-without-background-ai.md)
 - [Stop retrying failed approaches](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/guides/stop-retrying-failed-approaches.md)
 - [Keep the next step through compaction](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/guides/keep-the-next-step-through-compaction.md)
-- [Get better results with fewer tokens](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/guides/get-better-results-with-fewer-tokens.md)
+- [Ten habits for clear briefs](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/guides/get-better-results-with-fewer-tokens.md)
 
 - [README](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/README.md): install, client verification and results with limits
 - [Setup](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/SETUP.md) and [Tutorial](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/TUTORIAL.md)

@@ -34,6 +34,8 @@ def maybe_pull(root):
     try:
         if cfg.get('team_workspace',{}).get('auto_pull') is not True: return None
         return pull(root,automatic=True)
+    except team_sync.Updating as exc:
+        return {'warning':str(exc),'pushed':False}
     except (core.WsError,OSError,ValueError,TypeError,KeyError,AttributeError,RecursionError):
         return {'warning':'Team pull stopped; local files retained. Run ws sync --pull-only for the resolution hint.','pushed':False}
 

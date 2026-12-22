@@ -186,7 +186,7 @@ def build(root, task_id=None, *, notices=None, mcp=False):
         else:
             pick = ("Save a decision with remember, or a checkpoint: on a branch, the first save creates or claims this branch's task. To work on another task, use find_task." if mcp
                     else "Save with ws remember or ws checkpoint: on a branch, the first save creates or claims this branch's task; ws task list shows other tasks.")
-        output = [SAFETY, f'Task: No task selected. {pick}']
+        output = [SAFETY, f'Task: No task selected. {core.unlisted_hint(root) or core.several_claims_hint(root) or pick}']  # a save would be refused there
         output += _standing(root, user_only=True, mcp=mcp) + onboarding
         output.append('Notices: ' + _notice_text(notices, mcp) + refresh)
         return '\n'.join(output)

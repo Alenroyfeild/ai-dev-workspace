@@ -266,8 +266,8 @@ class ResumeTests(Base):
     def test_long_cli_brief_keeps_checkpoint_commands_inside_budget(self):
         from fixtures.long_workspace import create, LATEST_DECISION, NEXT_ACTION
         from pathlib import Path
-        workspace, _ = create(Path(self.tmp.name) / 'long-home')
-        result = run_ws('--workspace-root', workspace, 'brief')
+        workspace, repo = create(Path(self.tmp.name) / 'long-home')
+        result = run_ws('--workspace-root', workspace, 'brief', cwd=repo)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(LATEST_DECISION, result.stdout)
         self.assertIn(NEXT_ACTION, result.stdout)
@@ -500,9 +500,9 @@ class NoTaskSaveWordingTests(unittest.TestCase):
         self.prepare()
         subprocess.run(['git', '-C', str(self.repo), 'switch', '-q', '--detach'], check=True)
         cli_text, mcp_text = self.both()
-        self.assertIn('Run ws task list and claim the intended task.', cli_text)
-        self.assertIn('Use find_task, then pass its ID to remember or checkpoint.', mcp_text)
-        for text in (cli_text, mcp_text): self.assertNotIn('first save', text)
+        for text in (cli_text, mcp_text):
+            self.assertIn('HEAD is detached', text)
+            self.assertNotIn('first save', text)
 
     def test_two_open_tasks_on_one_branch_ask_to_pick_a_task(self):
         self.prepare()

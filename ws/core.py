@@ -3,6 +3,7 @@
 Standard library only. Every function takes the workspace root so the CLI, the MCP
 server and tests share one implementation.
 """
+import bisect
 import contextlib
 import io
 import ast
@@ -11,6 +12,7 @@ import datetime
 import errno
 import fnmatch
 import hashlib
+import html
 import json
 import os
 import posixpath
@@ -141,6 +143,35 @@ def status_aliases(root):
 
 
 ID_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,79}')
+# Provider tokens recognisable by prefix alone (AWS key IDs are added separately: their end rule differs). Split in two around
+# the GitHub, npm and Hugging Face bodies, which TAILED_SECRET_RE matches more strictly.
+_PROVIDER_TOKENS = (
+    r'github_pat_\w{40,}'  # GitHub
+    r'|sk-(?:ant|proj|svcacct)-[A-Za-z0-9_-]{20,}'  # Anthropic, OpenAI project/service keys: distinctive, so also glued
+    r'|(?<![A-Za-z0-9_])sk\.ant\.[A-Za-z0-9_.-]{20,}'  # Anthropic with dots for dashes; boundary because `.` joins identifiers
+    r'|\bsk-[A-Za-z0-9_-]{20,}'  # OpenAI-style; plain sk- keeps its word boundary (risk-, task-, disk-)
+    r'|xox[abcdeprs]-[A-Za-z0-9-]{10,}'  # Slack
+    r'|glpat-[A-Za-z0-9_-]{20,}'  # GitLab
+    r'|AIza[0-9A-Za-z_-]{35}')  # Google API key
+# The same tokens with more word characters or `-` glued after them, where SECRET_RE's end boundary fails or stops part way:
+# the token and the rest of the run are hidden. redact() only adds these spans to what the older patterns hide, never instead.
+# GitHub and npm bodies are letters and digits, so `ghp_<words>_name` looks alike: here the body needs a digit or the issued
+# length, 36 (a random 36-character body has no digit about twice in a thousand). A Hugging Face body must have the issued
+# length, 34, so class names after `hf_` stay readable. Stripe needs a left boundary (or an escaped `\\n`) here: `task_test_...`
+# holds `sk_test_`. PyPI is only here (inside SECRET_RE it would swallow a label glued after it): a macaroon, so the
+# body starts `AgE`, which with the length keeps `pypi-publish-workflow` and other package names. An AWS ID followed by more
+# upper case or digits is a longer word, not a key, unless an AWS or Google key follows.
+TAILED_SECRET_RE = re.compile(
+    r'(?=[Aghnprsx])'  # every alternative starts with one of these: most positions of ordinary text are skipped at once
+    r'(?:' + _PROVIDER_TOKENS +
+    r'|gh[pousr]_(?:(?=[A-Za-z]*[0-9])[A-Za-z0-9]{30,}|[A-Za-z0-9]{36}(?![A-Za-z0-9]))'
+    r'|npm_(?:(?=[A-Za-z]{0,35}[0-9])[A-Za-z0-9]{36}|[A-Za-z0-9]{36}(?![A-Za-z0-9]))'
+    r'|hf_[A-Za-z0-9]{34}(?![A-Za-z0-9])'
+    r'|(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))[prs]k_(?:live|test)_[A-Za-z0-9]{20,}'
+    r'|pypi-AgE[A-Za-z0-9_-]{50,}'
+    r'|A(?:KIA|SIA)[0-9A-Z]{16}(?:(?![0-9A-Z])|(?=A(?:KIA|SIA)[0-9A-Z]{16}|AIza)))[A-Za-z0-9_-]*'
+    # Never take the drive letter of a path glued on (`<token>-C:\\...`): callers localize paths after redact().
+    r'(?!(?<=[_-][A-Za-z]):[\\/])')
 SECRET_RE = re.compile(
     # Marker only: redact() splices whole key blocks (linear); this still locates a key for line numbers.
     r'-----BEGIN [^-]*PRIVATE KEY(?: BLOCK)?-----'
@@ -151,17 +182,12 @@ SECRET_RE = re.compile(
     # No leading \b: a token glued to letters, digits or `_` (logs, minified output) must still be hidden. The prefix, charset
     # and minimum length stay, so short look-alikes do not match. Plain `sk-` keeps `\b` (`risk-assessment-for-the-release` must
     # stay readable); only `sk-ant-`, `sk-proj-` and `sk-svcacct-` are distinctive enough to match glued.
-    r'|(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{40,}'  # GitHub
-    r'|sk-(?:ant|proj|svcacct)-[A-Za-z0-9_-]{20,}'  # Anthropic, OpenAI project/service keys: distinctive, so also glued
-    r'|(?<![A-Za-z0-9_])sk\.ant\.[A-Za-z0-9_.-]{20,}'  # Anthropic with dots for dashes; boundary because `.` joins identifiers
-    r'|\bsk-[A-Za-z0-9_-]{20,}'  # OpenAI-style; plain sk- keeps its word boundary (risk-, task-, disk-)
-    r'|xox[abcdeprs]-[A-Za-z0-9-]{10,}'  # Slack
-    r'|A(?:KIA|SIA)[0-9A-Z]{16}'  # AWS access key ID (AKIA) and temporary one (ASIA)
-    r'|glpat-[A-Za-z0-9_-]{20,}'  # GitLab
-    r'|AIza[0-9A-Za-z_-]{35}'  # Google API key
+    r'|(?:' + _PROVIDER_TOKENS +
+    r'|gh[pousr]_[A-Za-z0-9]{30,}'  # GitHub
     r'|npm_[A-Za-z0-9]{36}'  # npm
     r'|hf_[A-Za-z0-9]{30,}'  # Hugging Face
-    r'|[prs]k_(?:live|test)_[A-Za-z0-9]{20,})(?:\b|(?<=-))'  # Stripe (pk_ is public but names the account: hidden like AIza)
+    r'|[prs]k_(?:live|test)_[A-Za-z0-9]{20,}'  # Stripe (pk_ is public but names the account: hidden like AIza)
+    r'|A(?:KIA|SIA)[0-9A-Z]{16})(?:\b|(?<=-))'  # AWS access key ID (AKIA) and temporary one (ASIA)
     r'|https://(?:(?i:hooks\.slack\.com)/(?:services|workflows|triggers)/[A-Za-z0-9/_-]{20,512}|(?i:discord(?:app)?\.com)/api/webhooks/[0-9]{1,25}/[A-Za-z0-9_-]{20,512})'  # Slack/Discord webhook URLs
     r'|(?<!claim_)(?i:(?:api[_-]?key|token|secret|password)(?:\\*["\'])?\s*[:=]\s*(?:\\*["\'])?)[A-Za-z0-9/+_.-]{12,}'
     r'|(?i:authorization(?:\\*["\'])?\s*[:=]\s*(?:\\*["\'])?(?:basic|bearer|digest|token)\s+)[^\s"\']{8,}'
@@ -212,8 +238,94 @@ def redact_private_keys(text, keep_lines=False):
     return ''.join(out) + text[pos:]
 
 
+def _render(text, spans):
+    """`text` with each span replaced by [REDACTED] (overlapping spans share one), and where each marker landed:
+    (start and end in the result, start and end in `text`)."""
+    merged = []
+    for low, high in sorted(spans):
+        if merged and low < merged[-1][1]: merged[-1][1] = max(merged[-1][1], high)
+        else: merged.append([low, high])
+    out, marks, pos, size = [], [], 0, 0
+    for low, high in merged:
+        size += low - pos
+        out += [text[pos:low], '[REDACTED]']
+        marks.append((size, size + 10, low, high))
+        size += 10
+        pos = high
+    return ''.join(out) + text[pos:], marks
+
+
+def _origin(marks, starts, at, end):
+    """Where boundary `at` of a rendered result lies in the text it came from; inside a marker, that marker's start or end."""
+    i = bisect.bisect_right(starts, at - end) - 1  # last marker starting before this boundary
+    if i < 0: return at
+    low, high, first, last = marks[i]
+    if at < high: return last if end else first
+    return at - high + last
+
+
+def earlier_redact(text):
+    """The three passes of redact() without the added spans. `ws check` decides what a later line or CR segment continues from
+    this view, where no added span has taken the label away."""
+    text = SECRET_RE.sub('[REDACTED]', redact_private_keys(text))
+    return URL_CREDENTIALS_RE.sub(r'\1[REDACTED]@', SHORT_SECRET_RE.sub('[REDACTED]', text))
+
+
 def redact(text):
-    return URL_CREDENTIALS_RE.sub(r'\1[REDACTED]@', SHORT_SECRET_RE.sub('[REDACTED]', SECRET_RE.sub('[REDACTED]', redact_private_keys(text))))
+    text = redact_private_keys(text)
+    spans, shown, marks = [], text, []
+    # Three passes, each over what the earlier ones left; every hit is kept as a span of `text`.
+    for regex in (SECRET_RE, SHORT_SECRET_RE, URL_CREDENTIALS_RE):
+        starts, found = [mark[0] for mark in marks], len(spans)
+        for match in regex.finditer(shown):
+            low, high = match.span()
+            if regex is URL_CREDENTIALS_RE: low, high = match.end(1), high - 1  # keep `://` and `@`
+            spans.append((_origin(marks, starts, low, 0), _origin(marks, starts, high, 1)))
+        if len(spans) > found: shown, marks = _render(text, spans)
+    spans += [match.span() for match in TAILED_SECRET_RE.finditer(text)]
+    if not spans: return text  # nothing found by any pattern: the passes below have nothing to add to
+    # A match above may have eaten the label or URL scheme glued after a token (`ghp_..._token=x`): look on `text` itself too.
+    # A short value counts only when its label starts inside something already hidden.
+    hidden = _render(text, spans)[1]
+    starts = [mark[2] for mark in hidden]
+    for match in SHORT_SECRET_RE.finditer(text):
+        i = bisect.bisect_right(starts, match.start()) - 1
+        if i >= 0 and match.start() < hidden[i][3]: spans.append(match.span())
+    # Not across a <private> tag: shown() strips those spans after redaction and must still find the tag.
+    spans += [(match.end(1), match.end() - 1) for match in URL_CREDENTIALS_RE.finditer(text) if not PRIVATE_TAG_RE.search(match[0])]
+    # Once more on the result: a marker can end the word that kept a token in front of it from matching.
+    return TAILED_SECRET_RE.sub('[REDACTED]', SECRET_RE.sub('[REDACTED]', _render(text, spans)[0]))
+
+
+_HIDDEN_RE = re.compile(r'\[REDACTED\]|\[local path\]|~')  # what stands for hidden text, a localized path included
+
+
+def _shows_only(new, old):
+    """True when every visible stretch of `new` appears, in order, in the visible stretches of `old`."""
+    seen, at = '\x00'.join(_HIDDEN_RE.split(old)), 0
+    for part in _HIDDEN_RE.split(new):
+        at = seen.find(part, at)
+        if at < 0: return False
+        at += len(part)
+    return True
+
+
+def redact_then(text, finish):
+    """finish(redact(text)), for a `finish` that hides more by reading what is left around a secret (paths, numbers). core's
+    added spans can take the start of what it looks for; if the result then shows anything that the result without those
+    spans hid, start from that one instead and hide the added spans afterwards."""
+    redacted, earlier = redact(text), earlier_redact(text)
+    result = finish(redacted)
+    if redacted == earlier: return result
+    older = finish(earlier)
+    return result if _shows_only(result, older) else redact(older)
+
+
+def redact_views(text):
+    """(earlier_redact(text), redact(text)), without computing the second when nothing at all is found."""
+    earlier = earlier_redact(text)
+    if earlier == text and not TAILED_SECRET_RE.search(text): return earlier, earlier
+    return earlier, redact(text)
 
 
 # Terminal control sequences: string types (OSC, DCS, SOS, PM, APC) end at BEL or ST on the same line, so an unterminated one
@@ -251,23 +363,79 @@ def shown(text, limit=None):
     return text if limit is None or len(text) <= limit else text[:limit] + '...'
 
 
-SECRET_FLAG_RE = re.compile(r'(?i)key|token|secret|passw|auth|credential')
+SECRET_FLAG_RE = re.compile(r'(?i)key(?!ring|word)|token(?!i[sz])|secret|passw|passphrase|^--?pass(?:in|out)?$|^--?pwd$|auth(?!or(?!i[sz]))|credential')  # not --author, --tokenize, --keyring-provider
+_NOT_A_SECRET_RE = re.compile(r'(?i)[-_](?:file|path|dir|type|name|stdin|format|mode)$')  # names where the secret is, not the secret
+_COUNT_FLAG_RE = re.compile(r'(?i)^--?(?:max|min)[-_]|[-_](?:limit|length|size|count)$')  # hidden unless the value is a number
+_CURL_USER_RE = re.compile(r'^(?:--(?:proxy-)?user(?:=|$)|-[#012346aBfgGiIjJklLMnNOpqRsSvVZ]*[uU])')  # `-u`, `-sSu`, `-uNAME:PW`
+_MYSQL = {'mysql', 'mysqladmin', 'mysqldump', 'mariadb', 'mariadb-admin', 'mariadb-dump'}
+_SCRIPT_FLAG_RE = re.compile(r'(?i)^(?:-[a-z]*c|/c|-command)$')  # the next argument is a command line of its own
+
+
+def _hidden_script(text):
+    """`text`, a whole command line in one argument, with its secret option values hidden; unchanged when it has none."""
+    lex = shlex.shlex(text, posix=True, punctuation_chars=True)
+    lex.whitespace_split, lex.commenters = True, ''
+    try: words = list(lex)
+    except ValueError:  # unbalanced quotes: the values cannot be told apart
+        return '[REDACTED]' if SECRET_FLAG_RE.search(text) or re.search(r'(?:^|\s)(?:-[A-Za-z]*[uUp]|--(?:proxy-)?user)|(?:redis|valkey)-cli', text) else text
+    hidden = hide_argv(words)
+    return text if hidden == words else ' '.join(w if '[REDACTED]' in w or not w.strip('();<>|&') else shlex.quote(w) for w in hidden)
+
+
+def hide_argv(args):
+    """A command line with the values of its secret options replaced, everything else as given. Secret-named flags (a flag
+    whose name holds key, token, secret, passw, passphrase, auth or credential, and `-pass`, `-passin`, `-passout`, `--pwd`)
+    hide `--flag=VALUE`, and the next argument of `--flag VALUE` unless it starts with `-` (that is another flag, not a
+    value). After curl, `-u/-U/--user/--proxy-user` hide the password of `name:password`; `docker login -p`, `sshpass -p`, `redis-cli -a` and `mysql -pVALUE` hide the value.
+    A command line in one argument (`sh -c "..."`) is read the same way."""
+    out, hide, programs, previous = [], '', set(), ''
+    password = lambda value: value.partition(':')[0] + ':[REDACTED]' if value.partition(':')[2] else value
+    for arg in args:
+        if not isinstance(arg, str):
+            out.append(arg); hide = previous = ''; continue
+        if arg and not arg.strip('();<>|&'): hide = ''  # a shell operator in a script ends the command
+        script = (len(args) == 1 or _SCRIPT_FLAG_RE.search(previous)) and any(c.isspace() for c in arg)
+        previous = arg
+        flag = arg.startswith('-')
+        if hide == 'user':
+            out.append(password(arg)); hide = ''; continue
+        if hide and not flag:
+            out.append('[REDACTED]'); hide = ''; continue
+        hide = ''
+        if script:
+            out.append(_hidden_script(arg)); continue
+        if not flag:
+            programs.add(re.split(r'[\\/]', arg)[-1].lower().removesuffix('.exe'))
+        takes_p = 'sshpass' in programs or {'docker', 'podman'} & programs and 'login' in programs
+        if arg == '-a' and {'redis-cli', 'valkey-cli'} & programs:
+            out.append(arg); hide = 'value'; continue
+        if 'curl' in programs and (user := _CURL_USER_RE.match(arg)):
+            value = arg[user.end():]
+            if value: out.append(user[0] + password(value))
+            else: out.append(arg); hide = '' if arg.endswith('=') else 'user'
+            continue
+        if arg.startswith('-p') and (takes_p or len(arg) > 2 and _MYSQL & programs):
+            if len(arg) > 2: out.append('-p[REDACTED]')
+            else: out.append(arg); hide = 'value'
+            continue
+        name, equals, value = arg.partition('=') if flag else ('', '', '')
+        secret = flag and bool(SECRET_FLAG_RE.search(name)) and not _NOT_A_SECRET_RE.search(name)
+        if secret and _COUNT_FLAG_RE.search(name):
+            following = value if equals else next(iter(args[len(out) + 1:]), '')
+            secret = not str(following).isdigit()
+        out.append(f'{name}=[REDACTED]' if secret and equals else arg)
+        if secret and not equals: hide = 'value'
+    return out
 
 
 def shown_argv(args, limit=200):
-    """`shown` for each argument of a command line. Secret-named flags (a flag whose name holds key, token, secret, passw,
-    auth or credential) hide their value: `--flag=VALUE` prints `--flag=[REDACTED]` whatever the length, and in `--flag VALUE`
-    the next argument is hidden unless it starts with `-` (that is another flag, not a value)."""
-    out, hide = [], False
-    for arg in args:
-        flag = isinstance(arg, str) and arg.startswith('-')
-        name, equals, _ = arg.partition('=') if flag else ('', '', '')
-        secret = flag and bool(SECRET_FLAG_RE.search(name))
-        if hide and isinstance(arg, str) and not flag: out.append('[REDACTED]')
-        elif secret and equals: out.append(f'{name}=[REDACTED]')
-        else: out.append(shown(arg, limit))
-        hide = secret and not equals
-    return out
+    """`shown` for each argument of a command line, after `hide_argv` has hidden the secret option values."""
+    return [shown(arg, limit) for arg in hide_argv(args)]
+
+
+def command_text(args):
+    """A command line as one string that may be saved or printed. Only for reading: never run it."""
+    return redact(strip_private(shlex.join(hide_argv(args))))
 
 
 def shown_tree(value, limit=500):
@@ -342,32 +510,85 @@ def find_root(start=None):
     for candidate in candidates:
         link = candidate / '.ws-start.json'
         if link.exists() or link.is_symlink():
-            from .repo import load
-            if link.is_symlink() or not link.is_file():
-                raise WsError('Repo memory link must be a regular non-symlink file; review .ws-start.json.')
-            try:
-                lookup = subprocess.run(['git', '-C', str(candidate), 'rev-parse', '--show-toplevel'],
-                                        capture_output=True, text=True, encoding='utf-8', timeout=10)
-                if lookup.returncode or Path(lookup.stdout.strip()).resolve() != candidate:
-                    raise WsError('Repo memory link must be at the Git checkout root; review .ws-start.json.')
-                target = load(candidate).get('workspace')
-                if not isinstance(target, str) or not Path(target).is_absolute(): raise ValueError('Invalid workspace path')
-                root = Path(target).resolve()
-                if root == candidate or candidate in root.parents:
-                    raise WsError('Repo memory link must point outside this Git checkout; review .ws-start.json.')
-                cfg = config(root)
-                repos = cfg.get('repos', []) if isinstance(cfg, dict) else None
-                if not isinstance(repos, list) or str(candidate) not in repos:
-                    raise WsError('Repo memory link does not match this repo (moved or copied?); run ws start here to relink it, or ws start --undo to remove the wiring.')
-            except WsError:
-                raise
-            except (OSError, ValueError, TypeError, subprocess.SubprocessError):
-                raise WsError('Cannot verify repo memory link; check Git and restore .ws-start.json or run ws start --undo.') from None
-            return root
+            return _linked_root(candidate)
     for candidate in candidates:
         if (candidate / 'workspace.json').is_file():
             return candidate
+    shared = repository_workspace(path)  # last: a linked worktree uses its repository's setup
+    if shared: return shared[0]
     raise WsError('No workspace.json found here or above. In a git repo run `ws start`; otherwise `ws init <dir>`, or set WS_ROOT.')
+
+
+def _linked_root(candidate):
+    """The private workspace named by the setup record in candidate, after checking both ends of the link."""
+    from .repo import load
+    link = candidate / '.ws-start.json'
+    if link.is_symlink() or not link.is_file():
+        raise WsError('Repo memory link must be a regular non-symlink file; review .ws-start.json.')
+    try:
+        lookup = subprocess.run(['git', '-C', str(candidate), 'rev-parse', '--show-toplevel'],
+                                capture_output=True, text=True, encoding='utf-8', timeout=10)
+        if lookup.returncode or Path(lookup.stdout.strip()).resolve() != candidate:
+            raise WsError('Repo memory link must be at the Git checkout root; review .ws-start.json.')
+        target = load(candidate).get('workspace')
+        if not isinstance(target, str) or not Path(target).is_absolute(): raise ValueError('Invalid workspace path')
+        root = Path(target).resolve()
+        if root == candidate or candidate in root.parents:
+            raise WsError('Repo memory link must point outside this Git checkout; review .ws-start.json.')
+        cfg = config(root)
+        repos = cfg.get('repos', []) if isinstance(cfg, dict) else None
+        if not isinstance(repos, list) or str(candidate) not in repos:
+            raise WsError('Repo memory link does not match this repo (moved or copied?); run ws start here to relink it, or ws start --undo to remove the wiring.')
+    except WsError:
+        raise
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+        raise WsError('Cannot verify repo memory link; check Git and restore .ws-start.json or run ws start --undo.') from None
+    return root
+
+
+def checkout_top(path):
+    """Nearest folder at or above path that holds `.git`; no git process. None when there is none."""
+    path = Path(path).resolve()
+    return next((p for p in (path, *path.parents) if os.path.lexists(p / '.git')), None)
+
+
+def repository_setups(path):
+    """(setups, problem) for the other checkouts of path's repository: [(workspace, checkout)], main checkout first.
+
+    Git's list read from this folder only proposes checkouts. Each one must then name this exact folder in its
+    own `git worktree list` and share its common dir, so a hand-made `.git`, a copied folder, a submodule or
+    another repository gets nothing."""
+    if any(os.environ.get(name) for name in ('GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE')): return [], None
+    try:
+        top = checkout_top(path)
+        if top is None: return [], None
+        found, problem = [], None
+        for index, other in enumerate(_worktree_paths(top)):
+            if other == top or not os.path.lexists(other / '.ws-start.json'): continue
+            if top not in _worktree_paths(other) or not _common_dir(top) or _common_dir(top) != _common_dir(other): continue
+            try:
+                root = _linked_root(other)
+                if root == top or top in root.parents: raise WsError('Repo memory must be outside this checkout; review .ws-start.json there.')
+            except WsError as exc:
+                problem = problem or f'This repository is set up in {other}, but that setup cannot be used; run ws start in that folder. ({exc})'
+                if index == 0: return [], problem  # never pass over a broken main checkout in silence
+                continue
+            found.append((root, other))
+            if index == 0: return found, None  # the main checkout decides
+        return found, problem
+    except (OSError, RuntimeError, subprocess.SubprocessError):
+        return [], None
+
+
+def repository_workspace(path):
+    """(workspace, checkout) this linked worktree shares, or None; refuses to guess between two."""
+    found, problem = repository_setups(path)
+    if len({root for root, _ in found}) > 1:
+        raise WsError('The worktrees of this repository use different workspaces: ' + '; '.join(f'{other} uses {root}' for root, other in found)
+                      + '. Run ws start --workspace <one of them> here.')
+    if found: return found[0]
+    if problem: raise WsError(problem)
+    return None
 
 
 class JsonTooDeep(WsError):
@@ -771,9 +992,26 @@ def codebase_map(root, repo=None, allow_external=False):
     return {'repo': str(repo), 'path': path.relative_to(root).as_posix(), 'words': len(rendered.split())}
 
 
+MISSING_WS_GUARD = re.compile(r' \|\| \{ r=\$\?; \[ -f .+ \] \|\| exit 1; exit \$r; \}$')
+
+
+_PLAIN_PROGRAM = re.compile(r'(?!~)[A-Za-z0-9_.:/\\~-]+')  # Git Bash and PowerShell both run it unquoted
+
+
+def hook_command(arguments, suffix, client):
+    """One hook command line. A removed ws makes python exit 2, which blocks Claude Code; the tail turns that into a warning (1).
+    On Windows Claude Code runs hooks in Git Bash, or in PowerShell without it. PowerShell parses neither the tail nor a
+    command that begins with a quote, so there is no tail, and the program is written bare or behind the encoded launcher."""
+    if needs_encoded_launcher(arguments): return encoded_hook_command(arguments + suffix)
+    if client == 'claude' and WINDOWS:  # other clients keep their bytes: a changed hook asks for trust again
+        if not _PLAIN_PROGRAM.fullmatch(arguments[0]): return encoded_hook_command(arguments + suffix)
+        return ' '.join([arguments[0].replace('\\', '/'), command_line(arguments[1:]), *suffix])  # Git Bash eats bare backslashes
+    command = ' '.join([command_line(arguments), *suffix])  # suffix stays unquoted; arguments are quoted, as 0.4.1 did
+    return command + ' || { r=$?; [ -f ' + command_line(arguments[1:2]) + ' ] || exit 1; exit $r; }' if client == 'claude' and not WINDOWS else command
+
+
 def memory_hooks(root, client='claude'):
     arguments = [python_command(), str(KIT / 'bin/ws'), '--workspace-root', str(root)]
-    command = command_line(arguments)
     events = ('SessionStart',) if client == 'antigravity' else ('sessionStart', 'preCompact', 'stop', 'sessionEnd') if client == 'cursor' else ('SessionStart', 'PreCompress', 'AfterAgent', 'SessionEnd') if client == 'gemini' else ('SessionStart', 'PreCompact', 'Stop')
     prompt_event = {'claude': 'UserPromptSubmit', 'codex': 'UserPromptSubmit', 'cursor': 'beforeSubmitPrompt', 'gemini': 'BeforeAgent'}.get(client)
     result = {'hooks': {}}
@@ -781,12 +1019,12 @@ def memory_hooks(root, client='claude'):
     for event in events:
         suffix = ['brief' if event.lower() == 'sessionstart' else 'nudge', '--hook'] + ([] if client == 'claude' else ['--client', client])
         hook = {'type': 'command', 'timeout': 10000 if client == 'gemini' else 10,
-                'command': encoded_hook_command(arguments + suffix) if needs_encoded_launcher(arguments) else command + ' ' + ' '.join(suffix)}
+                'command': hook_command(arguments, suffix, client)}
         result['hooks'][event] = [hook if client in ('cursor', 'vscode', 'antigravity') else {'hooks': [hook]}]
     if prompt_event:
         suffix = ['paste', '--hook', '--client', client]
         hook = {'type': 'command', 'timeout': 10000 if client == 'gemini' else 10,
-                'command': encoded_hook_command(arguments + suffix) if needs_encoded_launcher(arguments) else command + ' ' + ' '.join(suffix)}
+                'command': hook_command(arguments, suffix, client)}
         result['hooks'][prompt_event] = [hook if client == 'cursor' else {'hooks': [hook]}]
     return result
 
@@ -798,9 +1036,10 @@ def pack_hooks(root, client):
     """Hooks for the opt-in guards, discipline and digest packs (repo setup only, so the kit fingerprint stays config-free)."""
     if client not in ('claude', 'codex', 'antigravity', 'gemini') or not (Path(root) / 'workspace.json').is_file(): return {}
     packs = config(root).get('packs', [])
-    def hook(*suffix):
-        arguments = [python_command(), str(KIT / 'bin/ws'), '--workspace-root', str(root), *suffix, '--hook', '--client', client]
-        return {'type': 'command', 'timeout': 10000 if client == 'gemini' else 10, 'command': encoded_hook_command(arguments) if needs_encoded_launcher(arguments) else command_line(arguments)}
+    def hook(name):
+        arguments = [python_command(), str(KIT / 'bin/ws'), '--workspace-root', str(root)]
+        # Pack hooks pass everything as arguments: on Windows 0.4.1 quoted them, and a changed hook asks for trust again.
+        return {'type': 'command', 'timeout': 10000 if client == 'gemini' else 10, 'command': hook_command([*arguments, name, '--hook', '--client', client], [], client)}
     result = {}
     if 'guards' in packs:  # Codex: every tool; the guard allows tools it cannot read
         result['BeforeTool' if client == 'gemini' else 'PreToolUse'] = [{'matcher': 'Bash|PowerShell|Write|Edit|MultiEdit|Monitor|NotebookEdit', 'hooks': [hook('guard')]} if client == 'claude' else {'matcher': 'run_shell_command|write_file|replace', 'hooks': [hook('guard')]} if client == 'gemini' else {'hooks': [hook('guard')]}]
@@ -1435,7 +1674,7 @@ def task_new(root, task_id, title, objective='', branch='', repo=''):
     branch = redacted_line(branch, 'Branch')
     repo = redacted_line(repo, 'Repo')
     configured_repos = config(root).get('repos', [])
-    if not repo and isinstance(configured_repos, list) and len(configured_repos) == 1:
+    if not repo and isinstance(configured_repos, list) and len(configured_repos) == 1 and (_unproven(root) or ('',))[0] != 'unlisted':
         candidate = configured_repos[0]
         if isinstance(candidate, str):
             _refuse_private_identifiers(candidate)  # the fallback is validated too
@@ -1448,7 +1687,7 @@ def task_new(root, task_id, title, objective='', branch='', repo=''):
         raise WsError(f'Task {task_id} already exists: {path.relative_to(root)}; use ws claim {task_id}, or choose another ID.')
     template = (vault(root) / 'Templates' / 'Task.md').read_text(encoding='utf-8')
     text = template.replace('{{id}}', task_id).replace('{{title}}', title).replace('{{date}}', now()[:10])
-    text = set_meta(text, {'format': TASK_FORMAT, 'branch': branch, 'repo': repo, 'scope': 'private'})
+    text = set_meta(text, {'id': task_id, 'format': TASK_FORMAT, 'branch': branch, 'repo': repo, 'scope': 'private'})
     if objective:
         text = set_section(text, 'Objective', plain_text(objective))
     with lock(root):
@@ -1517,7 +1756,8 @@ def _idle_days(meta):
     return int(seconds // 86400) if seconds >= 86400 else 0
 
 
-def task_list(root):
+def task_list(root, metas=None):
+    """Summaries of all tasks; `metas`, when given, receives each record's frontmatter so callers need not reread it."""
     out = []
     directory = inside(vault(root) / 'Tasks', [root])
     for path in sorted(directory.glob('*.md')):
@@ -1526,15 +1766,17 @@ def task_list(root):
         bad = conflicted(text)
         if bad: text = keep_ours(text)
         meta = parse_meta(text)
-        if not ID_RE.fullmatch(meta.get('id', path.stem)): continue  # a stray or hand-edited file must not break every brief
+        tid = path.stem  # commands find a record by its file name; a wrong id line is for ws validate, not a reason to fail
+        if not ID_RE.fullmatch(tid) or not ID_RE.fullmatch(meta.get('id', tid)): continue  # a stray or hand-edited file must not break every brief
         title = re.search(r'^# (.+)$', text, re.M)
-        out.append({'id': meta.get('id', path.stem), 'title': title.group(1) if title else path.stem,
+        if metas is not None and meta.get('id', tid) == tid: metas[tid] = meta
+        out.append({'id': tid, 'title': title.group(1) if title else path.stem,
                     'status': 'conflicted' if bad else meta.get('status', 'unknown'),
                     'claimed_by': '' if bad else meta.get('claimed_by', ''),
-                    'claim': '' if bad else claim_note(root, meta.get('id', path.stem), meta),
+                    'claim': '' if bad else claim_note(root, tid, meta),
                     'branch': meta.get('branch', ''), 'next': section(text, 'Next action')[:200],
                     'depends_on': _deps(meta),
-                    **({'format_warning': newer_format_message(f"Task {meta.get('id', path.stem)}", task_format(meta)) + ' Shown read-only.'}
+                    **({'format_warning': newer_format_message(f'Task {tid}', task_format(meta)) + ' Shown read-only.'}
                        if task_format(meta) > TASK_FORMAT else {})})
     return out
 
@@ -1908,6 +2150,8 @@ def _claim_locked(root, task_id, worker):
     head = _task_git(root, task_id, 'rev-parse', 'HEAD').strip()
     if re.fullmatch(r'[0-9a-f]{40,64}', head):
         local.update(git_head=head, repo=meta.get('repo', ''))
+    common = _task_git(root, task_id, 'rev-parse', '--git-common-dir').strip()  # names the repository after a worktree is removed
+    if common and meta.get('repo'): local['common'] = str((task_checkout(root, task_id, meta) / common).resolve())
     atomic_write(_local_claim_path(root, task_id), json.dumps(local) + '\n')
     atomic_write(path, set_meta(text, {'claimed_by': worker, 'claim_token': token, 'claimed_at': now()}))
     return {'task': task_id, 'worker': worker, 'token': token}
@@ -2003,11 +2247,14 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
                 raise WsError(f'Unknown section {name}; use one of the valid note sections as a key in notes (CLI: --note "<section>=text"). Valid note sections: {", ".join(NOTE_SECTIONS)}.')
             if name in ('Do not redo', 'Failures'):
                 # Dead ends only accumulate: earlier ones the new text does not repeat are kept (edit the file to drop one).
-                present = {i.lower() for i in _list_items(body)}
-                old = re.sub(r'<!-- ws:captured:.*?<!-- /ws:captured -->', '', section(text, name), flags=re.S)
+                present = {i.lower() for i in _list_items(_drop_captured(strip_private(body)))}
+                old = _drop_captured(strip_private(section(text, name)))
+                kept = []
                 if old.strip() != section((KIT / 'template/vault/Templates/Task.md').read_text(encoding='utf-8'), name) and old.strip().lower().rstrip('.') not in ('none', 'none yet'):
                     kept = [i for i in _list_items(old) if i.lower() not in present]
-                    body = '\n'.join(['- ' + i for i in kept] + [body.strip()]) if kept else body
+                new = _dead_end_bullets(body)
+                if kept and new.lower().rstrip('.') in ('none', 'none yet'): new = ''
+                body = '\n'.join(['- ' + i for i in kept] + [new]).strip()
             if name == 'Handoff':
                 warn_if_spaces_look_removed(body)
                 # Decisions saved with `ws remember` outlive Handoff rewrites; editing the file is how to drop one.
@@ -2052,6 +2299,7 @@ def claimed_task_id(root, task_id=None, how='pass --task <id>'):
     """The given task ID, else the one claimed task; the error says how to get an ID (`how` is the command's own form)."""
     task_id = task_id or sole_local_claim(root)
     if not task_id:
+        if hint := unlisted_hint(root, how): raise WsError(hint)
         several = _local_claims_here(root)
         if len(several) > 1:
             raise WsError(f'No single claimed task: this branch has {len(several)} claimed tasks ({", ".join(several[:5])}); choose one ({how}).')
@@ -2062,7 +2310,7 @@ def claimed_task_id(root, task_id=None, how='pass --task <id>'):
 def _adopt_branch_task(root):
     """The branch task made and claimed by session_task; '' when there is none (the caller then reports the usual error)."""
     target = _branch_task_target(root)
-    if not target: return ''  # unknown repo, detached HEAD, or several tasks on this branch
+    if not target or _several_claims(root): return ''  # unknown or detached, or several tasks or claims
     here, name, guess = target
     existed = task_path(root, guess).exists()
     if existed and task_read(root, guess, ['Next action'])['meta'].get('status') == 'done':
@@ -2077,10 +2325,11 @@ def _adopt_branch_task(root):
 
 def other_task_note(root, used, command):
     """One line for a no-ID save when this checkout also holds a local claim on a different unfinished task ('' otherwise)."""
-    claimed = []
-    for t in task_list(root):
+    claimed, metas, elsewhere = [], {}, _Elsewhere(root)
+    for t in task_list(root, metas):
         if t['id'] == used or t['status'] in ('done', 'conflicted'): continue
-        meta = task_read(root, t['id'], ['Next action'])['meta']
+        meta = metas.get(t['id']) or task_read(root, t['id'], ['Next action'])['meta']
+        if elsewhere(t['id'], meta): continue
         if _local_claim_matches(root, t['id'], meta): claimed.append((str(meta.get('claimed_at', '')), t['id']))
     if not claimed: return ''
     other = max(claimed, key=lambda c: (c[0], [-ord(ch) for ch in c[1]]))[1]
@@ -2090,6 +2339,32 @@ def other_task_note(root, used, command):
 def drop_replaced(text):
     """Drop superseded `Replaced` lines; they stay in the record only."""
     return '\n'.join(l for l in text.splitlines() if not l.startswith('Replaced '))
+
+
+def _decision_texts(body):
+    """Full text of each explicit `Decision:` entry: indented lines continue it, a `Reason:` line does not."""
+    texts, continuing = [], False
+    for raw in _drop_captured(strip_private(body, '')).splitlines():
+        line = raw.strip()
+        if line.startswith('Decision:'): texts.append(line[len('Decision:'):]); continuing = True
+        elif line and (raw[:1] not in ' \t' or line.startswith('Reason:')): continuing = False
+        elif line and continuing: texts[-1] += ' ' + line
+    return [' '.join(t.split()) for t in texts]
+
+
+def _as_newest_decision(head, decision):
+    """Put the decision last, where readers look for the newest: one already saved moves there with its own lines, a new one is added."""
+    lines, texts = head.split('\n'), _decision_texts(head)
+    if texts[-1:] == [decision]: return head  # already the newest: later notes stay where they are
+    for i in reversed([i for i, l in enumerate(lines) if l.strip().startswith('Decision:')] if decision in texts else []):
+        end = i + 1
+        while end < len(lines) and (not lines[end].strip() or lines[end][:1] in ' \t' or lines[end].startswith('Reason:')): end += 1
+        while not lines[end - 1].strip(): end -= 1
+        entry, rest = lines[i:end], lines[:i] + lines[end:]
+        # The second check keeps a private or captured line with the same words where it is.
+        if _decision_texts('\n'.join(entry)) == [decision] and sorted(_decision_texts('\n'.join(rest)) + [decision]) == sorted(texts):
+            return '\n'.join(rest + entry).strip() if any(l.strip() for l in lines[end:]) else head
+    return '\n'.join(filter(None, (head, f'Decision: {decision}')))
 
 
 def _replace_decision(head, replaces, decision):
@@ -2104,6 +2379,7 @@ def _replace_decision(head, replaces, decision):
         listing = ' '.join(f'{found.index(f) + 1}. {f[1]}' for f in shown[:10]) or '(the task has no decisions)'
         raise WsError(f'replaces (CLI: --replaces) {replaces!r} {"matches several decisions" if hits else "matches no decision"}; nothing saved. Use a number or longer text. Decisions: {listing}')
     i, old = hits[0]
+    if _decision_texts('\n'.join(lines[i:]))[:1] == [decision]: return head, None  # replaced by itself
     lines[i] = f'Replaced {now()[:10]} by: {decision[:60]} | was: {old}'
     return '\n'.join(lines), old
 
@@ -2141,10 +2417,15 @@ def remember(root, text, task_id=None, replaces=None):
         head, tail = _split_handoff(original)
         old = None
         if replaces and replaces.strip(): head, old = _replace_decision(head, replaces, decision)
-        text = set_section(original, 'Handoff', '\n'.join(filter(None, (head, f'Decision: {decision}'))) + ('\n\n' + tail if tail else ''))
-        atomic_write(path, set_meta(text, {'updated': now()}))
-        refresh_native(root, locked=True)
-    return {'task': task_id, 'remembered': decision, **({'replaced': old} if old is not None else {})}
+        body = head + ('\n\n' + tail if tail else '')
+        # Decisions written by hand after a captured block are the newest ones, so the whole Handoff is reordered then.
+        new = _as_newest_decision(body, decision) if _decision_texts(tail) else _as_newest_decision(head, decision) + ('\n\n' + tail if tail else '')
+        saved = new == body
+        if old is not None or not saved:
+            text = set_section(original, 'Handoff', new)
+            atomic_write(path, set_meta(text, {'updated': now(), 'remembered_at': now()}))
+        refresh_native(root, locked=True)  # also when unchanged: it repairs a stale client file and writes only differences
+    return {'task': task_id, 'remembered': decision, **({'replaced': old} if old is not None else {}), **({'already_saved': True} if saved and old is None else {})}
 
 
 PROJECT_URL = 'https://github.com/Alenroyfeild/ai-dev-workspace'
@@ -2159,6 +2440,28 @@ def _list_items(text):
         if raw[:1] in ' \t' and items: items[-1] += ' ' + line
         else: items.append(line)
     return items
+
+
+def _dead_end_bullets(text):
+    """Normalize explicit list entries without rewriting unverified captured blocks."""
+    parts = re.split(r'(?s)(<!-- ws:captured:.*?(?:<!-- /ws:captured -->|\Z))', strip_private(text))
+    for i in range(0, len(parts), 2):
+        value = parts[i].strip()
+        if value.lower().rstrip('.') not in ('none', 'none yet'):
+            lines = []
+            for raw in value.splitlines():
+                if raw[:1] in (' ', '\t') and raw.strip() and lines: lines.append(raw.rstrip())  # continues the item above
+                else: lines += ['- ' + item for item in _list_items(raw)]
+            parts[i] = '\n'.join(lines)
+        else:
+            parts[i] = value
+    return '\n'.join(p.strip() for p in parts if p.strip())
+
+
+def _shown_dead_ends(text):
+    """A lone one-line entry reads without its list marker; several entries keep theirs so each stays separate."""
+    if len([line for line in text.splitlines() if line.strip()]) != 1: return text
+    return next(iter(_list_items(text)), text)
 
 
 def _drop_captured(text):
@@ -2508,22 +2811,40 @@ def git_read(path, *args):
 
 
 def current_branch(repo):
-    try: return git_read(repo, 'symbolic-ref', '--quiet', '--short', 'HEAD').strip()
-    except (OSError, subprocess.SubprocessError): return ''
+    """The checked-out branch; during a rebase or bisect, the one Git records; else ''."""
+    try: name = git_read(repo, 'symbolic-ref', '--quiet', '--short', 'HEAD').strip()
+    except (OSError, subprocess.SubprocessError): name = ''
+    return name or _recorded_branch(repo)
 
 
-def _task_git(root, task_id, *args):
-    """Read local git state only for the task's declared repository."""
+def _task_git(root, task_id, *args, meta=None):
+    """Read local git state only for the task's declared repository; `meta` spares a second read of the record."""
     try:
-        repo = task_read(root, task_id, ['Objective'])['meta'].get('repo')
-        if not repo: return ''
-        path = inside(repo_path(root, repo), read_roots(root))
-        return git_read(path, *args)
+        if meta is None: meta = task_read(root, task_id, ['Objective'])['meta']
+        if not meta.get('repo'): return ''
+        return git_read(inside(task_checkout(root, task_id, meta), read_roots(root)), *args)
     except (WsError, OSError, ValueError, subprocess.SubprocessError):
         return ''
 
 
 _COMMON_DIRS = {}
+_SPELLINGS = []  # one name per folder met in this process
+
+
+def _same_folder(a, b):
+    """One folder, also when the disk ignores upper and lower case and the two paths are written differently."""
+    if os.path.normcase(str(a)) == os.path.normcase(str(b)): return True
+    try: return os.path.samefile(a, b)
+    except (OSError, ValueError): return False
+
+
+def _one_spelling(path):
+    """The same name for the same folder, so names can be compared: macOS opens `~/Apps` for `~/apps`, and Git, the shell
+    and a list written by hand may each spell it differently."""
+    if path in _SPELLINGS: return path
+    known = next((p for p in _SPELLINGS if _same_folder(p, path)), None)
+    if known is None: _SPELLINGS.append(path)
+    return known or path
 
 
 def _common_dir(path):
@@ -2531,20 +2852,375 @@ def _common_dir(path):
     key = str(path)
     if key not in _COMMON_DIRS:  # fixed for a path, so read it once per process
         out = git_read(path, 'rev-parse', '--git-common-dir').strip()
-        _COMMON_DIRS[key] = str((Path(path) / out).resolve()) if out else ''
+        _COMMON_DIRS[key] = _one_spelling(str((Path(path) / out).resolve())) if out else ''
     return _COMMON_DIRS[key]
 
 
-def _on_current_branch(root, task):
+def _same_dir(a, b):
+    return bool(a) and _same_folder(a, b)
+
+
+def _task_common(root, task_id, declared):
+    """Common dir of the repository a task belongs to; a removed worktree is known only from this machine's claim."""
+    try:
+        if os.path.lexists(declared / '.git'):
+            checkout = inside(declared, read_roots(root))
+            return _worktree_home(checkout) or _common_dir(checkout)
+        if declared.is_dir(): return ''
+        local = json.loads(read_text(_local_claim_path(root, task_id), [root]))
+    except (WsError, OSError, ValueError, RecursionError, subprocess.SubprocessError): return ''
+    saved = local.get('common') if isinstance(local, dict) else None
+    return saved if isinstance(saved, str) else ''
+
+
+def task_checkout(root, task_id, meta, here=None):
+    """The checkout a task's git facts come from: the one asking, when it is a checkout of the same repository
+    on the task's branch; otherwise its saved `repo`. One branch is one task in every worktree."""
+    declared = repo_path(root, meta['repo']).resolve()
+    branch = meta.get('branch')
+    if not branch: return declared
+    try:
+        top = checkout_top(here or Path.cwd())
+        if top is None or top == declared or not _same_dir(_task_common(root, task_id, declared), _common_dir(top)): return declared
+        if current_branch(top) != branch: return declared
+        return inside(top, read_roots(root)).resolve()
+    except (WsError, OSError, ValueError, RuntimeError, subprocess.SubprocessError):
+        return declared
+
+
+def _top_of(path):
+    """The checkout that holds a listed or saved path. A path that is gone has none: the next `.git` above it, say of
+    a home folder kept in Git, is another repository."""
+    return checkout_top(path) if os.path.isdir(path) else None  # never raises: a folder we may not read proves nothing
+
+
+def _within(here, path):
+    """What makes the checkout `here` part of a listed or saved path: it is the checkout of that path, or a repository
+    nested in that very folder. Else None: a repository above both proves nothing."""
+    if _same_folder(_top_of(path) or path, here): return here
+    return next((folder for folder in here.parents if _same_folder(folder, path)), None)
+
+
+def _worktree_home(path):
+    """The common dir of a linked worktree, read from the files Git wrote; '' when anything is unusual (then ask Git).
+
+    `<worktree>/.git` names a folder in the main repository, and that folder names the worktree back. A copied
+    folder, a submodule, a clone, a removed worktree or a folder of another user fails one of these checks."""
+    try:
+        link = path / '.git'
+        if link.is_symlink() or not link.is_file(): return ''
+        kind, _, named = link.read_text(encoding='utf-8').rstrip('\r\n').partition(': ')
+        own = (path / named).resolve()
+        common = (own / (own / 'commondir').read_text(encoding='utf-8').rstrip('\r\n')).resolve()
+        back = own / (own / 'gitdir').read_text(encoding='utf-8').rstrip('\r\n')
+        if kind != 'gitdir' or own.parent != common / 'worktrees' or not (common / 'HEAD').is_file() or not os.path.samefile(back, link): return ''
+        if hasattr(os, 'getuid') and any(p.stat().st_uid != os.getuid() for p in (path, link, own, common)): return ''
+        return str(common)
+    except (OSError, ValueError, RuntimeError): return ''
+
+
+def _repository_of(path):
+    """What names the repository holding path: its Git common dir, else the folder itself. Every worktree is listed and
+    may have a task, so a worktree is named from its files: Git is asked once per repository, not once per worktree."""
+    top = _top_of(path)
+    if top and (home := _worktree_home(top)): return os.path.normcase(_one_spelling(home))
+    return os.path.normcase((top and _common_dir(top)) or _one_spelling(str(path)))
+
+
+def several_repositories(root):
+    """(listed paths, their names) when the workspace lists two or more unrelated repositories, else None."""
+    try:
+        repos = [repo_path(root, r).resolve() for r in config(root).get('repos', [])]
+        if len(repos) < 2: return None  # nothing to tell apart, and no Git call
+        names = [_repository_of(r) for r in repos]
+        return (repos, names) if len(set(names)) > 1 else None
+    except (WsError, OSError, ValueError, TypeError, AttributeError, RuntimeError, subprocess.SubprocessError):
+        return None
+
+
+def other_repository_note(root, task_id):
+    """One line naming the repository of an explicitly chosen task that is not the one we are in ('' otherwise)."""
+    if not ID_RE.fullmatch(task_id) or not _other_repository(root, task_id): return ''
+    repo = task_read(root, task_id, ['Objective'])['meta'].get('repo')
+    found = _unproven(root)
+    if found and found[0] == 'detached' or not repo: return ''
+    if found and found[0] != 'unlisted':
+        return f'Note: task {task_id} is saved for {repo_path(root, repo)}; the link of {found[1]} to this workspace is {found[0]}.'
+    return f'Note: task {task_id} belongs to {repo_path(root, repo)}, not to the repository you are in.'
+
+
+def foreign_task_note(root, task_id):
+    """The note for a task nobody named, when this folder is in another Git repository, listed or not ('' when unsure)."""
+    try:
+        cwd, home = Path.cwd().resolve(), root.resolve()
+        here = checkout_top(cwd)
+        repo = here and task_id and cwd != home and home not in cwd.parents and task_read(root, task_id, ['Objective'])['meta'].get('repo')
+        if not repo: return ''
+        declared = repo_path(root, repo).resolve()
+        if not declared.is_dir() or _within(here, declared): return ''  # usual case, or a submodule of it: no Git call
+        theirs = checkout_top(declared)
+        mine, other = _common_dir(here), _common_dir(theirs) if theirs else str(declared)
+        if not mine or not other or os.path.normcase(mine) == os.path.normcase(other): return ''
+        return f'Note: task {task_id} belongs to {repo_path(root, repo)}, not to the repository you are in. Run `ws start` here, or `unset WS_ROOT`.'
+    except (WsError, OSError, ValueError, TypeError, AttributeError, RuntimeError, subprocess.SubprocessError):
+        return ''
+
+
+LINKED = '.ws/linked-repos.json'  # this computer only (never shared): checkouts where `ws start` finished
+
+
+def _linked_notes(root):
+    try: data = json.loads(retry_file_access((root / LINKED).read_text, encoding='utf-8'))
+    except (OSError, ValueError, RecursionError): return []
+    return [p for p in data if isinstance(p, str)] if isinstance(data, list) else []
+
+
+def note_link(root, repo, linked=True):
+    """Record (`ws start`) or forget (`ws start --undo`) that this checkout holds a link to the workspace."""
+    if not (root / 'workspace.json').is_file(): return
+    with lock(root):
+        old = _linked_notes(root)
+        new = [p for p in old if not _same_folder(p, repo)] + ([str(repo)] if linked else [])
+        if sorted(new) == sorted(old): return
+        (root / LINKED).parent.mkdir(parents=True, exist_ok=True)
+        atomic_write(root / LINKED, json.dumps(sorted(new)) + '\n')
+
+
+def _moved_here(root, here):
+    """A listed folder is gone and this checkout's own link names this workspace: a moved repository."""
+    try:
+        repos, link = [repo_path(root, r) for r in config(root).get('repos', [])], here / '.ws-start.json'
+        if link.is_symlink() or not link.is_file() or all(r.is_dir() for r in repos): return False
+        if any(_same_folder(checkout_top(r) or r, here) for r in repos if r.is_dir()): return False  # listed itself, so not the moved one
+        return Path(json.loads(retry_file_access(link.read_text, encoding='utf-8-sig'))['workspace']).resolve() == root.resolve()
+    except (WsError, OSError, ValueError, KeyError, TypeError, RuntimeError, RecursionError): return False
+
+
+def _link_problem(root, checkout, notes):
+    """'' when this listed checkout may be trusted, else 'missing' (a new clone) or 'broken'."""
+    link = checkout / '.ws-start.json'
+    noted = any(_same_folder(checkout, note) for note in notes)
+    if not os.path.lexists(link): return 'missing' if noted else ''  # never linked (`ws init --repo`): trusted
+    try:
+        if link.is_symlink() or not link.is_file(): return 'broken'
+        target = json.loads(retry_file_access(link.read_text, encoding='utf-8-sig'))['workspace']
+        if noted and (there := Path(target).resolve()) != root and there.exists(): return 'missing'  # gone: the workspace was moved here
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, RecursionError): return 'broken'
+    return ''
+
+
+def _git_file(top, name):
+    """Text of a file in this checkout's Git directory, or ''; no git process."""
+    try:
+        git = top / '.git'
+        if git.is_file(): git = top / git.read_text(encoding='utf-8').split('gitdir:', 1)[1].strip()
+        return (git / name).read_text(encoding='utf-8', errors='replace').strip()
+    except (OSError, ValueError, IndexError): return ''
+
+
+def _recorded_branch(path):
+    """The branch Git itself records for a rebase or bisect in progress, or ''."""
+    top = checkout_top(path)
+    if top is None: return ''
+    for name in ('rebase-merge/head-name', 'rebase-apply/head-name'):
+        value = _git_file(top, name)
+        if value.startswith('refs/heads/'): return value[len('refs/heads/'):]
+    value = _git_file(top, 'BISECT_START')
+    return '' if re.fullmatch('[0-9a-f]{40,64}', value) else value
+
+
+def _headless(top):
+    """A detached HEAD with no rebase or bisect branch recorded."""
+    head = _git_file(top, 'HEAD')
+    return bool(head) and not head.startswith('ref:') and not _recorded_branch(top)
+
+
+def _unproven(root, at=None):
+    """Why no task may be picked from this folder: (kind, checkout), or None.
+
+    None outside Git, in the workspace itself, and in a listed checkout (or its worktree) whose link holds or
+    that was never linked. Also None in a moved repository whose own link names this workspace."""
+    try:
+        cwd, home = Path(at or Path.cwd()).resolve(), root.resolve()
+        here = checkout_top(cwd)
+        if not here or cwd == home or home in cwd.parents: return None
+        repos = [repo_path(root, r).resolve() for r in config(root).get('repos', [])]
+        if not repos: return None
+        tops = [_top_of(r) or r for r in repos]
+        notes = {os.path.normcase(p) for p in _linked_notes(home)}
+        around = [folder for r in repos if (folder := _within(here, r))]
+        if around:  # usual case: file reads only, no Git call
+            top = max(around, key=lambda p: len(p.parts))
+            if kind := _link_problem(home, top, notes): return kind, top
+        else:
+            if _moved_here(home, here): return None
+            try:
+                mine = _repository_of(here)
+                same = [top for repo, top in zip(repos, tops) if _same_folder(_repository_of(repo), mine)]
+            except (OSError, ValueError, subprocess.SubprocessError): same = []  # Git is missing or too slow: not proven
+            if not same: return 'unlisted', here
+            own = _link_problem(home, here, notes)
+            if own == 'broken': return own, here
+            if own or not os.path.lexists(here / '.ws-start.json'):  # a worktree stands on a listed checkout
+                problems = [(_link_problem(home, top, notes), top) for top in same]
+                if all(kind for kind, _ in problems): return problems[0]
+        if not _headless(here): return None
+        if around and here != top and _repository_of(here) != _repository_of(top):  # a submodule is normally detached
+            return ('detached', top) if _headless(top) else None
+        return 'detached', here
+    except (WsError, OSError, ValueError, TypeError, AttributeError, RuntimeError, subprocess.SubprocessError):
+        return None
+
+
+def unlisted_repository(root, at=None):
+    """Non-empty when no task may be picked from this folder: the name of its unlisted repository, or a mark
+    that matches no repository (link missing or broken, or detached HEAD)."""
+    found = _unproven(root, at)
+    if not found: return ''
+    try: return _repository_of(found[1]) if found[0] == 'unlisted' else '\0' + found[0]
+    except (OSError, ValueError, subprocess.SubprocessError): return '\0' + found[0]
+
+
+UNLISTED = ('This Git repository is not in the workspace {root}, so no task was picked and nothing was read or saved. '
+            'To work here, run {start}. To use a task of that workspace, name it{how}.')
+
+
+UNPICKED = 'so no task was picked and nothing was read or saved'
+
+
+def _claimed_of_repository(root, folder):
+    mine, metas, found = _repository_of(folder), {}, []
+    for task in task_list(root, metas):
+        if task['status'] in ('done', 'conflicted'): continue
+        try:
+            meta = metas.get(task['id']) or task_read(root, task['id'], ['Next action'])['meta']
+            if (meta.get('repo') and _repository_of(repo_path(root, meta['repo']).resolve()) == mine
+                    and _local_claim_matches(root, task['id'], meta)): found.append(task['id'])
+        except (WsError, OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError): continue
+    return found
+
+
+def unlisted_hint(root, how=''):
+    """What to tell someone in a folder `_unproven` refused; '' elsewhere."""
+    found = _unproven(root)
+    if not found: return ''
+    kind, folder = found
+    named = f'name a task by its ID{how and f" ({how})"}'
+    if kind == 'missing':
+        return (f'The link from {folder} to the workspace {root} is missing (for example a new clone), {UNPICKED}. '
+                f'Run `ws start` in {folder} to connect it again, or {named}.')
+    if kind == 'broken':
+        return (f'`.ws-start.json` in {folder} cannot be used, {UNPICKED}. Restore that file, or remove it and the ws '
+                f'entries of that folder and run `ws start` there; or {named}.')
+    if kind == 'detached':
+        ids = ', '.join(_claimed_of_repository(root, folder)[:5]) or 'none'
+        return (f'HEAD is detached in {folder}, {UNPICKED}. Claimed tasks of this repository: {ids}. '
+                f'Create a branch here (`git switch -c <name>`) and run `ws start`, or {named}: `ws resume <ID>`.')
+    start = '`unset WS_ROOT`, then `ws start`' if os.environ.get('WS_ROOT') else '`ws start`'
+    return UNLISTED.format(root=root, start=start, how=how and f' ({how})')
+
+
+def _several_claims(root):
+    """The claimed task IDs when two or more are bound to this branch, else []; no Git call while at most one is claimed."""
+    bound = {t['id']: t for t in task_list(root) if t['branch'] and t['claimed_by'] and t['status'] not in ('done', 'conflicted')}
+    if len(bound) < 2: return []
+    from . import closed_followup
+    claims = [task for task in _local_claims_here(root) if task in bound
+              and not closed_followup.empty_branch(root, bound[task], include_start=True)]  # setup's untouched branch task
+    return claims if len(claims) > 1 else []
+
+
+def several_claims_hint(root):
+    claims = _several_claims(root)
+    return (f'This branch has {len(claims)} claimed tasks ({", ".join(claims[:5])}), {UNPICKED}. '
+            'Name one by its ID, or finish one.') if claims else ''
+
+
+def require_task_checkout(root, task_id, declared):
+    """`ws check` runs a command: stop before it starts in a Git repository that is not the task's."""
+    if declared is None: return
+    cwd, home = Path.cwd().resolve(), root.resolve()
+    here = checkout_top(cwd)
+    if not here or cwd == home or home in cwd.parents: return
+    found = _unproven(root)
+    if not found or found[0] not in ('missing', 'broken'):
+        if declared.is_dir():
+            theirs = checkout_top(declared)
+            if not theirs or _within(here, declared): return
+        common = _task_common(root, task_id, declared)
+        if common and _same_folder(common, _common_dir(here)): return
+        if not declared.is_dir() and _moved_here(home, here): return
+    why = unlisted_hint(root).split(', so no task')[0] + '. ' if found and found[0] in ('missing', 'broken') else ''
+    raise WsError(f'{why}`ws check` did not run the command: task {task_id} belongs to {declared}. '
+                  'Run it there or in one of its worktrees.')
+
+
+class _Elsewhere:
+    """Which tasks belong to a repository other than the one this folder is in. Built once for one pass over the
+    tasks and then dropped, so it follows a changed workspace.json or folder. In a Git repository the workspace does
+    not list, every task saved for a repository is elsewhere. Every answer is False outside Git and every listed
+    repository, and in the only listed one."""
+
+    def __init__(self, root):
+        self.root, self.here, self.seen, self.repos = root, None, {}, []
+        foreign = unlisted_repository(root)
+        if foreign:
+            self.here = foreign
+            return
+        listed = several_repositories(root)
+        if not listed: return
+        self.repos, names = listed
+        try:
+            cwd = Path.cwd().resolve()
+            here = _repository_of(checkout_top(cwd) or cwd)
+            if here not in names:
+                around = [r for r in self.repos if r == cwd or r in cwd.parents]
+                if not around: return
+                here = _repository_of(max(around, key=lambda r: len(r.parts)))
+            self.here = here
+        except (OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError):
+            return
+
+    def __call__(self, task_id, meta=None):
+        if self.here is None: return False
+        try:
+            if meta is None: meta = task_read(self.root, task_id, ['Objective'])['meta']
+            repo = meta.get('repo')
+            if self.here.startswith('\0'): return True  # this checkout is not proven: no task may be picked
+            if not repo: return False  # a task saved for no repository is nobody else's
+            if repo in self.seen: return self.seen[repo]
+            declared = repo_path(self.root, repo).resolve()
+            if declared.is_dir():
+                self.seen[repo] = _repository_of(declared) != self.here
+                return self.seen[repo]
+            theirs = _task_common(self.root, task_id, declared)  # a removed worktree, known per task
+            if theirs: return not _same_folder(theirs, self.here)
+            return not any(_repository_of(r) == self.here for r in self.repos if r in declared.parents)
+        except (WsError, OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError):
+            return False
+
+
+def _other_repository(root, task_id):
+    """One question about one task; loops over tasks share one _Elsewhere."""
+    return _Elsewhere(root)(task_id)
+
+
+def _on_current_branch(root, task, elsewhere=None, meta=None):
+    if (elsewhere or _Elsewhere(root))(task['id'], meta): return False
     if not task['branch']: return True
     try:  # cwd in another worktree of the task's repo: that checkout's branch is the one that counts
-        repo = task_read(root, task['id'], ['Objective'])['meta'].get('repo')
-        theirs = _common_dir(inside(repo_path(root, repo), read_roots(root))) if repo else ''
-        if theirs and theirs == _common_dir(Path.cwd()):
+        repo = (meta if meta is not None else task_read(root, task['id'], ['Objective'])['meta']).get('repo')
+        theirs = _task_common(root, task['id'], repo_path(root, repo)) if repo else ''
+        if theirs and _same_dir(theirs, _common_dir(Path.cwd())):
             return current_branch(Path.cwd()) == task['branch']
     except (WsError, OSError, ValueError, subprocess.SubprocessError): pass
-    current = _task_git(root, task['id'], 'symbolic-ref', '--quiet', '--short', 'HEAD').strip()
-    return current == task['branch'] if current else not _task_git(root, task['id'], 'rev-parse', '--is-inside-work-tree').strip()
+    current = _task_git(root, task['id'], 'symbolic-ref', '--quiet', '--short', 'HEAD', meta=meta).strip()
+    if not current:
+        try:
+            repo = (meta if meta is not None else task_read(root, task['id'], ['Objective'])['meta']).get('repo')
+            current = _recorded_branch(repo_path(root, repo)) if repo else ''
+        except (WsError, OSError, ValueError): current = ''
+    return current == task['branch'] if current else not _task_git(root, task['id'], 'rev-parse', '--is-inside-work-tree', meta=meta).strip()
 
 
 BRANCH_NEXT = 'Follow the current request; save the next action before stopping.'
@@ -2554,9 +3230,12 @@ def _default_branch_open(root, repo=None):
     """Open branchless work for this repo, only on its default branch."""
     try:
         if repo is None:
+            if unlisted_repository(root): return []  # not the listed repository's titles
             repos = [repo_path(root, r).resolve() for r in config(root).get('repos', [])]
             cwd = Path.cwd().resolve()
-            repo = next((r for r in repos if r == cwd or r in cwd.parents), repos[0] if len(repos) == 1 else None)
+            top = checkout_top(cwd)  # a linked worktree stands for itself, wherever it is
+            if top and top not in repos and any(_same_dir(_common_dir(r), _common_dir(top)) for r in repos if os.path.lexists(r / '.git')): repo = top
+            else: repo = next((r for r in repos if r == cwd or r in cwd.parents), repos[0] if len(repos) == 1 else None)
         if repo is None: return []
         try: default = git_read(repo, 'symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD').strip().removeprefix('refs/remotes/origin/')
         except (OSError, subprocess.SubprocessError): default = ''
@@ -2566,7 +3245,9 @@ def _default_branch_open(root, repo=None):
         for task in task_list(root):
             if task['branch'] or task['status'] != 'in_progress': continue
             declared = task_read(root, task['id'], ['Next action'])['meta'].get('repo')
-            if declared and repo_path(root, declared).resolve() == repo.resolve(): found.append(task)
+            if declared and (repo_path(root, declared).resolve() == repo.resolve()
+                             or _same_dir(_task_common(root, task['id'], repo_path(root, declared)), _common_dir(repo))):
+                found.append(task)
         return sorted(found, key=lambda t: t['id'])
     except (WsError, OSError, ValueError, TypeError, subprocess.SubprocessError):
         return []
@@ -2602,7 +3283,9 @@ def _rename_candidate(root, repo, current):
     for candidate in task_list(root):
         if candidate['branch'] != old: continue
         declared = task_read(root, candidate['id'], ['Next action'])['meta'].get('repo')
-        if declared and repo_path(root, declared).resolve() == Path(repo).resolve(): found.append(candidate)
+        if declared and (repo_path(root, declared).resolve() == Path(repo).resolve()
+                         or _same_dir(_task_common(root, candidate['id'], repo_path(root, declared)), _common_dir(repo))):
+            found.append(candidate)
     if len(found) != 1 or found[0]['status'] in ('done', 'conflicted'): return None
     return old, found[0]['id']
 
@@ -2621,6 +3304,18 @@ def _follow_rename(root, task, old, current):
         refresh_native(root, locked=True)
 
 
+def branch_matches(root, repo, branch, tasks):
+    """Tasks of this branch saved for this checkout; else those the branch brought from another worktree."""
+    here, moved = [], []
+    for candidate in tasks:
+        if candidate['branch'] != branch: continue
+        meta = task_read(root, candidate['id'], ['Next action'])['meta']
+        if not meta.get('repo'): continue
+        if repo_path(root, meta['repo']).resolve() == repo: here.append(candidate)
+        elif task_checkout(root, candidate['id'], meta, here=repo) == repo: moved.append(candidate)
+    return here or moved
+
+
 def session_task(root, cwd=None, *, session_id=None, client=None):
     """Create/claim local branch memory only; never start assistant work."""
     if not (root / 'workspace.json').is_file() or config(root).get('capture') is False: return None
@@ -2635,7 +3330,7 @@ def session_task(root, cwd=None, *, session_id=None, client=None):
     if result.returncode: return None
     repo = inside(Path(result.stdout.strip()), read_roots(root))
     current = current_branch(repo)  # not setup.branch: importing setup is slow on the hook path
-    if not current: return None
+    if not current or unlisted_repository(root, repo) or _several_claims(root): return None
     from . import closed_followup
     closed_followup.catchup(root, repo)
     if current_task(root)[0] is None and session_id:
@@ -2643,12 +3338,7 @@ def session_task(root, cwd=None, *, session_id=None, client=None):
         if closed_followup.is_closing_session(root, assist.session_task(root, session_id), client, session_id): return None
     tasks = task_list(root)
     open_tasks = _default_branch_open(root, repo)
-    matches = []
-    for candidate in tasks:
-        if candidate['branch'] != current: continue
-        declared = task_read(root, candidate['id'], ['Next action'])['meta'].get('repo')
-        if declared and repo_path(root, declared).resolve() == repo:
-            matches.append(candidate)
+    matches = branch_matches(root, repo, current, tasks)
     # Setup may leave a local task named for the branch even after real work has its own record.
     shells = [task for task in matches if closed_followup.empty_branch(root, task, include_start=True)]
     if open_tasks and not shells:
@@ -2837,8 +3527,8 @@ _CHECK_EVIDENCE_RE = re.compile(
 def _task_repo(root, task_id):
     """The task's declared repository path inside the read roots, or None."""
     try:
-        repo = task_read(root, task_id, ['Objective'])['meta'].get('repo')
-        return inside(repo_path(root, repo), read_roots(root)) if repo else None
+        meta = task_read(root, task_id, ['Objective'])['meta']
+        return inside(task_checkout(root, task_id, meta), read_roots(root)) if meta.get('repo') else None
     except (WsError, OSError, ValueError, subprocess.SubprocessError):
         return None
 
@@ -2850,6 +3540,11 @@ def _git_out(path, *args, env=None, timeout=None):
     return result.stdout.strip()
 
 
+# Every reason the scan can give; only these are read back from the workspace into a brief.
+FINGERPRINT_REASONS = ('git error', 'unmerged file', 'nested repo or submodule', 'too many files', 'time budget', 'symlinked parent',
+                       'changed while reading', 'too large', 'unsupported file type', 'file I/O error')
+
+
 def tree_fingerprint(root, repo, budget=4, why=None):
     """Versioned snapshot of raw visible file bytes; never stage files or write Git objects.
 
@@ -2858,11 +3553,14 @@ def tree_fingerprint(root, repo, budget=4, why=None):
     When `why` is a list, the short reason for an unknown result is appended to it.
     """
     def unknown(reason):  # returns None, the unknown result, after noting why
-        if why is not None: why.append(reason)
+        if why is not None and reason in FINGERPRINT_REASONS: why.append(reason)
     env = {**os.environ, 'GIT_OPTIONAL_LOCKS': '0'}
     deadline = time.monotonic() + budget
     try:
-        top = Path(_git_out(repo, 'rev-parse', '--show-toplevel', env=env))
+        try:
+            top = Path(_git_out(repo, 'rev-parse', '--show-toplevel', env=env))
+        except OSError:
+            return unknown('git error')
         skip = []
         for path in [vault(root), *(Path(root) / n for n in NATIVE_FILES)]:
             try: skip.append(os.fsencode(Path(os.path.realpath(path)).relative_to(os.path.realpath(top)).as_posix()))
@@ -2871,8 +3569,11 @@ def tree_fingerprint(root, repo, budget=4, why=None):
             left = deadline - time.monotonic()
             if left <= 0:
                 raise TimeoutError
-            return subprocess.run(['git', '-C', str(top), '-c', 'core.fsmonitor=false', 'ls-files', '-z', *args], env=env,
-                                  capture_output=True, check=True, timeout=left).stdout.split(bytes(1))
+            try:
+                return subprocess.run(['git', '-C', str(top), '-c', 'core.fsmonitor=false', 'ls-files', '-z', *args], env=env,
+                                      capture_output=True, check=True, timeout=left).stdout.split(bytes(1))
+            except OSError as exc:
+                raise subprocess.SubprocessError('git could not start') from exc  # internal: reported below as 'git error'
         def included(name):
             return bool(name and not any(name == n or name.startswith(n + b'/') for n in skip))
 
@@ -2948,7 +3649,11 @@ def tree_fingerprint(root, repo, budget=4, why=None):
             digest.update(len(name).to_bytes(8, 'big') + name + kind + value)
         checkout = hashlib.sha256(os.fsencode(os.path.normcase(os.path.realpath(top)))).hexdigest()[:12]
         return digest.hexdigest(), checkout
-    except (WsError, OSError, ValueError, subprocess.SubprocessError):
+    except (TimeoutError, subprocess.TimeoutExpired):
+        return unknown('time budget')
+    except OSError:
+        return unknown('file I/O error')
+    except (WsError, ValueError, subprocess.SubprocessError):
         return unknown('git error')
 
 
@@ -2956,6 +3661,28 @@ def check_fingerprint_tag(root, task_id, before, after):
     """The ` [files-v1 <id> checkout <id>]` suffix for a passing check's Evidence line; '' when the tested state is unknown."""
     if not before or not after or before[1] != after[1]: return ''
     return f' [files-v1 {before[0] if before[0] == after[0] else "changed"} checkout {before[1]}]'
+
+
+def _check_reason_file(root, task_id):
+    return Path(root) / '.ws/check-reasons' / f'{task_id}.json'
+
+
+def save_check_reason(root, task_id, line, why):
+    """Keep why this Evidence line has no tested state; the line's format stays readable by older kits."""
+    atomic_write(_check_reason_file(root, task_id), json.dumps({'line': digest_text(line), 'why': why}) + '\n')
+
+
+def _check_reason(root, task_id, line):
+    """': <reason>' saved for exactly this Evidence line, or ''. Only a listed reason reaches the brief."""
+    try:
+        file = _check_reason_file(root, task_id)
+        if file.stat().st_size > 1024: return ''
+        saved = json.loads(read_text(file))  # refuses a FIFO or device instead of blocking the brief
+        if saved['line'] == digest_text(line) and saved['why'] in FINGERPRINT_REASONS:
+            return ': ' + saved['why']
+    except (OSError, ValueError, TypeError, KeyError, RecursionError):
+        pass
+    return ''
 
 
 def _check_freshness(root, task_id, evidence, ignore_workspace=False):
@@ -2991,10 +3718,8 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False):
         count = git_read(repo, 'rev-list', '--count', f'{known}..{head}').strip()
         if not count.isdigit(): return unknown('git could not compare')
         recorded = (last['tree'], last['co']) if last['format'] == 'files-v1' else None
-        if last['unrec']:  # a new record whose tested files ws could not read (submodule, nested repo, huge repo, other checkout)
-            why = []  # the reason is not stored in the record; a persistent one (nested repo, too large) shows again now
-            tree_fingerprint(root, repo, why=why)
-            return f'Last passing check: {label} at {short}, freshness unknown (the tested files could not be recorded{": " + why[0] if why else ""}); rerun before relying on it{tail}'
+        if last['unrec']:  # scanning today cannot recover the state the check actually tested
+            return f'Last passing check: {label} at {short}, freshness unknown (the tested files could not be recorded{_check_reason(root, task_id, last.string)}); rerun before relying on it{tail}'
         why = []
         now = tree_fingerprint(root, repo, why=why) if recorded else None
         unknown = lambda why: f'Last passing check: {label} at {short}, freshness unknown ({why}); rerun before relying on it{tail}'
@@ -3122,6 +3847,26 @@ def _capture_constraint_order(clauses, limit, *, multiline=False, clip=True, as_
     return '; '.join(selected)
 
 
+def _merge_constraints(earlier, decisions, quoted=False):
+    """Saved constraints first, without the ones the new text repeats. Both sides are compared as stored:
+    a block escapes `<!--`; a quoted follow-up also decodes entities and is read back split at ` - `."""
+    if quoted: stored = lambda text: plain_text(html.unescape(text))
+    else: stored = lambda text: text.replace('<!--', '&lt;!--')
+    new = [text for text in decisions if text.strip()]
+    if quoted: new += [part for text in new for part in re.split(r'(?:^| )- ', ' '.join(text.split())) if part]
+    kept = [old for old in earlier
+            if not any(stored(stored(_capture_words(text, len(old.split())))) == stored(old) for text in new)]
+    return kept + decisions
+
+
+def _quoted_constraints(stored):
+    """The constraint lines of a follow-up this session stored as one quoted line."""
+    text = html.unescape(stored.removeprefix('> '))
+    if not text.startswith(CAPTURE_CONSTRAINT_LABEL): return []
+    items = re.split(r'(?:^| )- ', text[len(CAPTURE_CONSTRAINT_LABEL):].strip())
+    return [item for item in items if item and not item.startswith('[…]')]  # not the stub of a clipped line
+
+
 def _captured_step(summary):
     latest = ''
     for match in re.finditer(r'\bnext (?:step|action)\s*[*_`]*(?::|\bis\b|\bwill be\b|,)\s*[*_`]*\s*(?:-\s+)?', summary, re.I):
@@ -3165,6 +3910,8 @@ BRIEF_TOTAL_WORDS = 280  # the hook output: brief plus the exact checkpoint comm
 CAPTURE_CONSTRAINT_PREFIX = f'Captured last session (unverified): {CAPTURE_CONSTRAINT_LABEL}'
 # These fields hold the newest next step and corrections; lower-priority fields give way to them.
 PLAN_WARNING = 'Captured plan differs from saved checkpoint; verify before replacing.'
+CHECK_FRESH = 'Last passing check'  # how every line of _check_freshness starts
+DEAD_ENDS_SAVED = 'see the task record before retrying'  # when the entries themselves do not fit
 _MEMORY_INSTRUCTION_RE = re.compile(r'(?:Re-read [^\n]{1,40}? before acting\. )?(?:Re-read|Check what replaced) [^\n]{1,40}? before acting; if it contradicts this handoff, stop and ask\.')
 _BRIEF_PRIORITY = ('Memory check:', 'Next action:', 'Captured next step (unverified):', CAPTURE_CORRECTION_LABEL, CAPTURE_CONSTRAINT_PREFIX)
 
@@ -3185,15 +3932,21 @@ def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, i
     verbatim, items = verbatim or {}, items or {}
     bounded, remaining = [], budget
     fields = sorted(fields, key=lambda f: f[0].endswith('team notes:'))  # stable: that hint goes last, so it drops first
-    pending = {}  # words held back for priority fields not yet placed
+    pending, late = {}, {}  # words held back for priority fields not yet placed; `late` ones never cost the opening lines or a correction
     for index, (prefix, value, limit) in enumerate(fields):
         if value and (prefix in _BRIEF_PRIORITY or value == PLAN_WARNING):
             pending[index] = len(prefix.split()) + min(limit, len(value.split()))
+        elif not prefix and value.startswith(CHECK_FRESH) or prefix == 'Blockers:' and 0 < len(value.split()) <= 40 or prefix == 'Do not redo:' and value:
+            late[index] = len(prefix.split()) + min(limit, len(value.split()))
     for index, (prefix, value, limit) in enumerate(fields):
         if not value: continue
-        pending.pop(index, None)
+        pending.pop(index, None); late.pop(index, None)
         value = plain_text(value) if prefix in verbatim else redact(strip_private(value))
         held = sum(pending.values())  # later priority fields keep their words, even from earlier ones
+        if not (prefix.startswith('Task ') or prefix in ('Status:', 'Claim:', CAPTURE_CORRECTION_LABEL) or not prefix and index < 3):
+            # Rules, the next action and blockers stay whole; they leave "Do not redo" at least the words that name it.
+            named = len(('Do not redo: ' + DEAD_ENDS_SAVED).split()) if prefix in ('Standing rule:', 'Blockers:', *_BRIEF_PRIORITY) else budget
+            held += sum(min(words, named) if fields[at][0] == 'Do not redo:' else words for at, words in late.items())
         allowance = min(limit, max(0, remaining - held - len(prefix.split())))
         if not allowance:
             truncated = True; continue
@@ -3215,6 +3968,7 @@ def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, i
             if not clipped and verbatim[prefix]:
                 # Old records can hold a whole session in a single paragraph.
                 clipped = _capture_words(plain_text(verbatim[prefix]), allowance)
+            if not clipped and prefix == 'Do not redo:' and len(DEAD_ENDS_SAVED.split()) <= allowance: clipped = DEAD_ENDS_SAVED
         elif prefix == 'Imported context (unverified):':
             clipped = _imported_items(value, allowance)
         else:
@@ -3324,7 +4078,7 @@ def _dead_ends(sections, template):
             bodies.append(body)
             lines += [l.strip().lstrip('-* ').strip() for l in body.splitlines() if l.strip()]
     if sum(len(body.split()) for body in bodies) <= 24:
-        return '\n\n'.join(bodies)
+        return _shown_dead_ends('\n\n'.join(bodies))
     kept, words = [], 0
     for line in lines:  # whole items only, so a dead end is never cut mid-sentence; one too long for the budget is counted
         if words + len(line.split()) <= 24: kept.append(line); words += len(line.split())
@@ -3335,6 +4089,11 @@ def _dead_ends(sections, template):
 
 def brief(root, task_id=None):
     return _brief(root, task_id)[0]
+
+
+def brief_task():
+    """Task ID of the last brief built on this thread; '' when it had none."""
+    return getattr(_BRIEF_GIT, 'task', '')
 
 
 def brief_and_summary(root, task_id=None, hint=False):
@@ -3392,6 +4151,7 @@ def _is_captured_decision_clause(clause):
 
 
 def _summary_line(task_id, count, next_action, saved_context=False, unverified_count=0):
+    _BRIEF_GIT.task = task_id  # both task paths of the brief end here; kept for the hand-over record
     lead, noun = 'Remembered: ', f"{count} decision{'s' * (count != 1)}" if count else ''
     if unverified_count and noun: noun += f' ({unverified_count} unverified)'
     next_text = ' '.join(redact(next_action).split())
@@ -3404,14 +4164,20 @@ def _summary_line(task_id, count, next_action, saved_context=False, unverified_c
 
 
 def current_task(root):
-    tasks = task_list(root)
-    active = [t for t in tasks if t['status'] == 'in_progress' and _on_current_branch(root, t)]
+    metas, elsewhere = {}, _Elsewhere(root)
+    tasks = task_list(root, metas)
+    meta = lambda t: metas.get(t['id']) or task_read(root, t['id'], ['Next action'])['meta']
+    active = [t for t in tasks if t['status'] == 'in_progress' and _on_current_branch(root, t, elsewhere, meta(t))]
     # Team workspace: my local claims first, then the task on this repo's current branch, never a teammate's by default.
     own = [t for t in tasks if t['status'] not in ('done', 'conflicted') and
-           _local_claim_matches(root, t['id'], task_read(root, t['id'], ['Next action'])['meta'])]
+           _local_claim_matches(root, t['id'], meta(t))]
     own_ids = {t['id'] for t in own}
-    others = [t for t in tasks if t['claimed_by'] and t['status'] != 'done' and t['id'] not in own_ids]
-    own = [t for t in own if _on_current_branch(root, t)]
+    others = [t for t in tasks if t['claimed_by'] and t['status'] != 'done' and t['id'] not in own_ids and not elsewhere(t['id'], meta(t))]
+    own = [t for t in own if _on_current_branch(root, t, elsewhere, meta(t))]
+    bound = [t for t in own if t['branch']]
+    if len(bound) > 1:  # several claims on the branch: the person chooses (setup's untouched branch task is none)
+        from . import closed_followup
+        if sum(not closed_followup.empty_branch(root, t, include_start=True) for t in bound) > 1: return None, others
     mine = [t for t in active if t['id'] in own_ids]
     if mine or own:
         task = next((t for t in own if t['branch'] and t['branch'] == _task_git(root, t['id'], 'symbolic-ref', '--quiet', '--short', 'HEAD').strip()), (mine or own)[0])
@@ -3429,6 +4195,7 @@ def current_task(root):
 def _branch_here(root):
     """The configured repo we are in (or the only one), else None; a worktree of a configured repo counts as itself."""
     try:
+        if unlisted_repository(root): return None
         repos = config(root).get('repos', [])
         top = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, encoding='utf-8', errors='replace', timeout=git_timeout()).stdout.strip()
         here = next((Path(r).resolve() for r in repos if top and Path(r).resolve() == Path(top).resolve()), None)
@@ -3481,6 +4248,7 @@ def _branch_hint(root):
 
 def _brief(root, task_id=None, hint=False):
     from .answers import text_limit
+    _BRIEF_GIT.task = ''
     def answer():
         text, summary = _brief_once(root, task_id, hint)
         return text_limit(text, 'ws task show <ID> --section "Next action"'), summary
@@ -3512,13 +4280,16 @@ def _brief_once(root, task_id=None, hint=False):
         if placeholder:
             rules = [(f"Task {task['id']}:", task['title'], 10),
                      ('Status:', task['status'], 1), ('Claim:', task['claim'], 12)] + rules
-        return closed_followup.render(closed, _bounded_brief(rules, budget=120), next_hint=bool(placeholder) and not task['id'].startswith('BR-')), ''
+        note = foreign_task_note(root, closed[0]['id']) if hint else ''
+        return closed_followup.render(closed, '\n'.join(filter(None, (note, _bounded_brief(rules, budget=120)))), next_hint=bool(placeholder) and not task['id'].startswith('BR-')), ''
     if not task:
         from . import knowledge
-        fields = [('', guard or open_hint or ('No in-progress task. ' + (_branch_hint(root) or f'Find or create the task before working: {NEW_TASK_STEP}.')), 194)]
+        fields = [('', guard or unlisted_hint(root) or open_hint or several_claims_hint(root) or ('No in-progress task. ' + (_branch_hint(root) or f'Find or create the task before working: {NEW_TASK_STEP}.')), 194)]
         fields += _user_standing_fields(root, include_repo=False)
         fields += [('', line, 18) for line in others_line()]
         return _bounded_brief(fields + knowledge.onboarding_fields(root)), ''
+    note = foreign_task_note(root, task['id']) if hint else ''
+    reserved = len(note.split())  # the note stays whole, inside the same word limits
     record = task_read(root, task['id'])
     raw = keep_ours(record['text']) if record.get('conflicted') else record['text']
     meta = parse_meta(raw)
@@ -3605,15 +4376,16 @@ def _brief_once(root, task_id=None, hint=False):
     handoff_label = 'Explicit Handoff (saved task record):'
     memory_check = _memory_check(root, task['id'], meta, '\n'.join([next_action, explicit, captured[-1] if captured else '']),
                                  '\n'.join([explicit, captured[-1] if captured else '']))
+    fresh = _check_freshness(root, task['id'], sections['Evidence'])
     fields += [(handoff_label, explicit, 75),
                ('Memory check:', memory_check.removeprefix('Memory check: ').strip(), 60),
                ('Next action:', shown_next, 45),
                ('Repeated lesson:', lesson_rules.hint(root), 8),
                ('Blockers:', sections['Blockers'], 8),
-               ('Do not redo:', _dead_ends(sections, template), 32),
+               ('Do not redo:', dead_ends := _dead_ends(sections, template), 32),
                ('', plan_warning, 11),
                ('Captured next step (unverified):', captured_step, CAPTURED_STEP_WORDS),
-               ('', _check_freshness(root, task['id'], sections['Evidence']), 40)]
+               ('', fresh, 40)]
     imported = '\n'.join(filter(None, [sections['Imported memory'], *native_lines]))
     if imported: fields.append(('Imported context (unverified):', imported, 35))
     evidence = '\n'.join(line for line in sections['Evidence'].splitlines() if line.strip())
@@ -3659,9 +4431,11 @@ def _brief_once(root, task_id=None, hint=False):
         if latest: primary.append((handoff_label, latest[1], 75))
         primary += [(prefix, value, len(value.split())) for prefix, value, _ in compact_fields
                     if prefix in ('Next action:', 'Blockers:')]
-        primary += [f for f in compact_fields if f[0] not in {p[0] for p in primary}]  # one line per label
+        placed = {p[0] for p in primary if p[0]}  # one line per label; a line without a label is a warning of its own
+        primary += [f for f in compact_fields if f[0] not in placed and (f[0] or f not in primary)]
         base = _bounded_brief(primary, verbatim={handoff_label: '',
-            'Next action:': '', 'Blockers:': '', 'Do not redo:': '', CAPTURE_CORRECTION_LABEL: ''}, budget=155)
+            'Next action:': '', 'Blockers:': '', 'Do not redo:': '', CAPTURE_CORRECTION_LABEL: ''},
+            budget=min(181 - len(split_hint.split()), 155 + len(f'{dead_ends} {plan_warning} {fresh}'.split())) - reserved)  # the index below gives way to these
         if latest and latest[1] not in base: latest = None
         candidates = [(i, item) for i, item in reversed(visible) if not latest or i != latest[0]]
         index = []
@@ -3677,16 +4451,16 @@ def _brief_once(root, task_id=None, hint=False):
             # Account for the final omitted-count pointer before accepting a line.
             pointer = f'(+{len(items)} older items: ws task show {task["id"]} --item N)'
             tail = ('\n' + split_hint) if split_hint else ''
-            if len((base + '\n' + '\n'.join(index + [line]) + '\n' + pointer + tail).split()) > 194: break
+            if len((base + '\n' + '\n'.join(index + [line]) + '\n' + pointer + tail).split()) > 194 - reserved: break
             index.append(line)
         omitted = len(items) - len(index) - int(latest is not None)
         if omitted: index.append(f'(+{omitted} older items: ws task show {task["id"]} --item N)')
-        return ('\n'.join([base, *index] + ([split_hint] if split_hint else [])),
+        return ('\n'.join(filter(None, (note, base, *index, split_hint))),
                 _summary_line(task['id'], remembered, shown_next if saved_next or hidden_next else '', saved_context, unverified_count))
     from . import resume
     # The hook appends the checkpoint commands, which repeat the next action: keep brief plus commands under the total.
     commands = ' '.join('Checkpoint: ' + c for c in resume.checkpoint_commands(task['id'], next_action if saved_next else '', unsaved=task['status'] in resume.OFFER_NEXT and not saved_next and not hidden_next))
-    words = min(BRIEF_WORDS, BRIEF_TOTAL_WORDS - 5 - len(commands.split()))
+    words = min(BRIEF_WORDS, BRIEF_TOTAL_WORDS - 5 - len(commands.split())) - reserved
     brief = _bounded_brief(fields, truncated, verbatim={
                 handoff_label: explicit,
                 'Next action:': next_action,
@@ -3694,8 +4468,7 @@ def _brief_once(root, task_id=None, hint=False):
                 CAPTURE_CORRECTION_LABEL: '',
             }, budget=words - len(split_hint.split()) if split_hint else words,
             items={CAPTURE_CONSTRAINT_PREFIX: constraint_items} if constraint_items else None)
-    if split_hint: brief += '\n' + split_hint
-    return (brief,
+    return ('\n'.join(filter(None, (note, brief, split_hint))),
             _summary_line(task['id'], remembered, shown_next if saved_next or hidden_next else '', saved_context, unverified_count))
 
 
@@ -3713,7 +4486,7 @@ def _codex_cursor(root, task_id, value=None):
     fields = {'client', 'session_id', 'size', 'sha256'}
     if (not isinstance(value, dict) or set(value) not in (fields, fields | {'started'})
             or value['client'] != 'codex' or not isinstance(value['session_id'], str)
-            or type(value['size']) is not int or not 0 < value['size'] <= 50 * 1024 * 1024
+            or type(value['size']) is not int or value['size'] <= 0
             or not isinstance(value['sha256'], str) or not re.fullmatch('[0-9a-f]{64}', value['sha256'])):
         raise WsError('Invalid capture state in .ws/codex-capture; run ws doctor.')
     if 'started' in value:
@@ -3734,19 +4507,47 @@ def codex_catchup(root, task_id, *, session_selected=False):
         source = codex_session(previous['session_id'])
         if not source: return
         path, data, _ = source
+        from . import transcripts
         size = previous['size']
-        if len(data) <= size or hashlib.sha256(data[:size]).hexdigest() != previous['sha256']: return
+        if transcripts.size(data) <= size or transcripts.sha(data, size) != previous['sha256']: return
         capture_decisions(root, str(path), 'codex', task_id, previous['session_id'], _source=source)
     except (WsError, OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError):
         pass  # Optional catch-up must never hide the brief or authorize another source.
 
 
-def capture_decisions(root, transcript_path, client='claude', task_id=None, session_id=None, *, _source=None):
+# Skips the user can act on; the quiet ones (no work, disabled, no claim) are never announced.
+CAPTURE_SKIP_NOTICES = {
+    'transcript_too_large': 'the log is over 50 MB and its last 20 MB holds no readable message',
+    'unreadable_transcript': 'the session log could not be read',
+    'unsupported_transcript': 'the session log format is not supported',
+}
+
+
+def capture_notice(root, reason, session):
+    """The message about a skipped capture, the first time this session meets this reason."""
+    if reason not in CAPTURE_SKIP_NOTICES: return ''
+    message = f'ws did not capture this session: {CAPTURE_SKIP_NOTICES[reason]}. Save what matters with `ws checkpoint`.'
+    try:
+        key = digest_text(f'{session}\0{reason}')
+        with lock(root):
+            path = inside(root / '.ws/capture-told.json', [root])
+            try: told = json.loads(read_text(path, [root])) if path.exists() else []
+            except (WsError, ValueError): told = []
+            if not isinstance(told, list): told = []
+            if key in told: return ''
+            atomic_write(path, json.dumps(told[-199:] + [key]) + '\n')
+    except (WsError, OSError, ValueError, TypeError, RecursionError):
+        pass  # Telling twice is better than not at all, and the hook must not fail.
+    return message
+
+
+def capture_decisions(root, transcript_path, client='claude', task_id=None, session_id=None, *, _source=None, _reasons=None):
     """Capture bounded, unverified transcript memory to a locally owned task."""
     with lock(root):
         options = {'_source': _source} if _source is not None else {}
         warning = []
         reason = _capture_decisions(root, transcript_path, client, task_id, session_id, _warnings=warning, **options)
+        if _reasons is not None: _reasons.append(reason)
         outcome = reason if reason in ('captured', 'unchanged') else 'skipped'
         health = {'date': now(), 'client': client if client in ('claude', 'codex', 'cursor', 'gemini', 'vscode') else 'unsupported',
                   'outcome': outcome, 'reason': reason, 'spaces_removed_warning': bool(warning and warning[0])}
@@ -3765,7 +4566,7 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
             return 'disabled_by_config'
     except (OSError, ValueError, AttributeError):
         pass  # Unreadable config keeps the default: capture on.
-    decisions, summary, worked, recognized = [], '', False, False
+    decisions, summaries, summary, worked, recognized = [], [], '', False, False
     source = None
     followup = None
     try:
@@ -3777,24 +4578,33 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
                 source = _source if _source is not None else codex_session(session_id)
                 if source and (unsafe(path) or path.resolve() != source[0].resolve()): source = None
             except (OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError): pass
+        from . import transcripts
         if client == 'claude' and session_id is not None:
             from .transcripts import claude_session
             source = claude_session(session_id, path)
         meta = task_read(root, task_id, ['Objective'])['meta'] if task_id else None
         closed = bool(meta and meta.get('status') == 'done')
         if closed and source is None: return 'no_local_claim'
-        if path.stat().st_size > 50 * 1024 * 1024:
-            return 'transcript_too_large'
-        # ponytail: scan at most 50 MB per hook; add incremental reads if sessions outgrow this.
-        data = source[1].decode('utf-8') if source else read_text(path, errors='strict')
+        large = path.stat().st_size > transcripts.LIMIT
+        # ponytail: above the limit only the newest 20 MB; add incremental reads if that misses decisions.
+        if large: data = source[1] if source else transcripts.tail(path)
+        else: data = source[1].decode('utf-8') if source else read_text(path, errors='strict')
+        clipped = large  # earlier text of this session is unread, so what it saved must be carried over
         if closed:
             from . import closed_followup
             if client == 'claude':
                 closed_followup.claim_claude(root, task_id, meta, session_id, source)
             followup = closed_followup.authorize(root, task_id, meta, client, session_id, source)
             if not followup: return 'no_local_claim'
-            data = source[1][followup['size']:].decode('utf-8')
-        with io.StringIO(data) as stream:
+            if large:
+                clipped = data.start > followup['size']
+                data = data[max(0, followup['size'] - data.start):]
+            else: data = source[1][followup['size']:].decode('utf-8')
+        if large:  # decode line by line; a half-written line is skipped like any unparsable one
+            if client == 'vscode' and getattr(data, 'start', 0) and b'"session.start"' in data.head: data = data.head + data
+            stream = io.TextIOWrapper(io.BytesIO(data), encoding='utf-8', errors='replace', newline='\n')
+        else: stream = io.StringIO(data)
+        with stream:
             from .transcripts import records
             for line in stream if client == 'claude' else records(stream, client):
                 try:
@@ -3812,12 +4622,11 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
                 # Private markers: `#private` / leading `/private` drops the message, <private> blocks are cut.
                 if re.search(r'#private\b', text, re.I) or text.lstrip().lower().startswith('/private'):
                     continue
-                text = localize_paths(redact(strip_private(text)), root)
                 if kind == 'assistant':
                     worked |= isinstance(content, list) and any(isinstance(item, dict) and item.get('type') == 'tool_use' for item in content)
-                    if text.strip():
-                        summary = text
-                else:
+                    if text: summaries.append(text)  # only the last one is kept, so clean it after the loop
+                elif text:
+                    text = localize_paths(redact(strip_private(text)), root)
                     # Session mechanics ("in this session only investigate") are not product decisions;
                     # numbered decisions in one sentence become separate items so none is clipped away.
                     decisions.extend(item for sentence in _split_capture_override_clauses(_constraint_clauses(text))
@@ -3826,23 +4635,28 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
                                          or followup and re.search(r'^(?:Correction|Actually|Next (?:step|action))\b|\binstead\b', sentence, re.I))
                                      and not re.search(r'\bsession\b', sentence, re.I)
                                      for item in re.split(r';?\s+(?=\(\d+\)\s)', sentence))
+        # Newest assistant message that still has text once private spans are cut.
+        summary = next(filter(str.strip, (localize_paths(redact(strip_private(text)), root) for text in reversed(summaries))), '')
     except WsError:
         return 'unreadable_transcript'
     except (OSError, UnicodeError, ValueError, TypeError, AttributeError, KeyError, RecursionError):
         return 'unreadable_transcript'
     if not recognized:
-        return 'unsupported_transcript'
+        return 'transcript_too_large' if large else 'unsupported_transcript'
+    worked |= clipped and not followup  # a log this size is not an idle session
     if (followup and not decisions) or (not worked and not (followup and decisions)) or not (decisions or summary):
         return 'no_work_or_memory'
-    # Newest corrections get the budget first, but stored clauses remain chronological and explicit about overrides.
-    body = CAPTURE_CONSTRAINT_LABEL + '\n' + _capture_constraint_order(decisions, 95, multiline=True)
-    # A closed task's follow-up keeps only the user's words; the assistant paraphrase has altered exact identifiers.
-    if not followup: body += '\nLast assistant summary / next step: ' + _capture_words(_captured_step(summary) or summary, CAPTURED_STEP_WORDS)
-    if _warnings is not None: _warnings.append(warn_if_spaces_look_removed(body, emit=False))
-    body = body.replace('<!--', '&lt;!--')
+    def compose(earlier=()):
+        # Newest corrections get the budget first, but stored clauses remain chronological and explicit about overrides.
+        body = CAPTURE_CONSTRAINT_LABEL + '\n' + _capture_constraint_order(_merge_constraints(earlier, decisions, quoted=bool(followup)), 95, multiline=True)
+        # A closed task's follow-up keeps only the user's words; the assistant paraphrase has altered exact identifiers.
+        if not followup: body += '\nLast assistant summary / next step: ' + _capture_words(_captured_step(summary) or summary, CAPTURED_STEP_WORDS)
+        if _warnings is not None: _warnings[:] = [warn_if_spaces_look_removed(body, emit=False)]
+        return body.replace('<!--', '&lt;!--')
+    body = compose()
     # Keyed by session: the Stop hook fires every turn, so a session updates its own block instead of adding more.
     marker = '<!-- ws:captured:' + digest_text(str(Path(transcript_path).resolve()))[:16] + ' -->'
-    block = marker + '\n### Captured ' + now()[:10] + ' (unverified transcript)\n' + body + '\n<!-- /ws:captured -->\n'
+    def block_of(body): return marker + '\n### Captured ' + now()[:10] + ' (unverified transcript)\n' + body + '\n<!-- /ws:captured -->\n'
     owned = []
     for task in task_list(root):
         if task_id is not None:
@@ -3869,12 +4683,15 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
             if previous and source is None: return 'unchanged'  # Legacy callbacks cannot displace a tracked session.
             if previous:
                 if previous['session_id'] == session_id:
-                    if (len(source[1]) <= previous['size'] or
-                            hashlib.sha256(source[1][:previous['size']]).hexdigest() != previous['sha256']): return 'unchanged'
+                    if (transcripts.size(source[1]) <= previous['size'] or
+                            transcripts.sha(source[1], previous['size']) != previous['sha256']): return 'unchanged'
                 elif 'started' in previous:
                     if source[2] <= datetime.datetime.fromisoformat(previous['started'].replace('Z', '+00:00')): return 'unchanged'
         except (WsError, OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError): return 'unchanged'
     if followup:
+        stored = section(original, closed_followup.SECTION)
+        ours = clipped and followup.get('followup_sha') == digest_text(stored)
+        if ours: body = compose(_quoted_constraints(stored))
         changed = closed_followup.store(root, path.stem, original, body, followup, source)
         return 'captured' if changed else 'unchanged'
     text = original
@@ -3883,6 +4700,9 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
         return 'missing_handoff'
     section_text = match.group()
     own = re.search(re.escape(marker) + r'.*?<!-- /ws:captured -->\n?', section_text, re.S)
+    earlier = [line[2:] for line in own.group().splitlines() if line.startswith('- ')] if own and clipped else []
+    block = block_of(compose(earlier) if earlier else body)
+    if own and clipped and own.group().split('\n')[2:] == block.split('\n')[2:]: block = own.group()  # only the date would move
     if own:
         section_text = section_text[:own.start()] + block + section_text[own.end():]
     else:
@@ -3892,7 +4712,7 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
     if source and client == 'codex':
         try:
             _codex_cursor(root, path.stem, {'client': 'codex', 'session_id': session_id,
-                                          'size': len(source[1]), 'sha256': hashlib.sha256(source[1]).hexdigest(),
+                                          'size': transcripts.size(source[1]), 'sha256': transcripts.sha(source[1]),
                                           'started': source[2].isoformat()})
         except (WsError, OSError): pass
     return 'captured' if text != original else 'unchanged'
@@ -3920,8 +4740,10 @@ def capture_health(root):
 
 def _local_claims_here(root):
     """IDs of unfinished local claims on this branch; tasks bound to the branch win over branchless ones."""
-    tasks = [t for t in task_list(root) if t['status'] not in ('done', 'conflicted') and _on_current_branch(root, t)
-             and _local_claim_matches(root, t['id'], task_read(root, t['id'], ['Next action'])['meta'])]
+    metas, elsewhere = {}, _Elsewhere(root)
+    meta = lambda t: metas.get(t['id']) or task_read(root, t['id'], ['Next action'])['meta']
+    tasks = [t for t in task_list(root, metas) if t['status'] not in ('done', 'conflicted')
+             and _on_current_branch(root, t, elsewhere, meta(t)) and _local_claim_matches(root, t['id'], meta(t))]
     return [t['id'] for t in ([t for t in tasks if t['branch']] or tasks)]
 
 
@@ -3991,21 +4813,44 @@ def nudge(root, session_id=None):
         return guard
     if nudge_paused(root, session_id): return ''
     current = datetime.datetime.fromisoformat(now())
-    for task in task_list(root):
+    metas, elsewhere = {}, _Elsewhere(root)
+    for task in task_list(root, metas):
         if not task['claimed_by']:
             continue
-        meta = task_read(root, task['id'], ['Next action'])['meta']
-        dates = []
-        for value in (meta.get('claimed_at'), meta.get('checkpoint_at')):
-            try:
-                stamp = datetime.datetime.fromisoformat(value or '')
-                if stamp.tzinfo:
-                    dates.append(stamp)
-            except ValueError:
-                pass
-        if dates and (current - max(dates)).total_seconds() >= 1800:
+        meta = metas.get(task['id']) or task_read(root, task['id'], ['Next action'])['meta']
+        if elsewhere(task['id'], meta):
+            continue
+        saved = _last_save(meta)
+        if saved and (current - saved).total_seconds() >= SAVE_DUE_SECONDS:
             return f"Please checkpoint {task['id']} with its current progress and exact next action before stopping."
     return ''
+
+
+SAVE_DUE_SECONDS = 1800
+
+
+def _last_save(meta, keys=('claimed_at', 'checkpoint_at')):
+    """The latest readable time under `keys` in a task record, or None."""
+    dates = []
+    for value in map(meta.get, keys):
+        try:
+            stamp = datetime.datetime.fromisoformat(value or '')
+            if stamp.tzinfo:
+                dates.append(stamp)
+        except ValueError:
+            pass
+    return max(dates, default=None)
+
+
+def saved_recently(root, task_id):
+    """True when progress was saved (checkpoint or remember) within the last 30 minutes. A claim saves nothing,
+    and neither does the checkpoint ws writes itself for a new branch task."""
+    if not task_id: return False
+    record = task_read(root, task_id, ['Next action'])
+    meta = record['meta']
+    automatic = record['sections']['Next action'].strip() == BRANCH_NEXT and meta.get('checkpoint_count') == '1'
+    saved = _last_save(meta, ('remembered_at',) if automatic else ('remembered_at', 'checkpoint_at'))
+    return bool(saved) and (datetime.datetime.fromisoformat(now()) - saved).total_seconds() < SAVE_DUE_SECONDS
 
 
 def feedback_add(root, text, kind='idea', source='user'):
@@ -4317,7 +5162,9 @@ def _run_entry_ok(e):
 
 def repeat_guard(root):
     # Only open work can warn; finished or abandoned tasks must not block every later session.
-    open_tasks = {t['id'] for t in task_list(root) if t['status'] in ('in_progress', 'review', 'blocked')}
+    metas, elsewhere = {}, _Elsewhere(root)
+    open_tasks = {t['id'] for t in task_list(root, metas) if t['status'] in ('in_progress', 'review', 'blocked')
+                  and not elsewhere(t['id'], metas.get(t['id']))}
     for path in sorted((vault(root) / 'Runs').glob('*.jsonl')):
         if path.stem not in open_tasks:
             continue
@@ -4534,7 +5381,8 @@ def status(root):
               'blocked': [f"{t['id']}: {shown(t['next'])}" for t in tasks if t['status'] == 'blocked'],
               'open_feedback': len(feedback_list(root)), 'lessons': len(lesson_search(root, '')),
               'runs': run_report(root), 'repo_wiring': repo.wiring_status(root)}
-    from . import native
+    from . import handover, native
+    report['brief_handovers'] = handover.report(root)
     goals = native.codex_goals(root)
     if 'skipped' not in goals:
         report['codex_goals'] = goals
@@ -4748,7 +5596,7 @@ def _git(root, *args):
 def _secret_warning_lines(text):
     """Ignore assignment references in warnings while retaining literal matches."""
     lines = set()
-    for regex in (SECRET_RE, SHORT_SECRET_RE, URL_CREDENTIALS_RE):
+    for regex in (SECRET_RE, TAILED_SECRET_RE, SHORT_SECRET_RE, URL_CREDENTIALS_RE):
         for match in regex.finditer(text):
             if regex is not URL_CREDENTIALS_RE:
                 assignment = re.match(r"""[A-Za-z_][A-Za-z0-9_]*["']?\s*[:=]\s*(.*)\Z""", match[0], re.S)
@@ -4762,7 +5610,7 @@ def _secret_warning_lines(text):
                     if value.startswith('$') or placeholder:
                         # A quoted substitution can contain a literal provider
                         # token which the outer assignment match consumed.
-                        if not (SECRET_RE.search(value) or SHORT_SECRET_RE.search(value)):
+                        if not any(r.search(value) for r in (SECRET_RE, TAILED_SECRET_RE, SHORT_SECRET_RE)):
                             continue
             lines.add(text.count('\n', 0, match.start()) + 1)
     return lines
@@ -4808,6 +5656,46 @@ def _team_checks(root):
         return {'warnings': warnings}
     except (OSError, ValueError, subprocess.SubprocessError, WsError):
         return None
+
+
+def instruction_file_report(root):
+    """Instruction files ws start recorded that a chosen assistant can no longer load, with the repair command or what to check first. Read-only."""
+    from . import codex_rules, repo, setup
+    found, mine = [], os.path.normcase(os.path.realpath(root))
+    def state_of(project, name):
+        try: data = repo.path(project, name).read_bytes().replace(repo.BOM, b'')  # path() refuses symlinks
+        except FileNotFoundError: return 'missing'
+        except (OSError, WsError): return 'unreadable'
+        if name == codex_rules.NAME: ok = codex_rules.SOURCE.encode() in data and b'prefix_rule(' in data
+        else: ok = any(os.path.normcase(os.path.realpath(line[len(repo.RULES_MARK):].decode('utf-8', 'replace').strip())) == mine for line in data.splitlines() if line.startswith(repo.RULES_MARK))
+        return '' if ok else 'no_block'
+    def kept(project, name, entry):  # ws start --undo keeps such a file, and the ws start after it cannot finish
+        try:
+            target = repo.path(project, name)
+            if not target.exists(): return False
+            return repo.stripped(name, target.read_bytes()) is None if name in repo.JSON_FILES else hashlib.sha256(target.read_bytes()).hexdigest() != entry['sha']
+        except (OSError, WsError): return True
+    def startable(project, branch):  # ws start stops at a done task, and at a branch with several tasks
+        try: task = repo.branch_task(root, project, branch)
+        except WsError: return False
+        return not any(t['id'] == task and t['status'] == 'done' for t in task_list(root))
+    for project in read_roots(root)[1:]:
+        try:
+            if not (project / repo.LINK).is_file(): continue
+            state = repo.load(project)
+            if state.get('complete') is False or os.path.normcase(os.path.realpath(state['workspace'])) != mine: continue
+            clients = state.get('assistants', ['claude', 'codex'])
+            for name, users in ((repo.CLAUDE_RULE, ('claude',)), (codex_rules.NAME, ('codex',)), ('.cursor/rules/ws-current-task.mdc', ('cursor',)), ('.github/copilot-instructions.md', ('copilot',)), ('GEMINI.md', ('gemini', 'antigravity'))):
+                if not (client := next((c for c in users if c in clients), None)) or name not in state['files'] or name == codex_rules.NAME and not codex_rules.wanted(repo.hook_packs(root), clients): continue
+                kind = state_of(project, name)
+                if not kind or name == repo.CLAUDE_RULE and not state_of(project, 'CLAUDE.local.md') or _git(project, 'ls-files', '--', name).stdout.strip(): continue  # CLAUDE.local.md: moved there
+                look = [n for n, entry in state['files'].items() if kept(project, n, entry)] + _git(project, 'ls-files', '--', *state['files']).stdout.split()
+                commands = repo.reconnect_commands(project, state) if not look and (branch := setup.branch(project)) and startable(project, branch) else []
+                command = ('; ' if WINDOWS else ' && ').join(commands) + ' --yes' if commands else ''
+                note = '' if command else f"look at {', '.join(dict.fromkeys(look))} first (changed, tracked or unreadable), so ws cannot safely redo the setup." if look else 'check the branch, its task (one per branch, reopen a done one) and .ws-start.json in that repo first.'
+                found.append(dict(repo=str(project), client=client, file=name, state=kind, command=command, note=note))
+        except (OSError, ValueError, TypeError, KeyError, WsError, subprocess.SubprocessError): continue  # a corrupt record must not crash doctor; ws start reports it
+    return found
 
 
 def doctor(root=None, mcp=False):
@@ -4857,7 +5745,8 @@ def doctor(root=None, mcp=False):
                 try: knowledge._bases(root, 'team')
                 except (WsError, OSError, ValueError) as exc: report['team_workspace']['problem'] = str(exc)
         report['capture_health'] = capture_health(root)
-        from . import native
+        from . import handover, native
+        report['brief_handovers'] = handover.report(root)
         report['codex_goals'] = native.codex_goals(root)
         selftests = root / '.ws/delegate-selftests.json'
         report['delegate_selftests'] = shown_tree(json.loads(retry_file_access(selftests.read_text, encoding='utf-8'))) if selftests.exists() else {}
@@ -4874,7 +5763,9 @@ def doctor(root=None, mcp=False):
         if report['codex_manual_pending']: report['codex_status'] = 'manual step pending'
         report['stale_hooks'] = repo.stale_hooks(root)
         report['unwired_hooks'] = repo.unwired_hooks(root)
+        report['repo_instruction_files'] = instruction_file_report(root)
         report['repo_hook_files'] = repo.hook_file_report(root)  # per started repo and client: ok, missing, unreadable or unwired
+        report['claude_selected'] = repo.claude_selected(root)
         report['cli_found'] = cli_found()
         report['configured_clients'] = {client: client_connected(root, client)
                                         for client in ('claude', 'codex', 'cursor', 'vscode', 'gemini', 'antigravity')}

@@ -302,6 +302,7 @@ class TaskTests(Base):
         self.assertIn('Next action: Not saved yet', core.brief(self.root))
 
     def test_new_task_uses_only_configured_repo_when_unambiguous(self):
+        self.addCleanup(os.chdir, os.getcwd()); os.chdir(self.root)  # not from another repository
         repo = self.root / 'repo'
         repo.mkdir()
         cfg = core.config(self.root)
@@ -433,8 +434,10 @@ class TaskTests(Base):
         self.assertIn('Next action: Verify the synthetic violet guard', run.stdout)
         self.assertIn('ask before starting work', run.stdout)
         self.assertLess(len(run.stdout.split()), 200)
-        self.assertEqual(before, {p.relative_to(root): p.read_bytes()
-                                  for p in root.rglob('*') if p.is_file()})
+        after = {p.relative_to(root): p.read_bytes() for p in root.rglob('*') if p.is_file()}
+        receipts = [p for p in after if p.parts[:2] == ('.ws', 'handover')]
+        self.assertEqual(len(receipts), 1)  # the one write: when the brief was handed over
+        self.assertEqual(before, {p: data for p, data in after.items() if p not in receipts})
         self.assertFalse((home / '.agents').exists())
         self.assertFalse((home / '.codex').exists())
 

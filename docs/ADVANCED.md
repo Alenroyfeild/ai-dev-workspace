@@ -13,6 +13,13 @@ See [Experimental features](EXPERIMENTAL.md) for the full list and its limits.
 
 See [Long runs](LONG-RUNS.md) for using workspace checkpoints with the Claude Code Ralph Loop plugin.
 
+## Commands added in 0.4.2
+
+Reference for the 0.4.2 reports; full syntax is in [CLI commands](COMMANDS.md).
+
+- `ws status` and `ws doctor` show per assistant when a session hook last handed over the brief and for which task. This records that it was printed, not that the model read it.
+- `ws status --versions` reports local CLI, workspace and repo wiring versions without changing files or checking the network.
+
 ## Commands added in 0.4.0
 
 Reference for the 0.4.0 commands and options that are not in the five-command quick start; full syntax is in [CLI commands](COMMANDS.md).
@@ -64,9 +71,22 @@ without catching up. Unchanged transcripts add no duplicate block. Private
 markers and secrets still pass through the existing capture filters. Tests use
 synthetic transcripts; they do not establish live hook delivery or capture rates.
 
+## Several repositories in one workspace
+
+In a listed repository or one of its worktrees, `brief`, `resume`, `nudge`, `remember`, `checkpoint` and `check` without a task ID use only that repository's tasks. Outside every listed repository they consider all of them, as before. `recap`, `search`, `task list` and `status` always cover the whole workspace, so they can show text from its other repositories. A task ID you name works from anywhere; if it belongs to another repository, `ws` says which.
+
 ## Git worktrees
 
-A linked worktree of a declared repo, inside it or outside (`git worktree add ../app-fix fix`), uses its own branch as the task target; `ws` accepts a path outside the declared roots only when that repo's own `git worktree list` names it, so a hand-made `.git` file elsewhere is still refused.
+All worktrees of one repository share one private workspace; each branch has one task, also when `git worktree add --force` checks it out twice. In a linked worktree without its own setup, `ws brief`, `remember`, `checkpoint`, `check`, `resume`, `status` and `doctor` use, in this order: that folder's own setup, a `workspace.json` in or above it, then the setup of the main checkout, or else of another worktree. If the main checkout has no setup and two worktrees use different workspaces, `ws` names both and does not choose.
+
+- `ws start` in the worktree joins the same workspace, shows that in the preview, and adds the hooks and instruction files there. Those files are local, so a new worktree loads nothing automatically until you do this.
+- A worktree that already has its own workspace keeps it. `ws start` there prints both folders and the commands to switch; nothing is merged or deleted. An empty folder is not set up as new memory there.
+- `ws start --undo` removes only that folder's files. `--delete-memory` refuses while another worktree is still connected.
+- A branch's task follows the branch: when the branch is checked out in another worktree, that worktree uses the same task. After a worktree is removed, this works only if this computer still holds the task's claim.
+- A passing `ws check` from one checkout is not shown as current in another.
+- A removed worktree that had run `ws start` stays in `repos` in `workspace.json`; `ws start --undo --delete-memory` names it, and you delete that entry first.
+
+Git decides membership: the other checkout's own `git worktree list` must name this exact folder, and both must have the same Git common directory. A hand-made `.git` file, a copied folder, a submodule outside the set-up folder or another repository gets no access. While `GIT_DIR`, `GIT_COMMON_DIR` or `GIT_WORK_TREE` is set, a worktree without its own setup finds no workspace this way. The plugins run only in folders that ran `ws start`.
 
 ## Routing
 
@@ -178,7 +198,9 @@ The released Codex plugin (Preview) is described [below](#codex-plugin-preview).
 
 Use the plugin or the repo connection from `ws start`, not both: with both, every session gets two briefs and two captures. The hooks run through `bin/ws-python`, which uses the first working `python3`, `python` or `py -3` (needs `sh`, as in Git Bash). The plugin's MCP server entry is started directly by the client and still calls `python3`; on Windows installs that only provide `python` or `py`, add a `python3.exe` copy or alias to PATH, or use `ws start` instead of the plugin. Windows is untested.
 
-With the plugin enabled (`enabledPlugins` at user, project or local scope), `ws start` leaves Claude to it: no Claude hooks or `.mcp.json` entry, other assistants as usual. For a repo started before you enabled the plugin, `ws start` and `ws doctor` warn; run `ws start --undo` and `ws start` again. `ws start` saves the Claude config dir (`CLAUDE_CONFIG_DIR`) it checked and uses it when a later shell leaves the variable unset, so plugin mode is not dropped by accident. If you later disable the plugin, `ws doctor` says so and `ws start` puts Claude's hooks and MCP entry back. `ws start` regenerates the entries it wrote (its hooks and the `ai-dev-workspace` MCP server) on every refresh and removes them on undo, so put your own settings beside them, not inside them.
+With the plugin enabled (`enabledPlugins` at user, project or local scope), `ws start` leaves Claude to it: no Claude hooks or `.mcp.json` entry, other assistants as usual. For a repo started before you enabled the plugin, `ws start` and `ws doctor` warn; run `ws start --undo`, then use the exact reconnect commands it prints to keep the same workspace and assistants. `ws start` saves the Claude config dir (`CLAUDE_CONFIG_DIR`) it checked and uses it when a later shell leaves the variable unset, so plugin mode is not dropped by accident. If you later disable the plugin, `ws doctor` says so and `ws start` puts Claude's hooks and MCP entry back. `ws start` regenerates the entries it wrote (its hooks and the `ai-dev-workspace` MCP server) on every refresh and removes them on undo, so put your own settings beside them, not inside them.
+
+**Claude hook settings in `ws doctor`.** The report shows `disableAllHooks` observed in settings files, not whether a running Claude session executes hooks. From a Git checkout it lists the user file (`CLAUDE_CONFIG_DIR` or `~/.claude`), the project file and the current local file. Run from a subfolder, it also lists that folder's `.claude/settings.json`. For a linked worktree, it also lists the main checkout's local file when Git identifies it. Invalid and unreadable files are not treated as true or false. These observations change the first line only when Claude is connected; otherwise they are a note. This is not a complete Claude settings-schema check. When scopes differ, don't infer a winner: Claude Code version, worktree/launch mode, managed policy and session options can change which settings apply. Check the running session in Claude Code. See [Claude Code settings](https://code.claude.com/docs/en/settings#settings-files).
 
 ### Codex plugin (preview)
 

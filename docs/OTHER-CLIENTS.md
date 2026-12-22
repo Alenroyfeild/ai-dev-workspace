@@ -15,7 +15,7 @@ The kit still names this client `cursor` (`ws connect cursor`, `.cursor/` files)
 | Rule file | `.cursor/rules/ws-current-task.mdc`, `alwaysApply: true`, managed `current-task` block refreshed on `ws checkpoint` and `ws brief --refresh` (only when `.cursor/` exists) | `core.py` `NATIVE_FILES`, `CURSOR_RULE_HEAD`; [Setup](SETUP.md) native write-back paragraph |
 | Hook file and events | `.cursor/hooks.json`, `version: 1`, flat entries, timeout 10: `sessionStart`, `preCompact`, `stop`, `sessionEnd`, `beforeSubmitPrompt` (the plugin file `hooks/cursor-hooks.json` also has `preToolUse`, timeout 15) | `core.py` `memory_hooks`, `core.py` `connect`; `hooks/cursor-hooks.json` |
 | Prompt-size guard | `beforeSubmitPrompt`, blocks with `{"continue": false, "user_message": ...}` | `core.py` `memory_hooks`; `cli.py` `_block_prompt`; [Client verification](CLIENT-VERIFICATION.md) row "Cursor prompt guard" |
-| Command guard | Plugin only: `preToolUse`, active when the `guards` pack is on and `ws start` has not wired the repo. `ws connect cursor` writes no `preToolUse`, because `pack_hooks` covers only claude, codex and antigravity | `hooks/cursor-hooks.json`; `ws/plugin_runtime.py` `GUARDED`, `main`; `core.py` `pack_hooks` |
+| Command guard | Plugin only: `preToolUse`, active when the `guards` pack is on and `ws start` has not wired the repo. `ws connect cursor` writes no `preToolUse`, because `pack_hooks` covers only claude, codex, antigravity and gemini | `hooks/cursor-hooks.json`; `ws/plugin_runtime.py` `GUARDED`, `main`; `core.py` `pack_hooks` |
 | MCP wiring | `.cursor/mcp.json`, key `mcpServers` | `core.py` `MCP_LOCATIONS` |
 | Capture | `stop`, `preCompact`, `sessionEnd` read `transcript_path` (transcripts must be enabled in the client) | `cli.py` `_main`; [Setup](SETUP.md) hooks paragraph |
 | Status | fixture-tested; plugin Preview, not submitted | [Client verification](CLIENT-VERIFICATION.md) 0.3.0 table |
@@ -37,7 +37,7 @@ Recorded facts about Grok Build (checked 2026-12-18):
 | Capture | `Stop` and `PreCompact`, only for the version-1 `copilot-agent` JSONL transcript; unknown formats do nothing | `ws/transcripts.py` `records`; [Setup](SETUP.md) "VS Code Local hooks" |
 | Status | fixture-tested, Local harness only; Agent Host Copilot is rules plus MCP only | [Setup](SETUP.md) |
 
-Copilot CLI: not wired. Nothing in `ws/`, `hooks/` or the docs installs rules, hooks or MCP config for it. [GitHub's hooks documentation](https://docs.github.com/en/copilot/concepts/customizations/hooks) says Copilot CLI and cloud agents also read `.github/hooks/*.json`, so Copilot CLI may read the VS Code hook file written by `ws start`; this is untested.
+Copilot CLI: no setup of its own, but it can load hooks that `ws` wrote for other clients. [GitHub's hooks reference](https://docs.github.com/en/copilot/reference/hooks-reference) (checked 2026-12-22) says it combines `.github/hooks/*.json` (where `ws start` for Copilot writes `ws.json` and `ws connect vscode` writes `ai-dev-workspace.json`) with `.claude/settings.json` and `.claude/settings.local.json` (where the Claude Code hooks are). Whether those hooks then work in Copilot CLI is untested.
 
 ## Gemini CLI
 
@@ -46,12 +46,12 @@ Copilot CLI: not wired. Nothing in `ws/`, `hooks/` or the docs installs rules, h
 | Rule file | `GEMINI.md` pointer to `AGENTS.md` (existing files kept, proposal staged as `.ws-new`) | [Setup](SETUP.md) |
 | Hook file and events | `.gemini/settings.json`, nested `hooks`, timeout `10000` ms: `SessionStart`, `PreCompress`, `AfterAgent`, `SessionEnd`, `BeforeAgent` | `core.py` `memory_hooks`, `core.py` `_connect_gemini` |
 | Prompt-size guard | `BeforeAgent`, blocks with `{"decision": "deny", "reason": ...}` | `core.py` `memory_hooks`; `cli.py` `_block_prompt` |
-| Command guard | **None in ws.** There is no `BeforeTool` entry: `pack_hooks` returns `{}` for `gemini`, and `guards.hook` has no Gemini dialect | `core.py` `pack_hooks`; `guards.py` `hook` |
+| Command guard | Opt-in `guards` pack: `BeforeTool` on `run_shell_command`, `write_file` and `replace`, blocks with `{"decision": "deny", "reason": ...}` (written by `ws start` and `ws connect gemini`; fixture-tested) | `core.py` `pack_hooks`, `core.py` `_connect_gemini`; `guards.py` `hook`; `tests/test_gemini_guard.py` |
 | MCP wiring | `.gemini/settings.json`, key `mcpServers`, merged with the hooks in one file | `core.py` `MCP_LOCATIONS`, `core.py` `_connect_gemini` |
 | Capture | `AfterAgent` every turn, plus `PreCompress` and `SessionEnd` (best-effort); reads conversation JSON and JSONL | `cli.py` `_main`; `ws/transcripts.py` `records`; [Setup](SETUP.md) |
 | Status | fixture-tested | [Setup](SETUP.md#client-compatibility) |
 
-The client does offer the hook. Gemini CLI documents a `BeforeTool` event that fires before a tool is invoked and can block it with `decision: "deny"` (or `"block"`) plus a required `reason`, or with exit code 2 (https://geminicli.com/docs/hooks/reference/, checked 2026-12-18). So the gap is in ws, not in the client.
+Gemini CLI documents `BeforeTool` as an event that fires before a tool is invoked and can block it with `decision: "deny"` (or `"block"`) plus a required `reason`, or with exit code 2 (https://geminicli.com/docs/hooks/reference/, checked 2026-12-18).
 
 ## Antigravity
 

@@ -54,4 +54,7 @@ def run():
                 raise core.WsError('Demo could not read the saved decision in a fresh process.') from None
     return (f'Saved with ws remember: "{decision}"\n\nFresh process — session start:\n{summary}\nDecision: {decision}\n\n'
             'Demo workspace removed. No assistant was started.\n'
-            'Try it in your own code repo: ws start')
+            'Want a real restart? Create a throwaway repo using tutorial step 1:\n'
+            'https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/TUTORIAL.md#1-install-and-make-a-demo-repo\n'
+            'In that throwaway repo, review: ws start --dry-run --assistants codex --no-import\n'
+            'Use claude instead of codex if needed. Apply only after reviewing the preview.')

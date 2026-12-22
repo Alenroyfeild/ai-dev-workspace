@@ -1,6 +1,8 @@
 """Client transcript adapters; only conversational text and tool-use presence."""
 import json
 import datetime
+import hashlib
+import io
 import os
 import re
 import stat
@@ -11,6 +13,74 @@ def unsafe(path):
     try: info = Path(path).lstat()
     except FileNotFoundError: return False
     return stat.S_ISLNK(info.st_mode) or bool(getattr(info, 'st_file_attributes', 0) & 1024)
+
+
+LIMIT = 50 * 1024 * 1024  # larger logs are never read whole
+TAIL = 20 * 1024 * 1024
+HEAD = 1024 * 1024  # the most read of a large log's first line
+
+
+def _identity(info):
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+class Tail(bytes):
+    """The full lines in the last TAIL bytes of a large log; `start` is their offset in the file."""
+    def __new__(cls, stream, path):
+        info = os.fstat(stream.fileno())
+        cut = max(0, info.st_size - TAIL)
+        stream.seek(max(0, cut - 1))
+        data = stream.read(info.st_size - max(0, cut - 1))
+        skip = data.find(b'\n') + 1 if cut else 0
+        if cut and not skip: skip = len(data)  # one line longer than the tail: nothing usable
+        self = super().__new__(cls, memoryview(data)[skip:])
+        self.path, self.identity, self.start = path, _identity(info), max(0, cut - 1) + skip
+        stream.seek(0); line = stream.readline(HEAD)
+        self.head = line if line.endswith(b'\n') else b''
+        return self
+
+
+def _open(path):
+    flags = os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0)
+    stream = os.fdopen(os.open(path, flags), 'rb')
+    if stat.S_ISREG(os.fstat(stream.fileno()).st_mode): return stream
+    stream.close()
+    raise OSError('not a regular file')
+
+
+def tail(path):
+    """Unverified tail of a large log; a log still being written is fine."""
+    path = Path(path).expanduser().resolve()
+    with _open(path) as stream: return Tail(stream, path)
+
+
+def size(data):
+    """Bytes of the log this snapshot covers, counted from the start of the file."""
+    return getattr(data, 'start', 0) + len(data)
+
+
+def sha(data, end=None):
+    """SHA-256 of the log's first `end` bytes; a large log is streamed, and must not have changed."""
+    if not isinstance(data, Tail): return hashlib.sha256(data if end is None else data[:end]).hexdigest()
+    left = size(data) if end is None else end
+    digest = hashlib.sha256()
+    with _open(data.path) as stream:
+        while left:
+            chunk = stream.read(min(left, 1024 * 1024))
+            if not chunk: break
+            digest.update(chunk); left -= len(chunk)
+        if left or _identity(os.fstat(stream.fileno())) != data.identity: raise OSError('log changed while it was read')
+    return digest.hexdigest()
+
+
+def _lines(data):
+    """Every line of the whole log, one at a time for a large one."""
+    if not isinstance(data, Tail):
+        yield from data.splitlines(keepends=True)
+        return
+    with _open(data.path) as stream:
+        yield from stream
+        if _identity(os.fstat(stream.fileno())) != data.identity: raise OSError('log changed while it was read')
 
 
 def codex_session(session_id):
@@ -29,17 +99,22 @@ def codex_session(session_id):
                 matches.append(path)
                 if len(matches) > 1: return None
     if len(matches) != 1: return None
-    path = matches[0]; before = path.stat(); limit = 50 * 1024 * 1024
-    if not stat.S_ISREG(before.st_mode) or before.st_size > limit: return None
+    path = matches[0]; before = path.stat()
+    if not stat.S_ISREG(before.st_mode): return None
     with os.fdopen(os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)), 'rb') as stream:
-        opened = os.fstat(stream.fileno()); data = stream.read(limit + 1)
+        opened = os.fstat(stream.fileno())
+        data = Tail(stream, path) if before.st_size > LIMIT else stream.read(LIMIT + 1)
     after = path.stat()
-    identity = lambda s: (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns)
-    if identity(before) != identity(opened) or identity(before) != identity(after) or len(data) > limit: return None
+    if _identity(before) != _identity(opened) or _identity(before) != _identity(after) or len(data) > LIMIT: return None
     if any(unsafe(p) for p in (path, *path.parents) if p == home or home in p.parents): return None
-    entries = [json.loads(line) for line in data.decode('utf-8').splitlines() if line.strip()]
-    if not entries or not all(isinstance(e, dict) for e in entries): return None
-    header = entries[0]
+    if isinstance(data, Tail):
+        if not data.head or any(not isinstance(json.loads(line), dict) for line in io.BytesIO(data) if line.strip()): return None
+        header = json.loads(data.head)
+        if not isinstance(header, dict): return None
+    else:
+        entries = [json.loads(line) for line in data.decode('utf-8').splitlines() if line.strip()]
+        if not entries or not all(isinstance(e, dict) for e in entries): return None
+        header = entries[0]
     if header.get('type') != 'session_meta' or header.get('payload', {}).get('id') != session_id: return None
     stamp = datetime.datetime.fromisoformat(header['payload']['timestamp'].replace('Z', '+00:00'))
     if stamp.tzinfo is None: return None
@@ -132,13 +207,12 @@ def claude_session(session_id, transcript_path):
         if not path.is_absolute() or path.name != session_id + '.jsonl': return None
         if not path.is_relative_to(base) or any(unsafe(p) for p in (path, *path.parents) if p == home or home in p.parents): return None
         before = path.stat()
-        limit = 50 * 1024 * 1024
-        if not stat.S_ISREG(before.st_mode) or before.st_size > limit: return None
+        if not stat.S_ISREG(before.st_mode): return None
         with os.fdopen(os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0)), 'rb') as stream:
-            opened = os.fstat(stream.fileno()); data = stream.read(limit + 1)
+            opened = os.fstat(stream.fileno())
+            data = Tail(stream, path) if before.st_size > LIMIT else stream.read(LIMIT + 1)
         after = path.stat()
-        identity = lambda s: (s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns)
-        if identity(before) != identity(opened) or identity(before) != identity(after) or len(data) > limit: return None
+        if _identity(before) != _identity(opened) or _identity(before) != _identity(after) or len(data) > LIMIT: return None
         if any(unsafe(p) for p in (path, *path.parents) if p == home or home in p.parents): return None
         return path, data
     except (OSError, ValueError, TypeError, AttributeError, RecursionError):
@@ -153,7 +227,7 @@ def claude_checkpoint_proof(data, sid, task, nonce, checkpoint_at):
         at = datetime.datetime.fromisoformat(checkpoint_at.replace('Z', '+00:00'))
         if at.tzinfo is None: return None
         calls, matches, offset = {}, [], 0
-        for line in data.splitlines(keepends=True):
+        for line in _lines(data):
             offset += len(line)
             entry = json.loads(line)
             if not isinstance(entry, dict): return None
@@ -224,7 +298,7 @@ def claude_checkpoint_proof(data, sid, task, nonce, checkpoint_at):
                     if isinstance(result, dict) and result.get('task') == task and result.get('status') == 'done' and result.get('closing_nonce') == nonce:
                         matches.append(offset)
         return matches[0] if len(matches) == 1 else None
-    except (ValueError, TypeError, KeyError, AttributeError, UnicodeError, RecursionError):
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, UnicodeError, RecursionError):
         return None
 
 
@@ -267,7 +341,7 @@ def claude_unique_checkpoint_proof(source, sid, task, nonce, checkpoint_at):
                 if not _claude_file_contains_nonce(other, needle): continue
                 snapshot = claude_session(other_sid, other)
                 # A nonce match must remain readable, stable and fully parseable.
-                if snapshot is None or needle not in snapshot[1]: return None
+                if snapshot is None or isinstance(snapshot[1], Tail) or needle not in snapshot[1]: return None
                 if any(not isinstance(json.loads(line), dict) for line in snapshot[1].splitlines() if line.strip()): return None
                 if claude_checkpoint_proof(snapshot[1], other_sid, task, nonce, checkpoint_at):
                     return None
