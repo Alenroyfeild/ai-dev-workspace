@@ -3,9 +3,9 @@
 The pre-1.0 tool is usable for personal session memory and consent-based team sharing.
 Compatibility claims stay limited to tested behavior; see the [client table](CLIENT-VERIFICATION.md).
 
-## 0.4.1 (in release candidate)
+## 0.4.1 (released)
 
-See [the 0.4.1 changelog](../CHANGELOG.md#041-unreleased) for the full release and its limits.
+See [the 0.4.1 changelog](../CHANGELOG.md#041-2026-12-22) for the full release and its limits.
 
 - [x] The tutorial runs in a fresh temporary folder instead of an existing one.
 - [x] The tutorial's first step and two guides' try-it blocks clear inherited `GIT_` variables and `WS_ROOT` and stop unless Git is using the new demo repo.

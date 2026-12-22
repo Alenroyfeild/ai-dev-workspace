@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.1 (Unreleased)
+## 0.4.1 (2026-12-22)
 
 This release makes the tutorial safer to run and says more plainly what `ws` does. The tutorial now builds its demo in a fresh temporary folder instead of an existing one, and its first step clears every inherited `GIT_` variable and `WS_ROOT` and stops unless Git is using the new demo repo. On Windows, readers retry briefly while another `ws` process saves the same task. Two first-run errors, from `ws check` with no claimed task and `ws start` with a taken default workspace folder, now say more clearly how to retry. The README, install guide and listing copy are clearer: see the [install-by-client guide](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/INSTALL-BY-CLIENT.md).
 
@@ -13,6 +13,19 @@ This release makes the tutorial safer to run and says more plainly what `ws` doe
 - On Windows, `ws remember` and other workspace readers retry briefly while another `ws` process saves the same task.
 - The first `ws check` with no claimed task shows a retry command that works, including the next action a new task needs.
 - When the default workspace folder already belongs to something else, `ws start` says to leave it unchanged and how to retry with a new path.
+
+### Previews
+
+- Nothing new. The Claude Code, Codex and Cursor plugins and the Antigravity hooks are still previews: see [client verification](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/CLIENT-VERIFICATION.md).
+
+### Known limits
+
+- Signed-in client checks were not repeated for 0.4.1. The Claude Code plugin's live check dates from beta.7, and the Codex rules file and Gemini CLI guard hook are fixture-tested only.
+- The demo recipes need a POSIX shell. Tests run them on macOS in bash, sh, dash and zsh, and on Linux in whichever of those are installed. They are not run on Windows, and other shells, such as fish, are not tested.
+- On Windows, the try-it blocks in two guides do not isolate `ws` in Git Bash: it reads `USERPROFILE`, not `HOME`, so the demo workspace is saved in your real `~/.ai-dev-workspace`. Use WSL for them.
+- The demo recipes clear inherited `GIT_` variables and `WS_ROOT` only. In the tutorial, your Git config files still apply, including hooks set through `core.hooksPath`.
+- The no-pipx install can finish without a `ws` command if pip already finds the package elsewhere on Python's search path. Check that `~/.ws/bin/ws` exists afterwards.
+- No signed-in client check is on record for Linux or Windows; both are covered by automated tests.
 
 ## 0.4.0 (2026-12-21)
 

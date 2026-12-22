@@ -10,6 +10,8 @@ Each new Claude Code session starts without the last one's decisions. Two tools 
 
 ## Try the explicit way
 
+On Windows, run this block in WSL, not in Git Bash: there, `ws` reads `USERPROFILE` instead of `HOME`, so the demo workspace would be saved in your real `~/.ai-dev-workspace`.
+
 ```sh
 sh -c 'unset WS_ROOT $(command env | LC_ALL=C command sed -n "s/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p") &&
 h=$(mktemp -d) && r=$(mktemp -d) && cd "$r" && git init -q --template= &&
@@ -19,7 +21,7 @@ ws start --yes && ws remember "Prices are integer cents" &&
 ws checkpoint --status in_progress --next "Add the rate limit to /login" && ws brief'
 ```
 
-This uses a throwaway HOME and repo, clears inherited `GIT_` variables and `WS_ROOT`, and stops if a temp folder cannot be made. In your own repo run `ws start` (it previews first), then the `remember`, `checkpoint` and `brief` lines. The next session, in any connected assistant, starts with the brief:
+On macOS, Linux and WSL, this uses a throwaway HOME and repo, clears inherited `GIT_` variables and `WS_ROOT`, and stops if a temp folder cannot be made. In your own repo run `ws start` (it previews first), then the `remember`, `checkpoint` and `brief` lines. The next session, in any connected assistant, starts with the brief:
 
 ```text
 Explicit Handoff (saved task record): Decision: Prices are integer cents
