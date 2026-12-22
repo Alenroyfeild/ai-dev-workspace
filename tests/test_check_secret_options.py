@@ -46,7 +46,10 @@ class CheckSecretOptionTests(Base):
                 ['curl', '--user', 'name:' + SECRET], ['curl', '--user=name:' + SECRET], ['curl', '-uname:' + SECRET],
                 ['curl', '-sSu', 'name:' + SECRET], ['curl', '--proxy-user', 'name:' + SECRET],
                 ['curl', '-U', 'name:' + SECRET], ['docker', 'login', '-p', SECRET], ['mysql', '-p' + SECRET],
-                ['sshpass', '-p', SECRET]]
+                ['sshpass', '-p', SECRET], ['redis-cli', '-a', SECRET, 'PING'], ['redis-cli', '--pass', SECRET],
+                ['openssl', 'enc', '-pass', 'pass:' + SECRET], ['openssl', 'rsa', '-passin', 'pass:' + SECRET],
+                ['gpg', '--passphrase', SECRET], ['sh', '-c', 'openssl enc -pass pass:' + SECRET + " 'open"],
+                ['sh', '-c', 'redis-cli -a ' + SECRET + " 'open"], ['sh', '-c', 'redis-cli -a ' + SECRET + ' PING']]
 
     def test_passing_check(self):
         for words in self.words():
@@ -88,6 +91,13 @@ class CheckSecretOptionTests(Base):
                       ['python', '-p', 'x'], ['docker', 'run', '-p', '80:80'], ['mysql', '-p', 'dbname'],
                       ['curl', '-u', 'name', 'url'], ['git', 'push', '-u', 'origin', 'a:b'],
                       ['--password-stdin', 'registry'], ['docker', 'run', '-u', '1000:1000']):
+            with self.subTest(words=words):
+                self.assertEqual(core.command_text(words), shlex.join(words))
+
+    def test_harmless_options_with_secret_like_names_stay_readable(self):
+        for words in (['pip', 'install', '--keyring-provider', 'disabled', 'pkg'], ['ssh-keygen', '--key-format', 'rfc4716'],
+                      ['tool', '--auth-mode', 'none'], ['tool', '--tokenize', 'document.txt'], ['tool', '--tokenizer', 'fast'],
+                      ['grep', '-a', 'word', 'file'], ['pytest', '--pass-with-no-tests', 'tests']):
             with self.subTest(words=words):
                 self.assertEqual(core.command_text(words), shlex.join(words))
 

@@ -363,8 +363,8 @@ def shown(text, limit=None):
     return text if limit is None or len(text) <= limit else text[:limit] + '...'
 
 
-SECRET_FLAG_RE = re.compile(r'(?i)key|token|secret|passw|auth(?!or(?!i[sz]))|credential')  # `--author` is not auth
-_NOT_A_SECRET_RE = re.compile(r'(?i)[-_](?:file|path|dir|type|name|stdin)$')  # names where the secret is, not the secret
+SECRET_FLAG_RE = re.compile(r'(?i)key(?!ring|word)|token(?!i[sz])|secret|passw|passphrase|^--?pass(?:in|out)?$|^--?pwd$|auth(?!or(?!i[sz]))|credential')  # not --author, --tokenize, --keyring-provider
+_NOT_A_SECRET_RE = re.compile(r'(?i)[-_](?:file|path|dir|type|name|stdin|format|mode)$')  # names where the secret is, not the secret
 _COUNT_FLAG_RE = re.compile(r'(?i)^--?(?:max|min)[-_]|[-_](?:limit|length|size|count)$')  # hidden unless the value is a number
 _CURL_USER_RE = re.compile(r'^(?:--(?:proxy-)?user(?:=|$)|-[#012346aBfgGiIjJklLMnNOpqRsSvVZ]*[uU])')  # `-u`, `-sSu`, `-uNAME:PW`
 _MYSQL = {'mysql', 'mysqladmin', 'mysqldump', 'mariadb', 'mariadb-admin', 'mariadb-dump'}
@@ -377,17 +377,17 @@ def _hidden_script(text):
     lex.whitespace_split, lex.commenters = True, ''
     try: words = list(lex)
     except ValueError:  # unbalanced quotes: the values cannot be told apart
-        return '[REDACTED]' if SECRET_FLAG_RE.search(text) or re.search(r'(?:^|\s)(?:-[A-Za-z]*[uUp]|--(?:proxy-)?user)', text) else text
+        return '[REDACTED]' if SECRET_FLAG_RE.search(text) or re.search(r'(?:^|\s)(?:-[A-Za-z]*[uUp]|--(?:proxy-)?user)|(?:redis|valkey)-cli', text) else text
     hidden = hide_argv(words)
     return text if hidden == words else ' '.join(w if '[REDACTED]' in w or not w.strip('();<>|&') else shlex.quote(w) for w in hidden)
 
 
 def hide_argv(args):
     """A command line with the values of its secret options replaced, everything else as given. Secret-named flags (a flag
-    whose name holds key, token, secret, passw, auth or credential) hide `--flag=VALUE`, and the next argument of
-    `--flag VALUE` unless it starts with `-` (that is another flag, not a value). After curl, `-u/-U/--user/--proxy-user`
-    hide the password of `name:password`; `docker login -p`, `sshpass -p` and `mysql -pVALUE` hide the value. A command
-    line in one argument (`sh -c "..."`) is read the same way."""
+    whose name holds key, token, secret, passw, passphrase, auth or credential, and `-pass`, `-passin`, `-passout`, `--pwd`)
+    hide `--flag=VALUE`, and the next argument of `--flag VALUE` unless it starts with `-` (that is another flag, not a
+    value). After curl, `-u/-U/--user/--proxy-user` hide the password of `name:password`; `docker login -p`, `sshpass -p`, `redis-cli -a` and `mysql -pVALUE` hide the value.
+    A command line in one argument (`sh -c "..."`) is read the same way."""
     out, hide, programs, previous = [], '', set(), ''
     password = lambda value: value.partition(':')[0] + ':[REDACTED]' if value.partition(':')[2] else value
     for arg in args:
@@ -407,6 +407,8 @@ def hide_argv(args):
         if not flag:
             programs.add(re.split(r'[\\/]', arg)[-1].lower().removesuffix('.exe'))
         takes_p = 'sshpass' in programs or {'docker', 'podman'} & programs and 'login' in programs
+        if arg == '-a' and {'redis-cli', 'valkey-cli'} & programs:
+            out.append(arg); hide = 'value'; continue
         if 'curl' in programs and (user := _CURL_USER_RE.match(arg)):
             value = arg[user.end():]
             if value: out.append(user[0] + password(value))
