@@ -1,6 +1,7 @@
 """Copy-paste recipes in the docs must not touch the reader's repos, workspaces or venvs (behaviour, not strings)."""
 import hashlib
 import os
+import shlex
 import shutil
 import stat
 import subprocess
@@ -161,6 +162,25 @@ class RecipeIsolationTests(unittest.TestCase):
                         self.assertEqual(result.returncode, 0, detail)
                         self.assertTrue(git_log.exists(), detail)
                         self.assertEqual(ws_log.exists(), (rel, anchor) != STEP_ONE, detail)
+
+    def test_step_one_clears_settings_past_the_readers_aliases_and_functions(self):
+        """Step 1 runs in the reader's own shell, where `sed` or `env` may be redefined."""
+        inherited = {name: str(self.tmp / 'elsewhere' / name) for name in CLEARED}
+        wrappers = {'sed alias': "alias sed='sed -E'", 'sed function': 'sed() { echo wrapped; }',
+                    'env alias': "alias env='env -0'", 'env function': 'env() { echo wrapped; }'}
+        for shell in SHELLS:
+            for wrapper, define in wrappers.items():
+                with self.subTest(shell=shell, wrapper=wrapper):
+                    git_log, _, seen = self.recording_shims()
+                    # `eval` parses the block after the alias exists; bash (also as sh) needs expand_aliases too
+                    code = ('if command -v shopt >/dev/null 2>&1; then shopt -s expand_aliases; fi\n'
+                            f'{define}\neval {shlex.quote(fenced(*STEP_ONE))}')
+                    result = self.run_shell(shell, code, inherited)
+                    detail = f'{shell} rc={result.returncode}\nstdout={result.stdout}\nstderr={result.stderr}'
+                    visible = sorted(set(seen.read_text().split())) if seen.exists() else []
+                    self.assertEqual(visible, [], detail)
+                    self.assertEqual(result.returncode, 0, detail)
+                    self.assertTrue(git_log.exists(), detail)
 
     def test_recipes_ignore_the_readers_git_template(self):
         """A template can point the new repo at another one while `rev-parse --git-dir` still prints .git."""
