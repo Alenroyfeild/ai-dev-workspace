@@ -122,6 +122,7 @@ def walkthrough(sandbox, transcript, rows, client='codex'):
         'CLAUDE_CONFIG_DIR': str(home / '.claude'),
         'CODEX_HOME': str(home / '.codex'),
         'TMPDIR': str(temp),
+        'PYTHONPYCACHEPREFIX': str(sandbox / 'pycache'),  # Apple's Python otherwise caches in the compared home
         'WS_OFFLINE': '1',
         'GIT_CONFIG_NOSYSTEM': '1',
         'GIT_CONFIG_GLOBAL': os.devnull,
@@ -139,7 +140,7 @@ def walkthrough(sandbox, transcript, rows, client='codex'):
         transcript.write(text + '\n')
         transcript.flush()
 
-    def step(label, command, cwd=sandbox, *, check=None, answer=None, exits=(0,)):
+    def step(label, command, cwd=sandbox, *, check=None, answer=None, exits=(0,), wrong='saved handoff missing or different'):
         save('$ ' + shlex.join(map(str, command)))
         started = time.monotonic()
         try:
@@ -156,7 +157,7 @@ def walkthrough(sandbox, transcript, rows, client='codex'):
         elapsed = time.monotonic() - started
         save(result.stdout.rstrip())
         passed = result.returncode in exits and (check is None or check(result.stdout))
-        outcome = 'OK' if passed else f'exit {result.returncode}' if result.returncode else 'saved handoff missing or different'
+        outcome = 'OK' if passed else f'exit {result.returncode}' if result.returncode else wrong
         save('Result: ' + outcome)
         rows.append((label, elapsed, outcome))
         return passed
@@ -171,7 +172,7 @@ def walkthrough(sandbox, transcript, rows, client='codex'):
         return False
     before = fingerprint(home, venv)
     setup = ['ws', 'start', '--assistants', client, '--no-import']
-    if not step('Decline setup preview', setup, repo, answer='n\n', exits=(0, 1),
+    if not step('Decline setup preview', setup, repo, answer='n\n', exits=(0, 1), wrong='no preview, or files changed after declining',
                 check=lambda output: 'Preview:' in output and 'Apply this setup?' in output
                 and fingerprint(home, venv) == before):
         return False

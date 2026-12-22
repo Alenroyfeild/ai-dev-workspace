@@ -47,6 +47,9 @@ case "$1" in
   start)
     if [ "$*" = 'start --assistants {client} --no-import' ]; then
       read answer; [ "$answer" = n ]
+      case "${{PYTHONPYCACHEPREFIX:-$HOME}}" in  # like Apple's Python, which caches in the home folder by default
+        "$HOME"*) mkdir -p "$HOME/Library/Caches/com.apple.python"; touch "$HOME/Library/Caches/com.apple.python/x.pyc";;
+      esac
       {'echo "No preview"' if defect == 'no-preview' else 'echo "Preview: disposable setup"; echo "Apply this setup?"'}
       {'touch "$PWD/changed"' if defect == 'decline-write' else 'true'}
       {'mkdir -p "$HOME/.ai-dev-workspace"; touch "$HOME/.ai-dev-workspace/state"' if defect == 'decline-memory' else 'true'}
