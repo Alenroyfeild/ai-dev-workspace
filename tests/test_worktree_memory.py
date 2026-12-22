@@ -207,6 +207,7 @@ class SharedMemory(unittest.TestCase):
         own = Path((plain / '.git').read_text(encoding='utf-8').strip()[len('gitdir: '):])
         relative = self.worktree(base / 'relative', 'relative')  # as `git worktree add --relative-paths` writes it
         inside = Path((relative / '.git').read_text(encoding='utf-8').strip()[len('gitdir: '):])
+        (relative / '.git').unlink()  # Git hides this file on Windows, and a hidden file cannot be opened for writing
         (relative / '.git').write_text(f'gitdir: {Path(os.path.relpath(inside, relative)).as_posix()}\n', encoding='utf-8')
         (inside / 'gitdir').write_text(Path(os.path.relpath(relative / '.git', inside)).as_posix() + '\n', encoding='utf-8')
         as_git(relative)
