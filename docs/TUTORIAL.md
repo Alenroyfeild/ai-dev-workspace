@@ -123,7 +123,7 @@ The "Do not redo" section is saved in the task, and the session-start brief belo
 
 ## 4. Session 2: what the next assistant sees
 
-Quit the assistant and open the same repo and branch in a fresh session. Ask what decision was saved and which step comes next; check its first answer against the two facts above. Startup delivery is best-effort. If it misses them, use `ws doctor` to diagnose configuration and run the manual fallback below. A successful manual brief alone is not proof the startup hook ran.
+Quit the assistant and open the same repo and branch in a fresh session. Ask what decision was saved, what was ruled out and which step comes next; check its first answer against the three facts above. Startup delivery is best-effort. If it misses them, use `ws doctor` to diagnose configuration and run the manual fallback below. A successful manual brief alone is not proof the startup hook ran.
 
 ```bash
 ws brief
@@ -203,7 +203,7 @@ ws start --undo
 Removed repo wiring; private memory kept at ~/.ai-dev-workspace/demo-app
 ```
 
-This removes unchanged managed repo wiring. If you want to reconnect later, use the exact commands printed after the undo; they name the saved workspace and selected assistants. Your memory stays in the folder that the `private memory kept at` line names for this run (`~/.ai-dev-workspace/demo-app` above, or the folder you passed with `--workspace`), and the demo repo stays in the folder that `Demo ready:` printed in step 1 (`$demo_dir`). `ws` wrote nothing else in your home folder. When you are done, you can delete those two folders, and only those. Leave any earlier demo workspace alone; if you are not sure a folder came from this run, keep it.
+This removes unchanged managed repo wiring. If you want to reconnect later, use the exact commands printed after the undo; they name the saved workspace and selected assistants. Your memory stays in the folder that the `private memory kept at` line names for this run (`~/.ai-dev-workspace/demo-app` above, or the folder you passed with `--workspace`), and the demo repo stays in the folder that `Demo ready:` printed in step 1 (`$demo_dir`). `ws` wrote nothing else in your home folder. To delete that memory too, run `ws start --undo --delete-memory` instead of `ws start --undo`: it names the folder and its task count and asks `[y/N]` first. If you already ran the undo, run the reconnect commands it printed, then this one. The demo repo folder stays; you can delete it yourself, and only the one from this run. Leave any earlier demo workspace alone; if you are not sure a folder came from this run, keep it.
 
 ## Remove it
 
@@ -212,7 +212,7 @@ Do the steps in this order.
 - First, in every repo you connected: `ws start --undo` (removes the repo files; your memory stays). The hooks `ws` wrote there run the installed program, so removing the program first leaves them pointing at a program that is gone.
 - Then the program: `pipx uninstall ai-dev-workspace` (or `pip uninstall ai-dev-workspace`).
 - If you ran `ws connect codex --write`: delete the `[mcp_servers.ai-dev-workspace]` block from `~/.codex/config.toml`.
-- Saved memory: delete the private folder yourself, `~/.ai-dev-workspace/<name>`.
+- Saved memory stays. To delete it too, run `ws start --undo --delete-memory` instead of `ws start --undo` in the first step, before you remove the program; it names the folder, asks first, and refuses while another repo still uses that memory.
 
 Next: [SETUP.md](SETUP.md) for connecting each assistant, [CONCEPTS.md](CONCEPTS.md) for tasks and claims.
 

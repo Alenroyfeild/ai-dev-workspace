@@ -8,7 +8,7 @@
     {
       "name": "ai-dev-workspace",
       "source": "./",
-      "description": "Restart Claude Code without re-explaining the task. Recover branch decisions, next steps, and dead ends from local Markdown. Repo-marketplace Preview; requires the ws CLI and ws start.",
+      "description": "Reopen your branch handoff in Claude Code. Recover branch decisions, next steps, and dead ends from local Markdown. Repo-marketplace Preview; requires the ws CLI and ws start.",
       "version": "0.4.1",
       "category": "Productivity",
       "tags": [

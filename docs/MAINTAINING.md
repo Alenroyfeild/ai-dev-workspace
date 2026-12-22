@@ -19,6 +19,10 @@ user        ws feedback sync                ticks the local item when its issue 
 
 Feedback is redacted before it is shown or sent, and `submit` always previews first: company names or details in feedback text should be removed by the user before `--yes`.
 
+## Weekly feedback look
+
+Once a week, read the new feedback. A wrong task, or lost or leaked data: act at once. Otherwise take the problem that two people hit, and look again after the fix.
+
 ## Triage labels
 
 `feedback` (all user reports) plus the kind: `bug`, `idea`, `friction`, `praise`. Add `pack:<name>` when a report is about one pack, and `good first issue` for small ones. Close an issue only by a merged fix or a reasoned "won't do" comment, so `ws feedback sync` reflects real outcomes.
