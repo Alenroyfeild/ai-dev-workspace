@@ -1,4 +1,5 @@
 """ws start --undo never deletes a file that Git tracks."""
+import json
 import subprocess
 import unittest
 
@@ -63,15 +64,55 @@ class UndoTrackedTests(Case):
         self.assertTrue((repo / RULE).is_symlink())
         self.assertEqual((repo / 'README.md').read_bytes(), b'fixture\n')
 
-    def test_json_files_ws_created_stay_as_they_are(self):
-        repo = self.start(clients='claude')
-        names = ('.mcp.json', '.claude/settings.local.json')
-        before = {n: (repo / n).read_bytes() for n in names}
+    def test_tracked_files_holding_only_the_ws_part_are_emptied_and_named(self):
+        repo = self.start(clients='claude,codex,cursor,copilot,gemini,antigravity')
+        names = [n for n in ('.claude/settings.local.json', '.mcp.json', '.codex/hooks.json', '.codex/config.toml', '.cursor/hooks.json',
+                             '.cursor/mcp.json', '.github/hooks/ws.json', '.vscode/mcp.json', '.gemini/settings.json',
+                             '.agents/hooks.json', '.agents/mcp_config.json') if (repo / n).is_file()]
+        self.assertEqual(len(names), 11)
         git(repo, 'add', '-f', *names)
+        git(repo, 'commit', '-qm', 'track')
         run = self.undo(repo)
         for name in names:
-            self.assertEqual((repo / name).read_bytes(), before[name])
-            self.left(run, name)
+            self.assertEqual((repo / name).read_bytes(), b'' if name.endswith('.toml') else b'{}\n', name)
+            self.trimmed(run, name)
+            self.assertIn(f'{name} because Git tracks it, and took only the ws part out of it. Commit that change.', run.stderr)
+            self.assertIn(f' M {name}', git(repo, 'status', '--porcelain', '--', name))
+        self.assertNotIn('Still in files Git tracks', run.stdout)
+
+    def test_delete_memory_leaves_no_hook_in_a_tracked_file(self):
+        repo = self.start(clients='claude')
+        git(repo, 'add', '-f', '.claude/settings.local.json')
+        self.ws(repo, 'start', '--undo', '--delete-memory', '--yes')
+        self.assertEqual((repo / '.claude/settings.local.json').read_bytes(), b'{}\n')
+
+    def test_an_edited_tracked_file_is_left_and_the_closing_lines_say_what_to_take_out(self):
+        repo = self.start(clients='claude,codex')
+        settings, toml = repo / '.claude/settings.local.json', repo / '.codex/config.toml'
+        data = json.loads(settings.read_text(encoding='utf-8'))
+        data['hooks']['SessionStart'][0]['hooks'][0]['timeout'] = 30  # the user's change to a ws hook
+        settings.write_text(json.dumps(data), encoding='utf-8')
+        toml.write_bytes(toml.read_bytes() + b'\n[mine]\nkeep = 1\n')
+        names = ('.claude/settings.local.json', '.codex/config.toml', RULE)
+        git(repo, 'add', '-f', *names)
+        before = {n: (repo / n).read_bytes() for n in names}
+        run = self.undo(repo)
+        self.assertIn('Removed repo wiring except from files Git tracks; ', run.stdout)
+        closing = run.stdout.strip().splitlines()[-1]
+        self.assertTrue(closing.startswith('Still in files Git tracks; take these out yourself, then commit: '), closing)
+        for text in ('.claude/settings.local.json (the ai-dev-workspace SessionStart brief hook, ', '.codex/config.toml (the [mcp_servers.ai-dev-workspace] table)',
+                     RULE + ' (the instructions from the line "Private task memory:")'):
+            self.assertIn(text, closing)
+        for name in names: self.assertEqual((repo / name).read_bytes(), before[name])
+
+    def test_a_file_left_in_an_unfinished_undo_is_named_again(self):
+        repo = self.start(clients='claude')
+        git(repo, 'add', '-f', RULE)
+        mcp = repo / '.mcp.json'; mcp.write_text('{broken', encoding='utf-8')
+        first = self.ws(repo, 'start', '--undo', code=2)
+        self.assertIn(RULE + ' (', first.stdout)
+        mcp.unlink()
+        self.assertIn(RULE + ' (', self.undo(repo).stdout)
 
     def test_shared_files_lose_only_the_ws_part(self):
         repo = self.base / 'shared'

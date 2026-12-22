@@ -38,7 +38,10 @@ In a second Git worktree of the same repository, `ws` uses the same private memo
 files and removes only its Git exclude block. Edited local files are kept and
 reported; private memory outside the repo is retained. Nothing is committed.
 Undo never deletes a file that Git tracks: it takes out only its own part where
-that is safe, otherwise leaves the file as it is, and names it.
+that is safe, otherwise leaves the file as it is, and names it. A tracked JSON
+file or `.codex/config.toml` that holds only what `ws` wrote, unchanged, stays
+and is emptied (JSON: `{}`), so you can commit that. Where `ws` text or entries
+remain in a tracked file, the last line names the file and what to take out.
 
 To also delete the recorded private workspace, run `ws start --undo --delete-memory`
 from the repo and confirm the displayed path and task count. Use `--yes` to confirm

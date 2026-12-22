@@ -113,9 +113,14 @@ class TeamAutoTests(unittest.TestCase):
         self.remote_notice();(self.clone/'INDEX.md').write_text('derived');self.consent();real=subprocess.run;limits={};locks=set()
         def run(cmd,*args,**kwargs):
             limits[cmd[cmd.index('-C')+2]]=kwargs['timeout'];locks.add(kwargs['env'].get('GIT_OPTIONAL_LOCKS'));return real(cmd,*args,**kwargs)
-        with self.deadline_in(20),mock.patch('ws.team_sync.subprocess.run',side_effect=run):result=team_auto.pull(self.root,automatic=True)
-        self.assertTrue(result['updated']);self.assertEqual(limits.pop('merge'),30);self.assertEqual(locks,{'0'})
-        self.assertTrue(limits);self.assertLessEqual(max(limits.values()),20)
+        from ws import team_sync
+        finish,waits=team_sync._finish,{}
+        def wait_for(cmd,env,wait):
+            waits[cmd[cmd.index('-C')+2]]=wait;locks.add(env.get('GIT_OPTIONAL_LOCKS'));return finish(cmd,env,wait)
+        with self.deadline_in(20),mock.patch('ws.team_sync.subprocess.run',side_effect=run),mock.patch('ws.team_sync._finish',side_effect=wait_for):
+            result=team_auto.pull(self.root,automatic=True)
+        self.assertTrue(result['updated']);self.assertEqual(locks,{'0'});self.assertNotIn('merge',limits)  # no time limit can kill it
+        self.assertTrue(19<waits['merge']<=21,waits);self.assertTrue(limits);self.assertLessEqual(max(limits.values()),20)
 
     def test_no_time_left_for_the_merge_changes_nothing_and_the_next_pull_works(self):
         from ws import team_auto,team_sync
@@ -124,7 +129,8 @@ class TeamAutoTests(unittest.TestCase):
             self.assertNotIn('merge',cmd);out=real(cmd,*args,**kwargs)
             if 'status' in cmd:team_sync.AUTO_DEADLINE.set(0)
             return out
-        with self.deadline_in(60),mock.patch('ws.team_sync.subprocess.run',side_effect=run):self.assertIn('warning',team_auto.maybe_pull(self.root))
+        with self.deadline_in(60),mock.patch('ws.team_sync.subprocess.run',side_effect=run),mock.patch('ws.team_sync._finish',side_effect=AssertionError('the merge must not start')):
+            self.assertIn('warning',team_auto.maybe_pull(self.root))
         self.assertEqual(head,team._git(self.clone,'rev-parse','HEAD'));self.assertEqual((self.clone/'INDEX.md').read_text(),'derived')
         self.assertFalse((self.clone/'.git/index.lock').exists())
         with self.deadline_in(60):self.assertTrue(team_auto.pull(self.root,automatic=True)['updated'])
