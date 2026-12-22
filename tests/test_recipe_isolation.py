@@ -19,7 +19,7 @@ STEP_ONE = ('docs/TUTORIAL.md', 'Now make a fresh demo repo')
 # Settings the shims look for. The recipes clear every GIT_ variable by rule, so the last name is invented on purpose.
 CLEARED = ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES',
            'GIT_COMMON_DIR', 'GIT_NAMESPACE', 'GIT_CEILING_DIRECTORIES', 'WS_ROOT', 'GIT_REFERENCE_BACKEND',
-           'GIT_SOME_FUTURE_SETTING')
+           'GIT_SOME_FUTURE_SETTING', 'GIT_Mixed_Case')
 
 
 def fenced(rel, anchor, lang='sh'):
@@ -143,19 +143,24 @@ class RecipeIsolationTests(unittest.TestCase):
                     self.assertFalse(ws_log.exists(), f'ws ran\n{detail}')
 
     def test_recipes_clear_every_inherited_setting(self):
-        inherited = {name: str(self.tmp / 'elsewhere' / name) for name in CLEARED}
-        inherited['MULTI_LINE_SETTING'] = 'first line\nGIT_NOT_A_VAR=1'  # looks like a variable to `env | grep`
+        inherited = {name: str(self.tmp / 'elsewhere' / name) for name in CLEARED if name != 'GIT_Mixed_Case'}
+        inherited['MULTI_LINE_SETTING'] = 'first line\nGIT_NOT_A_VAR=1'  # looks like a variable to a line-based reader
+        # each of these once broke or weakened the line that collects the names
+        variants = {'plain': {}, 'mixed case name': {'GIT_Mixed_Case': 'x'},
+                    'grep colours': {'GREP_OPTIONS': '--color=always'}, 'grep quiet': {'GREP_OPTIONS': '-q'}}
+        if os.supports_bytes_environ: variants['bytes that are not UTF-8'] = {'SOME_BYTES': b'\xff\xfe'}
         for rel, anchor in (STEP_ONE, *(guide[:2] for guide in GUIDES)):
             for shell in SHELLS:
-                with self.subTest(doc=Path(rel).name, shell=shell):
-                    git_log, ws_log, seen = self.recording_shims()
-                    result = self.run_shell(shell, fenced(rel, anchor), inherited)
-                    detail = f'{shell} rc={result.returncode}\nstdout={result.stdout}\nstderr={result.stderr}'
-                    visible = sorted(set(seen.read_text().split())) if seen.exists() else []
-                    self.assertEqual(visible, [], detail)
-                    self.assertEqual(result.returncode, 0, detail)
-                    self.assertTrue(git_log.exists(), detail)
-                    self.assertEqual(ws_log.exists(), (rel, anchor) != STEP_ONE, detail)
+                for variant, extra in variants.items():
+                    with self.subTest(doc=Path(rel).name, shell=shell, variant=variant):
+                        git_log, ws_log, seen = self.recording_shims()
+                        result = self.run_shell(shell, fenced(rel, anchor), {**inherited, **extra})
+                        detail = f'{shell} rc={result.returncode}\nstdout={result.stdout}\nstderr={result.stderr}'
+                        visible = sorted(set(seen.read_text().split())) if seen.exists() else []
+                        self.assertEqual(visible, [], detail)
+                        self.assertEqual(result.returncode, 0, detail)
+                        self.assertTrue(git_log.exists(), detail)
+                        self.assertEqual(ws_log.exists(), (rel, anchor) != STEP_ONE, detail)
 
     def test_recipes_ignore_the_readers_git_template(self):
         """A template can point the new repo at another one while `rev-parse --git-dir` still prints .git."""

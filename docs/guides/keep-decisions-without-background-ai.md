@@ -11,7 +11,7 @@ Each new Claude Code session starts without the last one's decisions. Two tools 
 ## Try the explicit way
 
 ```sh
-sh -c 'unset WS_ROOT $(env | grep -o "^GIT_[A-Z0-9_]*") &&
+sh -c 'unset WS_ROOT $(env | LC_ALL=C sed -n "s/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p") &&
 h=$(mktemp -d) && r=$(mktemp -d) && cd "$r" && git init -q --template= &&
 { [ "$(git rev-parse --git-dir)" = .git ] || { echo "Stop: Git is not using the new demo folder; open a new terminal and retry." >&2; false; }; } &&
 HOME="$h" && export HOME &&

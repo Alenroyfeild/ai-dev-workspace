@@ -20,7 +20,7 @@ If you made `~/.ws` with this command before, upgrade it with `~/.ws/bin/pip ins
 Now make a fresh demo repo in a new, unique folder (it never reuses or touches an existing one). The first line clears every inherited `GIT_` variable and `WS_ROOT`, in this terminal only; open a new terminal afterwards to get them back. The demo repo is created without your Git template, and the check after `git init` stops if the demo is not its own Git repo. The folder is made under your temp directory (`$TMPDIR`, else `/tmp`); if that directory is inside another Git checkout, the demo appears there as an untracked folder, so run this from a terminal whose temp directory is outside your projects:
 
 ```sh
-unset WS_ROOT $(env | grep -o "^GIT_[A-Z0-9_]*") &&
+unset WS_ROOT $(env | LC_ALL=C sed -n "s/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p") &&
 demo_dir=$(mktemp -d "${TMPDIR:-/tmp}/ws-tutorial.XXXXXXXX")/demo-app &&
 mkdir "$demo_dir" && cd "$demo_dir" &&
 git init -q --template= -b main &&
