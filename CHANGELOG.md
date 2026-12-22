@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.4.2 (Unreleased)
+## 0.4.2 (2026-12-23)
 
 Without a task ID, `ws` now shows and saves a task only where the repository is clear. Git worktrees of one repository share one memory. The Windows hooks of Claude Code are now written so they also start without Git Bash. `ws start` no longer hides your `AGENTS.md`, and setup, repair and undo are safer.
 

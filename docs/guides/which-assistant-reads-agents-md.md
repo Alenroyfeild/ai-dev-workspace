@@ -54,7 +54,7 @@ quote one of your rules is a rough test.
 ws audit
 ```
 
-With a `ws` newer than 0.4.1, `ws start` leaves your `AGENTS.md` and `CLAUDE.md` as they are. It adds its own private files for task memory, and offers to copy their text
+From 0.4.2 on, `ws start` leaves your `AGENTS.md` and `CLAUDE.md` as they are. It adds its own private files for task memory, and offers to copy their text
 into that memory; the preview shows this before you answer, and `--no-import` skips it.
 Rules say how to work. The decisions and next step of one task are separate: you save those, and `ws` shows them again.
 
