@@ -2886,9 +2886,22 @@ def task_checkout(root, task_id, meta, here=None):
         return declared
 
 
+def _top_of(path):
+    """The checkout that holds a listed or saved path. A path that is gone has none: the next `.git` above it, say of
+    a home folder kept in Git, is another repository."""
+    return checkout_top(path) if os.path.isdir(path) else None  # never raises: a folder we may not read proves nothing
+
+
+def _within(here, path):
+    """What makes the checkout `here` part of a listed or saved path: it is the checkout of that path, or a repository
+    nested in that very folder. Else None: a repository above both proves nothing."""
+    if _same_folder(_top_of(path) or path, here): return here
+    return next((folder for folder in here.parents if _same_folder(folder, path)), None)
+
+
 def _repository_of(path):
     """What names the repository holding path: its Git common dir, else the folder itself."""
-    top = checkout_top(path)
+    top = _top_of(path)
     return os.path.normcase((top and _common_dir(top)) or _one_spelling(str(path)))
 
 
@@ -2922,9 +2935,8 @@ def foreign_task_note(root, task_id):
         repo = here and task_id and cwd != home and home not in cwd.parents and task_read(root, task_id, ['Objective'])['meta'].get('repo')
         if not repo: return ''
         declared = repo_path(root, repo).resolve()
+        if not declared.is_dir() or _within(here, declared): return ''  # usual case, or a submodule of it: no Git call
         theirs = checkout_top(declared)
-        top = theirs or declared
-        if not declared.is_dir() or top == here or top in here.parents: return ''  # usual case, or a submodule of it: no Git call
         mine, other = _common_dir(here), _common_dir(theirs) if theirs else str(declared)
         if not mine or not other or os.path.normcase(mine) == os.path.normcase(other): return ''
         return f'Note: task {task_id} belongs to {repo_path(root, repo)}, not to the repository you are in. Run `ws start` here, or `unset WS_ROOT`.'
@@ -3012,9 +3024,9 @@ def _unproven(root, at=None):
         if not here or cwd == home or home in cwd.parents: return None
         repos = [repo_path(root, r).resolve() for r in config(root).get('repos', [])]
         if not repos: return None
-        tops = [checkout_top(r) or r for r in repos]
+        tops = [_top_of(r) or r for r in repos]
         notes = {os.path.normcase(p) for p in _linked_notes(home)}
-        around = [folder for top in tops for folder in (here, *here.parents) if _same_folder(folder, top)]
+        around = [folder for r in repos if (folder := _within(here, r))]
         if around:  # usual case: file reads only, no Git call
             top = max(around, key=lambda p: len(p.parts))
             if kind := _link_problem(home, top, notes): return kind, top
@@ -3112,7 +3124,7 @@ def require_task_checkout(root, task_id, declared):
     if not found or found[0] not in ('missing', 'broken'):
         if declared.is_dir():
             theirs = checkout_top(declared)
-            if not theirs or any(_same_folder(theirs, folder) for folder in (here, *here.parents)): return
+            if not theirs or _within(here, declared): return
         common = _task_common(root, task_id, declared)
         if common and _same_folder(common, _common_dir(here)): return
         if not declared.is_dir() and _moved_here(home, here): return

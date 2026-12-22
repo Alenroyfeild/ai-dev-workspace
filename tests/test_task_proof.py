@@ -281,5 +281,47 @@ class TaskProofTests(unittest.TestCase):
         self.assertIn(TEXT, self.ok(self.ws(self.tmp / 'a-moved', 'brief')))
 
 
+    def outer(self):
+        """Everything lies inside one more repository, like a home folder kept in Git."""
+        self.git(self.tmp, 'init', '-q', '-b', 'fix')
+        (self.tmp / 'seed').write_text('seed\n')
+        self.git(self.tmp, 'add', 'seed')
+        self.git(self.tmp, 'commit', '-qm', 'seed')
+
+    def nothing_at(self, folder):
+        before = self.records()
+        self.assertNotIn(TEXT, self.ok(self.ws(folder, 'brief')))
+        self.assertEqual(self.ws(folder, 'remember', 'Wrong place').returncode, 2)
+        self.assertEqual(self.ws(folder, 'check', '--task', self.task, '--', *RUNS).returncode, 2)
+        self.assertFalse((folder / 'ran').exists())
+        self.assertEqual(self.records(), before)
+
+    def test_a_repository_above_a_deleted_listed_folder_opens_nothing(self):
+        self.outer()
+        other = self.repo('other')
+        self.assertIn(TEXT, self.ok(self.ws(self.a, 'brief')))
+        self.a.rename(self.tmp / 'a-moved')
+        self.assertIn(TEXT, self.ok(self.ws(self.tmp / 'a-moved', 'brief')))
+        for folder in (other, self.tmp): self.nothing_at(folder)
+        shutil.move(str(self.tmp / 'a-moved' / '.ws-start.json'), str(self.tmp / 'link'))  # as if it was deleted
+        for folder in (other, self.tmp): self.nothing_at(folder)
+
+    def test_a_repository_above_a_listed_plain_folder_opens_only_that_folder(self):
+        self.outer()
+        notes, other = self.tmp / 'notes', self.repo('other')
+        notes.mkdir()
+        config = self.mem / 'workspace.json'
+        data = json.loads(config.read_text(encoding='utf-8'))
+        config.write_text(json.dumps(dict(data, repos=[str(notes)])), encoding='utf-8')
+        record = self.mem / 'vault' / 'Tasks' / f'{self.task}.md'
+        record.write_text(record.read_text(encoding='utf-8').replace(str(self.a), str(notes)), encoding='utf-8')
+        nested = notes / 'inner'
+        self.git(self.tmp, 'clone', '-q', str(other), str(nested))
+        for folder in (notes, nested):
+            self.assertIn(TEXT, self.ok(self.ws(folder, 'brief')))
+            self.check(folder, True)
+        self.nothing_at(other)
+
+
 if __name__ == '__main__':
     unittest.main()
