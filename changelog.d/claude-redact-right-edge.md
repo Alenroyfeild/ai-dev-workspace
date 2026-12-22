@@ -1,1 +1,1 @@
-Fixed: Known secret tokens followed directly by `_` or other word characters are now hidden, and PyPI upload tokens (`pypi-AgE…`) are hidden even without a label.
+Fixed: Many provider tokens followed directly by `_` or other word characters are now hidden (an AWS key ID followed by a capital or a digit still is not, nor is a letters-only GitHub, npm or Hugging Face name of another length than a token's), and PyPI upload tokens (`pypi-AgE…`) are hidden without a label.
