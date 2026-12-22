@@ -89,6 +89,18 @@ class LocalCheckTests(unittest.TestCase):
         self.assertEqual(self.main()[0], 2)
         self.assertEqual(list((self.tmp / 'mine').iterdir()), [])
 
+    def test_a_result_file_never_goes_through_a_link(self):
+        self.main()
+        old = next((self.folder / 'results').iterdir())
+        mine = self.tmp / 'mine.txt'
+        mine.write_text('my text', encoding='utf-8')
+        old.unlink()
+        try: old.symlink_to(mine)
+        except OSError: self.skipTest('no permission to make a link')
+        self.assertEqual(self.main()[0], 0)
+        self.assertEqual(mine.read_text(encoding='utf-8'), 'my text')
+        self.assertIn('Ran 1 test', old.read_text(encoding='utf-8'))
+
     def keeps(self, folder):
         (folder / 'clone/tests/test_one.py').write_text('my change', encoding='utf-8')
         (folder / 'clone/new.txt').write_text('my note', encoding='utf-8')
