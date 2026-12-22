@@ -165,6 +165,13 @@ class TaskProofTests(unittest.TestCase):
         for folder in (self.a, self.tmp / 'wt'): self.check(folder, True)
         self.refused(self.repo('b'), 'is not in the workspace')
 
+    def test_a_new_clone_in_other_letters_is_refused_too(self):
+        self.a.rename(self.tmp / 'original')
+        self.git(self.tmp, 'clone', '-q', str(self.tmp / 'original'), str(self.tmp / 'A'))
+        if not self.a.exists(): self.skipTest('this disk tells upper and lower case apart')
+        self.git(self.a, 'switch', '-q', 'fix')
+        self.refused(self.tmp / 'A', 'is missing')
+
     def test_a_detached_head_names_ids_only(self):
         self.git(self.a, 'switch', '-q', '--detach')
         brief = self.refused(self.a, 'HEAD is detached')

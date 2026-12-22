@@ -2955,7 +2955,7 @@ def _moved_here(root, here):
 def _link_problem(root, checkout, notes):
     """'' when this listed checkout may be trusted, else 'missing' (a new clone) or 'broken'."""
     link = checkout / '.ws-start.json'
-    noted = os.path.normcase(str(checkout)) in notes
+    noted = any(_same_folder(checkout, note) for note in notes)
     if not os.path.lexists(link): return 'missing' if noted else ''  # never linked (`ws init --repo`): trusted
     try:
         if link.is_symlink() or not link.is_file(): return 'broken'
