@@ -304,6 +304,20 @@ class SharedMemory(unittest.TestCase):
             self.ok(wt, *command[1:], '--yes')
         self.assertEqual(json.loads((wt / '.ws-start.json').read_text(encoding='utf-8'))['workspace'], str(self.root))
 
+    def test_declined_switch_offers_no_undo_step_and_the_commands_work(self):
+        wt = self.worktree(self.started())
+        own = Path.home() / '.ai-dev-workspace' / wt.name
+        core.init(own, 'old', repos=[str(wt)], clients=[])
+        for args, answer in ((['start', '--no-import'], 'n\n'), (['start', '--dry-run', '--no-import'], '')):
+            r = subprocess.run([sys.executable, str(core.KIT / 'bin/ws'), *args], cwd=wt, env=dict(os.environ, WS_OFFLINE='1'),
+                               input=answer, capture_output=True, encoding='utf-8')
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertFalse((wt / '.ws-start.json').exists())
+            self.assertIn('keeps its own memory', r.stderr)
+            self.assertIn('  ws start --workspace ', r.stderr)
+            self.assertNotIn('  ws start --undo\n', r.stderr)
+        self.ok(wt, 'start', '--workspace', str(self.root), '--yes', '--no-import')
+
     def test_removed_worktree_blocks_deletion_and_names_the_next_step(self):
         wt = self.worktree(self.started())
         self.ok(wt, 'start', '--yes', '--no-import')

@@ -1352,13 +1352,13 @@ def _lists(root, repo):
     except (OSError, ValueError, AttributeError, TypeError, RecursionError): return False
 
 
-def own_workspace_note(repo, own, dry_run=False):
+def own_workspace_note(repo, own):
     """Says so, with the commands to switch, when this linked worktree keeps a workspace other than the one its repository shares."""
     if not (repo / '.git').is_file(): return
     found, _ = core.repository_setups(repo)
     if not found or any(root == own for root, _ in found): return
     shared, other = found[0]
-    undo_first = ['ws start --undo'] if (repo / LINK).exists() or not dry_run else []  # this run wires it unless it is a preview
+    undo_first = ['ws start --undo'] if (repo / LINK).exists() else []  # nothing to undo until a setup is recorded here
     commands = [setup_command(['cd', str(repo)]), *undo_first, setup_command(['ws', 'start', '--workspace', str(shared)])]
     print(f'This worktree keeps its own memory in {own}; {other} uses {shared}. Nothing was merged. To switch:\n'
           + '\n'.join('  ' + command for command in commands), file=sys.stderr)
@@ -1387,7 +1387,7 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
         except (OSError, RuntimeError): same = False
         if not same:
             raise core.WsError(f'This repo is linked to {root}. Retry without --workspace, or undo setup before choosing another workspace.')
-        own_workspace_note(repo, root.resolve(), dry_run)
+        own_workspace_note(repo, root.resolve())
         listed = str(repo) in core.config(root).get('repos', [])
         # Listed but the record still names another exclude file: an interrupted relink; finish it (rehome only ever writes this repo's own path).
         if not listed or Path(state['exclude']).resolve() != own_exclude(repo).resolve():
@@ -1462,11 +1462,12 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
     if remove: raise core.WsError('No repo setup to undo; run ws start first.')
     root = workspace_path(workspace or Path.home() / '.ai-dev-workspace' / repo.name)
     shared = None  # the checkout whose workspace this worktree joins
+    older = False  # this worktree keeps its own workspace; say so once the answer and the setup record are known
     found, problem = core.repository_setups(repo)
     if workspace:
         shared = next((other for used, other in found if used == root), None)
     elif (repo / '.git').is_file() and _lists(root, repo):
-        own_workspace_note(repo, root, dry_run)  # an older version gave this worktree its own memory
+        older = True  # an older version gave this worktree its own memory
     elif found or problem:
         root, shared = core.repository_workspace(repo)
     if root == repo or repo in root.parents: raise core.WsError('Choose a workspace outside the repo with ws start --workspace <dir>.')
@@ -1529,7 +1530,9 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
     else:  # the private files are ws's own; --dry-run lists each one
         print(f'  plus {len(outside)} private workspace files (ws start --dry-run lists them)', file=sys.stderr)
     imports = [] if no_import else memory_import.preview(repo, memory_dir, dry_run=dry_run)
-    if not confirm(yes, dry_run, bool(imports)): return None
+    if not confirm(yes, dry_run, bool(imports)):
+        if older: own_workspace_note(repo, root)
+        return None
     memory_import.verify(imports)
     if 'codex' in clients and '.codex/config.toml' not in desired and not core.client_connected(root, 'codex', global_only=True) and not path(repo, '.codex/config.toml').is_file(): raise core.WsError('Codex config disappeared during confirmation; retry ws start.')
     if path(repo, LINK).exists(): raise core.WsError('Setup record appeared during confirmation; keep it safe and review before ws start.')
@@ -1578,4 +1581,5 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
                 core.atomic_write(target, core.set_meta(core.set_section(text, 'Next action', ''), {'status': 'in_progress'}))
     memory_import.apply(root, repo, task, imports)
     state['complete'] = True; core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
+    if older: own_workspace_note(repo, root)
     return dict(root=str(root), repo=str(repo), already=False, assistants=[c for c in clients if not (plugin and c == 'claude')] + (['claude (plugin)'] if plugin else []), task=task, branch=current, codex_status=state['codex_status'], cli_found=core.cli_found(), starter=starter(repo, root), new_memory=emptied)
