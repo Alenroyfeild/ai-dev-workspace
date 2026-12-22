@@ -18,6 +18,8 @@ Their repo hooks, MCP entries and private instruction files are Git-excluded;
 tracked secondary instructions are kept. Copilot cloud agents require a committed
 copy: setup explains this and never commits or silently shares instructions.
 
+In a second Git worktree of the same repository, `ws` uses the same private memory, with a separate task per branch. Run `ws start` there too for automatic loading; see [Git worktrees](ADVANCED.md#git-worktrees).
+
 `ws start --undo` removes unchanged repo wiring, restores preexisting local
 files and removes only its Git exclude block. Edited local files are kept and
 reported; private memory outside the repo is retained. Nothing is committed.
