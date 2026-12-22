@@ -50,6 +50,7 @@ class ProjectRulesKeptTests(unittest.TestCase):
         grown = block.replace(('/' + RULE).encode(), b'/CLAUDE.local.md\n/AGENTS.override.md')
         exclude.write_bytes(exclude.read_bytes().replace(block, grown))
         state['exclude_block'] = base64.b64encode(grown).decode()
+        state['directories'] = [name for name in state['directories'] if name != '.claude/rules']
         for name, first in zip(OLD, (b'@AGENTS.md\n', b'Read AGENTS.md for repo rules when it exists.\n')):
             before = own.get(name)
             data = (before or b'') + b'\n' + first + b'Private task memory: somewhere\n'

@@ -1127,6 +1127,10 @@ def _main(argv=None):
                     out({'systemMessage': message})
             elif message:
                 summary = summary if a.hook and a.cmd == 'brief' and a.client == 'claude' else ''
+                if a.hook and a.cmd == 'brief' and a.client == 'claude' and payload.get('hook_event_name') == 'SessionStart':
+                    from . import repo as repo_setup
+                    rules = repo_setup.claude_hook_rules(root, payload.get('cwd'))
+                    if rules: message += '\n\n' + rules
                 out({'systemMessage': summary, 'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': message}} if a.client == 'claude' and summary else message)
         elif a.cmd == 'connect':
             result = core.connect(root, a.client, a.write, skills=a.skills, verify=True)

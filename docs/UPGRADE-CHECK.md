@@ -58,6 +58,10 @@ Compare the saved decision and next action with the task record. Verify custom h
 
 If verification fails, stop affected sessions and keep the upgraded copies for comparison. Move them aside before restoring the matching CLI version and workspace/repo backups to their recorded original paths. Restart and repeat the checks. Avoid copying a backup into a nonempty destination, where files would be mixed.
 
+### Go back to 0.4.1
+
+0.4.1 cannot read the setup record of a newer version and stops with `Invalid start record`. In each code repo, run `ws start --undo` with the newer version first, then install 0.4.1 and run the `ws start --workspace ... --assistants ... --no-import` command that undo printed. Saved memory stays in the private workspace, and undo restores the text you had in your own files.
+
 ## Disposable upgrade check
 
 This check uses throwaway directories and a temporary `HOME`; no existing workspace or client config is read or changed.

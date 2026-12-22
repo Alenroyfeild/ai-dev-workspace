@@ -16,6 +16,7 @@ from . import core, setup, upgrade, memory_import, safe_delete, codex_rules
 
 LINK = '.ws-start.json'
 CLAUDE_RULE = '.claude/rules/ai-dev-workspace.md'
+RULES_MARK = b'Private task memory: '  # first line of the instruction text ws writes
 # Written up to 0.4.1 and now removed on refresh: either one stops its client from reading the project's AGENTS.md.
 RETIRED = {'CLAUDE.local.md': 'claude', 'AGENTS.override.md': 'codex'}
 FILES = (CLAUDE_RULE, 'CLAUDE.local.md', 'AGENTS.override.md', '.claude/settings.local.json', '.codex/hooks.json', '.mcp.json', '.codex/config.toml', '.codex/config.toml.ws-backup', '.cursor/hooks.json', '.cursor/mcp.json', '.cursor/rules/ws-current-task.mdc', '.github/hooks/ws.json', '.github/copilot-instructions.md', '.vscode/mcp.json', '.gemini/settings.json', 'GEMINI.md', '.agents/mcp_config.json', '.agents/hooks.json', codex_rules.NAME)
@@ -97,6 +98,10 @@ def exclusions(repo, state):
 def restore_file(repo, state, name):
     """Put one recorded file back as it was before ws wrote it and drop it from the record; False if it was edited since."""
     entry = state['files'][name]
+    if name in (CLAUDE_RULE, *RETIRED) and off_limits(repo, name).startswith('it is a symlink'):  # never write through a link
+        if entry['before'] is not None: return False
+        del state['files'][name]
+        return True
     target = path(repo, name)
     old = base64.b64decode(entry['before']) if entry['before'] is not None else None
     current = target.read_bytes() if target.exists() else None
@@ -183,6 +188,7 @@ def undo(repo, state):
         if exclude.exists(): core.atomic_write(exclude, exclude.read_bytes().replace(block, b'', 1))
         path(repo, LINK).unlink()
         for name in state.get('directories', []):
+            if core.is_link(repo / name): continue  # the user linked a folder here since setup; leave it
             directory = path(repo, name)
             if directory.exists() and not any(directory.iterdir()): directory.rmdir()
     return dict(root=state['workspace'], already=True, assistants=[], task='', branch=setup.branch(repo), partial=bool(kept), undone=True, reconnect=reconnect if kept else reconnect[::2])
@@ -756,13 +762,50 @@ def _json(text, name):
 def memory_instructions(where, command, at_start=True):
     """The instruction text ws start writes into each client's rules file; `where` names the memory, `command` runs ws."""
     first = f'At session start, run `{command} brief` unless saved task memory is already in context. ' if at_start else ''
-    return (f'Private task memory: {where}\n{first}Follow the current request. Save verified decisions and next actions with `{command} checkpoint`.\n'
+    return (f'{RULES_MARK.decode()}{where}\n{first}Follow the current request. Save verified decisions and next actions with `{command} checkpoint`.\n'
             'When the user states a decision or corrects an earlier one, call the MCP `remember` tool with it; for a correction, say what it replaces.\n')
 
 
 def repo_instructions(root, at_start=True):
     """memory_instructions with this kit's own launch command."""
     return memory_instructions(root, core.command_line([core.python_command(), str(core.KIT / 'bin/ws'), '--workspace-root', str(root)]), at_start)
+
+
+def claude_hook_rules(root, cwd):
+    """The rules text for Claude's SessionStart hook when a wired repo has no file that loads it: skipped, or a linked worktree."""
+    try:
+        here = Path(cwd or os.getcwd()).resolve()
+        top = core.git_read(here, 'rev-parse', '--show-toplevel').strip()
+        if not top: return ''
+        shared = core._common_dir(Path(top))
+        if not any((r / LINK).is_file() and core._common_dir(r) == shared and 'claude' in load(r).get('assistants', ['claude', 'codex'])
+                   for r in core.read_roots(root)[1:]): return ''
+        for folder in (here, *here.parents):  # Claude also loads these files from above the start folder
+            for name in (CLAUDE_RULE, 'CLAUDE.local.md'):  # never both: an older setup still has the second
+                try:
+                    if RULES_MARK in (folder / name).read_bytes(): return ''
+                except OSError: pass
+        return repo_instructions(root, at_start=False)
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError): return ''
+
+
+def off_limits(repo, name):
+    """Why ws must not write or remove this instruction file, or ''. Such a file is skipped and the rest of setup goes on."""
+    target = repo / name
+    if any(core.is_link(p) for p in (target, *target.parents) if repo in p.parents): return 'it is a symlink, or sits under one'
+    if subprocess.check_output(['git', '-C', str(repo), 'ls-files', '--', name], encoding='utf-8', errors='replace').strip(): return 'it is tracked in Git'
+    folder = next(p for p in target.parents if p.exists())
+    if not folder.is_dir() or not os.access(folder, os.W_OK | os.X_OK): return 'it cannot be written'
+    return ''
+
+
+def report_skipped(repo, name, why):
+    if name in RETIRED:
+        print(f'Left {name} as it is ({why}); it stops {RETIRED[name].title()} from reading AGENTS.md, so move your own lines elsewhere and remove it.', file=sys.stderr); return
+    try: carried = RULES_MARK in (repo / name).read_bytes()
+    except OSError: carried = False
+    if carried: print(f'Left {name} as it is ({why}).', file=sys.stderr)
+    else: print(f'Skipped {name} ({why}); Claude gets the task-memory rules from the session-start hook instead.', file=sys.stderr)
 
 
 def plugin_where():
@@ -875,7 +918,7 @@ def render(repo, root, clients, prior, plugin=False):
     instructions = repo_instructions(root)
     desired = {}
     # A rules file leaves AGENTS.md loading alone; Codex has no such file, so its SessionStart hook carries the instructions.
-    if 'claude' in clients:
+    if 'claude' in clients and not off_limits(repo, CLAUDE_RULE):
         previous = prior(CLAUDE_RULE) or b''
         desired[CLAUDE_RULE] = previous + (('\n' if previous else '') + instructions).encode()
     for client, name in (('cursor', '.cursor/rules/ws-current-task.mdc'), ('copilot', '.github/copilot-instructions.md'), ('gemini', 'GEMINI.md'), ('antigravity', 'GEMINI.md')):
@@ -936,6 +979,13 @@ def _without_stale_block(data, digest, exclude):
     return cleaned
 
 
+def _save_record_after_exclude(repo, state, exclude, previous):
+    """Record an exclude change; if the record cannot be written, put the old exclude back so the two still agree."""
+    try: core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
+    except BaseException:
+        core.atomic_write(exclude, previous); raise
+
+
 def extend_exclude(repo, state, names):
     """Add files ws newly writes to its Git-exclude block and the start record (also its directories, for undo)."""
     exclude, block = exclusions(repo, state)
@@ -944,11 +994,12 @@ def extend_exclude(repo, state, names):
     lines = block.decode().splitlines()
     extra = b''.join(('/' + n).encode() + nl for n in names if '/' + n not in lines)
     grown = block[:-len(end)] + extra + end
-    core.atomic_write(exclude, exclude.read_bytes().replace(block, grown, 1))
+    previous = exclude.read_bytes()
+    core.atomic_write(exclude, previous.replace(block, grown, 1))
     state['exclude_block'] = base64.b64encode(grown).decode()
     new_dirs = {p.relative_to(repo).as_posix() for n in names for p in (repo / n).parents if repo in p.parents and not p.exists()}
     state['directories'] = sorted(set(state.get('directories', [])) | new_dirs, key=lambda n: n.count('/'), reverse=True)
-    core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
+    _save_record_after_exclude(repo, state, exclude, previous)
 
 
 def shrink_exclude(repo, state, names):
@@ -956,9 +1007,10 @@ def shrink_exclude(repo, state, names):
     exclude, block = exclusions(repo, state)
     drop = {'/' + n for n in names}
     shrunk = b''.join(line for line in block.splitlines(keepends=True) if line.rstrip(b'\r\n').decode() not in drop)
-    core.atomic_write(exclude, exclude.read_bytes().replace(block, shrunk, 1))
+    previous = exclude.read_bytes()
+    core.atomic_write(exclude, previous.replace(block, shrunk, 1))
     state['exclude_block'] = base64.b64encode(shrunk).decode()
-    core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
+    _save_record_after_exclude(repo, state, exclude, previous)
 
 
 WITHOUT_PLUGIN = ('.claude/settings.local.json', '.mcp.json')  # Claude files the plugin replaces; render() stops producing them in plugin mode
@@ -1156,7 +1208,15 @@ def _claude_skips_agents(repo, local):
     for name in ('CLAUDE.md', '.claude/CLAUDE.md'):
         try: texts.append((repo / name).read_bytes())
         except OSError: pass
-    return bool(texts) and not any(b'AGENTS.md' in text for text in texts)
+    return bool(texts) and not any(re.search(rb'(?m)^\s*(?:[-*]\s+)?@(?:\.{1,2}/)?AGENTS\.md[ \t\r]*$', text.removeprefix(BOM)) for text in texts)
+
+
+def _backup(root, name, data):
+    """Keep bytes ws can no longer restore in the workspace's private backups; returns the file."""
+    if any(core.is_link(p) for p in (root / '.ws', root / '.ws/backups')): raise core.WsError('Start refuses symlinked backups; replace the link, then run ws start again.')
+    target = root / '.ws/backups' / (core.now().replace(':', '').replace('+', '-') + '-' + core.uuid.uuid4().hex[:6]) / name
+    core.atomic_write(core.long_path(target), data)
+    return target
 
 
 def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None, diff=False):
@@ -1195,7 +1255,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
     changes = {n: data for n, data in desired.items() if n not in keep and (n in new or not path(repo, n).is_file() or path(repo, n).read_bytes() != data)}  # a recorded file that is gone is rewritten
     gone = [n for n in WITHOUT_PLUGIN if 'claude' in clients and n in state['files'] and n not in desired and n not in keep]
     gone += [n for n in (codex_rules.NAME,) if 'codex' in clients and n in state['files'] and n not in desired and n not in keep]  # guards pack removed
-    gone += [n for n, client in RETIRED.items() if client in clients and n in state['files'] and n not in keep]
+    gone += [n for n, client in RETIRED.items() if client in clients and n in state['files'] and n not in keep and not off_limits(repo, n)]
     for name in keep:
         if name not in current: print('Kept your edits, not refreshed: ' + str(repo / name), file=sys.stderr)
         if name in RETIRED and path(repo, name).is_file():
@@ -1211,7 +1271,9 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
                 print('User-edited hooks will be refreshed: ' + name, file=sys.stderr)
             show_wiring(name, old, data, quiet, replaced_edits(name, state['files'].get(name), old, data))
         for name in gone:
-            note = '(ws entries removed)' if name not in RETIRED else '(your own content restored)' if state['files'][name].get('before') else '(removed, no longer needed)'
+            if name in RETIRED and not path(repo, name).is_file() and not state['files'][name].get('before'): continue  # nothing to say or keep
+            note = ('(ws entries removed)' if name not in RETIRED else '(you deleted it; it stays deleted)' if not path(repo, name).is_file()
+                    else '(your own content restored)' if state['files'][name].get('before') else '(removed, no longer needed)')
             print('  ' + str(repo / name) + ' ' + note, file=sys.stderr)
             if not path(repo, name).is_file(): continue
             old = path(repo, name).read_bytes()
@@ -1239,7 +1301,10 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
                 state['files'][name]['sha'] = hashlib.sha256(raw).hexdigest()
             record_file(repo, state, name, merged(name) if name in JSON_FILES else data)
         for name in gone:
-            if name in RETIRED and not path(repo, name).is_file(): del state['files'][name]  # the user already removed it
+            if name in RETIRED and not path(repo, name).is_file():  # the user already removed it; their earlier text is never dropped
+                earlier = base64.b64decode(state['files'][name].get('before') or '')
+                if earlier: print(f'{name}: you deleted it, so it stays deleted. Your text from before `ws start` is saved in {_backup(root, name, earlier)}', file=sys.stderr)
+                del state['files'][name]
             elif not restore_file(repo, state, name): raise core.WsError('Local file changed; review it before ws start: ' + name)
             core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
         if gone: shrink_exclude(repo, state, gone)
@@ -1332,7 +1397,9 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
             if blocked_why.get(client) == 'symlink':
                 print(f'{name} is a symlink (or sits under one), and ws will not write through a symlink, so {client} is not wired. Replace it with a regular file or remove it, then run ws start --yes again.', file=sys.stderr); continue
             print(f'{name} cannot be merged into (it is not valid JSON, or its "hooks" has the wrong shape), so ws left it untouched and {client} is not wired. Fix or move that file, then run ws start --yes again.', file=sys.stderr)
-        aside = set(repairs) | set(blocked.values())  # ws does not look through a symlink, nor judge a file it left alone
+        skipped = {n: why for n in (CLAUDE_RULE, *RETIRED) if (n in state['files'] or n == CLAUDE_RULE and 'claude' in wanted) and (why := off_limits(repo, n))}
+        for name, why in skipped.items(): report_skipped(repo, name, why)
+        aside = set(repairs) | set(blocked.values()) | set(skipped)  # ws does not look through a symlink, nor judge a file it left alone
         incomplete = any(not path(repo, n).is_file() for n in state['files'] if n not in aside and n not in RETIRED)
         edited = [n for n, e in state['files'].items() if n not in aside and path(repo, n).is_file() and hashlib.sha256(path(repo, n).read_bytes()).hexdigest() != e['sha']
                   and not (n in JSON_FILES and stripped(n, path(repo, n).read_bytes()) is not None)]  # valid JSON is merged, not kept
@@ -1411,6 +1478,7 @@ def start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=Non
     if 'copilot' in clients: print('Copilot instructions are normally shared; these stay private for local VS Code. Cloud agents require a committed copy; ask before sharing.', file=sys.stderr)
     quiet = not dry_run and not diff
     for name in (LINK, *desired): print('  ' + str(repo / name), file=sys.stderr)
+    if 'claude' in clients and CLAUDE_RULE not in desired: report_skipped(repo, CLAUDE_RULE, off_limits(repo, CLAUDE_RULE))
     for name, data in desired.items():
         show_wiring(name, before[name] or b'', data, quiet)
     if quiet: print(QUIET_HINT, file=sys.stderr)
