@@ -5,11 +5,11 @@ Hit a usage limit, switch assistants, or lose context after compaction? Save a d
 
 [![PyPI version](https://img.shields.io/pypi/v/ai-dev-workspace)](https://pypi.org/project/ai-dev-workspace/) [![CI](https://github.com/Alenroyfeild/ai-dev-workspace/actions/workflows/test.yml/badge.svg)](https://github.com/Alenroyfeild/ai-dev-workspace/actions) [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) <!-- Demo GIF -->
 
+## Quick start
 **Try the offline demo first.** On macOS or Linux, use Python 3.9+, Git and [pipx](https://pipx.pypa.io/stable/installation/) with its apps on PATH. Installation needs internet access. Already installed? Run just `ws demo`.
 ```bash
 pipx install ai-dev-workspace && ws demo
 ```
-## Quick start
 Look for “Store totals as integer cents.” and “Write the storage tests.” A fresh process reads both back, then the demo removes its workspace. No assistant starts. You can stop here.
 
 **Save a decision.** Follow [tutorial step 1](docs/TUTORIAL.md#1-install-and-make-a-demo-repo) to create a throwaway repo and task branch. In that same terminal, run the block below; `$demo_dir` points to your new repo, and the block stops unless step 1 created the demo marker. If you already completed the tutorial, skip this block. Choose Claude Code by replacing `codex` in both commands. Enter declines setup and keeps the branch.

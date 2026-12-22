@@ -683,8 +683,8 @@ class StartTests(unittest.TestCase):
         sentinel.write_bytes(b'Existing data!')
         code, _, err = self.start('--yes', '--assistants', 'claude')
         self.assertEqual(code, 2)
-        self.assertIn('ws start --workspace "NEW-WORKSPACE-PATH"', err)
-        self.assertIn('an unused path outside this repo', err)
+        self.assertIn('ws start --assistants claude --workspace ', err)
+        self.assertIn('repo-2', err)
         self.assertFalse((self.repo / '.ws-start.json').exists())
         self.assertEqual(sorted(p.name for p in old.iterdir()), ['keep.txt'])
 

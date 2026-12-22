@@ -305,6 +305,18 @@ class StartRepairTests(unittest.TestCase):
         self.assertIn('This repair imports no memory; to import it, run `ws start --undo`, then `ws start`.', err)
         self.assertEqual(self.imported(), [])
 
+    def test_ctrl_c_at_the_import_question_applies_no_repair(self):
+        self.broken_setup()
+        before, replies, err = self.snapshot(), ['y'], io.StringIO()
+        def reply(*_):
+            if replies: return replies.pop()
+            raise KeyboardInterrupt
+        with mock.patch('builtins.input', reply), contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as stopped:
+            cli.main(['start'])
+        self.assertEqual(stopped.exception.code, 130)
+        self.assertEqual(err.getvalue().splitlines()[-1], 'ws: Stopped; the repair was not applied.')
+        self.assertEqual((self.snapshot(), self.imported()), (before, []))
+
     def test_a_repair_shows_its_plan_before_it_asks_or_changes_anything(self):
         self.broken_setup()
         (self.repo / CODEX).unlink()

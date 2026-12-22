@@ -75,7 +75,7 @@ os.execv({shutil.which('git')!r}, [{shutil.which('git')!r}, *args])
                        GIT_COMMITTER_NAME='Synthetic', GIT_COMMITTER_EMAIL='synthetic@example.invalid')
             subprocess.run([shutil.which('git'), 'init', '-q', '-b', 'synthetic'], cwd=home / 'code/myapp', env=env, check=True)
             commands = (
-                (KIT / 'README.md', '## Quick start', base),
+                (KIT / 'README.md', '**Save a decision.**', base),
                 (KIT / 'docs/SETUP.md', '## 1. Install the kit', base),
                 (KIT / 'docs/SETUP.md', '## 2. Create a workspace', base),
             )
@@ -105,7 +105,7 @@ os.execv({shutil.which('git')!r}, [{shutil.which('git')!r}, *args])
             self.assertEqual(result.returncode, 0, f'TEAM.md claim: {result.stderr}')
 
     def test_demo_blocks_require_step_one_marker(self):
-        readme = code_block(KIT / 'README.md', '## Quick start')
+        readme = code_block(KIT / 'README.md', '**Save a decision.**')
         tutorial = code_block(KIT / 'docs/TUTORIAL.md', '## 2. Connect the repo')
         step_one = code_block(KIT / 'docs/TUTORIAL.md', 'Now make a fresh demo repo')
         shells = [name for name in ('sh', 'bash', 'dash', 'zsh') if shutil.which(name)]
