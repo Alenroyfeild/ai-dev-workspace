@@ -186,6 +186,45 @@ class SharedMemory(unittest.TestCase):
         self.refused(wt)
 
     # two sessions
+    def test_hooks_ask_git_once_for_a_repository_however_many_worktrees(self):
+        side = self.started()
+        for number in range(6): self.ok(self.worktree(side.with_name(f'wt {number}'), f'b{number}'), 'start', '--yes', '--no-import')
+        listed = [Path(r) for r in core.config(self.root)['repos']]
+        self.assertEqual(len(listed), 7)
+        for memory in (core._COMMON_DIRS, core._SPELLINGS): memory.clear()
+        with mock.patch.object(core, 'git_read', wraps=core.git_read) as asked:
+            self.assertIsNone(core.several_repositories(self.root))
+        self.assertEqual(asked.call_count, 1)
+
+    def test_a_worktree_named_from_its_files_is_what_git_says_or_is_left_to_git(self):
+        side = self.started()
+        base = side.parent
+        def named(path): return core._worktree_home(path)
+        def as_git(path): self.assertTrue(core._same_folder(named(path), core._common_dir(path)), path)
+        plain = self.worktree(side)
+        as_git(plain)
+        self.assertEqual(core._repository_of(plain), core._repository_of(self.repo))
+        own = Path((plain / '.git').read_text(encoding='utf-8').strip()[len('gitdir: '):])
+        relative = self.worktree(base / 'relative', 'relative')  # as `git worktree add --relative-paths` writes it
+        inside = Path((relative / '.git').read_text(encoding='utf-8').strip()[len('gitdir: '):])
+        (relative / '.git').write_text(f'gitdir: {Path(os.path.relpath(inside, relative)).as_posix()}\n', encoding='utf-8')
+        (inside / 'gitdir').write_text(Path(os.path.relpath(relative / '.git', inside)).as_posix() + '\n', encoding='utf-8')
+        as_git(relative)
+        copy, fake, forged, clone, sub = (base / name for name in ('copy', 'fake', 'forged', 'clone', 'outer'))
+        shutil.copytree(plain, copy)  # its files still name the original worktree
+        for folder in (fake, forged): folder.mkdir()
+        (fake / '.git').write_text(f'gitdir: {self.repo / ".git"}\n', encoding='utf-8')
+        (forged / '.git').write_text(f'gitdir: {base / "gone"}\n', encoding='utf-8')
+        git(base, 'clone', '-q', str(self.repo), str(clone))
+        git(base, 'init', '-q', str(sub))
+        git(sub, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', str(self.repo), 'inner')
+        self.assertTrue((sub / 'inner/.git').is_file())
+        for left in (self.repo, copy, fake, forged, clone, sub, sub / 'inner', plain / 'missing', base): self.assertEqual(named(left), '', left)
+        if hasattr(os, 'getuid'):
+            with mock.patch.object(os, 'getuid', return_value=os.getuid() + 1): self.assertEqual(named(plain), '')
+        (own / 'commondir').unlink()
+        self.assertEqual(named(plain), '')
+
     def test_claims_on_one_branch_do_not_block_the_other(self):
         wt = self.worktree(self.started())
         a = subprocess.Popen([sys.executable, str(core.KIT / 'bin/ws'), 'remember', 'parallel main'], cwd=self.repo, stdout=subprocess.PIPE, stderr=subprocess.PIPE)

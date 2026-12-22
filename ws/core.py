@@ -2863,7 +2863,9 @@ def _same_dir(a, b):
 def _task_common(root, task_id, declared):
     """Common dir of the repository a task belongs to; a removed worktree is known only from this machine's claim."""
     try:
-        if os.path.lexists(declared / '.git'): return _common_dir(inside(declared, read_roots(root)))
+        if os.path.lexists(declared / '.git'):
+            checkout = inside(declared, read_roots(root))
+            return _worktree_home(checkout) or _common_dir(checkout)
         if declared.is_dir(): return ''
         local = json.loads(read_text(_local_claim_path(root, task_id), [root]))
     except (WsError, OSError, ValueError, RecursionError, subprocess.SubprocessError): return ''
@@ -2899,9 +2901,29 @@ def _within(here, path):
     return next((folder for folder in here.parents if _same_folder(folder, path)), None)
 
 
+def _worktree_home(path):
+    """The common dir of a linked worktree, read from the files Git wrote; '' when anything is unusual (then ask Git).
+
+    `<worktree>/.git` names a folder in the main repository, and that folder names the worktree back. A copied
+    folder, a submodule, a clone, a removed worktree or a folder of another user fails one of these checks."""
+    try:
+        link = path / '.git'
+        if link.is_symlink() or not link.is_file(): return ''
+        kind, _, named = link.read_text(encoding='utf-8').rstrip('\r\n').partition(': ')
+        own = (path / named).resolve()
+        common = (own / (own / 'commondir').read_text(encoding='utf-8').rstrip('\r\n')).resolve()
+        back = own / (own / 'gitdir').read_text(encoding='utf-8').rstrip('\r\n')
+        if kind != 'gitdir' or own.parent != common / 'worktrees' or not (common / 'HEAD').is_file() or not os.path.samefile(back, link): return ''
+        if hasattr(os, 'getuid') and any(p.stat().st_uid != os.getuid() for p in (path, link, own, common)): return ''
+        return str(common)
+    except (OSError, ValueError, RuntimeError): return ''
+
+
 def _repository_of(path):
-    """What names the repository holding path: its Git common dir, else the folder itself."""
+    """What names the repository holding path: its Git common dir, else the folder itself. Every worktree is listed and
+    may have a task, so a worktree is named from its files: Git is asked once per repository, not once per worktree."""
     top = _top_of(path)
+    if top and (home := _worktree_home(top)): return os.path.normcase(_one_spelling(home))
     return os.path.normcase((top and _common_dir(top)) or _one_spelling(str(path)))
 
 
