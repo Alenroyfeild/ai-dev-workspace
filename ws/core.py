@@ -5212,6 +5212,46 @@ def _team_checks(root):
         return None
 
 
+def instruction_file_report(root):
+    """Instruction files ws start recorded that a chosen assistant can no longer load, with the repair command or what to check first. Read-only."""
+    from . import codex_rules, repo, setup
+    found, mine = [], os.path.normcase(os.path.realpath(root))
+    def state_of(project, name):
+        try: data = repo.path(project, name).read_bytes().replace(repo.BOM, b'')  # path() refuses symlinks
+        except FileNotFoundError: return 'missing'
+        except (OSError, WsError): return 'unreadable'
+        if name == codex_rules.NAME: ok = codex_rules.SOURCE.encode() in data and b'prefix_rule(' in data
+        else: ok = any(os.path.normcase(os.path.realpath(line[len(repo.RULES_MARK):].decode('utf-8', 'replace').strip())) == mine for line in data.splitlines() if line.startswith(repo.RULES_MARK))
+        return '' if ok else 'no_block'
+    def kept(project, name, entry):  # ws start --undo keeps such a file, and the ws start after it cannot finish
+        try:
+            target = repo.path(project, name)
+            if not target.exists(): return False
+            return repo.stripped(name, target.read_bytes()) is None if name in repo.JSON_FILES else hashlib.sha256(target.read_bytes()).hexdigest() != entry['sha']
+        except (OSError, WsError): return True
+    def startable(project, branch):  # ws start stops at a done task, and at a branch with several tasks
+        try: task = repo.branch_task(root, project, branch)
+        except WsError: return False
+        return not any(t['id'] == task and t['status'] == 'done' for t in task_list(root))
+    for project in read_roots(root)[1:]:
+        try:
+            if not (project / repo.LINK).is_file(): continue
+            state = repo.load(project)
+            if state.get('complete') is False or os.path.normcase(os.path.realpath(state['workspace'])) != mine: continue
+            clients = state.get('assistants', ['claude', 'codex'])
+            for name, users in ((repo.CLAUDE_RULE, ('claude',)), (codex_rules.NAME, ('codex',)), ('.cursor/rules/ws-current-task.mdc', ('cursor',)), ('.github/copilot-instructions.md', ('copilot',)), ('GEMINI.md', ('gemini', 'antigravity'))):
+                if not (client := next((c for c in users if c in clients), None)) or name not in state['files'] or name == codex_rules.NAME and not codex_rules.wanted(repo.hook_packs(root), clients): continue
+                kind = state_of(project, name)
+                if not kind or name == repo.CLAUDE_RULE and not state_of(project, 'CLAUDE.local.md') or _git(project, 'ls-files', '--', name).stdout.strip(): continue  # CLAUDE.local.md: moved there
+                look = [n for n, entry in state['files'].items() if kept(project, n, entry)] + _git(project, 'ls-files', '--', *state['files']).stdout.split()
+                commands = repo.reconnect_commands(project, state) if not look and (branch := setup.branch(project)) and startable(project, branch) else []
+                command = ('; ' if WINDOWS else ' && ').join(commands) + ' --yes' if commands else ''
+                note = '' if command else f"look at {', '.join(dict.fromkeys(look))} first (changed, tracked or unreadable), so ws cannot safely redo the setup." if look else 'check the branch, its task (one per branch, reopen a done one) and .ws-start.json in that repo first.'
+                found.append(dict(repo=str(project), client=client, file=name, state=kind, command=command, note=note))
+        except (OSError, ValueError, TypeError, KeyError, WsError, subprocess.SubprocessError): continue  # a corrupt record must not crash doctor; ws start reports it
+    return found
+
+
 def doctor(root=None, mcp=False):
     """What is installed, what each plugged pack still needs, and recommended extras."""
     report = {'core': {'python3': True, 'git': bool(shutil.which('git'))}, 'packs': [], 'recommended': [],
@@ -5276,6 +5316,7 @@ def doctor(root=None, mcp=False):
         if report['codex_manual_pending']: report['codex_status'] = 'manual step pending'
         report['stale_hooks'] = repo.stale_hooks(root)
         report['unwired_hooks'] = repo.unwired_hooks(root)
+        report['repo_instruction_files'] = instruction_file_report(root)
         report['repo_hook_files'] = repo.hook_file_report(root)  # per started repo and client: ok, missing, unreadable or unwired
         report['claude_selected'] = repo.claude_selected(root)
         report['cli_found'] = cli_found()
