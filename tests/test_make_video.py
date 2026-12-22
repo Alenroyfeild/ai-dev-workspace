@@ -150,18 +150,18 @@ class VideoTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp:
             data = self.video.load_videos(self.videos(temp, explainer=url, shorts={'Guards': url}))
             root = Path(temp)
-            (root / 'docs').mkdir()
+            (root / 'docs/video').mkdir(parents=True)
             for name in self.video.LINKED:
                 (root / name).write_text('top\n<!-- videos:start -->\nold\n<!-- videos:end -->\nend\n')
             self.video.write_links(data, root)
-            once = (root / 'README.md').read_text()
+            once = (root / 'docs/video/README.md').read_text()
             self.video.write_links(data, root)
-            self.assertEqual((root / 'README.md').read_text(), once)
+            self.assertEqual((root / 'docs/video/README.md').read_text(), once)
             self.assertIn('[Watch the 2-minute explainer](' + url + ')', once)
             self.assertIn('[Guards](' + url + ')', once)
             self.assertNotIn('old', once)
 
-    def test_readme_and_tutorial_video_blocks_match_videos_json(self):
+    def test_video_guide_and_tutorial_blocks_match_videos_json(self):
         data = self.video.load_videos()
         block = self.video.START + '\n' + self.video.links_block(data) + self.video.END
         for name in self.video.LINKED:

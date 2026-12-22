@@ -132,7 +132,7 @@ def render(path, data, clip, python):
 
 
 YOUTUBE = re.compile(r'https://(?:www\.youtube\.com/watch\?v=|youtu\.be/)([A-Za-z0-9_-]{11})')
-LINKED = ('README.md', 'docs/TUTORIAL.md')
+LINKED = ('docs/video/README.md', 'docs/TUTORIAL.md')
 START, END = '<!-- videos:start -->', '<!-- videos:end -->'
 
 
@@ -175,7 +175,7 @@ def write_links(data, root=ROOT):
 
 
 def release_check(data, version, read=None):
-    """Video rules for a release: an edition for this version, the explainer uploaded, README in sync.
+    """Video rules for a release: an edition for this version, the explainer uploaded, video guides in sync.
 
     `read(name)` returns a linked file's text; it defaults to the local checkout.
     """
@@ -213,7 +213,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true', help='validate only; never run lesson commands')
     parser.add_argument('--ws-python', type=Path, default=Path(sys.executable), help='Python in the released ws venv')
-    parser.add_argument('--links', action='store_true', help='rewrite the README/TUTORIAL video block from docs/video/videos.json')
+    parser.add_argument('--links', action='store_true', help='rewrite the video guide/TUTORIAL blocks from docs/video/videos.json')
     parser.add_argument('--release-check', metavar='VERSION', help='list missing video steps for this release; exit 1 if any')
     args = parser.parse_args(argv)
     try:

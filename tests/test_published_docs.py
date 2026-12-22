@@ -74,7 +74,7 @@ class PublishedDocsTests(unittest.TestCase):
 
     def test_release_labels_follow_the_candidate_changelog(self):
         # Each row may sit in the README (1.0 promise) or docs/EXPERIMENTAL.md, with the same label.
-        text = (ROOT / 'README.md').read_text() + '\n' + (ROOT / 'docs/EXPERIMENTAL.md').read_text()
+        text = (ROOT / 'README.md').read_text() + '\n' + (ROOT / 'docs/EXPERIMENTAL.md').read_text() + '\n' + (ROOT / 'docs/OVERVIEW.md').read_text()
         for name, label in (('Lesson promotion', 'Stable'), ('Skills packaging', 'Stable'),
                             ('`digest_file` MCP tool', 'Preview')):
             with self.subTest(feature=name):

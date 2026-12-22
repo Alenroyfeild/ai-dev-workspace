@@ -35,9 +35,9 @@ cp {shlex.quote(str(fake))}/pip {shlex.quote(str(fake))}/ws "$3/bin"
 [ -z "${{WS_ROOT:-}}" ]
 [ -z "${{OPENAI_API_KEY:-}}" ]
 case "$1" in
-  start) printf 'Created files in %s\\n' "$HOME";;
+  start) [ "$*" = 'start --yes --assistants codex --no-import' ]; printf 'Created files in %s\\n' "$HOME";;
   remember) echo 'Saved fixture decision';;
-  checkpoint) echo 'Saved fixture checkpoint';;
+  checkpoint) case "$*" in *'Do not redo=Raw requests were tried; they duplicate writes') ;; *) exit 98;; esac; echo 'Saved fixture checkpoint';;
   brief)
     echo 'Explicit Handoff (saved task record): Decision: Use the retry wrapper, not raw requests'
     echo {shlex.quote('Next action: ' + next_step)}
