@@ -3,6 +3,7 @@
 Standard library only. Every function takes the workspace root so the CLI, the MCP
 server and tests share one implementation.
 """
+import bisect
 import contextlib
 import io
 import ast
@@ -141,6 +142,35 @@ def status_aliases(root):
 
 
 ID_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,79}')
+# Provider tokens recognisable by prefix alone (AWS key IDs are added separately: their end rule differs). Split in two around
+# the GitHub, npm and Hugging Face bodies, which TAILED_SECRET_RE matches more strictly.
+_PROVIDER_TOKENS = (
+    r'github_pat_\w{40,}'  # GitHub
+    r'|sk-(?:ant|proj|svcacct)-[A-Za-z0-9_-]{20,}'  # Anthropic, OpenAI project/service keys: distinctive, so also glued
+    r'|(?<![A-Za-z0-9_])sk\.ant\.[A-Za-z0-9_.-]{20,}'  # Anthropic with dots for dashes; boundary because `.` joins identifiers
+    r'|\bsk-[A-Za-z0-9_-]{20,}'  # OpenAI-style; plain sk- keeps its word boundary (risk-, task-, disk-)
+    r'|xox[abcdeprs]-[A-Za-z0-9-]{10,}'  # Slack
+    r'|glpat-[A-Za-z0-9_-]{20,}'  # GitLab
+    r'|AIza[0-9A-Za-z_-]{35}')  # Google API key
+# The same tokens with more word characters or `-` glued after them, where SECRET_RE's end boundary fails or stops part way:
+# the token and the rest of the run are hidden. redact() only adds these spans to what the older patterns hide, never instead.
+# GitHub and npm bodies are letters and digits, so `ghp_<words>_name` looks alike: here the body needs a digit or the issued
+# length, 36 (a random 36-character body has no digit about twice in a thousand). A Hugging Face body must have the issued
+# length, 34, so class names after `hf_` stay readable. Stripe needs a left boundary (or an escaped `\\n`) here: `task_test_...`
+# holds `sk_test_`. PyPI is only here (inside SECRET_RE it would swallow a label glued after it): a macaroon, so the
+# body starts `AgE`, which with the length keeps `pypi-publish-workflow` and other package names. An AWS ID followed by more
+# upper case or digits is a longer word, not a key, unless an AWS or Google key follows.
+TAILED_SECRET_RE = re.compile(
+    r'(?=[Aghnprsx])'  # every alternative starts with one of these: most positions of ordinary text are skipped at once
+    r'(?:' + _PROVIDER_TOKENS +
+    r'|gh[pousr]_(?:(?=[A-Za-z]*[0-9])[A-Za-z0-9]{30,}|[A-Za-z0-9]{36}(?![A-Za-z0-9]))'
+    r'|npm_(?:(?=[A-Za-z]{0,35}[0-9])[A-Za-z0-9]{36}|[A-Za-z0-9]{36}(?![A-Za-z0-9]))'
+    r'|hf_[A-Za-z0-9]{34}(?![A-Za-z0-9])'
+    r'|(?:(?<![A-Za-z0-9])|(?<=\\[nrt]))[prs]k_(?:live|test)_[A-Za-z0-9]{20,}'
+    r'|pypi-AgE[A-Za-z0-9_-]{50,}'
+    r'|A(?:KIA|SIA)[0-9A-Z]{16}(?:(?![0-9A-Z])|(?=A(?:KIA|SIA)[0-9A-Z]{16}|AIza)))[A-Za-z0-9_-]*'
+    # Never take the drive letter of a path glued on (`<token>-C:\\...`): callers localize paths after redact().
+    r'(?!(?<=[_-][A-Za-z]):[\\/])')
 SECRET_RE = re.compile(
     # Marker only: redact() splices whole key blocks (linear); this still locates a key for line numbers.
     r'-----BEGIN [^-]*PRIVATE KEY(?: BLOCK)?-----'
@@ -151,17 +181,12 @@ SECRET_RE = re.compile(
     # No leading \b: a token glued to letters, digits or `_` (logs, minified output) must still be hidden. The prefix, charset
     # and minimum length stay, so short look-alikes do not match. Plain `sk-` keeps `\b` (`risk-assessment-for-the-release` must
     # stay readable); only `sk-ant-`, `sk-proj-` and `sk-svcacct-` are distinctive enough to match glued.
-    r'|(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{40,}'  # GitHub
-    r'|sk-(?:ant|proj|svcacct)-[A-Za-z0-9_-]{20,}'  # Anthropic, OpenAI project/service keys: distinctive, so also glued
-    r'|(?<![A-Za-z0-9_])sk\.ant\.[A-Za-z0-9_.-]{20,}'  # Anthropic with dots for dashes; boundary because `.` joins identifiers
-    r'|\bsk-[A-Za-z0-9_-]{20,}'  # OpenAI-style; plain sk- keeps its word boundary (risk-, task-, disk-)
-    r'|xox[abcdeprs]-[A-Za-z0-9-]{10,}'  # Slack
-    r'|A(?:KIA|SIA)[0-9A-Z]{16}'  # AWS access key ID (AKIA) and temporary one (ASIA)
-    r'|glpat-[A-Za-z0-9_-]{20,}'  # GitLab
-    r'|AIza[0-9A-Za-z_-]{35}'  # Google API key
+    r'|(?:' + _PROVIDER_TOKENS +
+    r'|gh[pousr]_[A-Za-z0-9]{30,}'  # GitHub
     r'|npm_[A-Za-z0-9]{36}'  # npm
     r'|hf_[A-Za-z0-9]{30,}'  # Hugging Face
-    r'|[prs]k_(?:live|test)_[A-Za-z0-9]{20,})(?:\b|(?<=-))'  # Stripe (pk_ is public but names the account: hidden like AIza)
+    r'|[prs]k_(?:live|test)_[A-Za-z0-9]{20,}'  # Stripe (pk_ is public but names the account: hidden like AIza)
+    r'|A(?:KIA|SIA)[0-9A-Z]{16})(?:\b|(?<=-))'  # AWS access key ID (AKIA) and temporary one (ASIA)
     r'|https://(?:(?i:hooks\.slack\.com)/(?:services|workflows|triggers)/[A-Za-z0-9/_-]{20,512}|(?i:discord(?:app)?\.com)/api/webhooks/[0-9]{1,25}/[A-Za-z0-9_-]{20,512})'  # Slack/Discord webhook URLs
     r'|(?<!claim_)(?i:(?:api[_-]?key|token|secret|password)(?:\\*["\'])?\s*[:=]\s*(?:\\*["\'])?)[A-Za-z0-9/+_.-]{12,}'
     r'|(?i:authorization(?:\\*["\'])?\s*[:=]\s*(?:\\*["\'])?(?:basic|bearer|digest|token)\s+)[^\s"\']{8,}'
@@ -212,8 +237,94 @@ def redact_private_keys(text, keep_lines=False):
     return ''.join(out) + text[pos:]
 
 
+def _render(text, spans):
+    """`text` with each span replaced by [REDACTED] (overlapping spans share one), and where each marker landed:
+    (start and end in the result, start and end in `text`)."""
+    merged = []
+    for low, high in sorted(spans):
+        if merged and low < merged[-1][1]: merged[-1][1] = max(merged[-1][1], high)
+        else: merged.append([low, high])
+    out, marks, pos, size = [], [], 0, 0
+    for low, high in merged:
+        size += low - pos
+        out += [text[pos:low], '[REDACTED]']
+        marks.append((size, size + 10, low, high))
+        size += 10
+        pos = high
+    return ''.join(out) + text[pos:], marks
+
+
+def _origin(marks, starts, at, end):
+    """Where boundary `at` of a rendered result lies in the text it came from; inside a marker, that marker's start or end."""
+    i = bisect.bisect_right(starts, at - end) - 1  # last marker starting before this boundary
+    if i < 0: return at
+    low, high, first, last = marks[i]
+    if at < high: return last if end else first
+    return at - high + last
+
+
+def earlier_redact(text):
+    """The three passes of redact() without the added spans. `ws check` decides what a later line or CR segment continues from
+    this view, where no added span has taken the label away."""
+    text = SECRET_RE.sub('[REDACTED]', redact_private_keys(text))
+    return URL_CREDENTIALS_RE.sub(r'\1[REDACTED]@', SHORT_SECRET_RE.sub('[REDACTED]', text))
+
+
 def redact(text):
-    return URL_CREDENTIALS_RE.sub(r'\1[REDACTED]@', SHORT_SECRET_RE.sub('[REDACTED]', SECRET_RE.sub('[REDACTED]', redact_private_keys(text))))
+    text = redact_private_keys(text)
+    spans, shown, marks = [], text, []
+    # Three passes, each over what the earlier ones left; every hit is kept as a span of `text`.
+    for regex in (SECRET_RE, SHORT_SECRET_RE, URL_CREDENTIALS_RE):
+        starts, found = [mark[0] for mark in marks], len(spans)
+        for match in regex.finditer(shown):
+            low, high = match.span()
+            if regex is URL_CREDENTIALS_RE: low, high = match.end(1), high - 1  # keep `://` and `@`
+            spans.append((_origin(marks, starts, low, 0), _origin(marks, starts, high, 1)))
+        if len(spans) > found: shown, marks = _render(text, spans)
+    spans += [match.span() for match in TAILED_SECRET_RE.finditer(text)]
+    if not spans: return text  # nothing found by any pattern: the passes below have nothing to add to
+    # A match above may have eaten the label or URL scheme glued after a token (`ghp_..._token=x`): look on `text` itself too.
+    # A short value counts only when its label starts inside something already hidden.
+    hidden = _render(text, spans)[1]
+    starts = [mark[2] for mark in hidden]
+    for match in SHORT_SECRET_RE.finditer(text):
+        i = bisect.bisect_right(starts, match.start()) - 1
+        if i >= 0 and match.start() < hidden[i][3]: spans.append(match.span())
+    # Not across a <private> tag: shown() strips those spans after redaction and must still find the tag.
+    spans += [(match.end(1), match.end() - 1) for match in URL_CREDENTIALS_RE.finditer(text) if not PRIVATE_TAG_RE.search(match[0])]
+    # Once more on the result: a marker can end the word that kept a token in front of it from matching.
+    return TAILED_SECRET_RE.sub('[REDACTED]', SECRET_RE.sub('[REDACTED]', _render(text, spans)[0]))
+
+
+_HIDDEN_RE = re.compile(r'\[REDACTED\]|\[local path\]|~')  # what stands for hidden text, a localized path included
+
+
+def _shows_only(new, old):
+    """True when every visible stretch of `new` appears, in order, in the visible stretches of `old`."""
+    seen, at = '\x00'.join(_HIDDEN_RE.split(old)), 0
+    for part in _HIDDEN_RE.split(new):
+        at = seen.find(part, at)
+        if at < 0: return False
+        at += len(part)
+    return True
+
+
+def redact_then(text, finish):
+    """finish(redact(text)), for a `finish` that hides more by reading what is left around a secret (paths, numbers). core's
+    added spans can take the start of what it looks for; if the result then shows anything that the result without those
+    spans hid, start from that one instead and hide the added spans afterwards."""
+    redacted, earlier = redact(text), earlier_redact(text)
+    result = finish(redacted)
+    if redacted == earlier: return result
+    older = finish(earlier)
+    return result if _shows_only(result, older) else redact(older)
+
+
+def redact_views(text):
+    """(earlier_redact(text), redact(text)), without computing the second when nothing at all is found."""
+    earlier = earlier_redact(text)
+    if earlier == text and not TAILED_SECRET_RE.search(text): return earlier, earlier
+    return earlier, redact(text)
 
 
 # Terminal control sequences: string types (OSC, DCS, SOS, PM, APC) end at BEL or ST on the same line, so an unterminated one
@@ -5007,7 +5118,7 @@ def _git(root, *args):
 def _secret_warning_lines(text):
     """Ignore assignment references in warnings while retaining literal matches."""
     lines = set()
-    for regex in (SECRET_RE, SHORT_SECRET_RE, URL_CREDENTIALS_RE):
+    for regex in (SECRET_RE, TAILED_SECRET_RE, SHORT_SECRET_RE, URL_CREDENTIALS_RE):
         for match in regex.finditer(text):
             if regex is not URL_CREDENTIALS_RE:
                 assignment = re.match(r"""[A-Za-z_][A-Za-z0-9_]*["']?\s*[:=]\s*(.*)\Z""", match[0], re.S)
@@ -5021,7 +5132,7 @@ def _secret_warning_lines(text):
                     if value.startswith('$') or placeholder:
                         # A quoted substitution can contain a literal provider
                         # token which the outer assignment match consumed.
-                        if not (SECRET_RE.search(value) or SHORT_SECRET_RE.search(value)):
+                        if not any(r.search(value) for r in (SECRET_RE, TAILED_SECRET_RE, SHORT_SECRET_RE)):
                             continue
             lines.add(text.count('\n', 0, match.start()) + 1)
     return lines

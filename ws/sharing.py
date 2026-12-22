@@ -17,16 +17,21 @@ def _text(path):
     return core.read_text(path, errors='strict', preserve_newlines=True) if path.exists() else ''
 
 
+def _localized(root, text):
+    """Workspace and home paths made relative; every other absolute path becomes a placeholder."""
+    text = core.localize_paths(text, root)
+    # A real closing tag (</form>) survives; a bracketed path (</opt/x>) has more slashes and is localized.
+    # UNC paths may contain spaces: hide the rest of that line rather than expose a suffix.
+    return re.sub(r'(</[A-Za-z][A-Za-z0-9-]*\s*>)|(?<![\w:/])(?:/[\w.-]+(?:/[\w./~-]*)?|[A-Za-z]:[\\/]\S+|(?:\\\\[^\\\s]+\\|//[^/\s]+/)[^\n]+)',
+                  lambda m: m.group(1) or '[local path]', text)
+
+
 def portable(root, text):
     text = core.strip_private(text, '')
     if re.search(r'<[\s/]*private\b', text, re.I): raise core.WsError('Close private markers before sharing.')
     text = '\n'.join(line for line in text.splitlines() if not re.search(r'#private\b', line, re.I) and not line.lstrip().lower().startswith('/private'))
-    text = core.localize_paths(core.redact(text), root)
-    # A real closing tag (</form>) survives; a bracketed path (</opt/x>) has more slashes and is localized.
-    # UNC paths may contain spaces: hide the rest of that line rather than expose a suffix.
-    text = re.sub(r'(</[A-Za-z][A-Za-z0-9-]*\s*>)|(?<![\w:/])(?:/[\w.-]+(?:/[\w./~-]*)?|[A-Za-z]:[\\/]\S+|(?:\\\\[^\\\s]+\\|//[^/\s]+/)[^\n]+)',
-                  lambda m: m.group(1) or '[local path]', text)
-    if core.SECRET_RE.search(text) or core.SHORT_SECRET_RE.search(text) or core.conflicted(text): raise core.WsError('Unsafe or conflicted projection; edit the private source first.')
+    text = core.redact_then(text, lambda redacted: _localized(root, redacted))
+    if core.SECRET_RE.search(text) or core.TAILED_SECRET_RE.search(text) or core.SHORT_SECRET_RE.search(text) or core.conflicted(text): raise core.WsError('Unsafe or conflicted projection; edit the private source first.')
     return text.strip()
 
 

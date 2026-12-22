@@ -102,7 +102,12 @@ def issue_text(text):
     Token heuristics require 40 suffix characters for Linear/Notion, 20 for
     Google/PyPI. Checksums do not prove an identifier is real; preview is required.
     """
-    text = _TOKEN.sub('[REDACTED]', core.redact(text))
+    return core.redact_then(text, _filtered)
+
+
+def _filtered(text):
+    """The issue-only detectors, over text core has already redacted."""
+    text = _TOKEN.sub('[REDACTED]', text)
     text = _ibans(text)
     text = _cards(text)
     # Account heuristics must not remove numeric URL paths; query values still count.
