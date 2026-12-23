@@ -323,6 +323,16 @@ class TaskProofTests(unittest.TestCase):
         shown = self.ok(self.ws(self.tmp / 'ours', 'check', '--task', self.task, '--', sys.executable, '-c', "import os; print('sees', os.environ['GIT_DIR'])"))
         self.assertIn('sees ' + self.env['GIT_DIR'], shown)  # the command itself is still called from the hook
 
+    def test_git_names_do_not_change_a_folder_outside_git(self):
+        """A hook may enter a plain folder: there, ws answers as it does without Git's names."""
+        plain = self.tmp / 'plain'; plain.mkdir()
+        self.assertIn(TEXT, self.ok(self.ws(plain, 'brief')))
+        for names in ({'GIT_DIR': str(self.a / '.git')}, {'GIT_DIR': str(self.a / '.git'), 'GIT_WORK_TREE': str(self.a)}):
+            with self.subTest(names):
+                self.env.update(names)
+                self.assertIn(TEXT, self.ok(self.ws(plain, 'brief')))
+                self.assertNotIn('not in the workspace', self.ok(self.ws(plain, 'resume')))
+
     def test_a_plugin_hook_started_with_the_git_names_of_another_repository_loads_its_own_task(self):
         other = self.repo('other')
         (self.a / '.claude' / 'settings.local.json').unlink()  # the plugin's hook runs only where ws start's own does not

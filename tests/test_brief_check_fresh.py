@@ -46,20 +46,20 @@ class BriefCheckFreshTests(Base):
         repo = self.setup_task()
         short = self.git(repo, 'rev-parse', '--short=7', 'HEAD')
         self.commit(repo, 'b.py', 'v1\n'); self.commit(repo, 'a.py', 'v2\n')
-        self.assertEqual(self.lines(), [f'Last passing check (information only): python -m unittest at {short}, 2 commits and 2 files changed since; rerun before relying on it.'])
+        self.assertEqual(self.lines(), [f'Last passing check (information only): python -m unittest at {short}, 2 commits and 2 files changed since; rerun it first.'])
 
     def test_one_commit_one_file_is_singular(self):
         repo = self.setup_task()
         short = self.git(repo, 'rev-parse', '--short', 'HEAD')
         self.commit(repo, 'a.py', 'v2\n')
-        self.assertEqual(self.lines(), [f'Last passing check (information only): python -m unittest at {short}, 1 commit and 1 file changed since; rerun before relying on it.'])
+        self.assertEqual(self.lines(), [f'Last passing check (information only): python -m unittest at {short}, 1 commit and 1 file changed since; rerun it first.'])
 
     def test_dirty_tree_is_not_current(self):
         repo = self.setup_task()
         (repo / 'a.py').write_text('edited\n')
         (repo / 'new.py').write_text('x\n')
         line = self.lines()[0]
-        self.assertIn('the files now differ from the ones it tested; rerun before relying on it.', line)
+        self.assertIn('the files now differ from the ones it tested; rerun it first.', line)
         self.assertNotIn('still current', line)
 
     def test_unknown_sha(self):
@@ -113,7 +113,7 @@ class BriefCheckFreshTests(Base):
         self.assertLessEqual(len(brief.split()), core.BRIEF_WORDS)
 
     # A long handoff switches the brief to its index form; no form may show the saved pass without saying whether it still holds.
-    RERUN = 'rerun before relying on it'
+    RERUN = 'rerun it first'
 
     def remember_words(self, words, name):
         core.remember(self.root, f'We decided to use plan {name}: ' + ' '.join(f'{name}{i}' for i in range(words - 6)) + '.')
