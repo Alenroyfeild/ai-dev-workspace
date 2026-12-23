@@ -1671,6 +1671,23 @@ def _claim_defaults(root, task_id, worker, token):
     return worker if worker is not None else local.get('worker'), token if token is not None else local.get('token')
 
 
+PRIVATE_REFUSAL = 'Not saved: the text is marked private; pass the text without #private to save it.'
+
+
+def refuse_private(text, known=''):
+    """Refuse text marked private: `#private` anywhere, or a line that begins with `/private` (the path /private/tmp is no mark).
+    Lines in `known` pass: they are in the record already or ws wrote them, so an old mark cannot block every later save."""
+    seen = {line.strip() for line in known.splitlines()}
+    for line in strip_private(str(text)).splitlines():
+        if line.strip() not in seen and (re.search(r'#private\b', line, re.I) or re.match(r'/private(?![\w/])', line.lstrip(' \t-*>'), re.I)):
+            raise WsError(PRIVATE_REFUSAL)
+
+
+def refuse_private_notes(next_action, notes, record='', own=''):
+    """The same for a checkpoint's next action and notes, each against its own section of the record."""
+    for name, body in [('Next action', next_action), *(notes or {}).items()]: refuse_private(body, section(record, name) + '\n' + own)
+
+
 def _refuse_private_identifiers(*values):
     # Branch/repo are identifiers: stripping would corrupt them, so refuse private markers.
     if any(isinstance(v, str) and (PRIVATE_TAG_RE.search(v) or re.search(r'#private\b', v, re.I)) for v in values):
@@ -1680,6 +1697,7 @@ def _refuse_private_identifiers(*values):
 def task_new(root, task_id, title, objective='', branch='', repo=''):
     title = plain_text(redacted_line(title, 'Title'))
     _refuse_private_identifiers(branch, repo)
+    for text in (title, objective): refuse_private(text)
     branch = redacted_line(branch, 'Branch')
     repo = redacted_line(repo, 'Repo')
     configured_repos = config(root).get('repos', [])
@@ -1898,6 +1916,9 @@ def task_import(root, file, prefix='SPEC', write=False):
             else: deps.append(ref)
         i['depends_on'] = deps; graph[ids[i['key']]] = deps
     errors += [f'dependency cycle through {n}' for n in graph if _cycle_through(graph, n)]
+    for i in items:
+        try: refuse_private(f"{i['title']}\n{i['objective']}")
+        except WsError: errors.append(f"{ids[i['key']]} is marked private")
     skipped = [ids[i['key']] for i in items if ids[i['key']] in existing]
     new = [i for i in items if ids[i['key']] not in existing]
     result = {'file': str(file), 'preview': not write, 'create': [ids[i['key']] for i in new],
@@ -2229,7 +2250,7 @@ def _replaced_next(before, after):
     return named
 
 
-def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=None, token=None, notes=None):
+def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=None, token=None, notes=None, *, own_lines=''):
     status = status_aliases(root).get(status.strip().lower(), status.strip().lower())
     if status not in STATUSES:
         raise WsError(f'Status must be one of: {", ".join(STATUSES)}; pass one as the status (CLI: --status).')
@@ -2237,7 +2258,9 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
     refuse_placeholder_next(next_action)
     if status != 'done' and not next_action.strip():
         raise WsError('Next action is required: pass next (CLI: --next) with exactly what the next person or AI should do (optional for done).')
-    if not task_id and not _saving_claim(root): _adopt_branch_task(root)  # before the lock: it takes the lock itself
+    if not task_id and not _saving_claim(root):  # before the lock: it takes the lock itself
+        refuse_private_notes(next_action, notes)  # before a task is made for nothing
+        _adopt_branch_task(root)
     with lock(root):
         if not task_id:
             open_tasks = _default_branch_open(root)
@@ -2251,6 +2274,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
         meta = parse_meta(text)
         if meta.get('claimed_by') and (worker != meta['claimed_by'] or token != meta.get('claim_token')):
             raise WsError(f'{task_id} is claimed by {meta["claimed_by"]}; pass its worker and token.')
+        refuse_private_notes(next_action, notes, text, own_lines)
         if expected_sha is not None and not str(expected_sha).strip():
             raise WsError(f'expected_sha is empty, so the stale-write check cannot run. Pass the current value from `ws task sha {task_id}`, or omit it to save without the check.')
         if expected_sha and expected_sha != digest_text(text.removeprefix('\ufeff')):  # same text as `ws task sha` shows
@@ -2437,7 +2461,7 @@ def _split_handoff(original):
 def remember(root, text, task_id=None, replaces=None):
     """Save one explicit decision in the task's Handoff, where the brief lists decisions (before captured blocks)."""
     if re.search(r'#private\b', text, re.I) or text.lstrip().lower().startswith('/private'):
-        raise WsError('Not saved: the text is marked private; pass the text without #private to save it.')
+        raise WsError(PRIVATE_REFUSAL)
     warn_if_spaces_look_removed(text)
     decision = ' '.join(redact(strip_private(text)).split()).replace('<!--', '&lt;!--')
     decision = re.sub(r'^decision:\s*', '', decision, flags=re.I)  # the Handoff line adds the prefix itself
@@ -4351,6 +4375,7 @@ def task_criteria(root, task_id, action='list', value='', evidence=''):
         items = _criteria(record['text'])
         return {'task': task_id, 'met': sum(done for done, _ in items), 'total': len(items),
                 'criteria': [{'n': i + 1, 'met': done, 'text': item} for i, (done, item) in enumerate(items)]}
+    refuse_private(f'{value}\n{evidence}')
     with lock(root):
         path = existing_task_path(root, task_id)
         text = read_exact(path)

@@ -1,0 +1,111 @@
+"""Text marked private is refused by every command that saves text into a task record, in the same words."""
+import contextlib
+import io
+import json
+import subprocess
+import sys
+import unittest
+
+from ws import check, cli, core
+import test_start
+
+REFUSED = 'Not saved: the text is marked private; pass the text without #private to save it.'
+
+
+class PrivateSavesTests(unittest.TestCase):
+    setUp = test_start.StartTests.setUp
+
+    def started(self):
+        code, _, err = test_start.StartTests.start(self, '--yes')
+        self.assertEqual(code, 0, err)
+        self.root = core.find_root(None)
+        self.path = core.task_path(self.root, core.claimed_task_id(self.root))
+
+    def run_ws(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try: code = cli.main(list(args))
+            except core.WsError as exc: return 2, out.getvalue(), str(exc)
+        return code, out.getvalue(), err.getvalue()
+
+    def refused(self, *args):
+        before = core.read_exact(self.path)
+        code, out, err = self.run_ws(*args)
+        self.assertNotEqual(code, 0, out)
+        self.assertIn(REFUSED, err)
+        self.assertEqual(core.read_exact(self.path), before)
+
+    def test_a_checkpoint_refuses_what_remember_refuses(self):
+        self.started()
+        self.refused('remember', '#private SECRET')
+        save = ('checkpoint', '--status', 'in_progress', '--next')
+        self.refused(*save, 'call them #private SECRET')
+        self.refused(*save, '/private SECRET')
+        for note in ('Handoff=Start\nDecision: keep ints\n#private SECRET', 'Handoff=Start\n/private SECRET', 'Handoff=- /PRIVATE SECRET',
+                     'Failures=SECRET #Private', 'Do not redo=- SECRET #private', 'Blockers=#private SECRET'):
+            with self.subTest(note=note): self.refused(*save, 'Go on', '--note', note)
+
+    def test_words_and_paths_that_only_look_like_the_mark_are_saved(self):
+        self.started()
+        note = 'Handoff=Read /private/tmp/build.log\n/private/tmp/build.log is new\nThe class has #privateField and #privately\n<private>SECRET</private> stays out'
+        code, _, err = self.run_ws('checkpoint', '--status', 'in_progress', '--next', '/private/tmp/build.log: read it', '--note', note)
+        self.assertEqual(code, 0, err)
+        text = core.read_exact(self.path)
+        for kept in ('/private/tmp/build.log: read it', '/private/tmp/build.log is new', '#privateField', 'stays out'): self.assertIn(kept, text)
+        self.assertNotIn('SECRET', text)
+
+    def test_an_old_mark_in_the_record_does_not_block_later_saves(self):
+        self.started()
+        old = core.set_section(core.read_exact(self.path), 'Handoff', 'Old line #private\nPlain line')
+        old = core.set_section(core.set_section(old, 'Evidence', 'Seen by hand #private'), 'Next action', 'Go on #private')
+        core.atomic_write(self.path, old)
+        code, _, err = self.run_ws('checkpoint', '--status', 'in_progress', '--next', 'Go on #private', '--note', 'Handoff=Old line #private\nPlain line\nNew line')
+        self.assertEqual(code, 0, err)
+        self.assertIn('New line', core.read_exact(self.path))
+        self.refused('checkpoint', '--status', 'in_progress', '--next', 'Go on', '--note', 'Handoff=Old line #private\nSECRET #private')
+        code, _, err = self.run_ws('check', '--', sys.executable, '-c', 'pass')
+        self.assertEqual(code, 0, err)
+        self.assertIn(check.CHECK_LINE, core.read_exact(self.path))
+
+    def test_a_check_refuses_before_it_runs_and_keeps_a_command_with_the_word(self):
+        self.started()
+        self.run_ws('checkpoint', '--status', 'in_progress', '--next', 'Go on')
+        ran = self.repo / 'ran.txt'
+        touch = (sys.executable, '-c', f'open({str(ran)!r}, "w").close()')
+        self.refused('check', '--note', 'Handoff=SECRET #private', '--', *touch)
+        self.refused('check', '--next', 'SECRET #private', '--', *touch)
+        self.assertFalse(ran.exists())
+        for code_text, wanted in (('pass  #private', 0), ('raise SystemExit(3)  #private', 3)):
+            code, _, err = self.run_ws('check', '--', sys.executable, '-c', code_text)
+            self.assertEqual(code, wanted, err)
+            self.assertNotIn(REFUSED, err)
+        self.assertIn('Check failed with exit code 3', core.read_exact(self.path))
+
+    def test_new_tasks_criteria_and_imports_refuse_it_too(self):
+        self.started()
+        task = self.path.stem
+        self.refused('task', 'new', 'T-9', 'SECRET #private')
+        self.refused('task', 'new', 'T-9', 'Plain', '--objective', 'SECRET #private')
+        self.assertFalse(core.task_path(self.root, 'T-9').exists())
+        self.refused('task', 'criteria', task, 'add', 'SECRET works #private')
+        self.assertEqual(self.run_ws('task', 'criteria', task, 'add', 'The report has a totals row')[0], 0)
+        self.refused('task', 'criteria', task, 'pass', '1', '--evidence', 'SECRET #private')
+        plan = self.repo / 'tasks.json'
+        plan.write_text(json.dumps({'tasks': [{'id': 1, 'title': 'Plain', 'status': 'pending'}, {'id': 2, 'title': 'SECRET #private', 'status': 'pending'}]}), encoding='utf-8')
+        code, out, err = self.run_ws('task', 'import', str(plan), '--yes')
+        self.assertNotEqual(code, 0, out)
+        self.assertIn('Nothing imported', err)
+        self.assertFalse(core.task_path(self.root, 'SPEC-1').exists())
+
+    def test_nothing_is_created_for_a_refused_checkpoint(self):
+        self.started()
+        subprocess.run(['git', '-C', str(self.repo), 'switch', '-q', '-c', 'second-task'], check=True, capture_output=True)
+        before = {t['id'] for t in core.task_list(self.root)}
+        code, _, err = self.run_ws('checkpoint', '--status', 'in_progress', '--next', 'SECRET #private')
+        self.assertNotEqual(code, 0)
+        self.assertIn(REFUSED, err)
+        self.assertEqual({t['id'] for t in core.task_list(self.root)}, before)
+
+
+if __name__ == '__main__':
+    unittest.main()

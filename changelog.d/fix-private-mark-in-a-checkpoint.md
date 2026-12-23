@@ -1,0 +1,1 @@
+Fixed: `ws checkpoint`, `ws check --note`, `ws task new`, `ws task criteria` and `ws task import` now refuse text marked `#private` (or a line that begins with `/private`), as `ws remember` already did. Before, they saved it and the next brief showed it. A mark that an older version already saved stays in the record: remove that line by hand.
