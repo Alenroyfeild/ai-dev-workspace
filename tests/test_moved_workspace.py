@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
-from ws import cli, core
+from ws import cli, core, repo
 from testutil import seeded_repo
 
 
@@ -66,7 +66,8 @@ class MovedWorkspaceTests(unittest.TestCase):
         before = {p: p.read_bytes() for p in self.repo.rglob('*') if p.is_file() and '.git' not in p.parts}
         code, out = self.run_ws('start', '--yes', '--no-import', '--workspace', str(self.new))
         self.assertNotEqual(code, 0, out)
-        for text in (str(self.old), str(self.new), 'backup copy', 'ws start --workspace'): self.assertIn(text, out)
+        command = repo.setup_command(['ws', 'start', '--workspace', str(self.new)])
+        for text in (str(self.old), str(self.new), 'backup copy', '`' + command + '`'): self.assertIn(text, out)
         self.assertEqual({p: p.read_bytes() for p in self.repo.rglob('*') if p.is_file() and '.git' not in p.parts}, before)
         self.assertEqual(self.run_ws('start', '--dry-run', '--yes', '--workspace', str(self.new))[0], 0)  # a preview needs no answer
         self.assertEqual(self.reconnect()[0], 0)

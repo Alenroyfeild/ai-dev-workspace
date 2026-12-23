@@ -4229,12 +4229,12 @@ def _place_done_when(text, fields, room):
 
 def _quote_imitations(value):
     """Saved text of several lines, for example a pasted brief: a line in it that starts like ours about the last check or about
-    memory that was not loaded is quoted, also behind a list sign or bold, so that no saved text speaks in our name."""
+    memory that was not loaded is quoted, also behind a list sign, a number or bold and in lower case, so that no saved text speaks in our name."""
     from . import start_line
     lines = value.splitlines(True)
     if len(lines) < 2: return value  # it stands behind its label
-    ours = (CHECK_FRESH, CHECK_AGAIN.split(',')[0], start_line.NOT_LOADED.strip(), start_line.PARTLY.strip())
-    return ''.join('> ' + line if re.sub(r'^[^\w>]+', '', ' '.join(line.split())).startswith(ours) else line for line in lines)
+    ours = tuple(text.casefold() for text in (CHECK_FRESH, CHECK_AGAIN.split(',')[0], start_line.NOT_LOADED.strip(), start_line.PARTLY.strip()))
+    return ''.join('> ' + line if re.sub(r'^(?:\d+[.)] |[^\w>])+', '', ' '.join(line.split())).casefold().startswith(ours) else line for line in lines)
 
 
 def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, items=None):
