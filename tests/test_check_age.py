@@ -318,6 +318,15 @@ class CheckAgeTests(Base):
             self.assertEqual(self.said('A-1'), UNSURE, mark)
             self.git('update-index', '--no-' + mark, 'a.py'); self.write('a.py', 'v1\n')
 
+    def test_no_file_watcher_of_the_repository_is_started(self):
+        self.task('A-1', 'feature/a')
+        self.git('config', 'core.fsmonitor', 'echo started >> "' + (self.root / 'started').as_posix() + '"; false')
+        self.git('status'); self.assertTrue((self.root / 'started').is_file())  # the setting works: plain Git starts it
+        for change in (lambda: None, lambda: self.write('a.py', 'v2\n'), lambda: self.git('commit', '-qam', 'v2'), lambda: self.git('switch', '-q', 'main')):
+            change(); (self.root / 'started').unlink(missing_ok=True)
+            self.said('A-1')
+            self.assertFalse((self.root / 'started').exists())
+
     def test_no_filter_of_the_repository_is_run(self):
         self.task('A-1', 'feature/a'); mark = self.root / 'ran'
         self.write('.git/info/attributes', '*.py filter=mark\n')

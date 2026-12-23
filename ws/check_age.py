@@ -89,8 +89,7 @@ class CheckAge:
 
     def _clean(self, folder):
         """Nothing to commit, told by file times and names only: no file is read, so no filter runs."""
-        quiet = ('-c', 'core.fsmonitor=false')
-        return not any(self._git(folder, *quiet, *args) for args in
+        return not any(self._git(folder, *args) for args in
                        (('diff-files', '--name-only'), ('diff-index', '--cached', '--name-only', 'HEAD'), ('ls-files', '--others', '--exclude-standard')))
 
     def _hidden(self, folder):
@@ -125,7 +124,8 @@ class CheckAge:
         left = self.deadline - time.monotonic()
         if left <= 0: raise subprocess.SubprocessError('no time left')
         env = {**os.environ, 'GIT_NO_LAZY_FETCH': '1', 'GIT_OPTIONAL_LOCKS': '0'}
-        return subprocess.run(['git', '-C', str(repo), *args], input=data, capture_output=True, check=check, timeout=left, env=env).stdout
+        # A list reads the repositories of all tasks, also one that came with somebody's workspace: start no program its settings name.
+        return subprocess.run(['git', '-c', 'core.fsmonitor=false', '-C', str(repo), *args], input=data, capture_output=True, check=check, timeout=left, env=env).stdout
 
     def _say(self, repo, *args):
         """Git's answer as text; '' when it has none."""
