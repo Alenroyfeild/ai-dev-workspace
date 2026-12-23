@@ -31,6 +31,37 @@ class OneTimeCopyTests(unittest.TestCase):
             self.assertEqual(code, 0, err)
             self.assertFalse((self.repo / '.ws-start.json').exists())
 
+    def test_a_repository_that_is_set_up_is_not_rewired_to_a_one_time_copy(self):
+        code, out, err = self.start('--yes', '--no-import')
+        self.assertEqual(code, 0, err)
+        (self.repo / '.claude/settings.local.json').unlink()  # something ws start would repair
+
+        def files():
+            return {p.relative_to(self.tmp.name).as_posix(): p.read_bytes() for p in Path(self.tmp.name).rglob('*')
+                    if p.is_file() and '.git' not in p.parts}
+
+        before = files()
+        with mock.patch.object(core, 'one_time_copy', return_value=True):
+            code, out, err = self.start('--yes', '--no-import')
+            self.assertEqual(code, 2, out + err)
+            self.assertIn('uv tool install ai-dev-workspace', err)
+            self.assertEqual(files(), before)
+            code, out, err = self.start('--dry-run', '--no-import')
+            self.assertIn('uv tool install ai-dev-workspace', err)
+            self.assertEqual(files(), before)
+            code, out, err = self.start('--undo', '--yes')
+            self.assertEqual(code, 0, err)
+            self.assertFalse((self.repo / '.ws-start.json').exists())
+
+    def test_only_code_that_lies_in_the_copy_counts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            prefix = Path(tmp) / '.cache/uv/archive-v0/abc'; prefix.mkdir(parents=True)
+            with mock.patch.object(core, 'KIT', Path(tmp) / 'clone'):
+                self.assertFalse(core.one_time_copy(prefix))  # a git clone run by an interpreter from uv's cache
+            with mock.patch.object(core, 'KIT', prefix / 'lib/site-packages/ws'):
+                self.assertTrue(core.one_time_copy(prefix))
+                self.assertTrue(core.one_time_copy(Path(tmp) / 'overlay'))  # `uv run --with`: the code still lies in the cache
+
     def test_which_folders_are_one_time_copies(self):
         with tempfile.TemporaryDirectory() as tmp:
             for name, metadata, expected in (
@@ -43,4 +74,5 @@ class OneTimeCopyTests(unittest.TestCase):
                     folder = Path(tmp) / name
                     folder.mkdir(parents=True)
                     if metadata: (folder / metadata).write_text('{}', encoding='utf-8')
-                    self.assertIs(core.one_time_copy(folder), expected)
+                    with mock.patch.object(core, 'KIT', folder / 'lib/ws'):
+                        self.assertIs(core.one_time_copy(folder), expected)

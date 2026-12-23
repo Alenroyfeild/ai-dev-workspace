@@ -1,1 +1,1 @@
-Fixed: `ws start` run with `uvx` or `pipx run` wrote hooks that pointed into their cache and were dead once it was cleared; it now stops before it writes and names the install command.
+Fixed: `ws start` run with `uvx` or `pipx run` wrote hooks that pointed into their cache and were dead once it was cleared. It now stops before it writes, also in a repository that is already set up, and names the install command.

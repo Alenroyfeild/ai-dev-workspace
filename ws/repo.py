@@ -1605,6 +1605,9 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
     repo = Path(result.stdout.strip()).resolve(); current = setup.branch(repo)
     if not current and not remove: raise core.WsError('Choose a git branch before ws start; detached HEAD has no task name.')
     if core.LINE_BREAK_RE.search(current) and not remove: raise core.WsError('This branch name has a line break or control character, so ws cannot name its task; rename the branch (git branch -m) and run ws start again.')
+    if not remove and core.one_time_copy():  # before any write; --undo works from anywhere
+        if not dry_run: raise core.WsError(core.ONE_TIME + ' Nothing was changed.')
+        print(core.ONE_TIME, file=sys.stderr)
     if path(repo, LINK).exists():
         state = load(repo)
         if remove:
@@ -1749,9 +1752,6 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
     if exclude.is_symlink(): raise core.WsError('Start refuses a symlinked Git exclude file. Replace it with a plain file, then rerun `ws start`.')
     block = ('\n# ws:start:' + core.digest_text(str(repo))[:12] + '\n' + '\n'.join('/' + n for n in (LINK, *desired, '.claude/worktrees/')) + '\n# /ws:start\n').encode()  # Claude Code's linked worktrees live under .claude/worktrees/
     before = {n: path(repo, n).read_bytes() if path(repo, n).exists() else None for n in desired}
-    if core.one_time_copy():
-        if not dry_run: raise core.WsError(core.ONE_TIME + ' Nothing was set up.')
-        print(core.ONE_TIME, file=sys.stderr)
     print('Preview: local repo files (Git-excluded) and private workspace ' + str(root), file=sys.stderr)
     if shared: print(f'Another worktree of this repository ({shared}) uses this workspace; this folder joins it and shares its memory.', file=sys.stderr)
     emptied = fresh and root.exists()  # a disconnected disk can leave an empty folder where saved memory was expected

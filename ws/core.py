@@ -6144,8 +6144,9 @@ def check_update(force=False):
 
 def one_time_copy(prefix=None):
     """True for a copy made by `uvx` or `pipx run`: it lies in their cache and is deleted later. An installed one has its own folder."""
-    prefix = Path(prefix or sys.prefix)
-    if re.fullmatch(r'(archive|environments|builds)-v\d+', prefix.parent.name): return True  # uv's cache
+    prefix, code = Path(prefix or sys.prefix), KIT.resolve()
+    if any(re.fullmatch(r'(archive|environments|builds)-v\d+', folder.parent.name) for folder in code.parents): return True  # in uv's cache
+    if prefix.resolve() not in code.parents: return False  # only the interpreter is there, not this code
     if (prefix / 'pipx_metadata.json').is_file(): return prefix.parent.name != 'venvs'
     return prefix.parent.name == 'pipx' and prefix.parent.parent.name in ('.cache', 'Caches')
 
