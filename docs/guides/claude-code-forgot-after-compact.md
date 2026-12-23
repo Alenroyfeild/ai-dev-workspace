@@ -1,6 +1,6 @@
 # Claude Code forgot what we decided after /compact: what to do
 
-`/compact` replaces the conversation with a summary, and so does the automatic compaction of a long session. A decision that was only said in the chat can be missing from that summary. A decision that stands in the right file comes back.
+`/compact` replaces the conversation with a summary, and so does the automatic compaction of a long session. A decision that was only said in the chat can be missing from that summary. A decision in the right file can be loaded again.
 
 ## Now
 
@@ -16,7 +16,7 @@ Say the decision again in one sentence, with the reason. Then ask: "What did we 
 /compact keep the decision about integer cents and the next step
 ```
 
-For the automatic compaction, add a section to `CLAUDE.md`:
+For the automatic compaction, add a section to `CLAUDE.md`, for example the one below. The summary follows it as well as it can.
 
 ```markdown
 # Compact instructions
@@ -24,9 +24,9 @@ For the automatic compaction, add a section to `CLAUDE.md`:
 Keep every decision with its reason, what was ruled out, and the next step.
 ```
 
-**3. A notes file for the task.** Keep a short `HANDOFF.md` with the decision, what failed and the next step, and ask Claude to read it after a compaction. It needs no tool and works with every assistant. Keep it up to date yourself.
+**3. A notes file for the task.** Keep a short `HANDOFF.md` with the decision, what failed and the next step, and ask Claude to read it after a compaction. It needs no tool and works with any assistant that can read files. Keep it up to date yourself.
 
-**4. Let a hook show that file.** In `.claude/settings.json`; if that file already has `hooks`, add the entry to them:
+**4. Let a hook show that file.** On macOS and Linux, put this in `.claude/settings.json`. If that file already has `hooks`, add this to them, and add the entry to an existing `SessionStart` list instead of replacing it. What the hook prints goes to Claude's provider, so keep secrets out of the file.
 
 ```json
 {
@@ -48,7 +48,7 @@ ws remember "Totals are integer cents, because floats lost a cent"
 ws checkpoint --status in_progress --next "Write the refund test"
 ```
 
-The text at session start and after a compaction then holds both. If it does not appear, run `ws brief`. More: [keep your next step through compaction](keep-the-next-step-through-compaction.md).
+The text at session start and after a compaction then shows both, if the hook ran. If it does not appear, run `ws brief`. More: [keep your next step through compaction](keep-the-next-step-through-compaction.md).
 
 ## What none of these can do
 
