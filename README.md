@@ -15,45 +15,48 @@ First: run the last check again, the code changed since: ws check -- python3 -m 
 [![PyPI version](https://img.shields.io/badge/pypi-v0.5.0-blue)](https://pypi.org/project/ai-dev-workspace/) [![CI](https://github.com/Alenroyfeild/ai-dev-workspace/actions/workflows/test.yml/badge.svg)](https://github.com/Alenroyfeild/ai-dev-workspace/actions) [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) <!-- Demo GIF -->
 
 ## Quick start
+**Only want to look first?** On macOS or Linux with [uv](https://docs.astral.sh/uv/getting-started/installation/), `uvx --from ai-dev-workspace ws demo` saves an example, reads it back and removes it: no permanent install, no assistant, not your tests (pipx: `pipx run --spec ai-dev-workspace ws demo`).
+
 **1. Set it up in your own repository.** You need Python 3.9+ and Git. Install it once with [pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html), `uv tool install ai-dev-workspace` or [Python alone](docs/TUTORIAL.md#1-install-and-make-a-demo-repo):
 ```bash
 pipx install ai-dev-workspace
 ```
-`command not found: ws`? Run `pipx ensurepath` (uv: `uv tool update-shell`) and open a new terminal. Then use your own path; any folder of the repository works. `ws start` lists the files it will write and asks; Enter declines. Only one assistant? Add `--assistants claude` or `--assistants codex`. The files stay out of your commits. The hooks also read local session transcripts, even with `--no-import`, and your assistant's provider receives the brief ([privacy](#privacy--safety)).
+`command not found: ws`? Run `pipx ensurepath` (uv: `uv tool update-shell`) and open a new terminal. `ws start` lists the files it will write and asks; Enter declines. Its hooks also read local session transcripts, even with `--no-import`, and your assistant's provider receives the brief ([privacy](#privacy--safety)).
 ```bash
 cd path/to/your/repository &&
 ws start
 ```
+Use your own path. The files stay out of your commits. Only one assistant? Add `--assistants claude` or `--assistants codex`.
+
 **2. Save where you stop.** Only after setup confirms the intended repository, type this yourself (a chat that is already open may not be carried over): one decision, and in `--next` where you stopped and what comes next:
 ```bash
 ws remember "<your actual decision>" &&
 ws checkpoint --status in_progress --next "<your actual next step>" && ws brief
 ```
+Then run your tests through it: `ws check -- <your test command>`.
+
 **3. Open a fresh session** on the same branch and ask what was decided and what comes next. **In Codex, trust the folder, type `/hooks`, review and approve the entries from `.codex/hooks.json` and open a new session:** until then nothing loads by itself. Answer missing? Run `ws brief` and see the [startup diagnosis](docs/TUTORIAL.md#4-session-2-what-the-next-assistant-sees). **Did your first restart bring your notes back?** [Tell us](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) in one sentence, also if it worked. The form is public: no private names, no session text.
 
-**Rather let Claude Code do it?** [Paste this text](#let-claude-code-set-it-up). **Only want to look first?** On macOS or Linux, with [uv](https://docs.astral.sh/uv/getting-started/installation/), this saves an example, reads it back and removes it. No permanent install, no assistant starts. With pipx it is `pipx run --spec ai-dev-workspace ws demo`:
-```bash
-uvx --from ai-dev-workspace ws demo
-```
+**Rather let Claude Code do it?** [Paste this text](#let-claude-code-set-it-up). `ws start --dry-run` only shows the plan.
+
 ![Offline simulation, no live assistant: a decision saved under Claude Code shows up in the brief that Codex starts from (animation)](https://raw.githubusercontent.com/Alenroyfeild/ai-dev-workspace/main/docs/demo.gif)
 
-`ws start --dry-run` only shows the plan.
 More: [Tutorial](docs/TUTORIAL.md) · [CLI commands](docs/COMMANDS.md) · [Advanced usage](docs/ADVANCED.md).
 
 ## Everyday commands
 
 | Command | What it does |
 |---|---|
-| `ws start` | Connect this repo to private memory outside the checkout; previews first |
-| `ws remember "<decision>"` | Save one decision or correction in your claimed task |
+| `ws start` | Set `ws` up in this repository; shows the plan and asks first |
+| `ws remember "<decision>"` | Save one decision or correction for this branch |
 | `ws checkpoint --status in_progress --next "<exact next step>"` | Save status and the exact next step |
 | `ws check -- <your test command>` | Run a test and save its result; if files change later, `ws brief` says so. Needs a saved next step |
 | `ws brief` | Print the saved decisions, next action, blockers and `Do not redo:` on demand |
-| `ws start --undo` | Remove the repo wiring again; private memory is kept |
+| `ws start --undo` | Remove the setup again; your notes are kept |
 
 ## Results
 
-An agent resuming from the `ws` handoff passed 30 of 30 isolated paired trials, against 27 of 30 for a plain Markdown handoff (the pass-difference interval, 0.00 to 0.23, includes 0, so not a clear win), at 1.33x its total tokens (2026-12-09; one synthetic task, one model, one Mac). With no saved memory, a fresh Claude Code session met all six earlier decisions in 0 of 5 runs; with `ws`, in 5 of 5 (2026-10-06, synthetic repo).
+With no saved memory, a fresh Claude Code session met all six earlier decisions in 0 of 5 runs; with `ws`, in 5 of 5 (2026-10-06, synthetic repo). Against a plain Markdown handoff there is no clear win: 30 of 30 isolated paired trials passed with `ws`, 27 of 30 with the plain handoff (the interval of the difference, 0.00 to 0.23, includes 0), at 1.33x its total tokens (2026-12-09; one synthetic task, one model, one Mac).
 Method, costs and limits: [handoff vs plain Markdown](docs/MEASUREMENTS.md#handoff-as-written-vs-plain-markdown-2026-12-09) · [decisions across sessions](docs/MEASUREMENTS.md#decisions-made-in-conversation-survive-into-the-next-session-2026-10-06) · [bench/README.md](bench/README.md), which also keeps the earlier runs where a plain handoff did better.
 
 ## Compatibility
@@ -69,7 +72,7 @@ Other installs: [Setup guide](docs/SETUP.md).
 
 ## Let Claude Code set it up
 
-Open Claude Code in your repository and paste this. It shows the plan and waits for your yes before it installs or writes; the approval of hooks and permissions stays with you. Tried with Claude Code only.
+Paste this into Claude Code in your repository. It asks Claude to show the plan and to wait for your yes. Review each step and approve hooks yourself. Tried with Claude Code only.
 ```text
 Set up ws (the PyPI package ai-dev-workspace) in this repository. It saves my decisions and my next step for a new session. Keep this order, and do not go on without my yes:
 1. Run `ws --version`. If it is missing, show me `pipx install ai-dev-workspace` and wait for my yes before you run it.
@@ -109,6 +112,7 @@ Local Git branch task → saved Markdown → bounded brief, on demand or via rev
 ## Known limits
 
 - **Capture is best-effort:** Explicit CLI commands (`ws remember`, `ws checkpoint`) are deterministic; automatic capture looks for cue words, misses most everyday-worded decisions and is unverified.
+- **What `ws check` compares:** the files of the project. Ignored files, settings outside the project and another version of Python or of a package are not noticed; only a new run shows them.
 - **Which folder may use a task:** without a task ID, `ws` picks none in a Git repository the workspace does not list, in a new clone or with a broken link where `ws start` ran, on a detached HEAD, or with several claims on the branch. This prevents mix-ups; it is not access control. A repository listed by hand and never connected with `ws start` is recognised by its path alone.
 - **Removed worktrees:** once a task is released, `ws start` in a new folder does not mention it. Find it with `ws task list` and read it with `ws task show <ID>`.
 - **Guards are a safety net:** Pattern matching blocks common risky commands and secrets in commands or written files, but is not an unbypassable security boundary.

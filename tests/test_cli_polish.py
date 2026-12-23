@@ -152,7 +152,7 @@ class CliPolishTests(unittest.TestCase):
                     '## Status & contributing')
         self.assertEqual(sorted(readme.index(section) for section in sections),
                          [readme.index(section) for section in sections])
-        self.assertLessEqual(readme.index('## Results'), len('\n'.join(lines[:54])))  # Results follows the commands
+        self.assertLessEqual(readme.index('## Results'), len('\n'.join(lines[:57])))  # Results follows the commands
         self.assertIn('docs/OVERVIEW.md', readme)
         self.assertIn('cd path/to/your/repository &&\n', readme)  # a wrong path must stop the block, not set up the current folder
         self.assertNotIn('git switch -c', readme.split('## Quick start',1)[1].split('## Everyday commands',1)[0])
