@@ -1,1 +1,1 @@
-Fixed: when Git cannot say which branch a task's folder is on (main folder of a worktree renamed, damaged `.git`, no answer in time), `ws` picks no task and names the next command; it used to show that task on every branch. A renamed repository no longer shows another project's task.
+Fixed: when Git does not answer, `ws` goes by the branch checked out in your folder and no longer takes a task with a branch on a guess. After a parent folder is renamed, the neighbouring repository's task is no longer taken as yours.

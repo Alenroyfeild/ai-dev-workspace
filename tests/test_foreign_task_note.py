@@ -243,6 +243,7 @@ class ForeignTaskNoteTests(Base):
                                'Evidence': '- Check passed (exit 0): true at 0000000 on 2026-12-15T10:00:00Z'})
         # No longer picked in z (test_unknown_branch); this test is about the lines and the limits when the note is there.
         picked = mock.patch.object(core._Elsewhere, '__call__', return_value=False); picked.start(); self.addCleanup(picked.stop)
+        decided = mock.patch.object(core, '_checkout_here', return_value=None); decided.start(); self.addCleanup(decided.stop)
         for form, decisions in (('short', 1), ('long', 8)):
             for n in range(decisions): core.remember(self.root, f'{form} rule {n}: {words}', 'FT-1')
             os.chdir(self.z)

@@ -3064,6 +3064,15 @@ def _moved_here(root, here):
     except (WsError, OSError, ValueError, KeyError, TypeError, RuntimeError, RecursionError): return False
 
 
+def _was_here(here, theirs, declared):
+    """Proof that a gone folder was this moved repository: its own link still names the old place. As text, both may be gone."""
+    try:
+        exclude = Path(json.loads(retry_file_access((here / '.ws-start.json').read_text, encoding='utf-8-sig'))['exclude'])
+        if (exclude.parent.name, exclude.name) != ('info', 'exclude'): return False
+        return os.path.normcase(str(exclude.parent.parent)) in (os.path.normcase(theirs), os.path.normcase(str(declared / '.git')))
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, RecursionError): return False
+
+
 def _link_problem(root, checkout, notes):
     """'' when this listed checkout may be trusted, else 'missing' (a new clone) or 'broken'."""
     link = checkout / '.ws-start.json'
@@ -3234,7 +3243,7 @@ def require_task_checkout(root, task_id, declared):
             if not theirs or _within(here, declared): return
         common = _task_common(root, task_id, declared)
         if common and _same_folder(common, _common_dir(here)): return
-        if not declared.is_dir() and _moved_here(home, here): return
+        if not declared.is_dir() and _moved_here(home, here) and _was_here(here, common, declared): return
     why = unlisted_hint(root).split(', so no task')[0] + '. ' if found and found[0] in ('missing', 'broken') else ''
     raise WsError(f'{why}`ws check` did not run the command: task {task_id} belongs to {declared}. '
                   'Run it there or in one of its worktrees.')
@@ -3247,7 +3256,7 @@ class _Elsewhere:
     repository, and in the only listed one."""
 
     def __init__(self, root):
-        self.root, self.here, self.seen, self.repos, self.moved = root, None, {}, [], False
+        self.root, self.here, self.seen, self.repos, self.moved = root, None, {}, [], None
         foreign = unlisted_repository(root)
         if foreign:
             self.here = foreign
@@ -3261,7 +3270,7 @@ class _Elsewhere:
             if here not in names:
                 around = [r for r in self.repos if r == cwd or r in cwd.parents]
                 if around: here = _repository_of(max(around, key=lambda r: len(r.parts)))
-                elif (top := checkout_top(cwd)) and _moved_here(root.resolve(), top): self.moved = True
+                elif (top := checkout_top(cwd)) and _moved_here(root.resolve(), top): self.moved = top
                 else: return
             self.here = here
         except (OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError):
@@ -3283,7 +3292,7 @@ class _Elsewhere:
                 self.seen[repo] = name != self.here and not lost
                 return self.seen[repo]
             theirs = _task_common(self.root, task_id, declared)  # a removed worktree, known per task
-            if self.moved: return os.path.isdir(theirs) and not _same_folder(theirs, self.here)  # gone as well: may be this one's old place
+            if self.moved and not os.path.isdir(theirs): return not _was_here(self.moved, theirs, declared)  # gone: ours only if it was this one's old place
             if theirs: return not _same_folder(theirs, self.here)
             return not any(_repository_of(r) == self.here for r in self.repos if r in declared.parents)
         except (WsError, OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError):
@@ -3318,6 +3327,38 @@ def _without_git(folder):
     return folder.is_dir() and os.access(folder, os.R_OK | os.X_OK) and checkout_top(folder) is None
 
 
+def _files_common(top):
+    """The common Git folder of a checkout, read from its files only; '' when they do not prove it."""
+    return str(top / '.git') if (top / '.git').is_dir() else _worktree_home(top)
+
+
+def _checkout_here(root, task, meta, unsure):
+    """The checkout one stands in decides: its HEAD file counts when it holds the task's folder, or when the files prove
+    that both are one repository. None: the task's folder decides."""
+    folder = None
+    try:
+        cwd, home = Path.cwd().resolve(), root.resolve()
+        top = checkout_top(cwd)
+        repo = (meta if meta is not None else task_read(root, task['id'], ['Objective'])['meta']).get('repo')
+        if not top or not repo or cwd == home or home in cwd.parents: return None
+        folder = repo_path(root, repo).resolve()
+        own = _top_of(folder) or folder
+        # One stands in the task's own folder: a matching HEAD needs no proof, also when the workspace does not list it.
+        if _same_folder(top, own): return True if (_recorded_branch(top) or _read_head(top)) == task['branch'] else None
+        # A submodule or clone inside the task's folder goes with that folder; a linked worktree there has a `commondir`.
+        if _within(top, folder) and not _git_file(top, 'commondir'): return None
+        mine = _files_common(top)
+        theirs = _files_common(own) if folder.is_dir() else _task_common(root, task['id'], folder)
+        if mine and theirs and _same_folder(mine, theirs):
+            name = _recorded_branch(top) or _read_head(top)
+            if name: return name == task['branch']
+        elif not folder.is_dir(): return None  # `_branch_instead` knows a moved repository
+        elif mine and theirs: return False  # proven to be another repository
+    except (WsError, OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError): pass
+    if unsure is not None: unsure.append((task['id'], folder))
+    return False
+
+
 def _on_current_branch(root, task, elsewhere=None, meta=None, unsure=None):
     """Whether a task belongs to the branch checked out here. When nobody can tell, the answer is no, never yes;
     the list `unsure` then gets the task's ID and folder, for `unread_hint`."""
@@ -3331,6 +3372,7 @@ def _on_current_branch(root, task, elsewhere=None, meta=None, unsure=None):
             if not name and unsure is not None: unsure.append((task['id'], repo_path(root, repo)))
             return name == task['branch']
     except (WsError, OSError, ValueError, subprocess.SubprocessError): pass
+    if (decided := _checkout_here(root, task, meta, unsure)) is not None: return decided
     current = _task_git(root, task['id'], 'symbolic-ref', '--quiet', '--short', 'HEAD', meta=meta).strip()
     if not current:
         try:
