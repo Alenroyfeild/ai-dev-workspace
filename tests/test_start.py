@@ -205,7 +205,7 @@ class StartTests(unittest.TestCase):
         def line(text): return next(row for row in text.splitlines() if row.startswith('Assistant files: '))
         with mock.patch('ws.setup.detect', return_value=found):
             preview = self.start_ok('--dry-run', '--no-import')[2]
-            self.assertIn('detected assistants: claude, codex, cursor. Not found on this computer: claude. For one only: ws start --assistants ', line(preview))
+            self.assertIn('Assistant files: for claude, codex, cursor (Claude and Codex always, plus detected assistants). Not found on this computer: claude. For one only: ws start --assistants ', line(preview))
             again = line(preview).split('For one only: ')[1]  # the printed command keeps the other choices of this run
             self.assertEqual(again, repo_module.setup_command(['ws', 'start', '--assistants', 'codex', '--no-import']))
             seen = []
@@ -215,6 +215,18 @@ class StartTests(unittest.TestCase):
         self.assertEqual(line(seen[0]), 'Assistant files: only for claude, as chosen with --assistants. Not found on this computer: claude.')
         self.assertIn('read the local session transcript', seen[0].split('Apply this setup')[0])  # before the question, not after it
         self.assertTrue((self.repo / '.claude/settings.local.json').is_file()); self.assertFalse((self.repo / '.codex/hooks.json').exists())
+
+    def test_a_dry_run_shows_the_plan_and_the_changed_lines_only_with_diff(self):
+        """Three of three new people met 12 KB of changed lines where the README promises "only shows the plan"."""
+        code, _, plan = self.start('--dry-run', '--no-import')
+        self.assertEqual(code, 0, plan)
+        self.assertIn('.claude/settings.local.json: +', plan)  # one summary line for each file
+        self.assertIn('ws start --dry-run --diff', plan)  # how to see the lines without setting anything up
+        self.assertNotRegex(plan, r'(?m)^(@@ |\+\+\+ |\+\s*")')
+        code, _, full = self.start('--dry-run', '--diff', '--no-import')
+        self.assertEqual(code, 0, full)
+        self.assertRegex(full, r'(?m)^\+\s*"')
+        self.assertFalse((self.repo / '.ws-start.json').exists())
 
     def test_confirmed_start_summarizes_private_files_and_dry_run_lists_them(self):
         listed = self.start('--dry-run')[2]

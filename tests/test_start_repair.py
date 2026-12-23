@@ -355,9 +355,10 @@ class StartRepairTests(unittest.TestCase):
         self.broken_setup()
         (self.repo / CODEX).unlink()
         before = self.snapshot()
-        code, out, err = self.run_ws('start', '--dry-run')
-        self.assertEqual((code, self.snapshot()), (0, before), out + err)
-        self.assertIn(CODEX, err); self.assertIn('+++ ', err)
+        for args in ((), ('--diff',)):
+            code, out, err = self.run_ws('start', '--dry-run', *args)
+            self.assertEqual((code, self.snapshot()), (0, before), out + err)
+            self.assertIn(CODEX, err); self.assertEqual('+++ ' in err, bool(args))
         code, output, seen = self.answer('n', args=('--diff',))
         self.assertEqual(self.snapshot(), before, output)
         self.assertEqual(len(seen), 1); self.assertIn('+++ ', seen[0]); self.assertIn(CODEX, seen[0])

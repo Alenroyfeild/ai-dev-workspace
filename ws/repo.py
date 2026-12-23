@@ -1212,7 +1212,7 @@ def wiring_summary(name, old, new):
     return f'  {name}: +{added} -{removed}'
 
 
-QUIET_HINT = 'Full diff: ws start --diff (asks before applying), or ws start --dry-run (no writes).'
+QUIET_HINT = 'Every changed line: ws start --diff (asks before applying), or ws start --dry-run --diff (no writes).'
 
 
 def show_wiring(name, old, new, quiet, replaced=(), root=None):
@@ -1438,7 +1438,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
         if name not in current: print('Kept your edits, not refreshed: ' + str(repo / name), file=sys.stderr)
         if name in RETIRED and path(repo, name).is_file():
             print(f'{name} stops {RETIRED[name].title()} from reading your AGENTS.md, and ws no longer needs it: move your own lines elsewhere, delete the file, then run ws start again.', file=sys.stderr)
-    quiet = not dry_run and not diff
+    quiet = not diff
     if changes or gone:
         print('Refresh repo setup for this ai-dev-workspace version (saved memory is kept):', file=sys.stderr)
         for name, data in changes.items():
@@ -1502,10 +1502,15 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
     return sorted({*changes, *gone})
 
 
+def _option(name, value):
+    """One option for a printed command; a value that begins with a dash needs the `=` form."""
+    return [] if not value else [f'{name}={value}'] if str(value).startswith('-') else [name, str(value)]
+
+
 def _rerun(assistants, workspace, memory_dir, no_import):
     """A ready `ws start` command that keeps the options of this run."""
-    options = (['--assistants', ','.join(assistants)] if assistants else []) + (['--workspace', str(workspace)] if workspace else [])
-    options += (['--memory-dir', str(memory_dir)] if memory_dir else []) + (['--no-import'] if no_import else [])
+    options = (['--assistants', ','.join(assistants)] if assistants else []) + _option('--workspace', workspace)
+    options += _option('--memory-dir', memory_dir) + (['--no-import'] if no_import else [])
     return setup_command(['ws', 'start', *options])
 
 
@@ -1677,7 +1682,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
             # An interrupted setup is redone from the start: undo returns ws's files, then a clean first run finishes it (saved memory is kept).
             print('Setup was interrupted; ws redoes it from the start (your own file content and saved memory are kept).', file=sys.stderr)
             clients = list(dict.fromkeys(previous_clients + (selected or [])))
-            repair_plan(repo, root, state, clients, quiet=not dry_run and not diff)
+            repair_plan(repo, root, state, clients, quiet=not diff)
             # A repair imports only what this run asks for: --memory-dir, or a yes to its own question.
             importing = bool(memory_dir) and not no_import
             ours = [repo / n for n in state['files']]  # ws's own files leave with the undo: never an import source
@@ -1812,7 +1817,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
     emptied = fresh and root.exists()  # a disconnected disk can leave an empty folder where saved memory was expected
     if emptied: print(f'{root} is empty: this creates a NEW memory. {EMPTY_CHECK}', file=sys.stderr)
     which = ('only for ' + ', '.join(clients) + ', as chosen with --assistants.' if selected is not None else
-             'Claude and Codex by default, plus detected assistants: ' + ', '.join(clients) + '.')
+             'for ' + ', '.join(clients) + ' (Claude and Codex always, plus detected assistants).')
     missing = [c for c in clients if c not in detected]
     if missing: which += ' Not found on this computer: ' + ', '.join(missing) + '.'
     if len(clients) > 1:
@@ -1824,7 +1829,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
         print('They can also read the local session transcript before compaction and at stop, to save what sounds like a decision, marked unverified '
               '(also with --no-import). What a brief shows goes to the provider of your assistant.', file=sys.stderr)
     if 'copilot' in clients: print('Copilot instructions are normally shared; these stay private for local VS Code. Cloud agents require a committed copy; ask before sharing.', file=sys.stderr)
-    quiet = not dry_run and not diff
+    quiet = not diff
     for name in (LINK, *desired): print('  ' + str(repo / name), file=sys.stderr)
     if 'claude' in clients and CLAUDE_RULE not in desired: report_skipped(repo, CLAUDE_RULE, off_limits(repo, CLAUDE_RULE), root)
     for name, data in desired.items():

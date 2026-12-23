@@ -63,8 +63,8 @@ Repo: ~/code/myproject
 Explicit Handoff (saved task record): Decision: Session tokens expire in 15m; renew via /v1/auth/refresh
 Next action: Add unit test for refresh failure in tests/test_auth.py
 Blockers: None yet.
-Checkpoint: ws checkpoint fix-auth-refresh --status in_progress --next 'Add unit test for refresh failure in tests/test_auth.py'
-Checkpoint: ws checkpoint fix-auth-refresh --status done
+To save your place: ws checkpoint fix-auth-refresh --status in_progress --next 'Add unit test for refresh failure in tests/test_auth.py'
+When finished: ws checkpoint fix-auth-refresh --status done
 ```
 
 Work as normal. When pausing work, update the next step:

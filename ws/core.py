@@ -4784,7 +4784,7 @@ def _brief_once(root, task_id=None, hint=False):
     if len(lessons) > 3: fields.append(('Lessons:', f'{len(lessons) - 3} more (ws lesson search)', 8))
     from . import resume
     # The hook appends the checkpoint commands, which repeat the next action: keep brief plus commands under the total.
-    commands = ' '.join('Checkpoint: ' + c for c in resume.checkpoint_commands(task['id'], next_action if saved_next else '', unsaved=task['status'] in resume.OFFER_NEXT and not saved_next and not hidden_next))
+    commands = ' '.join(resume.command_lines(resume.checkpoint_commands(task['id'], next_action if saved_next else '', unsaved=task['status'] in resume.OFFER_NEXT and not saved_next and not hidden_next)))
     most = BRIEF_TOTAL_WORDS - len(commands.split())
     finished = lambda *parts: _place_done_when('\n'.join(filter(None, parts)), fields, most - 1)
     if len(handoff.split()) > 75 and len(task_items(root, task['id'])) >= 2:
@@ -5778,7 +5778,8 @@ def status(root):
 
 
 def _has_app(name):
-    return any(Path(base, f'{name}.app').exists() for base in ('/Applications', Path.home() / 'Applications'))
+    # os.path.exists: a folder this account may not read counts as not found (Path.exists raises there on Python 3.9)
+    return any(os.path.exists(os.path.join(base, f'{name}.app')) for base in ('/Applications', Path.home() / 'Applications'))
 
 
 def requirement_status(manifest):

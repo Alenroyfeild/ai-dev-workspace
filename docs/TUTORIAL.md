@@ -151,8 +151,8 @@ Explicit Handoff (saved task record): Decision: Use the retry wrapper, not raw r
 Next action: Add the retry test in tests/test_api.py
 Blockers: None yet.
 Do not redo: Raw requests were tried; they duplicate writes
-Checkpoint: ws checkpoint my-first-task --status in_progress --next 'Add the retry test in tests/test_api.py'
-Checkpoint: ws checkpoint my-first-task --status done
+To save your place: ws checkpoint my-first-task --status in_progress --next 'Add the retry test in tests/test_api.py'
+When finished: ws checkpoint my-first-task --status done
 ```
 
 The offline hook simulation also produces a one-line summary; this is not signed-in client evidence:

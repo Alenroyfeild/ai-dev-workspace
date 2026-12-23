@@ -1,0 +1,1 @@
+Changed: the last lines of a brief say when to run each command ("To save your place: ws checkpoint …", "When finished: ws checkpoint … --status done") instead of "Checkpoint:", and at a terminal a save no longer prints the record's checksum (`ws task sha <ID>` still does; scripts and pipes get it as before).
