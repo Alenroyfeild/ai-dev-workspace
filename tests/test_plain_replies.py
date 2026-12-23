@@ -42,6 +42,9 @@ class PlainReplyTests(Base):
     def test_the_command_to_repeat_keeps_a_folder_that_begins_with_a_dash(self):
         self.assertIn('--memory-dir=-m', repo._rerun(None, None, '-m', False))
         self.assertIn('--workspace=-w', repo._rerun(None, '-w', None, False))
+        with mock.patch.object(core, 'WINDOWS', True):
+            self.assertEqual(repo._rerun(['codex'], None, "-my $(calc) it's", True),
+                             "ws start --assistants 'codex' '--memory-dir=-my $(calc) it''s' --no-import")
 
 
 if __name__ == '__main__':

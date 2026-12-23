@@ -196,7 +196,7 @@ class StartTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn('Claude and Codex', preview)
         self.assertIn('detected assistants', preview)
-        self.assertIn('ws start --assistants', preview)
+        self.assertIn(repo_module.setup_command(['ws', 'start', '--assistants']), preview)
 
     def test_the_preview_names_the_assistants_and_how_to_take_only_one(self):
         """Nobody learns only after the setup that files for an assistant were written that is not on this computer."""
@@ -205,7 +205,7 @@ class StartTests(unittest.TestCase):
         def line(text): return next(row for row in text.splitlines() if row.startswith('Assistant files: '))
         with mock.patch('ws.setup.detect', return_value=found):
             preview = self.start_ok('--dry-run', '--no-import')[2]
-            self.assertIn('Assistant files: for claude, codex, cursor (Claude and Codex always, plus detected assistants). Not found on this computer: claude. For one only: ws start --assistants ', line(preview))
+            self.assertIn('Assistant files: for claude, codex, cursor (Claude and Codex always, plus detected assistants). Not found on this computer: claude. For one only: ', line(preview))
             again = line(preview).split('For one only: ')[1]  # the printed command keeps the other choices of this run
             self.assertEqual(again, repo_module.setup_command(['ws', 'start', '--assistants', 'codex', '--no-import']))
             seen = []

@@ -182,7 +182,7 @@ def setup_command(arguments):
     """Shell-copyable recovery commands; Windows examples are for PowerShell."""
     if not core.WINDOWS:
         return core.command_line(arguments)
-    return ' '.join(arg if i == 0 or (i == 1 and arguments[0] == 'ws') or arg.startswith('--') else "'" + arg.replace("'", "''") + "'"
+    return ' '.join(arg if i == 0 or (i == 1 and arguments[0] == 'ws') or re.fullmatch('--[a-z-]+', arg) else "'" + arg.replace("'", "''") + "'"
                     for i, arg in enumerate(arguments))
 
 
