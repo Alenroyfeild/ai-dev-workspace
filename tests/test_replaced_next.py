@@ -61,6 +61,10 @@ class ReplacedNextTests(Base):
         self.assertTrue(named.startswith('Call '), named)
         for text in ('the client', 'abcdefghijklmnop1234', 'guessed', 'ws:captured'): self.assertNotIn(text, named)
 
+    def test_a_private_part_that_begins_above_the_step_is_not_repeated(self):
+        before = '---\ncheckpoint_count: 2\n---\n<private>\n## Next action\nCall the client about the price\n</private>\n## Blockers\nNone.\n'
+        self.assertEqual(core._replaced_next(before, '## Next action\nSend the draft\n'), {})
+
     def test_a_long_step_is_cut(self):
         self.step('word ' * 400)
         named = self.step('Go on.')['replaced_next']

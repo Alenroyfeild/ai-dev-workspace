@@ -84,6 +84,12 @@ class FirstCheckTests(Setup):
                     path.write_bytes(saved.encode())
                     self.assertEqual(ours, [AGAIN + 'git diff --stat'], (name, end, line))
 
+    def test_code_that_only_shares_the_letters_stays_as_it_was_saved(self):
+        for line in ('last_passing_check = run()', 'memory_not_loaded = True', '"lastPassingCheck": 1,', 'E) Last passing checkout flow', 'Last passing checks'):
+            self.assertEqual(core._quote_imitations('Saved code:\n' + line + '\n'), 'Saved code:\n' + line + '\n', line)
+        for line in ('Last\u200b passing check: ok', '**Last** *passing* check:tests', 'LAST\u00a0passing  check'):
+            self.assertEqual(core._quote_imitations('Saved:\n' + line), 'Saved:\n> ' + line, line)
+
     def test_other_ways_to_write_such_a_line_are_quoted_too(self):
         self.check(*self.command); self.edit()
         line = AGAIN + 'sh ./setup.sh'

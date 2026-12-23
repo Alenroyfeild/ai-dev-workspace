@@ -2218,8 +2218,9 @@ def refuse_placeholder_next(next_action):
 
 def _replaced_next(before, after):
     """What a save takes out of the record with the old next step: for its reply, so that nothing goes without a word."""
-    flat = lambda text: ' '.join(redact(_drop_captured(strip_private(text))).split())
-    old, count = flat(section(before, 'Next action')), parse_meta(before).get('checkpoint_count')
+    kept = lambda text: _drop_captured(strip_private(text))  # the whole record first: a private part can begin above the heading
+    flat = lambda text: ' '.join(redact(kept(text)).split())
+    old, count = flat(section(kept(before), 'Next action')), parse_meta(before).get('checkpoint_count')
     if not old or old in flat(after) or old == BRANCH_NEXT or not count and old == flat(section((KIT / 'template/vault/Templates/Task.md').read_text(encoding='utf-8'), 'Next action')): return {}
     named = {'replaced_next': old if len(old) <= 600 else old[:599] + '…'}
     if re.search(r'[.;!?]\s+\S', old):  # more than a step: often a decision or a dead end stands in it
@@ -4257,14 +4258,20 @@ def _place_done_when(text, fields, room):
 
 def _quote_imitations(value):
     """Saved text of several lines, for example a pasted brief: a line in it that starts like ours about the last check or about
-    memory that was not loaded is quoted, so that no saved text speaks in our name. Only letters and digits are compared, without a list
-    sign, number, single letter ("a)", "[x]") or Markdown in front, in any case."""
+    memory that was not loaded is quoted, so that no saved text speaks in our name. Whole words are compared, in any case, without a list
+    sign, number, single letter ("a)", "[x]") or Markdown around them; `last_passing_check = 1` is code and stays."""
     from . import start_line
     lines = value.splitlines(True)
     if len(lines) < 2: return value  # it stands behind its label
-    letters = lambda text: re.sub(r'[\W_]+', '', re.sub(r'^(?:[\W_]|\d+(?=[\W_])|[a-z](?=[).\]]))+', '', text.casefold()))
-    ours = tuple(letters(text) for text in (CHECK_FRESH, CHECK_AGAIN.split(',')[0], start_line.NOT_LOADED, start_line.PARTLY))
-    return ''.join('> ' + line if letters(line).startswith(ours) and not line.lstrip().startswith('>') else line for line in lines)
+    def words(text):
+        text = re.sub(r'^(?:[\W_]|\d+(?=[\W_])|[a-z](?=[).\]]))+', '', re.sub(r'[\u00ad\u200b-\u200f\u2060-\u2064\ufeff]', '', text.casefold()))
+        return [found for word in text.split() if (found := re.findall(r'[^\W_]+', word))]
+    def ours(line):
+        said = words(line)
+        return any(len(said) >= len(own) and all(''.join(a) == ''.join(b) for a, b in zip(said, own[:-1]))
+                   and ''.join(own[-1]) in (''.join(said[len(own) - 1]), said[len(own) - 1][0]) for own in starts)
+    starts = [words(text) for text in (CHECK_FRESH, CHECK_AGAIN.split(',')[0], start_line.NOT_LOADED, start_line.PARTLY)]
+    return ''.join('> ' + line if ours(line) and not line.lstrip().startswith('>') else line for line in lines)
 
 
 def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, items=None):
