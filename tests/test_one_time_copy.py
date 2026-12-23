@@ -69,7 +69,8 @@ class OneTimeCopyTests(unittest.TestCase):
         before = files()
         with mock.patch.object(core, 'one_time_copy', return_value=True):
             for args in (('init', str(fresh)), ('--workspace-root', there, 'connect', 'codex'), ('--workspace-root', there, 'connect', 'claude', '--write'),
-                         ('--workspace-root', there, 'setup', '--assistants', 'claude', '--apply'), ('--workspace-root', there, 'upgrade', '--yes')):
+                         ('--workspace-root', there, 'setup', '--assistants', 'claude', '--apply'), ('--workspace-root', there, 'upgrade', '--yes'),
+                         ('--workspace-root', there, 'pack', 'add', 'codex-worker')):
                 with self.subTest(args=args):
                     code, err = ws(*args)
                     self.assertEqual(code, 2, err)
