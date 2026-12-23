@@ -26,6 +26,10 @@ PACKAGING_TEST = ("self.assertEqual(packaging.package_version(version), '0.2.0')
                   "self.assertEqual(output, 'ws 0.2.0')\n"
                   "self.assertIn('Version: 0.2.0\\n', metadata)\n"
                   "self.assertIn('Version: 0.2.0\\n', body)\n")
+LLMS = '## Stable - published 0.2.0\n\n## Released in 0.2.0\n\nLabels in the release sections below stay.\n\n- Old line.\n'
+ROADMAP = ('# Roadmap\n\nIntro.\n\n## 0.2.0 (released)\n\nSee [the 0.2.0 changelog](../CHANGELOG.md#020-2026-01-01) for the full '
+           'release and its limits.\n\n- [x] Old line.\n')
+SUMMARY = '<!-- summary: write 2-3 sentences -->'
 
 
 def build_fixture(root):
@@ -38,8 +42,9 @@ def build_fixture(root):
         'tests/test_packaging.py': PACKAGING_TEST,
         'README.md': ('[![PyPI version](https://img.shields.io/badge/pypi-v0.2.0-blue)](https://pypi.org/)\n\n'
                       '`pkg` is pre-1.0 (v0.2.0 on PyPI).\n'),
-        'llms.txt': '## Stable - published 0.2.0\n',
-        'llms-full.txt': '## Stable - published 0.2.0\n',
+        'llms.txt': LLMS,
+        'llms-full.txt': LLMS,
+        'docs/ROADMAP.md': ROADMAP,
         'docs/DISCOVERY.md': ('The published 0.2.0 package metadata.\n'
                               '[PyPI](https://pypi.org/project/ai-dev-workspace/0.2.0/)\n'),
         'tests/test_published_docs.py': "PUBLISHED_VERSION = '0.2.0'\n",
@@ -78,6 +83,65 @@ class ReleasePrepTests(unittest.TestCase):
         return subprocess.run([sys.executable, str(SCRIPT), '--root', str(root or self.root),
                                '--allow-dirty', *args], capture_output=True, text=True)
 
+    def text(self, rel):
+        return (self.root / rel).read_text(encoding='utf-8')
+
+    def candidate(self, version=VERSION):
+        """The first step, and the summary that a person writes after it."""
+        result = self.run_prep(version)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        path = self.root / 'CHANGELOG.md'
+        path.write_text(self.text('CHANGELOG.md').replace(SUMMARY, 'Two sentences by a person. They say what is new.'), encoding='utf-8')
+        return result
+
+    def test_the_first_step_writes_the_roadmap_and_the_released_sections(self):
+        notes = {'a-first.md': 'Added: `ws first` says it, e.g. `a. b`; the rest is detail. More words.',
+                 'b-second.md': 'Changed: the second thing differs (see x. y) now. It was slow.',
+                 'e-fifth.md': 'Added: A thing without a name. Only here stands `ws fifth --all`. The end.'}
+        for name, line in notes.items(): (self.root / 'changelog.d' / name).write_text(line + '\n', encoding='utf-8')
+        self.assertEqual(self.run_prep(VERSION).returncode, 0)
+        lines = ['`ws first` says it, e.g. `a. b`.', 'Fourth new thing.', 'A thing without a name. Only here stands `ws fifth --all`.',
+                 'The second thing differs (see x. y) now.']
+        roadmap = self.text('docs/ROADMAP.md')
+        self.assertEqual(roadmap, ROADMAP.replace('## 0.2.0 (released)', '## 9.9.0 (in release candidate)\n\nSee [the 9.9.0 changelog]'
+                         '(../CHANGELOG.md#990-unreleased) for the full release and its limits.\n\n'
+                         + ''.join(f'- [x] {line}\n' for line in lines) + '\n## 0.2.0 (released)', 1))
+        for name in ('llms.txt', 'llms-full.txt'):
+            self.assertEqual(self.text(name), LLMS.replace('## Released in 0.2.0', '## Released in 9.9.0\n\nLabels in the release sections below stay.\n\n'
+                             + ''.join(f'- {line}\n' for line in lines) + '- Full list: [CHANGELOG](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/CHANGELOG.md).\n'
+                             '\n## Released in 0.2.0', 1))
+        sync.verify_roadmap_contains_new_features(self.text('CHANGELOG.md'), roadmap, VERSION)  # the check that was red before every release
+        sync.verify_llms_released_sections(self.root, VERSION)
+
+    def test_a_release_with_repairs_only_lists_them(self):
+        for name in ('a-first.md', 'b-second.md', 'd-fourth.md'): (self.root / 'changelog.d' / name).unlink()
+        self.assertEqual(self.run_prep(VERSION).returncode, 0)
+        self.assertIn('- [x] Third thing no longer breaks.\n\n## 0.2.0', self.text('docs/ROADMAP.md'))
+
+    def test_the_date_step_marks_the_roadmap_as_released(self):
+        for version, anchor in ((VERSION, '990'), ('9.9.0-beta.2', '990-beta2')):
+            with self.subTest(version=version):
+                build_fixture(self.root); self.candidate(version)
+                self.assertIn(f'#{anchor}-unreleased', self.text('docs/ROADMAP.md'))
+                result = self.run_prep(version, '--date', '2030-01-02')
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(f'## {version} (released)\n\nSee [the {version} changelog](../CHANGELOG.md#{anchor}-2030-01-02)', self.text('docs/ROADMAP.md'))
+                self.assertNotIn('candidate', self.text('docs/ROADMAP.md'))
+
+    def test_the_date_step_refuses_an_unwritten_summary(self):
+        self.assertEqual(self.run_prep(VERSION).returncode, 0)  # `ws update` shows this summary to every user
+        before = tree_hashes(self.root)
+        result = self.run_prep(VERSION, '--date', '2030-01-02')
+        self.assertEqual(result.returncode, 1); self.assertIn('summary', result.stderr); self.assertEqual(tree_hashes(self.root), before)
+
+    def test_the_date_step_lists_the_lines_that_still_name_the_old_version(self):
+        (self.root / 'docs/guides').mkdir()
+        (self.root / 'docs/guides/one.md').write_text('# One\n\nWith a `ws` newer than 0.2.0 it works.\nNot 10.2.0, not 0.2.01.\n', encoding='utf-8')
+        self.candidate()
+        said = self.run_prep(VERSION, '--date', '2030-01-02').stdout
+        block = said.split('Lines that still name 0.2.0')[1].split('\n\n')[0]
+        self.assertEqual(block.splitlines()[1:], ['  docs/guides/one.md:3'])  # not the old release sections, not what was moved just now
+
     def test_rc_mode_folds_fragments_and_bumps_versions(self):
         frags = fragments(self.root)
         self.assertEqual(frags, FRAGMENTS)
@@ -114,7 +178,7 @@ class ReleasePrepTests(unittest.TestCase):
         self.assertIn('tests/test_release_sync.py', result.stdout)
 
     def test_date_mode_dates_changelog_and_moves_published_text(self):
-        self.assertEqual(self.run_prep(VERSION).returncode, 0)
+        self.candidate()
         result = self.run_prep(VERSION, '--date', '2030-01-02')
         self.assertEqual(result.returncode, 0, result.stderr)
         changelog = (self.root / 'CHANGELOG.md').read_text(encoding='utf-8')
@@ -135,7 +199,7 @@ class ReleasePrepTests(unittest.TestCase):
         sync.verify_changelog_section_and_fragments(changelog, self.root / 'changelog.d', VERSION, release_check=True)
 
     def test_date_mode_beta_uses_canonical_pypi_form(self):
-        self.assertEqual(self.run_prep('9.9.0-beta.2').returncode, 0)
+        self.candidate('9.9.0-beta.2')
         self.assertEqual(self.run_prep('9.9.0-beta.2', '--date', '2030-01-02').returncode, 0)
         self.assertIn('published 9.9.0b2', (self.root / 'llms.txt').read_text(encoding='utf-8'))
         self.assertIn('ai-dev-workspace/9.9.0b2/', (self.root / 'docs/DISCOVERY.md').read_text(encoding='utf-8'))
@@ -154,7 +218,7 @@ class ReleasePrepTests(unittest.TestCase):
         self.assertIn('  docs/CLIENT-VERIFICATION.md\n', result.stdout)
 
     def test_to_do_lists_name_the_files_left_to_a_person(self):
-        rc = self.run_prep(VERSION).stdout.split('Manual steps that remain:')[1]
+        rc = self.candidate().stdout.split('Manual steps that remain:')[1]
         for name in ('README.md', 'llms.txt', 'docs/ROADMAP.md', 'docs/CLIENT-VERIFICATION.md',
                      'docs/SETUP.md', 'docs/DISCOVERY.md', 'docs/video/'):
             self.assertIn(name, rc)
@@ -164,7 +228,7 @@ class ReleasePrepTests(unittest.TestCase):
             self.assertIn(text, dated)
 
     def test_date_mode_refuses_a_readme_without_the_version_badge(self):
-        self.assertEqual(self.run_prep(VERSION).returncode, 0)
+        self.candidate()
         (self.root / 'README.md').write_text('`pkg` is pre-1.0 (v0.2.0 on PyPI).\n', encoding='utf-8')
         before = tree_hashes(self.root)
         result = self.run_prep(VERSION, '--date', '2030-01-02')
@@ -215,7 +279,7 @@ class ReleasePrepTests(unittest.TestCase):
         self.assertEqual(tree_hashes(self.root), before)
 
     def test_second_date_run_refuses_cleanly(self):
-        self.run_prep(VERSION)
+        self.candidate()
         self.assertEqual(self.run_prep(VERSION, '--date', '2030-01-02').returncode, 0)
         before = tree_hashes(self.root)
         result = self.run_prep(VERSION, '--date', '2030-01-02')
@@ -255,7 +319,7 @@ class ReleasePrepTests(unittest.TestCase):
         self.assertEqual(changed(dry.stdout), changed(real.stdout))
 
     def test_dry_run_date_mode_lists_changes_and_writes_nothing(self):
-        self.assertEqual(self.run_prep(VERSION).returncode, 0)
+        self.candidate()
         before = tree_hashes(self.root)
         result = self.run_prep(VERSION, '--date', '2030-01-02', '--dry-run')
         self.assertEqual(result.returncode, 0, result.stderr)
