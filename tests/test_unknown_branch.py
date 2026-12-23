@@ -206,6 +206,19 @@ class UnknownBranchTests(Case):
         with self.without_git():
             self.assert_beta_untouched(alpha, name, text)
 
+    def test_without_git_one_unusual_repository_does_not_mix_up_the_others(self):
+        alpha, beta, name, text = self.two_under_one_parent()
+        odd = self.start('code/odd', clients='claude')
+        self.git(odd, 'init', '-q', '--separate-git-dir', str(self.base / 'odd-git'))  # its `.git` is a file that is no worktree's
+        self.assertTrue((odd / '.git').is_file())
+        self.git(odd, 'switch', '-q', '-c', 'dev'); self.run_ws(odd, 'remember', 'ODD-ONLY rule')
+        (mine, saved), = [(n, t) for n, t in self.tasks().items() if b'ODD-ONLY' in t]
+        with self.without_git():
+            self.assertIn('ODD-ONLY', self.run_ws(odd, 'brief'))
+            self.assertNotIn('ODD-ONLY', self.run_ws(beta, 'brief'))
+            self.assert_beta_untouched(alpha, name, text); self.assert_beta_untouched(odd, name, text)
+            self.assertNotIn('ODD-ONLY', self.run_ws(alpha, 'brief', code=None))
+
     def test_without_git_another_repositorys_task_without_a_branch_is_not_shown(self):
         alpha, _, name, text = self.two_under_one_parent()
         path = core.vault(self.root) / 'Tasks' / name

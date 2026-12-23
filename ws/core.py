@@ -2989,14 +2989,15 @@ def _worktree_home(path):
 
 def _repository_of(path):
     """What names the repository holding path: its Git common dir, else the folder itself. Every worktree is listed and
-    may have a task, so a worktree is named from its files: Git is asked once per repository, not once per worktree."""
+    may have a task, so a worktree is named from its files: Git is asked once per repository, not once per worktree.
+    Never an error: one repository nobody can name would otherwise switch off the difference between all others."""
     top = _top_of(path)
     if top and (home := _worktree_home(top)): return os.path.normcase(_one_spelling(home))
     try: common = top and _common_dir(top)
     except (OSError, subprocess.SubprocessError):  # no Git here, or no answer in time: an ordinary `.git` folder is the common dir
         git = top / '.git'
-        if git.is_symlink() or not (git / 'HEAD').is_file() or (git / 'commondir').exists(): raise
-        common = _one_spelling(str(git.resolve()))
+        usual = not git.is_symlink() and (git / 'HEAD').is_file() and not (git / 'commondir').exists()
+        common = _one_spelling(str(git.resolve() if usual else top))
     return os.path.normcase(common or _one_spelling(str(path)))
 
 
@@ -3358,7 +3359,7 @@ def _checkout_here(root, task, meta, unsure):
             name = _recorded_branch(top) or _read_head(top)
             if name: return name == task['branch']
         elif not folder.is_dir(): return None  # `_branch_instead` knows a moved repository
-        elif mine and theirs: return None  # another repository: `_Elsewhere` has ruled out the ones the workspace lists
+        elif mine and theirs: return False if config(root).get('repos') else None  # another repository; without a list the task's folder decides
     except (WsError, OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError): pass
     if unsure is not None: unsure.append((task['id'], folder))
     return False
