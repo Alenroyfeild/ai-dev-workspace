@@ -81,7 +81,9 @@ The release workflow uses two promotion steps and tags the merge commit on `main
    - Only after the PyPI hashes match, the maintainer publishes the GitHub Release: `gh release edit v<version> --draft=false --prerelease=false --latest`. Check `gh release view v<version>` shows Latest, not draft. Update checks can now point to the published version.
 
 7. **MCP registry publication:**
-   - `server.json` already carries the version (step 1). Run `mcp-publisher login github`, `mcp-publisher validate`, then `mcp-publisher publish` (name `io.github.Alenroyfeild/ai-dev-workspace`).
+   - `server.json` already carries the version (step 1). After step 6 run `gh workflow run mcp-registry.yml --ref main -f tag=v<version>`, or start "Publish to the MCP registry" on the Actions page, and approve the `pypi` environment. The workflow refuses a tag that is not on `main`, a `server.json` with another name or version, and a version that is not on PyPI. It signs in with GitHub's own identity token; no secret is stored.
+   - *Fallback on the maintainer's computer:* `mcp-publisher login github`, `mcp-publisher validate`, then `mcp-publisher publish` (name `io.github.Alenroyfeild/ai-dev-workspace`).
+   - To move to a newer `mcp-publisher`, change its version and its SHA-256 in the workflow together; both stand on the registry's release page.
    - Verify: `curl -s "https://registry.modelcontextprotocol.io/v0.1/servers/io.github.Alenroyfeild%2Fai-dev-workspace/versions/latest"` shows the new version.
    - The namespace is case-sensitive and each version can be published only once; a 400 duplicate-version means it is already published.
 

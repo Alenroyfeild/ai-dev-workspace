@@ -1,14 +1,14 @@
 # Install AI Dev Workspace for your assistant
 
-**Start with the offline demo.** On macOS or Linux, with Python 3.9+, Git and [uv](https://docs.astral.sh/uv/getting-started/installation/); it installs nothing:
+**Try the demo first; it leaves no permanent installation of `ws`.** You need macOS or Linux, Python 3.9+, Git and [uv](https://docs.astral.sh/uv/getting-started/installation/). The first download needs internet:
 
 ```bash
 uvx --from ai-dev-workspace ws demo
 ```
 
-You have [pipx](https://pipx.pypa.io/stable/installation/) instead? `pipx run --spec ai-dev-workspace ws demo`.
+You have [pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html) instead? `pipx run --spec ai-dev-workspace ws demo`.
 
-Already installed? Run `ws demo`. Installation needs internet; the demo runs offline without opening an assistant. For other systems or install methods, see [Setup](SETUP.md). When ready, use the [throwaway repo exercise](TUTORIAL.md#1-install-and-make-a-demo-repo) and review the setup preview before approving it. The `ws` CLI and per-repo setup are still required for a real handoff. A marketplace listing, plugin installation, hook approval, and a successful fresh-session handoff are four different things.
+Already installed? Run `ws demo`. The demo itself runs offline and opens no assistant. For other systems or install methods, see [Setup](SETUP.md). When ready, use the [throwaway repo exercise](TUTORIAL.md#1-install-and-make-a-demo-repo) and review the setup preview before approving it. The `ws` CLI and per-repo setup are still required for a real handoff. An installed plugin is no proof that the handoff works: approve its hooks, then check it in a fresh session.
 
 | Client | Best route today | What is verified or missing |
 |---|---|---|
@@ -16,7 +16,8 @@ Already installed? Run `ws demo`. Installation needs internet; the demo runs off
 | **Codex** | Repo setup for MCP and hooks; optional [repo marketplace plugin](ADVANCED.md#codex-plugin-preview) for local Preview. | Plugin installation, skills and discovery of untrusted hooks were checked in a signed-out CLI environment. No live recovery through this plugin or bundled MCP. Review and trust the exact hooks in the supported client. The local plug-in is not a public directory listing. |
 | **Grok Build (formerly Cursor)** | [Repo wiring](OTHER-CLIENTS.md#grok-build-formerly-cursor) using the existing `cursor` adapter. | Fixture-tested only. A plugin manifest exists, but this project has no verified live install or official listing. |
 | **Google Antigravity** | [Repo wiring](SETUP.md) using the `antigravity` adapter. | Fixture-tested only. No native Workspace plugin or marketplace listing verified. |
-| **Gemini CLI / VS Code Copilot** | [Client setup](SETUP.md#client-compatibility), not a Workspace marketplace plugin. | Fixture-tested only. Keep Gemini CLI instructions for existing installations. |
+| **Gemini CLI** | [Client setup](SETUP.md#client-compatibility), not a Workspace marketplace plugin. | Fixture-tested only. Since 18 June 2026 Google keeps it only for company licenses and paid API keys; with another account use Antigravity ([details](OTHER-CLIENTS.md#gemini-cli)). |
+| **VS Code Copilot** | [Client setup](SETUP.md#client-compatibility), not a Workspace marketplace plugin. | Fixture-tested only, for the older Local sessions, which VS Code removes in February 2027. The Copilot runtime is not verified ([details](OTHER-CLIENTS.md#github-copilot-vs-code)). |
 | **Other MCP clients** | [Self-managed local stdio server](MCP.md). | MCP tools are not session-start hooks and do not implement automatic handoff. Review server access before enabling. |
 
 ## Repo marketplace commands (optional)

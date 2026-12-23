@@ -71,7 +71,7 @@ class StartQuietTests(unittest.TestCase):
         code, _, err = self.start('--dry-run', '--diff')
         self.assertEqual(code, 0, err)
         self.assertIn('@@', err)
-        self.assertNotIn('Every changed line:', err)
+        self.assertNotIn('Changed lines:', err)
 
 
 if __name__ == '__main__':

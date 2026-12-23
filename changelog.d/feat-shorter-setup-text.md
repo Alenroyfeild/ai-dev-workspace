@@ -1,0 +1,1 @@
+Changed: `ws start` shows a shorter plan before its question: each file in the repository once, the private workspace files as a number (`ws start --dry-run --diff` lists them), and one short paragraph about the hooks. Its closing text names the Codex step: trust the folder, type `/hooks` once, approve the entries, then open a new session.

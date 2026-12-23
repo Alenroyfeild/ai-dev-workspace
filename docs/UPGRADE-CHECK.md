@@ -58,9 +58,9 @@ Compare the saved decision and next action with the task record. Verify custom h
 
 If verification fails, stop affected sessions and keep the upgraded copies for comparison. Move them aside before restoring the matching CLI version and workspace/repo backups to their recorded original paths. Restart and repeat the checks. Avoid copying a backup into a nonempty destination, where files would be mixed.
 
-### Go back to 0.4.1
+### Go back to a version older than 0.4.2
 
-0.4.1 cannot read the setup record of a newer version and stops with `Invalid start record`. In each code repo, run `ws start --undo` with the newer version first, then install 0.4.1 and run the `ws start --workspace ... --assistants ... --no-import` command that undo printed. Undo must finish first: if it stops with `Kept edited local files`, deal with those files and run it again, because 0.4.1 still rejects the record until then. Saved memory stays in the private workspace, and undo restores the text you had in your own files.
+0.4.0 and 0.4.1 cannot read the setup record of a newer version and stop with `Invalid start record`. Before you go back, run `ws start --undo` in each code repo with the newer version, then install the older version and run the `ws start --workspace ... --assistants ... --no-import` command that undo printed. Undo must finish first: if it stops with `Kept edited local files`, deal with those files and run it again, because the older version still rejects the record until then. Already went back and see the message? Install the newer version again and start with the undo. Saved memory stays in the private workspace, and undo restores the text you had in your own files.
 
 ## Disposable upgrade check
 

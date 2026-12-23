@@ -4,6 +4,7 @@ import base64
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -228,14 +229,41 @@ class StartTests(unittest.TestCase):
         self.assertRegex(full, r'(?m)^\+\s*"')
         self.assertFalse((self.repo / '.ws-start.json').exists())
 
-    def test_confirmed_start_summarizes_private_files_and_dry_run_lists_them(self):
-        listed = self.start('--dry-run')[2]
-        self.assertIn('vault/Templates/Task.md', listed)
+    def test_the_plan_names_each_file_once_and_only_diff_lists_the_private_files(self):
+        """The list of about 30 long paths was the worst point of a new person: the repo files twice, then every private file."""
+        listed = self.start('--dry-run', '--diff')[2]
+        self.assertIn('vault/Templates/Task.md', listed)  # forward slashes on Windows too
+        plan = self.start('--dry-run')[2]
         code, _, preview = self.start('--yes')
         self.assertEqual(code, 0)
-        self.assertNotIn('vault/Templates/Task.md', preview)
-        self.assertRegex(preview, r'plus \d+ private workspace files')
+        for text in (plan, preview):
+            self.assertNotIn('Task.md', text)
+            self.assertRegex(text, r'plus \d+ private workspace files \(ws start --dry-run --diff lists them\)')
+            self.assertIn(f'Preview: files in {self.repo.resolve().as_posix()} ', text)  # a wrong folder must be seen before the answer
+            for name in ('.ws-start.json', '.mcp.json', '.claude/settings.local.json'):
+                self.assertEqual(sum(name in row for row in text.splitlines()), 1, name)
         self.assertIn('.claude/rules/ai-dev-workspace.md', preview)
+
+    def test_the_full_list_names_every_file_that_setup_writes(self):
+        files = lambda *tops: {p: p.read_bytes() for top in tops if top.exists() for p in top.rglob('*') if p.is_file()}
+        memory = self.home / '.ai-dev-workspace/repo'
+        for workspace in ('new', 'existing'):
+            with self.subTest(workspace=workspace):
+                if workspace == 'existing':  # a second worktree joins the workspace of the first one
+                    second = Path(self.tmp.name) / 'second'
+                    subprocess.run(['git', 'worktree', 'add', '-q', '-b', 'feature/second', str(second)], cwd=self.repo, check=True)
+                    self.repo = second; os.chdir(second)
+                options = ('--no-import', '--workspace', str(memory))
+                before = files(self.repo, memory)
+                listed = self.start_ok('--dry-run', '--diff', *options)[2]
+                self.assertEqual(files(self.repo, memory), before)
+                self.start_ok('--yes', *options)
+                after = files(self.repo, memory)
+                written = [p for p in after if before.get(p) != after[p]]
+                self.assertIn(memory / core.LINKED, written)
+                names = [p.relative_to(memory if p.is_relative_to(memory) else self.repo).as_posix() for p in written]
+                self.assertEqual([n for n in names if f'/{n}' not in listed], [])
+
     def age_setup(self, name, old):
         """Pretend an older kit wrote `old` into name: file bytes and recorded sha agree, kit_version is old."""
         link = self.repo / '.ws-start.json'
@@ -674,12 +702,17 @@ class StartTests(unittest.TestCase):
     def test_start_ends_with_a_recovery_line_naming_the_task(self):
         first = self.start('--yes')[1]; again = self.start('--yes')[1]
         task = core.task_list(core.find_root())[0]['id']
-        line = f'trust local hooks/MCP when asked; if a new session does not mention task {task}, run ws brief here and paste only the lines the assistant needs.'
+        recover = f'; if a new session does not mention task {task}, run ws brief here and paste only the lines the assistant needs.'
+        codex = 'trust the folder, type /hooks once, approve the entries, then open a new session'  # two new people opened Codex and nothing had loaded
+        line = f'Open this repo in Claude as usual and trust local hooks/MCP when asked. In Codex, {codex}{recover}'
         self.assertEqual(task, 'feature-synthetic')
         for output in (first, again):
             self.assertIn(line, output.splitlines()[-2])
             self.assertTrue(output.splitlines()[-1].startswith(f'Next: task {task} '))
         self.assertIn('Already set up', again)
+        for client, expected in (('codex', f'Open this repo in Codex, {codex}{recover}'),
+                                 ('claude', f'Open this repo in Claude as usual and trust local hooks/MCP when asked{recover}')):
+            self.start_ok('--undo'); self.assertEqual(self.start('--yes', '--assistants', client)[1].splitlines()[-2], expected)
 
     def test_partial_setup_names_the_failed_assistant_before_the_next_steps(self):
         self.start_ok('--yes')
@@ -767,6 +800,27 @@ class StartTests(unittest.TestCase):
         self.assertEqual(core.find_root(self.repo), alternative.resolve())
         self.assertEqual(sentinel.read_bytes(), b'Existing data!')
         self.assertEqual(sorted(p.name for p in old.iterdir()), ['keep.txt'])
+
+    def test_powershell_command_doubles_every_quotation_mark_that_powershell_reads(self):
+        with mock.patch.object(core, 'WINDOWS', True):
+            for mark in "'\u2018\u2019\u201a\u201b":
+                with self.subTest(mark=ascii(mark)):
+                    self.assertEqual(repo_module.setup_command(['ws', 'start', '--workspace', f'x{mark}; calc; {mark}']),
+                                     f"ws start --workspace 'x{mark * 2}; calc; {mark * 2}'")
+
+    @unittest.skipUnless(shutil.which('powershell') or shutil.which('pwsh'), 'needs PowerShell')
+    def test_powershell_itself_names_the_same_quotation_marks_and_reads_the_name_back(self):
+        name = "x'\u2018\u2019\u201a\u201b; calc; '\u2019"
+        with mock.patch.object(core, 'WINDOWS', True): quoted = repo_module.setup_command(['ws', 'start', '--workspace', name]).split(' --workspace ', 1)[1]
+        script = ("$g = [Management.Automation.Language.CodeGeneration]; $found = foreach ($i in 1..65535) "
+                  "{ if ($g::EscapeSingleQuotedStringContent([string][char]$i).Length -gt 1) { $i } }; "
+                  f"'marks=' + ($found -join ','); $name = {quoted}; 'name=' + (([char[]]$name | ForEach-Object {{ [int]$_ }}) -join ',')")
+        shell = shutil.which('powershell') or shutil.which('pwsh')
+        run = subprocess.run([shell, '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', base64.b64encode(script.encode('utf-16-le')).decode()],
+                             capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn('marks=39,8216,8217,8218,8219', run.stdout.split())
+        self.assertIn('name=' + ','.join(str(ord(c)) for c in name), run.stdout.split())
 
     def test_workspace_override_and_undo_preserves_modified_local_file(self):
         workspace = self.home / 'private memory'

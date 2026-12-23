@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Refuse MCP registry publication unless server.json names this project, this tag's version, and a version that is on PyPI."""
+import argparse
+import json
+import re
+import sys
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+NAME = 'io.github.Alenroyfeild/ai-dev-workspace'  # the registry compares it with the repository owner, letter case included
+PACKAGE = 'ai-dev-workspace'
+TAG = re.compile(r'v(\d+\.\d+\.\d+)\Z')
+
+
+def fetch(url):
+    with urlopen(Request(url, headers={'User-Agent': 'ai-dev-workspace-release-verify/1'}), timeout=30) as response:
+        return json.loads(response.read().decode('utf-8'))
+
+
+def verify(tag, path, fetch=fetch):
+    match = TAG.match(tag)
+    if not match:
+        raise ValueError('tag must be a final release vX.Y.Z')
+    version = match.group(1)
+    try:
+        entry = json.loads(Path(path).read_text(encoding='utf-8'))
+        packages = [(p['registryType'], p['identifier'], p['version']) for p in entry['packages']]
+        found = entry['name'], entry['version']
+    except (OSError, UnicodeError, ValueError, KeyError, TypeError) as exc:
+        raise ValueError('cannot read server.json') from exc
+    if found != (NAME, version) or packages != [('pypi', PACKAGE, version)]:
+        raise ValueError('server.json must name ' + NAME + ' and one PyPI package ' + PACKAGE + ', both with version ' + version)
+    try:
+        info = fetch('https://pypi.org/pypi/' + PACKAGE + '/' + version + '/json')['info']
+        published, text = info['version'], info['description']
+    except HTTPError as exc:
+        raise ValueError('PyPI has no version ' + version + ' yet; publish there first' if exc.code == 404 else 'PyPI answered ' + str(exc.code) + '; try again') from exc
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise ValueError('cannot read the version on PyPI; try again') from exc
+    if published != version:
+        raise ValueError('PyPI answered with version ' + str(published) + ', not ' + version)
+    if not re.search(r'mcp-name:\s*' + re.escape(NAME) + r'(?=\s|<|-->)', str(text)):
+        raise ValueError('the description on PyPI does not hold "mcp-name: ' + NAME + '"; the registry would refuse it')
+    return version
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('tag')
+    parser.add_argument('server_json', type=Path)
+    args = parser.parse_args()
+    try:
+        version = verify(args.tag, args.server_json)
+    except ValueError as exc:
+        print('Refusing publication: ' + str(exc), file=sys.stderr)
+        return 1
+    print('server.json and PyPI agree on ' + NAME + ' ' + version)
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

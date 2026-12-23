@@ -3,7 +3,7 @@
 Not ready to wire a repo? `ws demo` shows the save-and-resume loop offline in a sandbox it removes afterwards, and `ws start --dry-run` lists what setup would write without writing it.
 
 Run `ws start` inside the Git checkout. It previews each repo file it would write and
-only counts the private workspace files (`ws start --dry-run` lists them), asks once,
+only counts the private workspace files (`ws start --dry-run --diff` lists them), asks once,
 and stores memory in ~/.ai-dev-workspace/<repo-name>. Use
 `--workspace <dir>` to choose another external folder, or `--yes` for scripts.
 The current branch names the automatically claimed task. Run it again for status.

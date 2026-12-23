@@ -352,6 +352,7 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
     if not next_action:
         raise core.WsError('No saved next action; pass `--next "<exact next action>"` before running the check.')
     core.refuse_placeholder_next(core.plain_text(next_action))  # before anything runs
+    core.refuse_private_notes(next_action, notes, core.read_exact(core.existing_task_path(root, task_id)))
 
     log_ref = None
     repo = core._task_repo(root, task_id)
@@ -379,13 +380,14 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         hint = ' Pass the words unquoted after --.' if len(command) == 1 and any(c.isspace() for c in command[0]) else ''
         print(f'ws check: command did not start: {detail}; nothing ran and nothing was saved.{hint}', file=sys.stderr)
         return 127
-    note_values = dict(notes or {})
+    note_values, own_lines = dict(notes or {}), ''
     if code:
         detail = core.command_text(command)[:160]
         failure = f'Check failed with exit code {code}: {detail}'
         own = note_values.get('Failures', '').strip()  # the caller's own note stays, above the automatic entry
         if own.lower().rstrip('.') in ('none', 'none yet'): own = ''
         note_values['Failures'] = f'{own}\n{failure}' if own else failure
+        own_lines = failure  # a command may hold the word; its result is saved all the same
     status = 'in_progress'
     try:
         after = core.task_read(root, task_id, ['Next action', 'Evidence'])  # the check may have run long: use the task as it is now
@@ -408,7 +410,7 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         note_values['Evidence'] = '\n'.join(i for n, i in enumerate(lines) if n not in drop).strip('\n')
         if code == 0:
             status = 'done' if after['meta'].get('status') == 'done' else 'review'
-        saved = core.checkpoint(root, task_id, status, next_action, sha, worker, token, note_values)
+        saved = core.checkpoint(root, task_id, status, next_action, sha, worker, token, note_values, own_lines=f"{own_lines}\n{note_values['Evidence']}\n{next_action}")
         if code == 0:
             try: core.save_check_run(root, task_id, line, command)
             except (core.WsError, OSError, RuntimeError): pass  # no home folder or a read-only one: the check is saved, the brief then only reports it

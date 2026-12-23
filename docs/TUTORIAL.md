@@ -10,7 +10,7 @@ pipx install ai-dev-workspace
 
 Already installed? Skip reinstalling.
 
-*No pipx?* Follow [pipx installation instructions](https://pipx.pypa.io/stable/installation/) for your OS, or create a private environment in `~/.ws`. If `python3 -m venv` cannot create an environment, check your OS’s Python venv/ensurepip prerequisites or choose pipx. This stops without changing anything if `~/.ws` already exists. Add `~/.ws/bin` to your `PATH` after the command succeeds.
+*No pipx?* Follow [pipx installation instructions](https://pipx.pypa.io/stable/how-to/install-pipx.html) for your OS, or use the private Python environment below. If `python3 -m venv` fails, use pipx, or install the venv package of your system. The command stops without changing anything if `~/.ws` already exists. After the command succeeds, type `~/.ws/bin/ws` instead of `ws`, or add this line to `~/.zshrc` (bash: `~/.bashrc`) and open a new terminal: `export PATH="$HOME/.ws/bin:$PATH"`. For your own repository, go on with `ws start` in the [README](../README.md#quick-start); the rest of this page uses a demo.
 
 ```sh
 if [ -e ~/.ws ] || [ -L ~/.ws ]; then echo "Stop: ~/.ws already exists, so nothing was changed." >&2; false
@@ -34,7 +34,7 @@ Look for “Store totals as integer cents.” and “Write the storage tests.”
 
 ### Make a demo repo
 
-Now make a fresh demo repo in a new, unique folder (it never reuses or touches an existing one). The first line clears every inherited `GIT_` variable and `WS_ROOT`, in this terminal only; open a new terminal afterwards to get them back. The demo repo is created without your Git template, and the check after `git init` stops if the demo is not its own Git repo. The folder is made under your temp directory (`$TMPDIR`, else `/tmp`); if that directory is inside another Git checkout, the demo appears there as an untracked folder, so run this from a terminal whose temp directory is outside your projects:
+Now make a fresh demo repo in a new, unique folder (it never reuses or touches an existing one). The first line clears every inherited `GIT_` variable and `WS_ROOT`, in this terminal only; open a new terminal afterwards to get them back. The demo repo is created without your Git template, and the check after `git init` stops if the demo is not its own Git repo. The demo lives in your temp directory (`$TMPDIR`, else `/tmp`). That directory must be outside your Git projects, or the demo shows up in one of them as an untracked folder:
 
 ```sh
 unset WS_ROOT $(command env | LC_ALL=C command sed -n "s/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p") &&
@@ -58,7 +58,7 @@ The branch name becomes the task name. The marker in the demo's local Git metada
 
 ## 2. Connect the repo
 
-Choose **one** assistant for the first exercise (Codex below; substitute `claude` for Claude Code). Use the same shell and new repo from step 1. No existing memory is imported. `--no-import` is only about memory files: the hooks can still read local session transcripts, and the brief becomes part of your assistant session, so its provider receives it ([privacy and how to turn capture off](../README.md#privacy--safety)).
+Choose **one** assistant for the first exercise (Codex below; substitute `claude` for Claude Code). Use the same shell and new repo from step 1. `--no-import` skips your existing memory files. The hooks can still read local session transcripts, and your assistant's provider receives the brief ([privacy and how to turn capture off](../README.md#privacy--safety)).
 
 ```bash
 cd "${demo_dir:?do step 1 in this terminal first}" &&
@@ -66,7 +66,7 @@ cd "${demo_dir:?do step 1 in this terminal first}" &&
 ws start --assistants codex --no-import
 ```
 
-It previews local setup and asks once (`Apply this setup? [y/N]`). Enter declines. Stop unless the setup confirms the intended throwaway repo. Read the preview; use `ws start --diff --assistants codex --no-import` for full masked changes, or `ws start --dry-run --assistants codex --no-import` for a read-only preview. Trust only reviewed hooks in the assistant. The `Set up:` line names your actual private workspace and selected assistant. A configured client is not proof that a new session receives the brief. Paths, file counts and wording may vary with your settings and version.
+It previews local setup and asks once (`Apply this setup? [y/N]`). Enter declines. Stop unless the setup confirms the intended throwaway repo. Read the preview before you approve. To see the changed lines, use `ws start --diff --assistants codex --no-import`; to see only the plan, without the question, use `ws start --dry-run --assistants codex --no-import`. Trust only reviewed hooks in the assistant. The `Set up:` line names your actual private workspace and selected assistant. A configured client is not proof that a new session receives the brief. Paths, file counts and wording may vary with your settings and version.
 
 If setup reports `configured (CLI not found)` for an assistant, its repo files are in place but its executable was not found on PATH, so continue with the manual `ws` commands below.
 
@@ -118,7 +118,7 @@ ws checkpoint my-first-task --status in_progress \
 }
 ```
 
-`ws task show my-first-task` prints the whole record: front matter, then sections. These three matter here, and the dead end sits in its own:
+`ws task show my-first-task` prints your saved record. Check these three sections:
 
 ```text
 ## Next action
@@ -135,7 +135,7 @@ The "Do not redo" section is saved in the task, and the session-start brief belo
 
 ## 4. Session 2: what the next assistant sees
 
-Quit the assistant and open the same repo and branch in a fresh session. Ask what decision was saved, what was ruled out and which step comes next; check its first answer against the three facts above and expect the task name `my-first-task`. An approved, supported startup hook can supply those saved facts automatically; if any are missing, use `ws brief` below, share only the relevant lines, and use `ws doctor` to diagnose configuration. A successful manual brief alone is not proof the startup hook ran.
+Quit the assistant and open the same repo and branch in a fresh session. Ask what decision was saved, what was ruled out and which step comes next; check its first answer against the three facts above and expect the task name `my-first-task`. An approved, supported startup hook can supply those saved facts automatically; if one is missing, run `ws doctor`, then `ws brief` below, and share only the relevant lines. A brief that you print by hand is no proof that the startup hook ran.
 
 ```bash
 ws brief
@@ -215,7 +215,7 @@ ws start --undo
 Removed repo wiring; private memory kept at ~/.ai-dev-workspace/demo-app
 ```
 
-This removes unchanged managed repo wiring. If you want to reconnect later, use the exact commands printed after the undo; they name the saved workspace and selected assistants. Your memory stays in the folder that the `private memory kept at` line names for this run (`~/.ai-dev-workspace/demo-app` above, or the folder you passed with `--workspace`), and the demo repo stays in the folder that `Demo ready:` printed in step 1 (`$demo_dir`). `ws` wrote nothing else in your home folder. To delete that memory too, run `ws start --undo --delete-memory` instead of `ws start --undo`: it names the folder and its task count and asks `[y/N]` first. If you already ran the undo, run the reconnect commands it printed, then this one. The demo repo folder stays; you can delete it yourself, and only the one from this run. Leave any earlier demo workspace alone; if you are not sure a folder came from this run, keep it.
+This removes unchanged managed repo wiring. If you want to reconnect later, use the exact commands printed after the undo; they name the saved workspace and selected assistants. The line `private memory kept at` tells you where your saved memory stays. The demo repo stays in the folder that `Demo ready:` printed in step 1 (`$demo_dir`). `ws` wrote nothing else in your home folder. To delete that memory too, run `ws start --undo --delete-memory` instead of `ws start --undo`: it names the folder and its task count and asks `[y/N]` first. If you already ran the undo, run the reconnect commands it printed, then this one. The demo repo folder stays; you can delete it yourself, and only the one from this run. Leave any earlier demo workspace alone; if you are not sure a folder came from this run, keep it.
 
 ## Remove it
 

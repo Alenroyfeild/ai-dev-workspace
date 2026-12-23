@@ -6,30 +6,29 @@ Saving makes no background model calls. It also helps with switching assistants 
 [![PyPI version](https://img.shields.io/badge/pypi-v0.4.2-blue)](https://pypi.org/project/ai-dev-workspace/) [![CI](https://github.com/Alenroyfeild/ai-dev-workspace/actions/workflows/test.yml/badge.svg)](https://github.com/Alenroyfeild/ai-dev-workspace/actions) [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) <!-- Demo GIF -->
 
 ## Quick start
-**1. Look first, install nothing.** On macOS or Linux, with Python 3.9+, Git and [uv](https://docs.astral.sh/uv/getting-started/installation/):
-```bash
-uvx --from ai-dev-workspace ws demo
-```
-You have [pipx](https://pipx.pypa.io/stable/installation/) instead? `pipx run --spec ai-dev-workspace ws demo`. Look for “Store totals as integer cents.” and “Write the storage tests.” A fresh process reads both back, then the demo removes its workspace. No assistant starts. The download needs internet, and only the cache of uv or pipx keeps a copy. You can stop here.
-
-![Offline simulation, no live assistant: a decision saved under Claude Code shows up in the brief that Codex starts from (animation)](https://raw.githubusercontent.com/Alenroyfeild/ai-dev-workspace/main/docs/demo.gif)
-
-**2. Use it in your own repository.** A throwaway repository first, or neither pipx nor uv? The [tutorial](docs/TUTORIAL.md#1-install-and-make-a-demo-repo) has both. Install it once, with pipx or with `uv tool install ai-dev-workspace`:
+**1. Set it up in your own repository.** You need Python 3.9+ and Git. Install it once, with [pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html), `uv tool install ai-dev-workspace` or [Python alone](docs/TUTORIAL.md#1-install-and-make-a-demo-repo):
 ```bash
 pipx install ai-dev-workspace
 ```
-`command not found: ws`? Run `pipx ensurepath` (uv: `uv tool update-shell`) and open a new terminal. Then put your own path into the first line:
+`command not found: ws`? Run `pipx ensurepath` (uv: `uv tool update-shell`) and open a new terminal. Put your own path below; any folder of the repository works. `ws start` lists the files it will write for Claude Code and Codex and asks; Enter declines. Only one of them? Add `--assistants claude` or `--assistants codex`. The files stay out of your commits. The hooks also read local session transcripts, even with `--no-import`, and your assistant's provider receives the brief ([privacy](#privacy--safety)). If the path is wrong or setup fails, stop.
 ```bash
 cd path/to/your/repository &&
 ws start
 ```
-`ws start` sets up Claude Code and Codex: it lists the files it will write and asks; Enter declines. They stay out of your commits. It also makes and claims a task for your branch. If you decline, the path is wrong, or setup fails, stop here. `ws start --dry-run` only shows the plan, `--assistants claude` or `--assistants codex` picks one assistant, `--no-import` leaves your existing memory files alone, and `WS_OFFLINE=1` stops the network checks. The hooks also read local session transcripts, even with `--no-import`, and the brief becomes part of your assistant session, so its provider receives it ([privacy](#privacy--safety)).
-
-Only after setup confirms the intended repository, save a decision you actually made:
+**2. Save where you stop.** Only after setup confirms the intended repository, type this yourself (a chat that is already open may not be carried over): a decision you made, and in `--next` where you stopped and what comes next. `ws brief` shows what the next session gets:
 ```bash
-ws remember "<your actual decision>" && ws brief
+ws remember "<your actual decision>" &&
+ws checkpoint --status in_progress --next "<your actual next step>" && ws brief
 ```
-**3. Restart and check.** Save where you stop with `ws checkpoint --status in_progress --next "<your actual next step>"`. Then open a fresh session of your assistant on the same branch and ask what was decided and what comes next. In Codex, trust the folder first, type `/hooks` and approve the entries from `.codex/hooks.json`, then open a new session: until then nothing loads by itself. Trust only reviewed hooks; loading is best-effort. If the answer is missing, run `ws brief`, share only the relevant lines and follow the [startup diagnosis](docs/TUTORIAL.md#4-session-2-what-the-next-assistant-sees). A manual brief is recovery, not proof of automatic startup. **Did your first restart bring your notes back?** [Tell us](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) in one sentence, also if it worked. The form is public: no private names, no session text.
+**3. Open a fresh session** of your assistant on the same branch and ask what was decided and what comes next. **In Codex, trust the folder, type `/hooks`, approve the entries from `.codex/hooks.json` and open a new session:** until then nothing loads by itself. Trust only reviewed hooks. Answer missing? Run `ws brief`, share only the relevant lines and see the [startup diagnosis](docs/TUTORIAL.md#4-session-2-what-the-next-assistant-sees). **Did your first restart bring your notes back?** [Tell us](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) in one sentence, also if it worked. The form is public: no private names, no session text.
+
+**Only want to look first?** On macOS or Linux, with [uv](https://docs.astral.sh/uv/getting-started/installation/), this saves an example, reads it back and removes it. No permanent install, no assistant starts. With pipx it is `pipx run --spec ai-dev-workspace ws demo`:
+```bash
+uvx --from ai-dev-workspace ws demo
+```
+![Offline simulation, no live assistant: a decision saved under Claude Code shows up in the brief that Codex starts from (animation)](https://raw.githubusercontent.com/Alenroyfeild/ai-dev-workspace/main/docs/demo.gif)
+
+`ws start --dry-run` only shows the plan, `--no-import` leaves your existing memory files alone, `WS_OFFLINE=1` stops the network checks.
 More: [5-minute tutorial](docs/TUTORIAL.md) · [CLI commands](docs/COMMANDS.md) · [Advanced usage](docs/ADVANCED.md).
 
 ## The 5 commands
