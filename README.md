@@ -50,7 +50,7 @@ More: [Tutorial](docs/TUTORIAL.md) · [CLI commands](docs/COMMANDS.md) · [Advan
 | `ws start` | Set `ws` up in this repository; shows the plan and asks first |
 | `ws remember "<decision>"` | Save one decision or correction for this branch |
 | `ws checkpoint --status in_progress --next "<exact next step>"` | Save status and the exact next step |
-| `ws check -- <your test command>` | Run a test and save its result; if files change later, `ws brief` says so. Needs a saved next step |
+| `ws check -- <your test command>` | Run a test and save its result; if files change later, `ws brief` says so. Needs a next step: a saved one, or `--next "<exact next step>"` before the `--` |
 | `ws brief` | Print the saved decisions, next action, blockers and `Do not redo:` on demand |
 | `ws start --undo` | Remove the setup again; your notes are kept |
 
@@ -127,10 +127,6 @@ Local Git branch task → saved Markdown → bounded brief, on demand or via rev
 ## Experimental
 
 [Optional tools, previews and their limits](docs/EXPERIMENTAL.md). **Updating?** Upgrade the CLI with your original install method, preview `ws upgrade --dry-run` and approve, then refresh each connected repo with `ws start`. [Updating and checking versions](docs/UPGRADE-CHECK.md). Running assistants need a new session or reloaded MCP after changes.
-
-## Coming next
-
-Not available yet: one plugin manifest shared by all assistants (PLG3) and an MCP server inside the Codex plugin (PLG5). Both are parked; see the [roadmap](docs/ROADMAP.md) and [why](docs/INSTALL-BY-CLIENT.md#parked-plugin-experiments).
 
 ## Documentation
 
