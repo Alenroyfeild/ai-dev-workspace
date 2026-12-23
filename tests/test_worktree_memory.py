@@ -172,6 +172,14 @@ class SharedMemory(unittest.TestCase):
         old.mkdir()
         self.refuses_start(new)
 
+    def test_a_damaged_place_in_the_record_is_refused_in_words(self):
+        pay, _ = self.alone('pay', 'tax'); self.move(*pay)
+        link = pay[1] / '.ws-start.json'; record = json.loads(link.read_text(encoding='utf-8'))
+        for value in (5, True, ['x'], {}, None, '', 'relative/pay old', 'a\0b'):
+            with self.subTest(value=value):
+                link.write_text(json.dumps({**record, 'repo': value}), encoding='utf-8')
+                self.assertNotIn('Traceback', self.refuses_start(pay[1]))
+
     def test_start_adds_the_place_to_an_older_record(self):
         (old, _), = self.alone('pay'); link = old / '.ws-start.json'; new_style = link.read_bytes()
         self.without_place(old); before = link.read_bytes()

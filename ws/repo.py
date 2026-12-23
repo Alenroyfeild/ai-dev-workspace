@@ -113,7 +113,7 @@ def _belongs_elsewhere(repo, root, state):
     if not (repo / '.git').is_file(): return first + 'review .ws-start.json or undo this repo setup.'
     fresh = f'To begin with new notes here: `ws start --undo`, then `ws start`. The old notes stay in {root}.'
     old = state.get('repo')
-    if old and os.path.lexists(old):
+    if isinstance(old, str) and old and os.path.lexists(old):
         return first + f'nothing was changed. This worktree was set up at {old}, and something else is there now. {fresh}'
     return first + (f'nothing was changed. This worktree was set up in another place, and ws cannot tell which folder of {root} it was. '
                     'To keep its notes, move it back with `git worktree move`, run `ws start` there, then move it again and run `ws start` here. ' + fresh)
