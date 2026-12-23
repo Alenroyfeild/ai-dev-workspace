@@ -262,7 +262,11 @@ class StaleWatchlistTests(Base):
             self.assertEqual(core._MEMORY_INSTRUCTION_RE.sub('', f'x. {text} Saved handoff: y.'), 'x.  Saved handoff: y.')
 
     def test_private_handoff_line_is_not_quoted(self):
-        repo = self.fixture('prepared.json records lane amber.\nprepared.json holds hush-canary-one #private')
+        repo = self.fixture('prepared.json records lane amber.\nprepared.json holds hush-canary-one')
+        record = core.task_path(self.root, 'ST-1')  # no command saves a marked line any more: a person wrote the mark into the record
+        saved = record.read_text(encoding='utf-8')
+        self.assertIn('hush-canary-one', saved)
+        record.write_text(saved.replace('hush-canary-one', 'hush-canary-one #private'), encoding='utf-8')
         self.change(repo)
         text = next(l for l in core.brief(self.root, 'ST-1').splitlines() if l.startswith('Memory check:'))
         self.assertIn('changed since: prepared.json', text)

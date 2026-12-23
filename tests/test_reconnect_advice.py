@@ -99,7 +99,7 @@ class ReconnectAdviceTests(unittest.TestCase):
     def test_preview_warns_that_hooks_run_and_existing_file_changes(self):
         with mock.patch('builtins.input', return_value='n'):
             _, _, first = self.start('--assistants', 'claude')
-        self.assertIn('run automatically', first)
+        self.assertIn('the hooks run by themselves', first)
         self.assertIn('ws start --diff', first)
         self.setup_custom()
         path = self.repo / '.mcp.json'
