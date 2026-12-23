@@ -232,14 +232,14 @@ class StartTests(unittest.TestCase):
     def test_the_plan_names_each_file_once_and_only_diff_lists_the_private_files(self):
         """The list of about 30 long paths was the worst point of a new person: the repo files twice, then every private file."""
         listed = self.start('--dry-run', '--diff')[2]
-        self.assertIn(str(Path('vault/Templates/Task.md')), listed)
+        self.assertIn('vault/Templates/Task.md', listed)  # forward slashes on Windows too
         plan = self.start('--dry-run')[2]
         code, _, preview = self.start('--yes')
         self.assertEqual(code, 0)
         for text in (plan, preview):
             self.assertNotIn('Task.md', text)
             self.assertRegex(text, r'plus \d+ private workspace files \(ws start --dry-run --diff lists them\)')
-            self.assertIn(f'Preview: files in {self.repo.resolve()} ', text)  # a wrong folder must be seen before the answer
+            self.assertIn(f'Preview: files in {self.repo.resolve().as_posix()} ', text)  # a wrong folder must be seen before the answer
             for name in ('.ws-start.json', '.mcp.json', '.claude/settings.local.json'):
                 self.assertEqual(sum(name in row for row in text.splitlines()), 1, name)
         self.assertIn('.claude/rules/ai-dev-workspace.md', preview)
