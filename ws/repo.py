@@ -104,7 +104,8 @@ def _moved_worktree(repo, state, repos):
     then a workspace that lists one folder only is certain."""
     if not (repo / '.git').is_file() or Path(state['exclude']).resolve() != own_exclude(repo).resolve(): return ''
     old = state['repo'] if 'repo' in state else repos[0] if len(repos) == 1 else ''
-    return old if isinstance(old, str) and old in repos and not os.path.lexists(old) else ''
+    # A link at the old place that leads here (projects moved to another disk) is this same folder.
+    return old if isinstance(old, str) and old in repos and (not os.path.lexists(old) or core._same_folder(Path(old), repo)) else ''
 
 
 def _belongs_elsewhere(repo, root, state):

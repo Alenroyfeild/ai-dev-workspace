@@ -172,6 +172,20 @@ class SharedMemory(unittest.TestCase):
         old.mkdir()
         self.refuses_start(new)
 
+    def test_a_folder_that_is_a_link_to_its_new_place_is_still_the_same_worktree(self):
+        for older in (False, True):  # the projects went to another disk, and a link stayed behind
+            with self.subTest(older_record=older):
+                base = Path(self.tmp.name).resolve() / ('disk 0.5.0' if older else 'disk'); base.mkdir(); real = base / 'code'; real.mkdir()
+                main = real / 'main'; shutil.copytree(self.repo, main, symlinks=True); git(main, 'worktree', 'add', '-q', str(real / 'side'), '-b', 'pay')
+                self.ok(real / 'side', 'start', '--yes', '--no-import', '--workspace', str(base / 'notes')); self.ok(real / 'side', 'remember', 'Totals are integer cents')
+                if older: self.without_place(real / 'side')
+                try: real.rename(base / 'store'); real.symlink_to(base / 'store', target_is_directory=True)
+                except OSError: self.skipTest('no right to make links')
+                for turn in ('first', 'again'):
+                    self.ok(real / 'side', 'start', '--yes', '--no-import')
+                    self.assertIn('Totals are integer cents', self.ok(real / 'side', 'brief'), turn)
+                    self.assertIn('Totals are integer cents', self.ok(base / 'store/side', 'brief'), turn)
+
     def test_a_damaged_place_in_the_record_is_refused_in_words(self):
         pay, _ = self.alone('pay', 'tax'); self.move(*pay)
         link = pay[1] / '.ws-start.json'; record = json.loads(link.read_text(encoding='utf-8'))
