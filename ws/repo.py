@@ -422,7 +422,7 @@ def repair_plan(repo, root, state, clients, quiet):
         old, new = current(name), desired.get(name, restored(name))
         note = ' (new)' if old is None and new is not None else ' (removed)' if new is None else ' (unchanged)' if new == old else ''
         print('  ' + str(repo / name) + note, file=sys.stderr)
-        if name in desired and new != old: show_wiring(name, old or b'', new, quiet)
+        if name in desired and new != old: show_wiring(name, old or b'', new, quiet, root=root)
     if stops: print('Edited since ws wrote them, so the repair stops and keeps them: ' + ', '.join(stops), file=sys.stderr)
     if quiet: print(QUIET_HINT, file=sys.stderr)
 
@@ -1210,13 +1210,28 @@ def wiring_summary(name, old, new):
 QUIET_HINT = 'Full diff: ws start --diff (asks before applying), or ws start --dry-run (no writes).'
 
 
-def show_wiring(name, old, new, quiet, replaced=()):
+def show_wiring(name, old, new, quiet, replaced=(), root=None):
     if replaced:
         print(f'Local edits will be replaced in {name}: {"; ".join(replaced)}. Compare with ws start --diff before approving.', file=sys.stderr)
-    print(wiring_summary(name, old, new) if quiet else wiring_diff(name, old, new), file=sys.stderr)
+    print(wiring_summary(name, old, new) if quiet else wiring_diff(name, old, new, root), file=sys.stderr)
 
 
-def wiring_diff(name, old, new):
+def _own_commands(name, root):
+    """Each hook command ws itself writes into `name` for this root (today's and 0.4.1's form), with the text the preview shows."""
+    client, shown = CLIENT_OF.get(name), {}
+    if not client or root is None: return shown
+    for command in _strings(_generated_hooks(root, client, False)):
+        bare = core.MISSING_WS_GUARD.sub('', command)
+        parts = _ws_hook_parts(bare)
+        if not parts: continue
+        for line in (command, bare, core.command_line(parts), ' '.join([core.command_line(parts[:4]), *parts[4:]])):
+            shown[line] = line
+        if command.startswith(core._HOOK_PREFIX[0] + ' '):  # base64 cannot be reviewed: show what it runs
+            shown[command] = ' '.join(core._HOOK_PREFIX) + ' <runs: ' + core.command_line(parts) + '>'
+    return shown
+
+
+def wiring_diff(name, old, new, root=None):
     """A text preview, with path spelling changes labeled only when the whole file agrees."""
     old, new = old.decode('utf-8', errors='replace'), new.decode('utf-8', errors='replace')
     def canonical(text):
@@ -1228,7 +1243,8 @@ def wiring_diff(name, old, new):
             except (OSError, ValueError): return match[0]  # a command line, not a path: Python 3.9 on Windows refuses it
         return re.sub(r'"(?:[^"\\]|\\.)*"', resolve, text)
     label = '  (symlink-only path resolution)\n' if old != new and canonical(old) == canonical(new) else ''
-    return label + _mask_preview(''.join(difflib.unified_diff(_mask_lines(old, name), _mask_lines(new, name), fromfile=name, tofile=name, n=8)))
+    own = _own_commands(name, root)
+    return label + _mask_preview(''.join(difflib.unified_diff(_mask_lines(old, name, own), _mask_lines(new, name, own), fromfile=name, tofile=name, n=8)))
 
 
 _SECRET_KEY = re.compile(r'(?i)(key|token|secret|pass|auth|cred|cookie|session|bearer|header)')
@@ -1272,18 +1288,20 @@ def _owned_value(value):
     return ' '.join(p if _ws_token(p) else _EDITED for p in parts) + tail if parts else value
 
 
-def _mask_json(value, owned=False, key=''):
+def _mask_json(value, owned=False, key='', mine=None):
     """Deny by default: keys, numbers and booleans show; strings show only inside an entry ws wrote, never env/headers."""
     if isinstance(value, dict):
         own = owned or key == 'ai-dev-workspace' or bool(_WS_CMD.search(str(value.get('command', ''))))
         return {k: (_R if _SECRET_SUBTREE.search(k) and not isinstance(v, (dict, list)) else
-                    _mask_json(v, own and not _SECRET_SUBTREE.search(k), k) if isinstance(v, (dict, list)) else
-                    _mask_json(v, own and k in _OWNED_KEYS, k)) for k, v in value.items()}
+                    _mask_json(v, own and not _SECRET_SUBTREE.search(k), k, mine) if isinstance(v, (dict, list)) else
+                    _mask_json(v, own and k in _OWNED_KEYS, k, mine)) for k, v in value.items()}
     if isinstance(value, list):
-        out = [_mask_json(v, owned, key) for v in value]
+        out = [_mask_json(v, owned, key, mine) for v in value]
         for i in range(1, len(value)):  # ["--token", "X"]: the value after a secret flag
             if isinstance(value[i - 1], str) and _SECRET_FLAG.match(value[i - 1]): out[i] = _R
         return out
+    if mine and key == 'command' and isinstance(value, str) and value in mine:  # equal to the whole line ws writes, nothing added
+        return mine[value]
     if isinstance(value, str) and owned and key in ('command', 'args'):
         return _owned_value(value)
     if isinstance(value, str) and not (owned or key in _SAFE_KEYS):
@@ -1291,7 +1309,7 @@ def _mask_json(value, owned=False, key=''):
     return value
 
 
-def _mask_lines(text, name='x.toml'):
+def _mask_lines(text, name='x.toml', mine=None):
     """Preview lines, deny by default; the files on disk are untouched.
 
     JSON (even minified) is parsed and masked by structure. TOML lines show values only in the
@@ -1303,7 +1321,7 @@ def _mask_lines(text, name='x.toml'):
         except ValueError:
             parsed = None
         if isinstance(parsed, (dict, list)):
-            return (json.dumps(_mask_json(parsed), indent=2) + '\n').splitlines(True)
+            return (json.dumps(_mask_json(parsed, mine=mine), indent=2) + '\n').splitlines(True)
         return [_R + '\n'] if text.strip() else []  # unparseable JSON: show nothing of it
     if suffix != '.toml':
         return text.splitlines(True)  # instruction files ws writes: core.redact runs over the diff
@@ -1423,7 +1441,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
             print('  ' + str(target) + (' (new)' if name in new or not target.exists() else ''), file=sys.stderr)
             if name in HOOK_FILES and name in state['files'] and target.exists() and hashlib.sha256(old).hexdigest() != state['files'][name]['sha']:
                 print('User-edited hooks will be refreshed: ' + name, file=sys.stderr)
-            show_wiring(name, old, data, quiet, replaced_edits(name, state['files'].get(name), old, data))
+            show_wiring(name, old, data, quiet, replaced_edits(name, state['files'].get(name), old, data), root)
         for name in gone:
             if name in RETIRED and not path(repo, name).is_file() and not state['files'][name].get('before'): continue  # nothing to say or keep
             note = ('(ws entries removed)' if name not in RETIRED else '(you deleted it; it stays deleted)' if not path(repo, name).is_file()
@@ -1435,7 +1453,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
             original = base64.b64decode(entry['before']) if entry.get('before') else b''
             rest = stripped(name, old, original) if name in JSON_FILES else None
             data = _dump_json(rest, old) if rest is not None else original
-            show_wiring(name, old, data, quiet, replaced_edits(name, entry, old, data))
+            show_wiring(name, old, data, quiet, replaced_edits(name, entry, old, data), root)
             if name == 'CLAUDE.local.md' and b'@AGENTS.md' in old and _claude_skips_agents(repo, original):
                 print('Claude got AGENTS.md through this file, and your own CLAUDE.md or CLAUDE.local.md makes it skip AGENTS.md. To keep those rules, add the line @AGENTS.md to that file.', file=sys.stderr)
         if quiet: print(QUIET_HINT, file=sys.stderr)
@@ -1742,7 +1760,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
     for name in (LINK, *desired): print('  ' + str(repo / name), file=sys.stderr)
     if 'claude' in clients and CLAUDE_RULE not in desired: report_skipped(repo, CLAUDE_RULE, off_limits(repo, CLAUDE_RULE), root)
     for name, data in desired.items():
-        show_wiring(name, before[name] or b'', data, quiet)
+        show_wiring(name, before[name] or b'', data, quiet, root=root)
     if quiet: print(QUIET_HINT, file=sys.stderr)
     print('  ' + str(exclude) + ' (local exclusions)', file=sys.stderr)
     yours = [n for n, data in before.items() if data is not None]  # existing untracked files join the exclude block
