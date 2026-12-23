@@ -47,9 +47,9 @@ claude:  Picking up task APP-123 (fix login crash). Next action from the saved r
 
 The decision was captured from the conversation and the session-start brief brought it back.
 
-## Quick start (2 minutes)
+## Quick start
 
-Use the single [README demo and tutorial route](../README.md#quick-start) to try the published package first, then save and recover a decision in a disposable repo. Advanced installs and client-specific setup are in [SETUP.md](SETUP.md).
+The [README](../README.md#quick-start) sets `ws` up in your own repository and saves a decision and the next step; it also has an offline demo for a first look. The [tutorial](TUTORIAL.md) does the same in a disposable repo. Advanced installs and client-specific setup are in [SETUP.md](SETUP.md).
 
 ## What you get
 

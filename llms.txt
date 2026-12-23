@@ -37,7 +37,7 @@ Commands beyond the core list are Experimental and may change or be removed. Exp
 Labels in the release sections below are as published in that release; the current split between the 1.0 promise and Experimental is in the sections above.
 
 - The README has a text to paste into Claude Code, which then sets `ws` up and asks before it writes.
-- Every view names the newest `ws check` and says separately whether the last pass still matches your files; `ws needs-you` and `ws recap` name checks that are older than the code.
+- The brief, `ws resume` and the line at session start go by the newest `ws check`, and after a failure they say whether the last pass still matches your files; `ws recap`, and `ws needs-you` for the tasks it lists, name a check that failed or is older than the code.
 - A failed test is history, not a rejected approach: it no longer stands under `Do not redo`.
 - `ws check` keeps a next step that you saved in another terminal while it ran, and names the step that a save replaces (`replaced_next`).
 - The line at session start in Claude Code and Codex says whether the last check still counts, and `Memory NOT loaded:` when saved notes could not be read.

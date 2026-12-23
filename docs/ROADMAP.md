@@ -8,7 +8,7 @@ Compatibility claims stay limited to tested behavior; see the [client table](CLI
 See [the 0.5.0 changelog](../CHANGELOG.md#050-2026-12-28) for the full release and its limits.
 
 - [x] The README has a text to paste into Claude Code, which then sets `ws` up and asks before it writes.
-- [x] Every view names the newest `ws check` and says separately whether the last pass still matches your files; `ws needs-you` and `ws recap` name checks that are older than the code.
+- [x] The brief, `ws resume` and the line at session start go by the newest `ws check`, and after a failure they say whether the last pass still matches your files; `ws recap`, and `ws needs-you` for the tasks it lists, name a check that failed or is older than the code.
 - [x] A failed test is history, not a rejected approach: it no longer stands under `Do not redo`.
 - [x] `ws check` keeps a next step that you saved in another terminal while it ran, and names the step that a save replaces (`replaced_next`).
 - [x] The line at session start in Claude Code and Codex says whether the last check still counts, and `Memory NOT loaded:` when saved notes could not be read.
