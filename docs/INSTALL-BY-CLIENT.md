@@ -16,7 +16,8 @@ Already installed? Run `ws demo`. Installation needs internet; the demo runs off
 | **Codex** | Repo setup for MCP and hooks; optional [repo marketplace plugin](ADVANCED.md#codex-plugin-preview) for local Preview. | Plugin installation, skills and discovery of untrusted hooks were checked in a signed-out CLI environment. No live recovery through this plugin or bundled MCP. Review and trust the exact hooks in the supported client. The local plug-in is not a public directory listing. |
 | **Grok Build (formerly Cursor)** | [Repo wiring](OTHER-CLIENTS.md#grok-build-formerly-cursor) using the existing `cursor` adapter. | Fixture-tested only. A plugin manifest exists, but this project has no verified live install or official listing. |
 | **Google Antigravity** | [Repo wiring](SETUP.md) using the `antigravity` adapter. | Fixture-tested only. No native Workspace plugin or marketplace listing verified. |
-| **Gemini CLI / VS Code Copilot** | [Client setup](SETUP.md#client-compatibility), not a Workspace marketplace plugin. | Fixture-tested only. Keep Gemini CLI instructions for existing installations. |
+| **Gemini CLI** | [Client setup](SETUP.md#client-compatibility), not a Workspace marketplace plugin. | Fixture-tested only. Since 18 June 2026 Google keeps it only for company licenses and paid API keys; with another account use Antigravity ([details](OTHER-CLIENTS.md#gemini-cli)). |
+| **VS Code Copilot** | [Client setup](SETUP.md#client-compatibility), not a Workspace marketplace plugin. | Fixture-tested only, for the older Local sessions, which VS Code removes in February 2027. The Copilot runtime is not verified ([details](OTHER-CLIENTS.md#github-copilot-vs-code)). |
 | **Other MCP clients** | [Self-managed local stdio server](MCP.md). | MCP tools are not session-start hooks and do not implement automatic handoff. Review server access before enabling. |
 
 ## Repo marketplace commands (optional)

@@ -27,6 +27,8 @@ Recorded facts about Grok Build (checked 2026-12-18):
 
 ## GitHub Copilot (VS Code)
 
+This table is about the older *Local* sessions in VS Code. [VS Code's migration guide](https://code.visualstudio.com/docs/agent-customization/migrate-customizations) (checked 2026-12-23) says that Local is removed in February 2027 and the Copilot runtime takes its place, and it asks you to convert and test each hook. We have not tested the hooks of `ws` with the Copilot runtime.
+
 | Item | What ws does | Source |
 |---|---|---|
 | Rule file | `.github/copilot-instructions.md`: pointer to `AGENTS.md` plus the managed `current-task` block | `core.py` `NATIVE_FILES`; [Setup](SETUP.md) |
@@ -41,6 +43,8 @@ Copilot CLI: no setup of its own, but it can load hooks that `ws` wrote for othe
 
 ## Gemini CLI
 
+**Who can still use it:** since 18 June 2026 Gemini CLI no longer serves free, Google AI Pro and Google AI Ultra accounts. [Google's announcement](https://developers.googleblog.com/an-important-update-transitioning-gemini-cli-to-antigravity-cli/) (checked 2026-12-23) keeps it for Gemini Code Assist Standard and Enterprise licenses and for paid API keys. It sends everyone else to [Antigravity](#antigravity).
+
 | Item | What ws does | Source |
 |---|---|---|
 | Rule file | `GEMINI.md` pointer to `AGENTS.md` (existing files kept, proposal staged as `.ws-new`) | [Setup](SETUP.md) |
@@ -54,6 +58,8 @@ Copilot CLI: no setup of its own, but it can load hooks that `ws` wrote for othe
 Gemini CLI documents `BeforeTool` as an event that fires before a tool is invoked and can block it with `decision: "deny"` (or `"block"`) plus a required `reason`, or with exit code 2 (https://geminicli.com/docs/hooks/reference/, checked 2026-12-18).
 
 ## Antigravity
+
+Antigravity has its own hook and MCP files; it does not use `.gemini/settings.json` ([Google's migration guide](https://antigravity.google/docs/cli/gcli-migration/), checked 2026-12-23). `ws` writes the Antigravity files, but we have tested only the files, not a live session.
 
 | Item | What ws does | Source |
 |---|---|---|
