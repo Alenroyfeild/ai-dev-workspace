@@ -228,13 +228,19 @@ class StartTests(unittest.TestCase):
         self.assertRegex(full, r'(?m)^\+\s*"')
         self.assertFalse((self.repo / '.ws-start.json').exists())
 
-    def test_confirmed_start_summarizes_private_files_and_dry_run_lists_them(self):
-        listed = self.start('--dry-run')[2]
-        self.assertIn('vault/Templates/Task.md', listed)
+    def test_the_plan_names_each_file_once_and_only_diff_lists_the_private_files(self):
+        """The list of about 30 long paths was the worst point of a new person: the repo files twice, then every private file."""
+        listed = self.start('--dry-run', '--diff')[2]
+        self.assertIn(str(Path('vault/Templates/Task.md')), listed)
+        plan = self.start('--dry-run')[2]
         code, _, preview = self.start('--yes')
         self.assertEqual(code, 0)
-        self.assertNotIn('vault/Templates/Task.md', preview)
-        self.assertRegex(preview, r'plus \d+ private workspace files')
+        for text in (plan, preview):
+            self.assertNotIn('Task.md', text)
+            self.assertRegex(text, r'plus \d+ private workspace files \(ws start --dry-run --diff lists them\)')
+            self.assertIn(f'Preview: files in {self.repo.resolve()} ', text)  # a wrong folder must be seen before the answer
+            for name in ('.ws-start.json', '.mcp.json', '.claude/settings.local.json'):
+                self.assertEqual(sum(name in row for row in text.splitlines()), 1, name)
         self.assertIn('.claude/rules/ai-dev-workspace.md', preview)
     def age_setup(self, name, old):
         """Pretend an older kit wrote `old` into name: file bytes and recorded sha agree, kit_version is old."""
@@ -674,12 +680,17 @@ class StartTests(unittest.TestCase):
     def test_start_ends_with_a_recovery_line_naming_the_task(self):
         first = self.start('--yes')[1]; again = self.start('--yes')[1]
         task = core.task_list(core.find_root())[0]['id']
-        line = f'trust local hooks/MCP when asked; if a new session does not mention task {task}, run ws brief here and paste only the lines the assistant needs.'
+        recover = f'; if a new session does not mention task {task}, run ws brief here and paste only the lines the assistant needs.'
+        codex = 'type /hooks once, approve the entries, then open a new session'  # two new people opened Codex and nothing had loaded
+        line = f'Open this repo in Claude as usual and trust local hooks/MCP when asked. In Codex, {codex}{recover}'
         self.assertEqual(task, 'feature-synthetic')
         for output in (first, again):
             self.assertIn(line, output.splitlines()[-2])
             self.assertTrue(output.splitlines()[-1].startswith(f'Next: task {task} '))
         self.assertIn('Already set up', again)
+        for client, expected in (('codex', f'Open this repo in Codex, {codex}{recover}'),
+                                 ('claude', f'Open this repo in Claude as usual and trust local hooks/MCP when asked{recover}')):
+            self.start_ok('--undo'); self.assertEqual(self.start('--yes', '--assistants', client)[1].splitlines()[-2], expected)
 
     def test_partial_setup_names_the_failed_assistant_before_the_next_steps(self):
         self.start_ok('--yes')

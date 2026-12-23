@@ -1811,7 +1811,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
     if exclude.is_symlink(): raise core.WsError('Start refuses a symlinked Git exclude file. Replace it with a plain file, then rerun `ws start`.')
     block = ('\n# ws:start:' + core.digest_text(str(repo))[:12] + '\n' + '\n'.join('/' + n for n in (LINK, *desired, '.claude/worktrees/')) + '\n# /ws:start\n').encode()  # Claude Code's linked worktrees live under .claude/worktrees/
     before = {n: path(repo, n).read_bytes() if path(repo, n).exists() else None for n in desired}
-    print('Preview: local repo files (Git-excluded) and private workspace ' + str(root), file=sys.stderr)
+    print(f'Preview: files in {repo} (Git-excluded) and private workspace {root}', file=sys.stderr)
     if around := core.notes_in_git(root): print(core.notes_in_git_text(around), file=sys.stderr)
     if shared: print(f'Another worktree of this repository ({shared}) uses this workspace; this folder joins it and shares its memory.', file=sys.stderr)
     emptied = fresh and root.exists()  # a disconnected disk can leave an empty folder where saved memory was expected
@@ -1825,12 +1825,13 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
         which += ' For one only: ' + _rerun([one], workspace and root, memory_dir, no_import)
     print('Assistant files: ' + which, file=sys.stderr)
     if set(desired) & set(HOOK_FILES):
-        print('Local hooks can run automatically after approval in a supported assistant; review ws start --diff before applying.', file=sys.stderr)
-        print('They can also read the local session transcript before compaction and at stop, to save what sounds like a decision, marked unverified '
-              '(also with --no-import). What a brief shows goes to the provider of your assistant.', file=sys.stderr)
+        print('Once approved in the assistant, the hooks run by themselves. Before compaction and at stop they read the local session transcript, to save '
+              'what sounds like a decision, marked unverified (also with --no-import). What a brief shows goes to the provider of your assistant.', file=sys.stderr)
     if 'copilot' in clients: print('Copilot instructions are normally shared; these stay private for local VS Code. Cloud agents require a committed copy; ask before sharing.', file=sys.stderr)
     quiet = not diff
-    for name in (LINK, *desired): print('  ' + str(repo / name), file=sys.stderr)
+    if quiet: print(f'  {LINK}: the record of this setup', file=sys.stderr)
+    else:
+        for name in (LINK, *desired): print('  ' + str(repo / name), file=sys.stderr)
     if 'claude' in clients and CLAUDE_RULE not in desired: report_skipped(repo, CLAUDE_RULE, off_limits(repo, CLAUDE_RULE), root)
     for name, data in desired.items():
         show_wiring(name, before[name] or b'', data, quiet, root=root)
@@ -1840,10 +1841,10 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
     if yours: print('Hidden from git status until ws start --undo (already yours): ' + ', '.join(yours), file=sys.stderr)
     outside = {'.ws/lock', '.ws/claims/' + task + '.json', 'vault/Tasks/' + task + '.md'}
     if fresh: outside |= {p.relative_to(core.KIT / 'template').as_posix() for p in (core.KIT / 'template').rglob('*') if p.is_file()} - {'routing-presets.json'} | set(upgrade.skills()) | set(upgrade.pointer_files()) | {'workspace.json', 'routing.json', 'vault/Project/Codebase map.md'}
-    if dry_run:
+    if dry_run and diff:
         for name in sorted(outside): print('  ' + str(root / name), file=sys.stderr)
-    else:  # the private files are ws's own; --dry-run lists each one
-        print(f'  plus {len(outside)} private workspace files (ws start --dry-run lists them)', file=sys.stderr)
+    else:  # the private files are ws's own; --dry-run --diff lists each one
+        print(f'  plus {len(outside)} private workspace files (ws start --dry-run --diff lists them)', file=sys.stderr)
     # A repair hands on the rows its user approved; apply() writes their stored text and never reads the sources again.
     imports = approved if approved is not None else [] if no_import else memory_import.preview(repo, memory_dir, dry_run=dry_run)
     unset = 'nothing was set up' + (f'. To set up without importing, run `{_rerun(selected, workspace and root, None, True)}`' if imports else '')
