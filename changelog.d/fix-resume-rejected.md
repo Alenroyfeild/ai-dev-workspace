@@ -1,0 +1,1 @@
+Fixed: `ws resume` and the MCP brief also show what not to retry (`Do not redo:`), as the start text does; before, a session that read them could repeat a rejected approach. They say how many saved decisions did not fit and where to read them, and a full page no longer drops the line about an outdated check.

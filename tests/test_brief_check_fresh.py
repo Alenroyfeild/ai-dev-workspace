@@ -95,16 +95,20 @@ class BriefCheckFreshTests(Base):
                 self.assertIn('freshness unknown', self.lines()[0])
                 self.assertIn('freshness unknown', resume.build(self.root))
 
-    def test_resume_shows_line_and_budget_drops_it_whole(self):
+    def test_resume_shows_line_and_a_full_page_never_drops_it(self):
         repo = self.setup_task()
         self.commit(repo, 'b.py', 'v1\n')
-        self.assertIn('Last passing check: python -m unittest at', resume.build(self.root))
         full = resume.build(self.root)
-        self.assertIn('Last passing check', full)
-        with mock.patch.object(resume, 'MAX_CHARS', len(full) - 20):
-            out = resume.build(self.root)
-        self.assertNotIn('Last passing check', out)
-        self.assertLessEqual(len(out), len(full) - 20)
+        line = next(l for l in full.splitlines() if l.startswith('Last passing check: python -m unittest at'))
+        self.assertIn('rerun before relying on it', line)
+        for less in range(20, len(full), 20):
+            with mock.patch.object(resume, 'MAX_CHARS', len(full) - less):
+                try: out = resume.build(self.root)
+                except core.WsError: break  # no room for the page at all: it names the command for one section
+            self.assertLessEqual(len(out), len(full) - less)
+            self.assertTrue({line, 'Last passing check: rerun before relying on it.'} & set(out.splitlines()), out)
+        self.assertGreater(less, 20)
+        self.assertIn('Last passing check: rerun before relying on it.', out.splitlines())
 
     def test_brief_stays_in_word_budget(self):
         repo = self.setup_task()

@@ -4380,19 +4380,19 @@ def start_here(root, task_id):
     return '\n'.join(out) + '\n'
 
 
-def _dead_ends(sections, template):
-    """Approaches already tried and rejected, so the next session (any assistant) does not retry them."""
+def _dead_ends(sections, template, room=24):
+    """Approaches already tried and rejected, so the next session (any assistant) does not retry them, in at most `room` words."""
     bodies, lines = [], []
     for name in ('Do not redo', 'Failures'):
         body = _drop_captured(sections[name]).strip()
         if body and body != section(template, name).strip():
             bodies.append(body)
             lines += [l.strip().lstrip('-* ').strip() for l in body.splitlines() if l.strip()]
-    if sum(len(body.split()) for body in bodies) <= 24:
+    if sum(len(body.split()) for body in bodies) <= room:
         return _shown_dead_ends('\n\n'.join(bodies))
     kept, words = [], 0
     for line in lines:  # whole items only, so a dead end is never cut mid-sentence; one too long for the budget is counted
-        if words + len(line.split()) <= 24: kept.append(line); words += len(line.split())
+        if words + len(line.split()) <= room: kept.append(line); words += len(line.split())
     if not kept and lines: return f"{len(lines)} saved; read the task's Do not redo/Failures before retrying"
     more = len(lines) - len(kept)
     return '; '.join(kept) + (f' (+{more} more in the task\'s Do not redo/Failures)' if more else '')

@@ -43,6 +43,25 @@ def _latest(value, limit):
     return '… ' + ' '.join(selected)
 
 
+def _left_out(handoff, shown, where):
+    """How many saved decisions the shown part of the handoff does not hold, and where they are; '' when it holds all."""
+    lines = [' '.join(l.split()) for l in core.redact(core._drop_captured(handoff)).splitlines()]
+    here = f'; {shown.removeprefix("… ")};'
+    more = sum(l.startswith('Decision:') and f'; {l};' not in here for l in lines)
+    return f' (+{more} more decision{"s" * (more > 1)}: {where})' if more else ''
+
+
+def _rejected(safe):
+    """The approaches a session must not retry, as the start text has them but with more room; whole entries or their number."""
+    template = (core.KIT / 'template/vault/Templates/Task.md').read_text(encoding='utf-8')
+    sections = {name: core.section(safe, name) for name in ('Do not redo', 'Failures')}
+    for room in (60, 24, 0):
+        text = core._dead_ends(sections, template, room)
+        text = _clean('; '.join(core._list_items(text)) or text, 10 ** 6)
+        if len(text) <= 500: break
+    return text, _clean(core._dead_ends(sections, template, 0), 200)
+
+
 def _saved_action(action, meta):
     try: count = int(meta.get('checkpoint_count', 0))
     except (TypeError, ValueError): count = 0
@@ -210,6 +229,11 @@ def build(root, task_id=None, *, notices=None, mcp=False):
     fresh = core._check_freshness(root, task['id'], evidence)
     notice_text = _notice_text(notices, mcp)
     team = _team_context(root, safe_title, action, handoff)
+    rejected, rejected_short = _rejected(safe)
+    where = 'read_task tool, section Handoff' if mcp else f'ws task show {task["id"]} --section Handoff'
+    def handoff_line(room):
+        shown = _latest(handoff, room)
+        return f'Handoff: {"[includes unverified capture] " if "<!-- ws:captured:" in handoff else ""}{shown or "None"}{_left_out(handoff, shown, where)}'
     from . import closed_followup
     closed = closed_followup.recent(root, ignore_task=task['id']) if closed_followup.empty_branch(root, task, include_start=True) else None
     closed_lines = closed_followup.render(closed).splitlines()[1:] if closed else []  # drop its repeated safety line
@@ -217,8 +241,9 @@ def build(root, task_id=None, *, notices=None, mcp=False):
              f'State: {_clean(status, 30)}; {_clean(claim, 120) or "unclaimed"}'] + closed_lines + _standing(root, mcp=mcp) + [
              f'Next action: {_clean(action, 240) if saved_action else "Not saved yet"}',
              f'Blockers: {_clean(core.section(safe, "Blockers"), 240) or "None"}',
+             *([f'Do not redo: {rejected}'] if rejected else []),
              f'Last checkpoint: {checkpoint} (count {count})',
-             f'Handoff: {"[includes unverified capture] " if "<!-- ws:captured:" in handoff else ""}{_latest(handoff, 400) or "None"}',
+             handoff_line(400),
              f'Evidence: {_clean(evidence, 200) or "None"}',
              *([fresh] if fresh else []),
              'Matching lessons: ' + ('; '.join(_clean(lesson, 120) for lesson in lessons) or 'None'),
@@ -238,9 +263,6 @@ def build(root, task_id=None, *, notices=None, mcp=False):
     elif len(commands) < 2:
         lines.append('Checkpoint: exact command unavailable; review the saved next action first.')
     output = '\n'.join(lines)
-    if len(output) > MAX_CHARS and fresh:
-        lines.remove(fresh)  # optional line: drop it whole rather than overflow
-        output = '\n'.join(lines)
     if len(output) > MAX_CHARS:
         # Keep every field and exact executable commands; reduce optional detail first.
         for prefix in ('Handoff: ', 'Evidence: ', 'Matching lessons: ', 'Team context: ', 'Notices: '):
@@ -249,7 +271,7 @@ def build(root, task_id=None, *, notices=None, mcp=False):
                     value = line[len(prefix):]
                     suffix = refresh if prefix == 'Notices: ' else ''
                     if suffix and value.endswith(suffix): value = value[:-len(suffix)]
-                    lines[i] = prefix + _clean(value, 80) + suffix
+                    lines[i] = handoff_line(160) if prefix == 'Handoff: ' else prefix + _clean(value, 80) + suffix
                     break
             output = '\n'.join(lines)
             if len(output) <= MAX_CHARS: break
@@ -261,6 +283,12 @@ def build(root, task_id=None, *, notices=None, mcp=False):
             lines[at:at + len(closed_lines)] = replacement; closed_lines = replacement
             output = '\n'.join(lines)
             if len(output) <= MAX_CHARS: break
+    # What must not be repeated or trusted never goes without a word: first the pointer, then the short warning.
+    short = 'Last passing check: still current.' if fresh.endswith('still current.') else 'Last passing check: rerun before relying on it.'
+    for long, less in ((f'Do not redo: {rejected}', f'Do not redo: {rejected_short}'), (fresh, short)):
+        if len(output) > MAX_CHARS and long in lines and len(less) < len(long):
+            lines[lines.index(long)] = less
+            output = '\n'.join(lines)
     if len(output) > MAX_CHARS:
         raise core.WsError('Resume result exceeds its safety limit. ' + (
             'Use the read_task tool with the sections argument (for example "Next action") to read one section at a time.' if mcp
