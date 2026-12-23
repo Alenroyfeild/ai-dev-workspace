@@ -92,6 +92,11 @@ def checkpoint_commands(task_id, action, unsaved=False):
     return [f'ws checkpoint {ident} --status in_progress --next {rendered}', done]
 
 
+def command_lines(commands):
+    """The commands of `checkpoint_commands`, each named by when to run it; the last one always closes the task."""
+    return ['To save your place: ' + command for command in commands[:-1]] + ['When finished: ' + command for command in commands[-1:]]
+
+
 def _task(root, task_id):
     tasks = core.task_list(root)
     if task_id:
@@ -254,7 +259,7 @@ def build(root, task_id=None, *, notices=None, mcp=False):
                                    unsaved=meta.get('status') in OFFER_NEXT and not _saved_action(original_action, meta)) if eligible else []
     if mcp and not core.WINDOWS: commands = [_mcp_command(command) for command in commands]
     elif mcp: commands = [_mcp_command(command) if '--next' not in command or '<exact next step>' in command else 'checkpoint tool with the saved next action' for command in commands]
-    lines += ['Checkpoint: ' + command for command in commands]
+    lines += command_lines(commands)
     if not eligible:
         lines.append('Checkpoint: unavailable until the task conflict or claim is resolved.')
     elif meta.get('status') == 'done': pass  # a done task needs no in_progress command; the done line stands alone
@@ -309,7 +314,7 @@ def brief_with_commands(root, text):
     action, original = core.section(safe, 'Next action'), core.section(raw, 'Next action')
     commands = checkpoint_commands(task_id, original if _saved_action(action, meta) and action == original else '',
                                    unsaved=meta.get('status') in OFFER_NEXT and not _saved_action(original, meta))
-    suffix = ['Checkpoint: ' + command for command in commands]
+    suffix = command_lines(commands)
     lines = text.splitlines()
     def words(): return len(('\n'.join(lines + suffix)).split())
     removed_index = 0

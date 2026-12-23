@@ -21,11 +21,11 @@ class StartQuietTests(unittest.TestCase):
     def test_the_preview_names_the_assistants_that_were_chosen(self):
         code, _, err = self.start('--dry-run', '--no-import')
         self.assertEqual(code, 0, err)
-        self.assertIn('Assistant files: Claude and Codex by default', err)
+        self.assertIn('(Claude and Codex always, plus detected assistants)', err)
         code, _, err = self.start('--dry-run', '--no-import', '--assistants', 'claude')
         self.assertEqual(code, 0, err)
         self.assertIn('Assistant files: only for claude, as chosen with --assistants.', err)
-        self.assertNotIn('by default', err)
+        self.assertNotIn('always', err)
 
     def test_interactive_summary_and_full_diff_keep_confirmation_before_writes(self):
         for args, expect_diff in [((), False), (('--diff',), True)]:
@@ -63,11 +63,15 @@ class StartQuietTests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn('@@', err)
 
-    def test_dry_run_still_shows_full_diff(self):
-        code, out, err = self.start('--dry-run')
+    def test_a_dry_run_shows_every_changed_line_when_asked(self):
+        code, _, err = self.start('--dry-run')
+        self.assertEqual(code, 0, err)
+        self.assertNotIn('@@', err)
+        self.assertIn('ws start --dry-run --diff (no writes)', err)
+        code, _, err = self.start('--dry-run', '--diff')
         self.assertEqual(code, 0, err)
         self.assertIn('@@', err)
-        self.assertNotIn('Full diff:', err)
+        self.assertNotIn('Every changed line:', err)
 
 
 if __name__ == '__main__':

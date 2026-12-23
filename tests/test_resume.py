@@ -42,7 +42,7 @@ class ResumeTests(Base):
         # MCP names tools, not shell commands (#464); otherwise the same fields as the CLI.
         cli = [l.split(':', 1)[0] for l in result.stdout.rstrip('\n').splitlines()]
         self.assertEqual([l.split(':', 1)[0] for l in decoded.rstrip('\n').splitlines()], cli)
-        self.assertNotIn('ws ', '\n'.join(l for l in decoded.splitlines() if l.startswith(('Checkpoint:', 'Notices:'))))
+        self.assertNotIn('ws ', '\n'.join(l for l in decoded.splitlines() if l.startswith(('To save your place:', 'When finished:', 'Checkpoint:', 'Notices:'))))
         self.assertIn('checkpoint tool with {"id": "T-1", "status": "done"}', decoded)
         names = [item['name'] for item in server.handle(self.root,
             {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})['result']['tools']]
@@ -113,8 +113,8 @@ class ResumeTests(Base):
             with self.subTest(action=action[:12]):
                 core.checkpoint(self.root, 'T-1', 'done', action)
                 result = resume.build(self.root, 'T-1')
-                lines = [line for line in result.splitlines() if line.startswith('Checkpoint: ')]
-                self.assertEqual(lines, ['Checkpoint: ws checkpoint T-1 --status done'], result)
+                lines = [line for line in result.splitlines() if line.startswith(('To save your place: ', 'When finished: ', 'Checkpoint: '))]
+                self.assertEqual(lines, ['When finished: ws checkpoint T-1 --status done'], result)
                 self.assertNotIn('exact command unavailable', result)
                 self.assertNotIn('no next action saved yet', result)
 
@@ -136,8 +136,8 @@ class ResumeTests(Base):
         action = "Review the synthetic result; keep the user's quote."
         core.checkpoint(self.root, 'T-1', 'in_progress', action)
         result = resume.build(self.root, 'T-1')
-        command = next(line.removeprefix('Checkpoint: ') for line in result.splitlines()
-                       if line.startswith('Checkpoint: ws checkpoint T-1 --status in_progress'))
+        command = next(line.removeprefix('To save your place: ') for line in result.splitlines()
+                       if line.startswith('To save your place: ws checkpoint T-1 --status in_progress'))
         args = shlex.split(command)
         self.assertEqual(args[-1], action)
         saved = run_ws('--workspace-root', self.root, *args[1:])
@@ -178,8 +178,8 @@ class ResumeTests(Base):
         marker = self.root.parent / 'shell-injection-marker'
         action = 'Review $(touch ' + str(marker) + ') before proceeding.'
         core.checkpoint(self.root, 'T-1', 'in_progress', action)
-        line = next(line.removeprefix('Checkpoint: ') for line in resume.build(self.root, 'T-1').splitlines()
-                    if line.startswith('Checkpoint: ws checkpoint T-1 --status in_progress'))
+        line = next(line.removeprefix('To save your place: ') for line in resume.build(self.root, 'T-1').splitlines()
+                    if line.startswith('To save your place: ws checkpoint T-1 --status in_progress'))
         env = dict(os.environ, WS_ROOT=str(self.root), WS_OFFLINE='1', PATH=str(core.KIT / 'bin') + os.pathsep + os.environ['PATH'])
         result = subprocess.run(['/bin/sh', '-c', line], cwd=self.root, env=env, capture_output=True, text=True, timeout=15)
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -254,7 +254,7 @@ class ResumeTests(Base):
         from ws import resume
         claim = self.root / '.ws/claims/T-1.json'; claim.unlink()
         result = resume.build(self.root, 'T-1')
-        self.assertNotIn('Checkpoint: ws checkpoint', result)
+        self.assertNotIn('To save your place: ', result); self.assertNotIn('When finished: ', result)
         self.assertIn('claim', result.lower())
 
     def test_non_executable_control_characters_never_enter_ready_command(self):
@@ -328,8 +328,8 @@ class ResumeTests(Base):
     def test_done_checkpoint_line_executes_without_next_action(self):
         import shlex
         text = resume.build(self.root, 'T-1')
-        command = next(line.removeprefix('Checkpoint: ') for line in text.splitlines()
-                       if line == 'Checkpoint: ws checkpoint T-1 --status done')
+        command = next(line.removeprefix('When finished: ') for line in text.splitlines()
+                       if line == 'When finished: ws checkpoint T-1 --status done')
         result = run_ws('--workspace-root', self.root, *shlex.split(command)[1:])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(core.task_read(self.root, 'T-1', ['Next action'])['meta']['status'], 'done')
@@ -426,7 +426,7 @@ class ResumeTests(Base):
         core.task_new(self.root, 'T-2', 'Unstarted task')
         core.claim(self.root, 'T-2', 'synthetic')
         text = resume.build(self.root, 'T-2')
-        self.assertLess(text.index(placeholder), text.index('Checkpoint: ws checkpoint T-2 --status done'))
+        self.assertLess(text.index(placeholder), text.index('When finished: ws checkpoint T-2 --status done'))
         self.assertIn('no next action saved yet', text)
         mcp = resume.build(self.root, 'T-2', mcp=True)
         self.assertIn('checkpoint tool with {"id": "T-2", "status": "in_progress", "next": "<exact next step>"}', mcp)
@@ -447,7 +447,7 @@ class ResumeTests(Base):
                 outputs = [resume.build(self.root, 'T-2'), resume.build(self.root, 'T-2', mcp=True),
                            resume.brief_with_commands(self.root, 'Task T-2: Unstarted task\nNext action: Not saved yet.')]
                 for text in outputs:
-                    commands = [l for l in text.splitlines() if l.startswith('Checkpoint:') and 'no next action' not in l]
+                    commands = [l for l in text.splitlines() if l.startswith(('To save your place: ', 'When finished: '))]
                     self.assertEqual(any('in_progress' in l for l in commands), offered, text)
                     self.assertRegex(text, r'status.{1,5}done')
                 self.assertEqual('no next action saved yet' in outputs[0], status != 'done')  # a done task needs no next action
@@ -461,7 +461,7 @@ class ResumeTests(Base):
             self.assertIn('checkpoint tool with ' + json.dumps({'id': 'T-1', 'status': 'in_progress', 'next': action}), text)
         self.assertIn('the notices tool refreshes', text)
         self.assertIn('(suggested: see the notices tool; ask first)', text)
-        self.assertNotIn('ws ', '\n'.join(l for l in text.splitlines() if l.startswith(('Checkpoint:', 'Notices:'))))
+        self.assertNotIn('ws ', '\n'.join(l for l in text.splitlines() if l.startswith(('To save your place:', 'When finished:', 'Checkpoint:', 'Notices:'))))
 
     def test_full_brief_with_unverified_capture_keeps_checkpoint_commands(self):
         core.lesson_add(self.root, ' '.join(['alpha'] * 40), always=True)

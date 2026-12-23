@@ -68,7 +68,7 @@ class RefreshTests(unittest.TestCase):
         self.age_setup('.claude/rules/ai-dev-workspace.md', b'old fixture instruction\n')
         target = self.repo / '.claude/rules/ai-dev-workspace.md'
         before = target.read_bytes()
-        code, _, preview = self.start('--dry-run')
+        code, _, preview = self.start('--dry-run', '--diff')
         self.assertEqual(code, 0)
         self.assertIn('-old fixture instruction', preview)
         self.assertIn('+++ .claude/rules/ai-dev-workspace.md', preview)
@@ -85,7 +85,7 @@ class RefreshTests(unittest.TestCase):
         old = target.read_bytes().replace(json.dumps(str(root))[1:-1].encode(), json.dumps(str(alias))[1:-1].encode())
         self.assertNotEqual(old, target.read_bytes(), 'fixture did not contain the workspace path')
         self.age_setup('.codex/config.toml', old)
-        code, _, preview = self.start('--dry-run')
+        code, _, preview = self.start('--dry-run', '--diff')
         self.assertEqual(code, 0)
         self.assertIn('symlink-only path resolution', preview)
         self.assertEqual(target.read_bytes(), old)

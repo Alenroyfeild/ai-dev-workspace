@@ -209,7 +209,8 @@ class LongWorkspaceTests(unittest.TestCase):
         self.assertIsNotNone(marker, result.stdout)
         all_items = core.task_items(self.workspace, 'main')
         self.assertEqual(int(marker.group(1)), len(all_items) - len(lines) - 1)
-        commands = [l for l in result.stdout.splitlines() if l.startswith('Checkpoint: ')]
+        commands = [l for l in result.stdout.splitlines() if l.startswith(('To save your place: ', 'When finished: '))]
+        self.assertEqual(len(commands), 2, result.stdout)
         brief_words = len(result.stdout.split()) - sum(len(l.split()) for l in commands)
         self.assertLessEqual(brief_words, 194)  # the compact index keeps its own 194-word bound; commands come on top
         self.assertLess(len(result.stdout.split()), core.BRIEF_TOTAL_WORDS)
@@ -275,8 +276,8 @@ class LongWorkspaceTests(unittest.TestCase):
             'Explicit Handoff (saved task record): Decision: Keep the small record.\n'
             'Next action: Review the synthetic handoff before continuing.\nBlockers: None yet.\n'
             'Do not redo: Do not repeat the synthetic rejected step.\n'
-            + ''.join(f'Checkpoint: {line}\n' for line in resume.checkpoint_commands(  # platform quoting
-                'main', 'Review the synthetic handoff before continuing.')))
+            + ''.join(line + '\n' for line in resume.command_lines(resume.checkpoint_commands(  # platform quoting
+                'main', 'Review the synthetic handoff before continuing.'))))
 
     def test_index_never_exposes_private_items(self):
         path = self.workspace / 'vault/Tasks/main.md'

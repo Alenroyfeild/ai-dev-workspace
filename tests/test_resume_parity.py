@@ -98,6 +98,7 @@ class ResumeParityTests(Base):
         for fresh, short in (('Last passing check: npm test at 1234567, freshness unknown (another checkout); rerun before relying on it.', 'Last passing check: rerun before relying on it.'),
                              ('Last passing check: echo still current. at 1234567, the files now differ from the ones it tested; rerun before relying on it.', 'Last passing check: rerun before relying on it.'),
                              ('Last passing check: npm test at 1234567, still current.', 'Last passing check: still current.')):
+            self.assertEqual(page(fresh, short), 'whole')  # with room nothing is shortened
             fit = next(n for n in range(1, 13) if page(fresh, short, *[199] * n) == 'refused') - 1
             # The room for the short form is only a few characters wide, and where it lies depends on the length of the paths.
             seen = {page(fresh, short, *[199] * fit)} | {page(fresh, short, *[199] * fit, size) for size in range(1, 200, 9)}

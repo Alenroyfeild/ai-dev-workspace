@@ -135,7 +135,7 @@ The "Do not redo" section is saved in the task, and the session-start brief belo
 
 ## 4. Session 2: what the next assistant sees
 
-Quit the assistant and open the same repo and branch in a fresh session. Ask what decision was saved, what was ruled out and which step comes next; check its first answer against the three facts above and expect the task name `my-first-task`. Startup delivery is best-effort. If it misses them, use `ws doctor` to diagnose configuration and run the manual fallback below, sharing only the relevant lines. A successful manual brief alone is not proof the startup hook ran.
+Quit the assistant and open the same repo and branch in a fresh session. Ask what decision was saved, what was ruled out and which step comes next; check its first answer against the three facts above and expect the task name `my-first-task`. An approved, supported startup hook can supply those saved facts automatically; if any are missing, use `ws brief` below, share only the relevant lines, and use `ws doctor` to diagnose configuration. A successful manual brief alone is not proof the startup hook ran.
 
 ```bash
 ws brief
@@ -151,8 +151,8 @@ Explicit Handoff (saved task record): Decision: Use the retry wrapper, not raw r
 Next action: Add the retry test in tests/test_api.py
 Blockers: None yet.
 Do not redo: Raw requests were tried; they duplicate writes
-Checkpoint: ws checkpoint my-first-task --status in_progress --next 'Add the retry test in tests/test_api.py'
-Checkpoint: ws checkpoint my-first-task --status done
+To save your place: ws checkpoint my-first-task --status in_progress --next 'Add the retry test in tests/test_api.py'
+When finished: ws checkpoint my-first-task --status done
 ```
 
 The offline hook simulation also produces a one-line summary; this is not signed-in client evidence:

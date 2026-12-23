@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Mechanical edits for a release: RC mode folds changelog fragments and bumps versions;
---date mode dates the changelog and moves the published-version text.
+"""Mechanical edits for a release: RC mode folds changelog fragments, bumps versions and writes the release
+sections of the roadmap and llms files; --date mode dates them and moves the published-version text.
 
 Never commits, tags, pushes or publishes. See docs/MAINTAINING.md "Cutting a release".
 """
@@ -29,6 +29,10 @@ JSON_FILES = (('kit.json', 1), ('server.json', 2), ('.claude-plugin/plugin.json'
               ('.cursor-plugin/plugin.json', 1), ('.cursor-plugin/marketplace.json', 1))
 PACKAGING_TEMPLATES = (("packaging.package_version(version), '{v}')", 1), ("'ws {v}'", 1),
                        ("'Version: {v}\\n'", 2))
+
+
+SUMMARY = '<!-- summary: write 2-3 sentences -->'
+CHANGELOG_URL = 'https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/CHANGELOG.md'
 
 
 class PrepError(Exception):
@@ -81,12 +85,70 @@ def collect_fragments(root):
 
 
 def build_section(version, items):
-    parts = [f'## {version} (Unreleased)', '', '<!-- summary: write 2-3 sentences -->', '']
+    parts = [f'## {version} (Unreleased)', '', SUMMARY, '']
     for kind, heading in HEADINGS:
         bullets = [f'- {text}' for _, k, text in items if k == kind]
         if bullets:
             parts += [f'### {heading}', ''] + bullets + ['']
     return '\n'.join(parts) + '\n'
+
+
+def first_sentence(text):
+    """A change note up to the end of the sentence that holds its first command (or bold name), as the roadmap test asks."""
+    name = re.search(r'`[^`]+`', text) or re.search(r'\*\*[^*]+\*\*', text)
+    plain = re.sub(r'`[^`]*`|\([^()]*\)', lambda m: 'x' * len(m.group()), text)  # no sentence ends inside code or brackets
+    ends = [m.start() for m in re.finditer(r'(?<!e\.g)(?<!i\.e)[.;](?= |$)', plain) if m.start() >= (name.end() if name else 0)]
+    text = text[:ends[0]] if ends else text
+    return text[:1].upper() + text[1:] + '.'
+
+
+def release_lines(items):
+    """One line for each new or changed thing; the repairs only when there is nothing else."""
+    return [first_sentence(text) for kind in ('Added', 'Changed') for _, k, text in items if k == kind] or [
+        first_sentence(text) for _, _, text in items]
+
+
+def insert_before(text, pattern, section, label):
+    found = re.search(pattern, text)
+    if not found:
+        raise PrepError(f'{label}: no older release section to insert above')
+    return text[:found.start()] + section + text[found.start():]
+
+
+def changelog_anchor(version, state):
+    """The address GitHub gives the heading "## <version> (<state>)"."""
+    return re.sub(r'[^a-z0-9 -]', '', f'{version} {state}'.lower()).replace(' ', '-')
+
+
+def release_sections(root, version, items):
+    """The new section in the roadmap and in both llms files, above the one of the release before."""
+    lines = release_lines(items)
+    writes = {'docs/ROADMAP.md': insert_before(
+        read(root, 'docs/ROADMAP.md'), r'(?m)^## ',
+        f'## {version} (in release candidate)\n\nSee [the {version} changelog](../CHANGELOG.md#{changelog_anchor(version, "unreleased")}) '
+        'for the full release and its limits.\n\n' + ''.join(f'- [x] {line}\n' for line in lines) + '\n', 'docs/ROADMAP.md')}
+    for name in ('llms.txt', 'llms-full.txt'):
+        text = read(root, name)
+        about = re.search(r'(?m)^## Released in .*\n\n(Labels in .*\n\n)', text)  # each section starts with the same remark
+        writes[name] = insert_before(
+            text, r'(?m)^## Released in ', f'## Released in {release_label(version)}\n\n' + (about.group(1) if about else '')
+            + ''.join(f'- {line}\n' for line in lines) + f'- Full list: [CHANGELOG]({CHANGELOG_URL}).\n\n', name)
+    return writes
+
+
+def still_named(root, writes):
+    """Lines of the guides that name the version before this one: right in some places, old in others, so a person reads them."""
+    old = re.search(r"(?m)^PUBLISHED_VERSION = '([^']+)'", read(root, 'tests/test_published_docs.py')).group(1)
+    word, found = re.compile(rf'(?<![\d.]){re.escape(old)}(?!\d|\.\d)'), []
+    names = ['README.md', 'llms.txt', 'llms-full.txt'] + sorted(p.relative_to(root).as_posix() for p in (root / 'docs').rglob('*.md'))
+    for name in names:
+        released = name == 'docs/ROADMAP.md'
+        for number, line in enumerate((writes.get(name) or read(root, name)).splitlines(), 1):
+            if line.startswith('## ') and name != 'docs/ROADMAP.md':
+                released = line.startswith('## Released in ')  # the text about an older release stays as it was
+            if not released and word.search(line):
+                found.append(f'{name}:{number}')
+    return old, found
 
 
 def prepare_rc(root, version):
@@ -122,7 +184,9 @@ def prepare_rc(root, version):
         if moved != text:
             writes['docs/CLIENT-VERIFICATION.md'] = moved.replace(f'not repeated for {old_label}.',
                                                                   f'not repeated for {new_label}.')
-    notes = {rel: f'version {kit} -> {version}' for rel in writes}
+    sections = release_sections(root, version, items)
+    notes = {**{rel: f'version {kit} -> {version}' for rel in writes}, **{rel: f'section for {version}' for rel in sections}}
+    writes.update(sections)
     notes['CHANGELOG.md'] = f'{len(items)} fragments folded into ## {version} (Unreleased)'
     return writes, [path for path, _, _ in items], notes
 
@@ -155,8 +219,14 @@ def prepare_date(root, version, date):
     leftovers = sorted(p.name for p in (root / 'changelog.d').iterdir() if p.name != 'README.md')
     if leftovers:
         raise PrepError('changelog.d must hold only README.md; found ' + ', '.join(leftovers))
+    if SUMMARY in changelog:
+        raise PrepError(f'CHANGELOG.md: write the summary under "## {version} (Unreleased)" first; the update notice shows it')
     old_c, new_c = package_version(old), package_version(version)
     writes = {'CHANGELOG.md': changelog.replace(f'## {version} (Unreleased)', f'## {version} ({date})', 1)}
+    roadmap = replace_exact(read(root, 'docs/ROADMAP.md'), f'## {version} (in release candidate)', f'## {version} (released)', 1,
+                            'docs/ROADMAP.md')
+    writes['docs/ROADMAP.md'] = replace_exact(roadmap, '#' + changelog_anchor(version, 'unreleased'), '#' + changelog_anchor(version, date), 1,
+                                              'docs/ROADMAP.md')
     readme = replace_exact(read(root, 'README.md'), f'v{old} on PyPI', f'v{version} on PyPI', 1, 'README.md')
     writes['README.md'] = replace_exact(readme, f'/badge/pypi-v{old_c}-blue', f'/badge/pypi-v{new_c}-blue', 1,
                                         'README.md')
@@ -172,6 +242,7 @@ def prepare_date(root, version, date):
         tests, f"PUBLISHED_VERSION = '{old}'", f"PUBLISHED_VERSION = '{version}'", 1, 'tests/test_published_docs.py')
     notes = {rel: f'published text {old_c} -> {new_c}' for rel in writes}
     notes['CHANGELOG.md'] = f'## {version} (Unreleased) -> ## {version} ({date})'
+    notes['docs/ROADMAP.md'] = f'## {version} (in release candidate) -> (released)'
     return writes, [], notes
 
 
@@ -187,9 +258,9 @@ def manual_steps(version):
         'absolute links (tests/test_release_sync.py, tests/test_changelog_fragments.py).',
         f'Save the record corpus under tests/fixtures/records/v{version}/ per docs/UPGRADE-CHECK.md '
         '(tests/test_release_sync.py, tests/test_record_corpus.py).',
-        f'Add "## Released in {label}" to README.md, llms.txt and llms-full.txt and name every backticked '
-        '`ws` command from New in README (tests/test_release_sync.py).',
-        'Update docs/ROADMAP.md "Available in the beta" (tests/test_release_sync.py).',
+        f'Read and shorten the lines under "## Released in {label}" in llms.txt and llms-full.txt and under '
+        f'"## {version}" in docs/ROADMAP.md: they are the first sentence of each change note.',
+        'Name every backticked `ws` command from New in README.md (tests/test_release_sync.py).',
         f'Read the text under "## {label} release coverage" in docs/CLIENT-VERIFICATION.md (only the heading '
         'and "not repeated for" are moved for you; tests/test_release_sync.py).',
         f'Label preview features "Preview in {label}" in docs/SETUP.md and docs/DISCOVERY.md where this release '
@@ -209,7 +280,7 @@ def after_tag_steps(version):
         '(rewrites docs/video/README.md and docs/TUTORIAL.md).',
         'Only after a live plugin check: update the "Live-checked on" labels in README.md, llms.txt, '
         'llms-full.txt and docs/CLIENT-VERIFICATION.md.',
-        'For a final release: drop beta wording and move shipped items in docs/ROADMAP.md, then copy '
+        'For a final release: drop beta wording, take shipped items out of "Next" in docs/ROADMAP.md, then copy '
         'README.md, llms.txt, llms-full.txt and the changed docs to main (docs/MAINTAINING.md step 11).',
     ]
 
@@ -252,12 +323,17 @@ def main(argv=None):
     except (PrepError, OSError, KeyError, ValueError) as error:
         print(f'release-prep: {error}', file=sys.stderr)
         return 1
+    old, named = still_named(root, writes) if args.date else ('', [])
     apply_changes(root, writes, removals, args.dry_run)
     print('Dry run, nothing written. Would change:' if args.dry_run else 'Changed files:')
     for rel in writes:
         print(f'  {rel}  ({notes[rel]})' if args.dry_run else f'  {rel}')
     for path in removals:
         print(f'  {path.relative_to(root).as_posix()} (deleted)')
+    if named:
+        print(f'\nLines that still name {old} (read each one: "since {old}" stays, "newer than {old}" does not):')
+        for place in named:
+            print('  ' + place)
     if args.date:
         print('\nNext: review the diff and open the dating PR (docs/MAINTAINING.md step 2).')
     print('\nManual steps that remain:')

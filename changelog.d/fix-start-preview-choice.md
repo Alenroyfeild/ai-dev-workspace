@@ -1,0 +1,1 @@
+Changed: the preview of `ws start` names the assistants that it sets up, says which of them is not on this computer and how to take only one, and says before you agree that the hooks can read the local session transcript.

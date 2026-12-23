@@ -2216,6 +2216,19 @@ def refuse_placeholder_next(next_action):
         raise WsError('Pass the real next step: the next action cannot be only the hint placeholder.')
 
 
+def _replaced_next(before, after):
+    """What a save takes out of the record with the old next step: for its reply, so that nothing goes without a word."""
+    kept = lambda text: _drop_captured(strip_private(text))  # the whole record first: a private part can begin above the heading
+    flat = lambda text: ' '.join(redact(kept(text)).split())
+    old, count = flat(section(kept(before), 'Next action')), parse_meta(before).get('checkpoint_count')
+    if not old or old in flat(after) or old == BRANCH_NEXT or not count and old == flat(section((KIT / 'template/vault/Templates/Task.md').read_text(encoding='utf-8'), 'Next action')): return {}
+    named = {'replaced_next': old if len(old) <= 600 else old[:599] + '…'}
+    if re.search(r'[.;!?]\s+\S', old):  # more than a step: often a decision or a dead end stands in it
+        named['replaced_hint'] = ('That text is no longer in the record. Save again what still holds: `ws remember "<decision>"`, '
+                                  'or `--note "Do not redo=<what failed and why>"` with `ws checkpoint`.')
+    return named
+
+
 def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=None, token=None, notes=None):
     status = status_aliases(root).get(status.strip().lower(), status.strip().lower())
     if status not in STATUSES:
@@ -2224,7 +2237,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
     refuse_placeholder_next(next_action)
     if status != 'done' and not next_action.strip():
         raise WsError('Next action is required: pass next (CLI: --next) with exactly what the next person or AI should do (optional for done).')
-    if not task_id and not sole_local_claim(root): _adopt_branch_task(root)  # before the lock: it takes the lock itself
+    if not task_id and not _saving_claim(root): _adopt_branch_task(root)  # before the lock: it takes the lock itself
     with lock(root):
         if not task_id:
             open_tasks = _default_branch_open(root)
@@ -2233,7 +2246,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
         task_id = claimed_task_id(root, task_id, 'pass the ID: `ws checkpoint <id> --status ... --next ...`')
         worker, token = _claim_defaults(root, task_id, worker, token)
         path = existing_task_path(root, task_id)
-        text = read_exact(path)
+        text = before = read_exact(path)
         if conflicted(text): raise WsError(conflict_hint(task_id))
         meta = parse_meta(text)
         if meta.get('claimed_by') and (worker != meta['claimed_by'] or token != meta.get('claim_token')):
@@ -2276,7 +2289,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
         from . import closed_followup
         closed_followup.checkpointed(root, task_id, parse_meta(text))
         refresh_native(root, locked=True)
-    result = {'task': task_id, 'status': status, 'sha': digest_text(text)}
+    result = {'task': task_id, 'status': status, 'sha': digest_text(text), **_replaced_next(before, text)}
     if nonce: result['closing_nonce'] = nonce
     if status == 'done' and (warning := ' '.join(w for w in (_unmet_criteria_warning(task_id, text), _stale_check_warning(root, task_id, text)) if w)): result['warning'] = warning
     from . import team_auto
@@ -2306,7 +2319,7 @@ NEW_TASK_STEP = '`ws task list` to see task IDs, or `ws task new <id> "<title>"`
 
 def claimed_task_id(root, task_id=None, how='pass --task <id>'):
     """The given task ID, else the one claimed task; the error says how to get an ID (`how` is the command's own form)."""
-    task_id = task_id or sole_local_claim(root)
+    task_id = task_id or _saving_claim(root)
     if not task_id:
         if hint := unlisted_hint(root, how): raise WsError(hint)
         several = _local_claims_here(root)
@@ -2315,6 +2328,21 @@ def claimed_task_id(root, task_id=None, how='pass --task <id>'):
             raise WsError(f'No single claimed task: this branch has {len(several)} claimed tasks ({", ".join(several[:5])}); choose one ({how}).')
         raise WsError(f'No single claimed task. Run {NEW_TASK_STEP}, then `ws claim <id>` (or {how}).')
     return task_id
+
+
+def _saving_claim(root):
+    """The claim a save without an ID goes to: the only one, or the only one holding work; '' when ambiguous."""
+    claims = _local_claims_here(root)
+    if len(claims) < 2: return claims[0] if claims else ''
+    if _default_branch_open(root): return ''  # the briefs differ or show none there: the person chooses
+    worked = _holding_work(root, [t for t in task_list(root) if t['id'] in claims])
+    return worked[0]['id'] if len(worked) == 1 else ''
+
+
+def _holding_work(root, tasks):
+    """`tasks` without done ones and setup's untouched branch task: what a brief and a save choose among."""
+    from . import closed_followup
+    return [t for t in tasks if t['status'] != 'done' and not closed_followup.empty_branch(root, t, include_start=True)]
 
 
 def _adopt_branch_task(root):
@@ -2415,7 +2443,7 @@ def remember(root, text, task_id=None, replaces=None):
     decision = re.sub(r'^decision:\s*', '', decision, flags=re.I)  # the Handoff line adds the prefix itself
     if not decision:
         raise WsError('Nothing to save: say the decision, e.g. ws remember "use Postgres, not SQLite".')
-    if not task_id and not sole_local_claim(root): _adopt_branch_task(root)  # before the lock: it takes the lock itself
+    if not task_id and not _saving_claim(root): _adopt_branch_task(root)  # before the lock: it takes the lock itself
     with lock(root):
         task_id = claimed_task_id(root, task_id)
         path = task_path(root, task_id)
@@ -3558,7 +3586,7 @@ def session_task(root, cwd=None, *, session_id=None, client=None, anew=False):
         selected = sole_local_claim(root)
         return selected if selected in {t['id'] for t in open_tasks} else None
     if len(matches) > 1:
-        established = [task for task in matches if task not in shells]
+        established = _holding_work(root, matches)
         if len(established) == 1 and session_local_claim(root, established[0]['id']):
             return established[0]['id']
         raise WsError('Multiple tasks match this branch; choose one explicitly before continuing.')
@@ -4230,12 +4258,20 @@ def _place_done_when(text, fields, room):
 
 def _quote_imitations(value):
     """Saved text of several lines, for example a pasted brief: a line in it that starts like ours about the last check or about
-    memory that was not loaded is quoted, also behind a list sign, a number or bold and in lower case, so that no saved text speaks in our name."""
+    memory that was not loaded is quoted, so that no saved text speaks in our name. Whole words are compared, in any case, without a list
+    sign, number, single letter ("a)", "[x]") or Markdown around them; `last_passing_check = 1` is code and stays."""
     from . import start_line
     lines = value.splitlines(True)
     if len(lines) < 2: return value  # it stands behind its label
-    ours = tuple(text.casefold() for text in (CHECK_FRESH, CHECK_AGAIN.split(',')[0], start_line.NOT_LOADED.strip(), start_line.PARTLY.strip()))
-    return ''.join('> ' + line if re.sub(r'^(?:\d+[.)] |[^\w>])+', '', ' '.join(line.split())).casefold().startswith(ours) else line for line in lines)
+    def words(text):
+        text = re.sub(r'^(?:[\W_]|\d+(?=[\W_])|[a-z](?=[).\]]))+', '', re.sub(r'[\u00ad\u200b-\u200f\u2060-\u2064\ufeff]', '', text.casefold()))
+        return [found for word in text.split() if (found := re.findall(r'[^\W_]+', word))]
+    def ours(line):
+        said = words(line)
+        return any(len(said) >= len(own) and all(''.join(a) == ''.join(b) for a, b in zip(said, own[:-1]))
+                   and ''.join(own[-1]) in (''.join(said[len(own) - 1]), said[len(own) - 1][0]) for own in starts)
+    starts = [words(text) for text in (CHECK_FRESH, CHECK_AGAIN.split(',')[0], start_line.NOT_LOADED, start_line.PARTLY)]
+    return ''.join('> ' + line if ours(line) and not line.lstrip().startswith('>') else line for line in lines)
 
 
 def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, items=None):
@@ -4492,9 +4528,10 @@ def current_task(root):
     others = [t for t in tasks if t['claimed_by'] and t['status'] != 'done' and t['id'] not in own_ids and not elsewhere(t['id'], meta(t))]
     own = [t for t in own if _on_current_branch(root, t, elsewhere, meta(t))]
     bound = [t for t in own if t['branch']]
-    if len(bound) > 1:  # several claims on the branch: the person chooses (setup's untouched branch task is none)
-        from . import closed_followup
-        if sum(not closed_followup.empty_branch(root, t, include_start=True) for t in bound) > 1: return None, others
+    if len(bound) > 1:  # the one holding work wins; with several the person chooses
+        worked = _holding_work(root, bound)
+        if len(worked) > 1: return None, others
+        if worked: return worked[0], others
     mine = [t for t in active if t['id'] in own_ids]
     if mine or own:
         task = next((t for t in own if t['branch'] and t['branch'] == _task_git(root, t['id'], 'symbolic-ref', '--quiet', '--short', 'HEAD').strip()), (mine or own)[0])
@@ -4747,7 +4784,7 @@ def _brief_once(root, task_id=None, hint=False):
     if len(lessons) > 3: fields.append(('Lessons:', f'{len(lessons) - 3} more (ws lesson search)', 8))
     from . import resume
     # The hook appends the checkpoint commands, which repeat the next action: keep brief plus commands under the total.
-    commands = ' '.join('Checkpoint: ' + c for c in resume.checkpoint_commands(task['id'], next_action if saved_next else '', unsaved=task['status'] in resume.OFFER_NEXT and not saved_next and not hidden_next))
+    commands = ' '.join(resume.command_lines(resume.checkpoint_commands(task['id'], next_action if saved_next else '', unsaved=task['status'] in resume.OFFER_NEXT and not saved_next and not hidden_next)))
     most = BRIEF_TOTAL_WORDS - len(commands.split())
     finished = lambda *parts: _place_done_when('\n'.join(filter(None, parts)), fields, most - 1)
     if len(handoff.split()) > 75 and len(task_items(root, task['id'])) >= 2:
@@ -5741,7 +5778,8 @@ def status(root):
 
 
 def _has_app(name):
-    return any(Path(base, f'{name}.app').exists() for base in ('/Applications', Path.home() / 'Applications'))
+    # os.path.exists: a folder this account may not read counts as not found (Path.exists raises there on Python 3.9)
+    return any(os.path.exists(os.path.join(base, f'{name}.app')) for base in ('/Applications', Path.home() / 'Applications'))
 
 
 def requirement_status(manifest):
