@@ -3290,6 +3290,12 @@ def unclear_tree(effect, more=''):
             f'Set it to the full path, or run {without}{more}.')
 
 
+def _git_accepts(folder):
+    """False only when Git itself says that this folder, which holds `.git`, is no repository; True when Git cannot be asked."""
+    try: return subprocess.run(['git', '-C', str(folder), 'rev-parse', '--git-dir'], capture_output=True, timeout=git_timeout()).returncode == 0
+    except (OSError, subprocess.SubprocessError): return True
+
+
 def unlisted_hint(root, how=''):
     """What to tell someone in a folder `_unproven` refused; '' elsewhere."""
     found = _unproven(root)
@@ -3308,6 +3314,8 @@ def unlisted_hint(root, how=''):
         return (f'HEAD is detached in {folder}, {UNPICKED}. Claimed tasks of this repository: {ids}. '
                 f'Create a branch here (`git switch -c <name>`) and run `ws start`, or {named}: `ws resume <ID>`.')
     if hint := unread_hint(root, how): return hint  # a task is saved for this very folder: `ws start` here is not the way out
+    if not _git_accepts(folder):
+        return f'Git does not accept the `.git` in {folder} as a repository, {UNPICKED}. `git -C {shlex.quote(str(folder))} status` says why; or {named}.'
     start = '`unset WS_ROOT`, then `ws start`' if os.environ.get('WS_ROOT') else '`ws start`'
     return UNLISTED.format(root=root, start=start, how=how and f' ({how})')
 

@@ -33,6 +33,23 @@ class ForeignTaskNoteTests(Base):
         path = self.root / 'workspace.json'
         config = json.loads(path.read_text()); config['repos'] = [str(r) for r in repos]; path.write_text(json.dumps(config))
 
+    def test_a_git_folder_that_git_does_not_accept_is_not_called_a_repository(self):
+        above = self.root.parent / f'{self.root.name}-above'; (above / '.git').mkdir(parents=True); self.addCleanup(shutil.rmtree, above, True)
+        for folder in (above, above / 'sub'):
+            folder.mkdir(exist_ok=True)
+            with self.subTest(folder=folder.name):
+                before = self.saved()
+                code, out, err = self.ws(folder, 'remember', 'Totals are cents')
+                self.assertEqual(code, 2, out + err)
+                self.assertIn(f'Git does not accept the `.git` in {above.resolve()}', err)
+                self.assertIn('no task was picked and nothing was read or saved', err)
+                self.assertNotIn('This Git repository', err)
+                self.assertNotIn('ws start', err)  # it would stop here too
+                self.assertEqual(self.saved(), before)
+        with mock.patch.dict(os.environ, PATH=str(above)):  # without Git nobody can tell: the sentence of before
+            os.chdir(self.z)
+            self.assertIn('This Git repository is not in the workspace', core.unlisted_hint(self.root))
+
     def setUp(self):
         super().setUp()
         self.addCleanup(os.chdir, os.getcwd())
