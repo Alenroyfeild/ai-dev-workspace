@@ -1839,8 +1839,8 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
     print('  ' + str(exclude) + ' (local exclusions)', file=sys.stderr)
     yours = [n for n, data in before.items() if data is not None]  # existing untracked files join the exclude block
     if yours: print('Hidden from git status until ws start --undo (already yours): ' + ', '.join(yours), file=sys.stderr)
-    outside = {'.ws/lock', '.ws/claims/' + task + '.json', 'vault/Tasks/' + task + '.md'}
-    if fresh: outside |= {p.relative_to(core.KIT / 'template').as_posix() for p in (core.KIT / 'template').rglob('*') if p.is_file()} - {'routing-presets.json'} | set(upgrade.skills()) | set(upgrade.pointer_files()) | {'workspace.json', 'routing.json', 'vault/Project/Codebase map.md'}
+    outside = {'workspace.json', '.ws/lock', core.LINKED, '.ws/claims/' + task + '.json', 'vault/Tasks/' + task + '.md'}
+    if fresh: outside |= {p.relative_to(core.KIT / 'template').as_posix() for p in (core.KIT / 'template').rglob('*') if p.is_file()} - {'routing-presets.json'} | set(upgrade.skills()) | set(upgrade.pointer_files()) | {'routing.json', 'vault/Project/Codebase map.md'}
     if dry_run and diff:
         for name in sorted(outside): print('  ' + str(root / name), file=sys.stderr)
     else:  # the private files are ws's own; --dry-run --diff lists each one

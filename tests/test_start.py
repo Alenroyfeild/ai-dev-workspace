@@ -243,6 +243,27 @@ class StartTests(unittest.TestCase):
             for name in ('.ws-start.json', '.mcp.json', '.claude/settings.local.json'):
                 self.assertEqual(sum(name in row for row in text.splitlines()), 1, name)
         self.assertIn('.claude/rules/ai-dev-workspace.md', preview)
+
+    def test_the_full_list_names_every_file_that_setup_writes(self):
+        files = lambda *tops: {p: p.read_bytes() for top in tops if top.exists() for p in top.rglob('*') if p.is_file()}
+        memory = self.home / '.ai-dev-workspace/repo'
+        for workspace in ('new', 'existing'):
+            with self.subTest(workspace=workspace):
+                if workspace == 'existing':  # a second worktree joins the workspace of the first one
+                    second = Path(self.tmp.name) / 'second'
+                    subprocess.run(['git', 'worktree', 'add', '-q', '-b', 'feature/second', str(second)], cwd=self.repo, check=True)
+                    self.repo = second; os.chdir(second)
+                options = ('--no-import', '--workspace', str(memory))
+                before = files(self.repo, memory)
+                listed = self.start_ok('--dry-run', '--diff', *options)[2]
+                self.assertEqual(files(self.repo, memory), before)
+                self.start_ok('--yes', *options)
+                after = files(self.repo, memory)
+                written = [p for p in after if before.get(p) != after[p]]
+                self.assertIn(memory / core.LINKED, written)
+                names = [p.relative_to(memory if p.is_relative_to(memory) else self.repo).as_posix() for p in written]
+                self.assertEqual([n for n in names if f'/{n}' not in listed], [])
+
     def age_setup(self, name, old):
         """Pretend an older kit wrote `old` into name: file bytes and recorded sha agree, kit_version is old."""
         link = self.repo / '.ws-start.json'
