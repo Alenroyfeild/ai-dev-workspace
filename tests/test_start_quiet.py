@@ -18,6 +18,15 @@ class StartQuietTests(unittest.TestCase):
         self.assertIn('ws start --diff', err)
         self.assertLess(len(err), 3000)
 
+    def test_the_preview_names_the_assistants_that_were_chosen(self):
+        code, _, err = self.start('--dry-run', '--no-import')
+        self.assertEqual(code, 0, err)
+        self.assertIn('Assistant files: Claude and Codex by default', err)
+        code, _, err = self.start('--dry-run', '--no-import', '--assistants', 'claude')
+        self.assertEqual(code, 0, err)
+        self.assertIn('Assistant files: only for claude, as chosen with --assistants.', err)
+        self.assertNotIn('by default', err)
+
     def test_interactive_summary_and_full_diff_keep_confirmation_before_writes(self):
         for args, expect_diff in [((), False), (('--diff',), True)]:
             with self.subTest(args=args), mock.patch('builtins.input', return_value='n') as ask:
