@@ -318,7 +318,7 @@ class DoneWhenTests(Setup):
             path.write_text(core.set_section(text, 'Handoff', core.section(text, 'Handoff') + '\n' + ' '.join(['prose'] * 60)), encoding='utf-8')
         shown = set()
         for step, blocker, decisions, size, rules in ((31, 40, 5, 26, (14, 17)), (43, 20, 3, 26, (8, 20)), (27, 20, 4, 19, (24, 25)),
-                                                      (31, 37, 3, 12, (14, 14, 14)), (40, 40, 3, 20, (30, 28)), (30, 38, 2, 24, (17, 17, 17))):
+                                                      (31, 37, 3, 12, (14, 14, 14)), (38, 40, 3, 20, (30, 28)), (30, 38, 2, 24, (17, 17, 17))):
             for extra in (None, others):
                 with self.subTest(step=step, rules=rules, more=bool(extra)):
                     plain, text = self.with_and_without_a_point(step, blocker, decisions, size, rules, extra=extra)

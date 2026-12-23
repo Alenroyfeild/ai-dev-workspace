@@ -29,7 +29,7 @@ Only after setup confirms the intended repository, save a decision you actually 
 ```bash
 ws remember "<your actual decision>" && ws brief
 ```
-**3. Restart and check.** Save where you stop with `ws checkpoint --status in_progress --next "<your actual next step>"`. Then open a fresh session of your assistant on the same branch and ask what was decided and what comes next. In Codex, trust the folder first, type `/hooks` and approve the entries from `.codex/hooks.json`, then open a new session: until then nothing loads by itself. Trust only reviewed hooks; loading is best-effort. If the answer is missing, run `ws brief`, share only the relevant lines and follow the [startup diagnosis](docs/TUTORIAL.md#4-session-2-what-the-next-assistant-sees). A manual brief is recovery, not proof of automatic startup.
+**3. Restart and check.** Save where you stop with `ws checkpoint --status in_progress --next "<your actual next step>"`. Then open a fresh session of your assistant on the same branch and ask what was decided and what comes next. In Codex, trust the folder first, type `/hooks` and approve the entries from `.codex/hooks.json`, then open a new session: until then nothing loads by itself. Trust only reviewed hooks; loading is best-effort. If the answer is missing, run `ws brief`, share only the relevant lines and follow the [startup diagnosis](docs/TUTORIAL.md#4-session-2-what-the-next-assistant-sees). A manual brief is recovery, not proof of automatic startup. **Did your first restart bring your notes back?** [Tell us](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) in one sentence, also if it worked. The form is public: no private names, no session text.
 More: [5-minute tutorial](docs/TUTORIAL.md) · [CLI commands](docs/COMMANDS.md) · [Advanced usage](docs/ADVANCED.md).
 
 ## The 5 commands
@@ -56,7 +56,7 @@ Method, costs and limits: [handoff vs plain Markdown](docs/MEASUREMENTS.md#hando
 
 Cursor, Copilot (VS Code), Gemini CLI and Antigravity are fixture-tested: CI checks the hook and config files `ws` writes for them, but no live session is on record yet. Linux and Windows: CI only. Tried one of them? Tell us through [How did it go?](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml), even when it worked. Details: [Experimental features](docs/EXPERIMENTAL.md) and [client verification](docs/CLIENT-VERIFICATION.md).
 
-**Did your first restart recover the decision and next step?** [Tell us](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) in one sentence, even if it worked. The form is public: leave out private repo names and session text. Other installs: [Setup guide](docs/SETUP.md).
+Other installs: [Setup guide](docs/SETUP.md).
 
 ## Plugin and videos
 
