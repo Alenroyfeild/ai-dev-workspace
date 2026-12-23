@@ -5551,7 +5551,7 @@ def validate(root):
         meta = parse_meta(text)
         kb = len(text.encode('utf-8')) / 1024
         if kb > budget_kb:
-            warnings.append(f'{path.name}: task record is {kb:.0f} KB, over the {budget_kb:g} KB budget (workspace.json task_record_max_kb); agents re-read it every session. Run `ws task split-log {path.stem} --dry-run` to preview, then `ws task split-log {path.stem}`.')
+            warnings.append(f'{path.name}: task record is {kb:.0f} KB, over the {budget_kb:g} KB budget (workspace.json task_record_max_kb); agents re-read it every session. Run `ws task split-log {shlex.quote(path.stem)} --dry-run` to preview, then `ws task split-log {path.stem}`.')
         if meta.get('id') != path.stem:
             errors.append(f'{path.name}: id must equal the file name')
         raw_status = meta.get('status', '')
