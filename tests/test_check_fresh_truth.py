@@ -170,16 +170,44 @@ class CheckFreshTruthTests(Base):
         self.assertIn('freshness unknown (files changed while it ran)', line)
         self.assertNotIn('still current', line)
 
-    WRITES = "import pathlib, sys, time; d = pathlib.Path('__pycache__'); d.mkdir(exist_ok=True); (d / 'a.pyc').write_text(str(time.time_ns())); sys.exit(int(sys.argv[1]))"
+    WRITES = "import pathlib, sys, time; d = pathlib.Path('made'); d.mkdir(exist_ok=True); (d / 'a.bin').write_text(str(time.time_ns())); sys.exit(int(sys.argv[1]))"
 
     def test_a_passing_run_that_changed_files_says_so_at_once(self):
         result = self.check(sys.executable, '-c', self.WRITES, '0')
         self.assertEqual(result.stderr.count('files changed while this command ran'), 1, result.stderr)
         self.assertIn('.gitignore', result.stderr)
         self.assertNotIn('files changed', result.stdout + self.evidence())
-        self.write('.gitignore', '__pycache__/\n')  # what the sentence asks for
+        self.write('.gitignore', 'made/\n')  # what the sentence asks for
         result = self.check(sys.executable, '-c', self.WRITES, '0')
         self.assertNotIn('files changed', result.stderr)
+        self.assertIn('still current', self.one())
+
+    CACHE = "import pathlib, sys, time; d = pathlib.Path(sys.argv[1]); d.mkdir(parents=True, exist_ok=True); (d / sys.argv[2]).write_text(str(time.time_ns()))"
+
+    def test_the_cache_that_python_writes_is_not_code_that_changed(self):
+        for folder, name in (('__pycache__', 'state.cpython-314.pyc'), ('pkg/sub/__pycache__', 'a.cpython-39-pytest-8.4.1.pyc'), ('__pycache__', 'b.cpython-314.pyc.4373120')):
+            with self.subTest(folder=folder, name=name):
+                self.assertNotIn('files changed', self.check(sys.executable, '-c', self.CACHE, folder, name).stderr)
+                self.assertIn('still current', self.one())
+                (self.repo / folder / name).write_text('made again by another Python')
+                self.assertIn('still current', self.one())
+        self.write('state.txt', 'new\n')
+        self.assertIn('the files now differ from the ones it tested', self.assert_not_current(self.one()))
+
+    def test_what_only_looks_like_that_cache_still_counts(self):
+        for folder, name in (('.', 'state.pyc'), ('made', 'a.pyc'), ('__pycache__', 'fixture.json'), ('__pycache__/deep', 'a.pyc'), ('my__pycache__', 'a.pyc'), ('__pycache__', 'a.pyc.txt')):
+            with self.subTest(folder=folder, name=name):
+                self.assertIn('files changed', self.check(sys.executable, '-c', self.CACHE, folder, name).stderr)
+        (self.repo / '__pycache__/kept.pyc').write_text('1'); self.git('add', '-f', '__pycache__/kept.pyc'); self.git('commit', '-qm', 'a cache file that Git tracks')
+        self.check(*self.reads('old')); self.assertIn('still current', self.one())
+        (self.repo / '__pycache__/kept.pyc').write_text('2')
+        self.assert_not_current(self.one())
+
+    def test_a_record_that_still_counted_the_cache_asks_for_one_more_run(self):
+        (self.repo / '__pycache__').mkdir(); (self.repo / '__pycache__/state.cpython-314.pyc').write_text('1')
+        with mock.patch('ws.core._python_cache', return_value=False): self.check_here('old')  # as 0.5.0 recorded it
+        self.assert_not_current(self.one())
+        self.check(*self.reads('old'))
         self.assertIn('still current', self.one())
 
     def changed_note(self, code):

@@ -3857,11 +3857,20 @@ def own_names(root, top):
     return names
 
 
+_PYTHON_CACHE_RE = re.compile(rb'(?:.*/)?__pycache__/[^/]+\.pyc(?:\.\d+)?', re.S)  # with a number at the end while Python writes it
+
+
+def _python_cache(name):
+    """True for the bytecode that Python writes by itself: it follows from the source, and Python does not load it from there without the source."""
+    return bool(_PYTHON_CACHE_RE.fullmatch(name))
+
+
 def tree_fingerprint(root, repo, budget=4, why=None, seen=None):
     """Versioned snapshot of raw visible file bytes; never stage files or write Git objects.
 
     Git supplies paths and index types, not file contents. Gitlinks, unresolved
     entries, unsupported filesystem types, and incomplete scans are unknown.
+    Python's own cache counts only where Git tracks it.
     When `why` is a list, the short reason for an unknown result is appended to it.
     When `seen` is a dict, it receives each file: name -> (tracked by Git, state).
     """
@@ -3899,7 +3908,7 @@ def tree_fingerprint(root, repo, budget=4, why=None, seen=None):
                 return unknown('unmerged file' if stage != b'0' else 'nested repo or submodule')
             names.add(name)
         tracked = frozenset(names)
-        names.update(n for n in inventory('--others', '--exclude-standard') if included(n))
+        names.update(n for n in inventory('--others', '--exclude-standard') if included(n) and not _python_cache(n))
         digest = hashlib.sha256(b'ws raw files v1')
         total = 0
         parents = set()

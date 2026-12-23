@@ -1,0 +1,1 @@
+Changed: The cache that Python writes itself (`__pycache__/*.pyc`) no longer counts as a changed file, unless Git tracks it. Before, the first `ws check` in a Python project without a matching `.gitignore` could not say later whether the result still counts. A check that 0.5.0 recorded with such files asks for one more run.
