@@ -257,7 +257,7 @@ class DoneWhenTests(Setup):
 
     def test_the_information_only_label_never_takes_the_place_of_a_decision(self):
         real = core._check_freshness
-        plain = lambda *a, **k: real(*a, **k).replace(' (information only)', '').replace('rerun it first', 'rerun before relying on it')
+        plain = lambda *a, **k: real(*a, **k).replace(' (information only)', '').replace('not verified now', 'rerun before relying on it')
         for sizes in ((43, 40, 3, 18, (29,)), (37, 35, 4, 14, (29, 22)), (44, 5, 4, 16, (20,))):
             with self.subTest(sizes):
                 case = type(self)(); case.setUp(); self.addCleanup(case.doCleanups)
