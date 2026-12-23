@@ -9,7 +9,7 @@ from unittest import mock
 
 from test_ws import Base
 from testutil import isolate_home
-from ws import core
+from ws import core, resume
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -230,6 +230,43 @@ class DoneWhenTests(Setup):
         before = kept()
         for n in range(3): core.task_criteria(self.root, 'CF-1', 'add', f'point number {n} is checked by hand')
         self.assertEqual(kept(), before)
+
+    def crowd(self, step, blocker, decisions, size, rules=()):
+        words = lambda n, name: ' '.join(f'{name}{i}' for i in range(n))
+        for n, length in enumerate(rules): core.lesson_add(self.root, words(length, f'rule{n}x'), always=True)
+        core.checkpoint(self.root, 'CF-1', 'in_progress', words(step, 'step'), notes={'Blockers': words(blocker, 'block')})
+        for n in range(decisions): core.remember(self.root, f'We decided PLAN{n}: ' + words(size - 3, f'd{n}x') + '.')
+        return lambda text: [n for n in range(decisions) if f'PLAN{n}:' in text]
+
+    def test_a_crowded_brief_keeps_the_point_whole_and_every_decision(self):
+        for sizes in ((31, 40, 5, 26, (14, 17)), (43, 20, 3, 26, (8, 20)), (27, 20, 4, 19, (24, 25))):
+            with self.subTest(sizes):
+                case = type(self)(); case.setUp(); self.addCleanup(case.doCleanups)
+                kept = case.crowd(*sizes); before = kept(case.brief())
+                core.task_criteria(case.root, 'CF-1', 'add', 'the totals match the bank statement of the month')
+                text = case.brief()
+                self.assertIn('Done when: 1 of 1 open. Next: "the totals match the bank statement of the month"', text.splitlines())
+                self.assertEqual(kept(text), before)
+
+    def test_at_the_word_limit_the_count_stands_alone(self):
+        self.crowd(40, 40, 3, 20, (30, 28))
+        core.task_criteria(self.root, 'CF-1', 'add', 'the totals match the bank statement of the month')
+        text = self.brief()
+        self.assertLess(len(resume.brief_with_commands(self.root, text).split()), 280)
+        self.assertIn('Done when: 1 of 1 open.', text.splitlines())
+
+    def test_the_information_only_label_never_takes_the_place_of_a_decision(self):
+        real = core._check_freshness
+        plain = lambda *a, **k: real(*a, **k).replace(' (information only)', '').replace('rerun it first', 'rerun before relying on it')
+        for sizes in ((43, 40, 3, 18, (29,)), (37, 35, 4, 14, (29, 22)), (44, 5, 4, 16, (20,))):
+            with self.subTest(sizes):
+                case = type(self)(); case.setUp(); self.addCleanup(case.doCleanups)
+                case.check(sys.executable, '-c', 'pass'); (case.repo / 'a.py').write_text('v2\n')
+                core._check_run_file(case.root, 'CF-1').unlink()
+                kept = case.crowd(*sizes); text = case.brief()
+                self.assertIn('(information only)', text)
+                with mock.patch.object(core, '_check_freshness', plain): bare = case.brief()
+                self.assertEqual((kept(text), len(text.split())), (kept(bare), len(bare.split())))
 
     def test_private_text_around_the_section_stays_hidden(self):
         path = core.task_path(self.root, 'CF-1')

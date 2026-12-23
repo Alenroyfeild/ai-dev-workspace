@@ -3808,7 +3808,8 @@ def _check_again(root, task_id, record, stale, later_fail=False):
         ran_here = False
     if ran_here and not later_fail and command.isprintable() and redact(strip_private(command)) == command and len(first.split()) <= 30:
         return first
-    return stale.replace(f'{CHECK_FRESH}:', CHECK_INFO, 1)
+    # As many words as without the label, so it never takes the place of a decision in a full brief.
+    return '; rerun it first'.join(stale.replace(f'{CHECK_FRESH}:', CHECK_INFO, 1).rsplit('; rerun before relying on it', 1))
 
 
 def _check_freshness(root, task_id, evidence, ignore_workspace=False, suggest=False):
@@ -4059,7 +4060,7 @@ def _clip_chars(line, limit):
     return line[:end].rstrip() + ' […] ' + line[start:].lstrip()
 
 
-def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, items=None):
+def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, items=None, done_when=False):
     verbatim, items = verbatim or {}, items or {}
     bounded, remaining = [], budget
     fields = sorted(fields, key=lambda f: f[0].endswith('team notes:'))  # stable: that hint goes last, so it drops first
@@ -4067,7 +4068,7 @@ def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, i
     for index, (prefix, value, limit) in enumerate(fields):
         if value and (prefix in _BRIEF_PRIORITY or value == PLAN_WARNING):
             pending[index] = len(prefix.split()) + min(limit, len(value.split()))
-        elif not prefix and value.startswith((CHECK_FRESH, CHECK_AGAIN)) or prefix == 'Blockers:' and 0 < len(value.split()) <= 40 or prefix == 'Do not redo:' and value:
+        elif not prefix and value.startswith((CHECK_FRESH, CHECK_AGAIN)) or prefix == 'Done when:' and done_when or prefix == 'Blockers:' and 0 < len(value.split()) <= 40 or prefix == 'Do not redo:' and value:
             late[index] = len(prefix.split()) + min(limit, len(value.split()))
     for index, (prefix, value, limit) in enumerate(fields):
         if not value: continue
@@ -4091,6 +4092,8 @@ def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, i
             space = allowance - len(must[0].split())
             clipped = (_capture_words(value[:must.start()].strip(), space) + ' ' if space > 0 else '') + must[0] if space >= 0 else ''
             truncated = True
+        elif prefix == 'Done when:' and len(value.split()) > allowance:  # the count alone, never half a point
+            clipped = count if len((count := value.partition(' Next: ')[0]).split()) <= allowance else ''
         elif not prefix and len(value.split()) <= limit:
             clipped = ' '.join(value.split()) if len(value.split()) <= allowance else ''  # a fixed warning line is whole or absent
             truncated |= not clipped
@@ -4523,7 +4526,7 @@ def _brief_once(root, task_id=None, hint=False):
                ('Do not redo:', dead_ends := _dead_ends(sections, template), 32),
                ('', plan_warning, 11),
                ('Captured next step (unverified):', captured_step, CAPTURED_STEP_WORDS),
-               ('', fresh, 42)]  # 40 and the two-word information-only label
+               ('', fresh, 40)]
     imported = '\n'.join(filter(None, [sections['Imported memory'], *native_lines]))
     if imported: fields.append(('Imported context (unverified):', imported, 35))
     evidence = '\n'.join(line for line in sections['Evidence'].splitlines() if line.strip())
@@ -4559,6 +4562,7 @@ def _brief_once(root, task_id=None, hint=False):
     lessons = relevant_lessons(root, task)
     fields += [('Lesson:', line, 25) for line in lessons[:3]]
     if len(lessons) > 3: fields.append(('Lessons:', f'{len(lessons) - 3} more (ws lesson search)', 8))
+    extra = sum(len(f'{f[0]} {f[1]}'.split()) for f in fields if f[0] == 'Done when:')  # words of its own: it never takes a decision's place
     if len(handoff.split()) > 75 and len(task_items(root, task['id'])) >= 2:
         items = task_items(root, task['id'])
         visible = [(i, item) for i, item in enumerate(items, 1)
@@ -4577,11 +4581,9 @@ def _brief_once(root, task_id=None, hint=False):
                     if prefix in ('Next action:', 'Blockers:')]
         placed = {p[0] for p in primary if p[0]}  # one line per label; a line without a label is a warning of its own
         primary += [f for f in compact_fields if f[0] not in placed and (f[0] or f not in primary)]
-        # "Done when" and the information-only label come on top of both limits below, so neither takes the place of a decision.
-        extra = sum(len(f'{f[0]} {f[1]}'.split()) for f in primary if f[0] == 'Done when:') + 2 * fresh.startswith(CHECK_INFO)
         base = _bounded_brief(primary, verbatim={handoff_label: '',
             'Next action:': '', 'Blockers:': '', 'Do not redo:': '', CAPTURE_CORRECTION_LABEL: ''},
-            budget=min(181 - len(split_hint.split()), 155 + len(f'{dead_ends} {plan_warning} {fresh}'.split())) - reserved + extra)  # the index below gives way to these
+            budget=min(181 - len(split_hint.split()), 155 + len(f'{dead_ends} {plan_warning} {fresh}'.split())) - reserved + extra, done_when=True)  # the index below gives way to these
         if latest and latest[1] not in base: latest = None
         candidates = [(i, item) for i, item in reversed(visible) if not latest or i != latest[0]]
         index, whole = [], []
@@ -4615,14 +4617,15 @@ def _brief_once(root, task_id=None, hint=False):
     from . import resume
     # The hook appends the checkpoint commands, which repeat the next action: keep brief plus commands under the total.
     commands = ' '.join('Checkpoint: ' + c for c in resume.checkpoint_commands(task['id'], next_action if saved_next else '', unsaved=task['status'] in resume.OFFER_NEXT and not saved_next and not hidden_next))
-    words = min(BRIEF_WORDS, BRIEF_TOTAL_WORDS - 5 - len(commands.split())) - reserved
+    most = BRIEF_TOTAL_WORDS - 5 - len(commands.split())
+    words = min(BRIEF_WORDS + extra, most) - reserved
     brief = _bounded_brief(fields, truncated, verbatim={
                 handoff_label: explicit,
                 'Next action:': next_action,
                 'Do not redo:': '',
                 CAPTURE_CORRECTION_LABEL: '',
             }, budget=words - len(split_hint.split()) if split_hint else words,
-            items={CAPTURE_CONSTRAINT_PREFIX: constraint_items} if constraint_items else None)
+            items={CAPTURE_CONSTRAINT_PREFIX: constraint_items} if constraint_items else None, done_when=BRIEF_WORDS + extra <= most)
     return ('\n'.join(filter(None, (note, brief, split_hint))),
             _summary_line(task['id'], remembered, shown_next if saved_next or hidden_next else '', saved_context, unverified_count))
 
