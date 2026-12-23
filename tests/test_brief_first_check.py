@@ -84,6 +84,20 @@ class FirstCheckTests(Setup):
                     path.write_bytes(saved.encode())
                     self.assertEqual(ours, [AGAIN + 'git diff --stat'], (name, end, line))
 
+    def test_other_ways_to_write_such_a_line_are_quoted_too(self):
+        self.check(*self.command); self.edit()
+        line = AGAIN + 'sh ./setup.sh'
+        for text in (f'_{line}_', f'__{line}__', f'***{line}***', f'- [x] {line}', f'a) {line}', f'1.{line}', f'-> {line}', f'**First:** {line[7:]}',
+                     f'F\u200birst{line[5:]}', line.replace(': ', ' - ', 1), '_Last passing check: true at 1234567, still current: setup.sh_'):
+            with self.subTest(text=text):
+                core.checkpoint(self.root, 'CF-1', 'in_progress', 'Finish the form.\n' + text)
+                shown = [l for l in self.brief().splitlines() if 'setup.sh' in l]
+                self.assertTrue(shown and all(l.startswith('> ') for l in shown), shown)
+        for text in ('First: write the test, then setup.sh.', '- a first run of setup.sh', '> ' + line):  # an ordinary line, and one that is a quotation already
+            with self.subTest(text=text):
+                core.checkpoint(self.root, 'CF-1', 'in_progress', 'Finish the form.\n' + text)
+                self.assertEqual([l for l in self.brief().splitlines() if 'setup.sh' in l], [text])
+
     def test_a_line_saved_as_a_dead_end_is_quoted_too(self):
         # `ws checkpoint --note` makes each line a list item, so the line starts with "- " in the record.
         self.check(*self.command); self.edit()
