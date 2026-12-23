@@ -1,6 +1,6 @@
 # Your first handoff
 
-Already installed and finished the offline demo? Continue at [Make a demo repo](#make-a-demo-repo). Otherwise install and run the offline demo first. Then save one decision, next step and dead end in a throwaway repo, and verify a fresh assistant session recovers them. If automatic recovery does not happen, use the manual fallback. No real project is needed.
+Installed and tried the demo? [Make a demo repo](#make-a-demo-repo). Otherwise install first. Save a decision, next step and rejected approach, then verify recovery in a fresh session. Codex alone is enough; no real project needed.
 
 ## 1. Install and make a demo repo
 
@@ -58,7 +58,7 @@ The branch name becomes the task name. The marker in the demo's local Git metada
 
 ## 2. Connect the repo
 
-Choose **one** assistant for the first exercise (Codex below; substitute `claude` for Claude Code). Use the same shell and new repo from step 1. `--no-import` skips your existing memory files. The hooks can still read local session transcripts, and your assistant's provider receives the brief ([privacy and how to turn capture off](../README.md#privacy--safety)).
+Choose Codex below (or substitute `claude`); use the same shell and repo from step 1. `--no-import` skips existing memory files, not local transcript reading by hooks; the provider receives the brief ([privacy and capture settings](../README.md#privacy--safety)).
 
 ```bash
 cd "${demo_dir:?do step 1 in this terminal first}" &&
@@ -66,7 +66,7 @@ cd "${demo_dir:?do step 1 in this terminal first}" &&
 ws start --assistants codex --no-import
 ```
 
-It previews local setup and asks once (`Apply this setup? [y/N]`). Enter declines. Stop unless the setup confirms the intended throwaway repo. Read the preview before you approve. To see the changed lines, use `ws start --diff --assistants codex --no-import`; to see only the plan, without the question, use `ws start --dry-run --assistants codex --no-import`. Trust only reviewed hooks in the assistant. The `Set up:` line names your actual private workspace and selected assistant. A configured client is not proof that a new session receives the brief. Paths, file counts and wording may vary with your settings and version.
+Review the preview; Enter declines. The `Set up:` line must name your intended workspace and assistant. For changed lines use `ws start --diff --assistants codex --no-import`; for the plan only add `--dry-run`. Configuration is not proof of automatic recovery.
 
 If setup reports `configured (CLI not found)` for an assistant, its repo files are in place but its executable was not found on PATH, so continue with the manual `ws` commands below.
 
@@ -85,7 +85,7 @@ Empty output. Your repo is still clean.
 
 ## 3. Session 1: save a decision and a next step
 
-In a real session, tell the assistant "use the retry wrapper, not raw requests" and ask it to save the decision. Then check that it appears in the next brief (`ws brief`). Hooks may also capture decisions from the chat, but that is best-effort; if it is missing, run `ws remember "..."`. The manual equivalent:
+Ask the assistant to save your decision, then verify with `ws brief`; automatic capture is best-effort. Or type the decision yourself:
 
 ```bash
 cd "${demo_dir:?do step 1 in this terminal first}" &&
@@ -135,7 +135,7 @@ The "Do not redo" section is saved in the task, and the session-start brief belo
 
 ## 4. Session 2: what the next assistant sees
 
-Quit the assistant and open the same repo and branch in a fresh session. Ask what decision was saved, what was ruled out and which step comes next; check its first answer against the three facts above and expect the task name `my-first-task`. An approved, supported startup hook can supply those saved facts automatically; if one is missing, run `ws doctor`, then `ws brief` below, and share only the relevant lines. A brief that you print by hand is no proof that the startup hook ran.
+In Codex, open the demo repo, trust the folder, type `/hooks`, review and approve the entries. In either assistant, start a fresh session on the same branch. Ask for the task name `my-first-task` and the three saved facts. If missing, run `ws doctor` then `ws brief` and share relevant lines. Manual recovery is not proof the hook ran.
 
 ```bash
 ws brief
@@ -165,7 +165,7 @@ python3 -c 'import json, os; print(json.dumps({"hook_event_name": "SessionStart"
 "systemMessage": "Remembered: 1 decision · next: Add the retry test in tests/test_api.py"
 ```
 
-(The full output is JSON. The assistant gets the brief above, including "Do not redo", in `additionalContext`.)
+(The simulated JSON contains the brief in `additionalContext`; verify live delivery separately.)
 
 ## 5. Use the memory
 

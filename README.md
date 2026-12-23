@@ -15,29 +15,29 @@ First: run the last check again, the code changed since: ws check -- python3 -m 
 [![PyPI version](https://img.shields.io/badge/pypi-v0.5.0-blue)](https://pypi.org/project/ai-dev-workspace/) [![CI](https://github.com/Alenroyfeild/ai-dev-workspace/actions/workflows/test.yml/badge.svg)](https://github.com/Alenroyfeild/ai-dev-workspace/actions) [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) <!-- Demo GIF -->
 
 ## Quick start
-**Only want to look first?** On macOS or Linux with [uv](https://docs.astral.sh/uv/getting-started/installation/), `uvx --from ai-dev-workspace ws demo` saves an example, reads it back and removes it: no permanent install, no assistant, not your tests (pipx: `pipx run --spec ai-dev-workspace ws demo`).
+**Look first.** On macOS/Linux: `uvx --from ai-dev-workspace ws demo` ([uv](https://docs.astral.sh/uv/getting-started/installation/)), or `pipx run --spec ai-dev-workspace ws demo`. No permanent install or assistant; it saves and removes an example, not your tests.
 
-**1. Set it up in your own repository.** You need Python 3.9+ and Git. Install it once with [pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html), `uv tool install ai-dev-workspace` or [Python alone](docs/TUTORIAL.md#1-install-and-make-a-demo-repo):
+**1. Set up your repository.** Python 3.9+ and Git. Install once: [pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html) (Python 3.11+), `uv tool install ai-dev-workspace` or [Python alone](docs/TUTORIAL.md#1-install-and-make-a-demo-repo):
 ```bash
 pipx install ai-dev-workspace
 ```
-`command not found: ws`? Run `pipx ensurepath` (uv: `uv tool update-shell`) and open a new terminal. `ws start` lists the files it will write and asks; Enter declines. Its hooks also read local session transcripts, even with `--no-import`, and your assistant's provider receives the brief ([privacy](#privacy--safety)).
+`command not found: ws`? Run `pipx ensurepath` (uv: `uv tool update-shell`), open a new terminal. Choose Codex below; use `--assistants claude` for Claude Code or `--assistants claude,codex` for both. Review the preview; Enter declines. Hooks read local session transcripts even with `--no-import`; the provider receives the brief ([privacy](#privacy--safety)).
 ```bash
 cd path/to/your/repository &&
-ws start
+ws start --assistants codex
 ```
-Use your own path. The files stay out of your commits. Only one assistant? Add `--assistants claude` or `--assistants codex`.
+Use your repo path; generated files stay out of commits.
 
 **2. Save where you stop.** Only after setup confirms the intended repository, type this yourself (a chat that is already open may not be carried over): one decision, and in `--next` where you stopped and what comes next:
 ```bash
 ws remember "<your actual decision>" &&
 ws checkpoint --status in_progress --next "<your actual next step>" && ws brief
 ```
-Then run your tests through it: `ws check -- <your test command>`.
+Run tests: `ws check -- <your test command>`; update a completed next step explicitly.
 
-**3. Open a fresh session** on the same branch and ask what was decided and what comes next. **In Codex, trust the folder, type `/hooks`, review and approve the entries from `.codex/hooks.json` and open a new session:** until then nothing loads by itself. Answer missing? Run `ws brief` and see the [startup diagnosis](docs/TUTORIAL.md#4-session-2-what-the-next-assistant-sees). **Did your first restart bring your notes back?** [Tell us](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) in one sentence, also if it worked. The form is public: no private names, no session text.
+**3. Verify recovery.** In Codex, trust the folder, type `/hooks`, review and approve `.codex/hooks.json` entries, then reopen the session. Until approved, the Codex startup hook does not deliver the brief. In either assistant, open a fresh session on the same branch and ask for your decision and next step. Missing? Run `ws brief` ([diagnosis](docs/TUTORIAL.md#4-session-2-what-the-next-assistant-sees)). [Tell us](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) how recovery went (public form; no private names or session text).
 
-**Rather let Claude Code do it?** [Paste this text](#let-claude-code-set-it-up). `ws start --dry-run` only shows the plan.
+Claude Code users can [ask it to set up](#let-claude-code-set-it-up); Codex users need no Claude install. Preview only: `ws start --dry-run`.
 
 ![Offline simulation, no live assistant: a decision saved under Claude Code shows up in the brief that Codex starts from (animation)](https://raw.githubusercontent.com/Alenroyfeild/ai-dev-workspace/main/docs/demo.gif)
 
@@ -51,7 +51,7 @@ More: [Tutorial](docs/TUTORIAL.md) · [CLI commands](docs/COMMANDS.md) · [Advan
 | `ws remember "<decision>"` | Save one decision or correction for this branch |
 | `ws checkpoint --status in_progress --next "<exact next step>"` | Save status and the exact next step |
 | `ws check -- <your test command>` | Run a test and save its result; if files change later, `ws brief` says so. `--next "<exact next step>"` before the `--` saves your next step with it |
-| `ws brief` | Print the saved decisions, next action, blockers and `Do not redo:` on demand |
+| `ws brief` | Compact saved decisions, next action, blockers and rejected approaches; see `ws task show` for full notes |
 | `ws start --undo` | Remove the setup again; your notes are kept |
 
 ## Results
