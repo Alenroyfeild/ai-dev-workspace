@@ -2,6 +2,8 @@
 
 ## 0.5.0 (2026-12-28)
 
+`ws` is a command-line tool that helps Claude Code and Codex resume unfinished work from notes saved on your computer.
+
 `ws` shows what was saved, and whether your last recorded check still counts: the brief, `ws resume` and the line at session start go by the newest run, and a failed test no longer reads like a rejected approach. `ws check` keeps the next step that you saved in another terminal while it ran, and the line at session start says when your notes could not be read. Setup shows a shorter and exact plan before it asks.
 
 ### New
