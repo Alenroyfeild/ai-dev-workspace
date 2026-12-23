@@ -24,7 +24,7 @@ WRONG = {  # what a person types -> the commands that the answer names
     'checkpoint --status in_progress --next Write the refund test': ('ws checkpoint --status in_progress --next "<exact next step>"',),
     'task new': ('ws task new T-1 "<title>"', 'ws claim T-1'),
     'claim': ('ws task list', 'ws claim <ID>'),
-    'check pytest': ('ws check --next "<exact next action>" -- <command>',),
+    'check': ('ws check --next "<exact next action>" -- <command>',),
     'check --next Tests': ('ws check --next "<exact next action>" -- <command>',),
 }
 
@@ -52,6 +52,15 @@ class NewcomerCommandTests(unittest.TestCase):
                 self.assertEqual((run.returncode, run.stdout), (2, ''))
                 self.assertEqual(tuple(c for c in re.findall(r'`(ws [^`]+)`', run.stderr) if not c.endswith('--help')), commands, run.stderr)
                 self.assertNotIn('did you mean', run.stderr)
+
+    def test_a_first_check_without_a_step_or_the_two_dashes_runs(self):
+        self.project()
+        run = self.ws('check git --version')
+        self.assertEqual(run.returncode, 0, run.stderr); self.assertTrue(run.stdout.startswith('git version'), run.stdout)
+        self.assertIn('passed and recorded. Next step: not saved. Save it with: ws checkpoint fix --status in_progress --next "<exact next step>"', run.stderr)
+        self.assertIn('git --version', self.ws('brief').stdout)
+        missing = self.ws('check no-such-program-here')
+        self.assertEqual(missing.returncode, 127); self.assertIn('nothing ran and nothing was saved', missing.stderr)
 
     def test_every_named_command_works_as_it_stands(self):
         self.project()
