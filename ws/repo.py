@@ -516,7 +516,7 @@ def wiring_status(root, observed=False, projects=None):
             state = load(project)
             if observed:
                 stopped = state.get('complete')
-                record_state = 'complete' if stopped is True else 'interrupted' if stopped is False else 'unknown'
+                record_state = 'complete' if stopped is True else 'unknown' if stopped is not False else 'undo_unfinished' if 'left' in state else 'interrupted'  # only undo writes `left`
                 linked = state.get('workspace')
                 try:
                     linked_ok = isinstance(linked, str) and Path(linked).is_absolute() and Path(linked).resolve() == root.resolve()

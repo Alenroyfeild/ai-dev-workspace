@@ -194,6 +194,9 @@ def doctor_verdict(report):
     if not report.get('workspace'): return 'Needs attention: no workspace found. Next: in a git repo run ws start; otherwise ws init <dir>.'
     if not report.get('valid'): return 'Needs attention: workspace invalid. Next: run ws validate.'
     if report.get('upgrade_due'): return 'Needs attention: workspace was written by an older kit. Next: ws upgrade --dry-run to preview, then ws upgrade.'
+    for row in report.get('interrupted_setups', []):
+        what, more = ('undo is unfinished', '; it names the files it kept') if row['state'] == 'undo_unfinished' else ('setup was interrupted', '')
+        return f"Needs attention: {what} in {row['repo']}. Next: run `{row['next']}` in that repo{more}."
     bad_files = [i for i in report.get('repo_hook_files', []) if i['state'] != 'ok']
     damaged = report.get('repo_instruction_files', [])
     if bad_files and (not damaged or any(i['state'] == 'unreadable' or i.get('detail') for i in bad_files)): return hook_files_verdict(bad_files[0], names)
@@ -225,6 +228,9 @@ def text_doctor(report):
     if report.get('setup'):
         assistants = ', '.join(report['setup']['assistants'])
         lines.append('Setup preset: ' + report['setup']['preset'] + (f' ({assistants})' if assistants else ''))
+    for row in report.get('interrupted_setups', []):
+        lines.append(('Undo unfinished — ' if row['state'] == 'undo_unfinished' else 'Setup interrupted — ') + row['repo'] + '; run:')
+        lines += ['  ' + command for command in row['commands']]
     for path in report.get('codex_manual_pending', []): lines.append('Codex: manual step pending — ' + path)
     for item in report.get('stale_hooks', []):
         if item.get('missing') == '--workspace-root':

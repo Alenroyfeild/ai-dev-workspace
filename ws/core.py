@@ -5831,6 +5831,8 @@ def doctor(root=None, mcp=False):
         report['codex_manual_pending'] = repo.codex_pending(root)
         report['claude_plugin_duplicates'] = repo.plugin_duplicates(root)
         report['claude_plugin_missing'] = repo.plugin_missing(root)
+        from . import versions
+        report['interrupted_setups'] = versions.interrupted(root)
         if report['codex_manual_pending']: report['codex_status'] = 'manual step pending'
         report['stale_hooks'] = repo.stale_hooks(root)
         report['unwired_hooks'] = repo.unwired_hooks(root)
