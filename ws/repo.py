@@ -34,7 +34,39 @@ def load(repo):
     data = json.loads(core.retry_file_access(path(repo, LINK).read_text, encoding='utf-8'))
     if not isinstance(data, dict) or not isinstance(data.get('files'), dict) or any(n not in FILES for n in data['files']):
         raise core.WsError('Invalid start record; restore .ws-start.json before ws start --undo.')
+    _settle(repo, data)
     return data
+
+
+CODEX_CONFIG = '.codex/config.toml'
+CHECKSUMS = ('sha', 'owned', 'block_sha')
+
+
+def _settle(repo, state):
+    """A stop can leave the record ahead of a file: while the file still has its earlier content, the earlier checksums apply."""
+    for name, entry in list(state['files'].items()):
+        was = entry.get('was') if isinstance(entry, dict) else None
+        if was is None: continue
+        old = base64.b64decode(entry['before']) if entry.get('before') is not None else None
+        try:
+            target = path(repo, name)
+            current = target.read_bytes() if target.is_file() else None
+        except OSError: continue
+        except core.WsError:  # a link, which ws never writes
+            if not was and old is None: del state['files'][name]
+            continue
+        # A new entry ({}) was never written when the file is as before, or changed and holds nothing of ws.
+        if not was and (current == old or current is not None and hashlib.sha256(current).hexdigest() != entry.get('sha') and not _ws_left(repo, name)):
+            del state['files'][name]
+            continue
+        if current is None: continue
+        sha = hashlib.sha256(current).hexdigest()
+        if sha != entry.get('sha'):
+            ours = (sha == was.get('sha') or name in JSON_FILES and 'owned' in was and _owned_digest(name, current) == was['owned']
+                    or name == '.codex/config.toml' and 'block_sha' in was and codex_refresh(current, {**entry, **was}, None, remove=True) is not None)
+            if not ours: continue  # edited: keep both
+            entry.update(was)
+        del entry['was']
 
 
 def record_file(repo, state, name, data):
@@ -46,10 +78,12 @@ def record_file(repo, state, name, data):
     if entry is None:
         entry = dict(before=base64.b64encode(previous).decode() if previous is not None else None)
         state['files'][name] = entry
+    entry.setdefault('was', {k: entry[k] for k in CHECKSUMS if k in entry})  # the record is written first; see _settle
     entry['sha'] = hashlib.sha256(data).hexdigest()
     if name in JSON_FILES: entry['owned'] = _owned_digest(name, data)
     core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
     core.atomic_write(target, data)
+    del entry['was']
 
 
 def moved(repo, state):
@@ -79,6 +113,9 @@ def exclusions(repo, state):
         exclude = expected  # moved or copied repo: only this repo's own exclude file is used
     if exclude.is_symlink(): raise core.WsError('Local Git exclude changed to a symlink; restore it before undo.')
     block = base64.b64decode(state['exclude_block'])
+    if 'exclude_was' in state and exclude.is_file():  # stopped between the record and the exclude file
+        data = exclude.read_bytes()
+        if block not in data and block.replace(b'\n', b'\r\n') not in data: block = base64.b64decode(state['exclude_was'])
     if state.get('complete') is False and 'exclude_before' in state:
         current = exclude.read_bytes() if exclude.is_file() else b''
         before = base64.b64decode(state['exclude_before'])
@@ -95,11 +132,12 @@ def exclusions(repo, state):
     return exclude, block
 
 
-def restore_file(repo, state, name, outside=False, tracked=False):
+def restore_file(repo, state, name, outside=False, tracked=False, redo=False):
     """Put one recorded file back as it was before ws wrote it and drop it from the record; False if it was edited since.
     A file the user deleted stays deleted; its earlier text is backed up (`outside` the workspace when that is being deleted).
     A `tracked` file is never deleted: where restoring would delete it, it is emptied if it is a JSON or TOML file holding
-    only what ws wrote, unchanged; otherwise it is left as it is and False is returned."""
+    only what ws wrote, unchanged; otherwise it is left as it is and False is returned.
+    An edited Codex file loses only the table ws wrote; not in a `redo`, whose fresh setup never writes into a user's file."""
     entry = state['files'][name]
     if name in (CLAUDE_RULE, *RETIRED) and off_limits(repo, name).startswith('it is a symlink'):  # never write through a link
         if entry['before'] is not None: return False
@@ -127,7 +165,10 @@ def restore_file(repo, state, name, outside=False, tracked=False):
         else: core.atomic_write(target, _dump_json(rest, current))
         del state['files'][name]
         return True
-    if current != old and hashlib.sha256(current).hexdigest() != entry['sha']: return False
+    if current != old and hashlib.sha256(current).hexdigest() != entry['sha']:
+        rest = codex_refresh(current, entry, None, remove=True) if name == CODEX_CONFIG and not redo else None
+        if rest is None: return False
+        old = rest if rest.strip() else None  # the user's own lines, or nothing but blank ones
     if old is None:
         if not tracked: target.unlink(missing_ok=True)
         elif name == '.codex/config.toml': core.atomic_write(target, b'')  # unchanged since ws created it, so all of it is ws's
@@ -174,7 +215,7 @@ def reconnect_text(project, state=None):
     return '\n'.join('  ' + command for command in commands)
 
 
-def undo(repo, state, outside=False):
+def undo(repo, state, outside=False, redo=False):
     reconnect = reconnect_commands(repo, state)
     gone = not os.path.exists(state['workspace'])  # before any backup below recreates the folder
     for name in state['files']:  # a file too deeply nested to read stops the undo before anything is removed
@@ -186,19 +227,20 @@ def undo(repo, state, outside=False):
     kept, left = [], {}
     for name in state.get('left', []):  # tracked files an earlier, unfinished undo could not clear
         if name in FILES and (what := _ws_left(repo, name)): left[name] = what
-    config = state['files'].get('.codex/config.toml')
-    backup = '.codex/config.toml.ws-backup'
+    config = state['files'].get(CODEX_CONFIG)
+    backup = CODEX_CONFIG + '.ws-backup'
     if config and backup in state['files']:
-        target = path(repo, '.codex/config.toml')
+        target = path(repo, CODEX_CONFIG)
         old = base64.b64decode(config['before']) if config['before'] is not None else None
         current = target.read_bytes() if target.exists() else None
-        if current is not None and current != old and hashlib.sha256(current).hexdigest() != config['sha']:
-            if '.codex/config.toml' in tracked: del state['files'][backup]  # the config stays, so its backup does too
+        if (current is not None and current != old and hashlib.sha256(current).hexdigest() != config['sha']
+                and (redo or codex_refresh(current, config, None, remove=True) is None)):
+            if CODEX_CONFIG in tracked: del state['files'][backup]  # the config stays, so its backup does too
             else: kept.append(backup)
     for name in list(state['files']):
         if name in tracked:
-            if what := _release_tracked(repo, state, name, outside): left[name] = what
-        elif name not in kept and not restore_file(repo, state, name, outside): kept.append(name)
+            if what := _release_tracked(repo, state, name, outside, redo): left[name] = what
+        elif name not in kept and not restore_file(repo, state, name, outside, redo=redo): kept.append(name)
     if kept:
         state['left'] = sorted(left)
         state['complete'] = False  # the files undo removed are gone: a later ws start must not say "Already set up"
@@ -231,7 +273,7 @@ def _ws_left(repo, name):
     return f'the instructions from the line "{RULES_MARK.decode().strip()}"' if RULES_MARK in raw else ''
 
 
-def _release_tracked(repo, state, name, outside):
+def _release_tracked(repo, state, name, outside, redo=False):
     """Undo for a file Git tracks: take out ws's own part when that is safe, else leave it, and stop recording it either way.
     Returns what of ws is still in the file."""
     if core.is_link(repo / name) or any(core.is_link(p) for p in (repo / name).parents if repo in p.parents):  # never read or write through a link
@@ -239,7 +281,7 @@ def _release_tracked(repo, state, name, outside):
         print(f'Kept {name} because Git tracks it, so ws left it unchanged.', file=sys.stderr); return _ws_left(repo, name)
     target = path(repo, name)
     before = target.read_bytes() if target.exists() else None
-    cleared = restore_file(repo, state, name, outside, tracked=True)
+    cleared = restore_file(repo, state, name, outside, tracked=True, redo=redo)
     if not cleared: del state['files'][name]
     if before is None: return ''  # the user deleted it; there is nothing to keep
     how = 'so ws left it unchanged.' if target.read_bytes() == before else 'and took only the ws part out of it. Commit that change.'
@@ -380,7 +422,7 @@ def repair_plan(repo, root, state, clients, quiet):
         old, new = current(name), desired.get(name, restored(name))
         note = ' (new)' if old is None and new is not None else ' (removed)' if new is None else ' (unchanged)' if new == old else ''
         print('  ' + str(repo / name) + note, file=sys.stderr)
-        if name in desired and new != old: show_wiring(name, old or b'', new, quiet)
+        if name in desired and new != old: show_wiring(name, old or b'', new, quiet, root=root)
     if stops: print('Edited since ws wrote them, so the repair stops and keeps them: ' + ', '.join(stops), file=sys.stderr)
     if quiet: print(QUIET_HINT, file=sys.stderr)
 
@@ -480,7 +522,7 @@ def wiring_status(root, observed=False, projects=None):
             state = load(project)
             if observed:
                 stopped = state.get('complete')
-                record_state = 'complete' if stopped is True else 'interrupted' if stopped is False else 'unknown'
+                record_state = 'complete' if stopped is True else 'unknown' if stopped is not False else 'undo_unfinished' if 'left' in state else 'interrupted'  # only undo writes `left`
                 linked = state.get('workspace')
                 try:
                     linked_ok = isinstance(linked, str) and Path(linked).is_absolute() and Path(linked).resolve() == root.resolve()
@@ -1079,11 +1121,21 @@ def _without_stale_block(data, digest, exclude):
     return cleaned
 
 
-def _save_record_after_exclude(repo, state, exclude, previous):
-    """Record an exclude change; if the record cannot be written, put the old exclude back so the two still agree."""
-    try: core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
-    except BaseException:
-        core.atomic_write(exclude, previous); raise
+def _write_exclude(repo, state, exclude, block, updated):
+    """Record first, then the exclude file: after a stop in between, the record still knows the block on disk."""
+    state.update(exclude_was=base64.b64encode(block).decode(), exclude_block=base64.b64encode(updated).decode())
+    core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
+    core.atomic_write(exclude, exclude.read_bytes().replace(block, updated, 1))
+    del state['exclude_was']
+
+
+def finish_exclude(repo, state):
+    """Write the recorded exclude block when an earlier run stopped before it reached the file."""
+    if 'exclude_was' not in state: return
+    exclude, block = exclusions(repo, state)
+    if block.replace(b'\r\n', b'\n') == base64.b64decode(state['exclude_was']).replace(b'\r\n', b'\n'):
+        core.atomic_write(exclude, exclude.read_bytes().replace(block, base64.b64decode(state['exclude_block']), 1))
+    del state['exclude_was']
 
 
 def extend_exclude(repo, state, names):
@@ -1094,12 +1146,9 @@ def extend_exclude(repo, state, names):
     lines = block.decode().splitlines()
     extra = b''.join(('/' + n).encode() + nl for n in names if '/' + n not in lines)
     grown = block[:-len(end)] + extra + end
-    previous = exclude.read_bytes()
-    core.atomic_write(exclude, previous.replace(block, grown, 1))
-    state['exclude_block'] = base64.b64encode(grown).decode()
     new_dirs = {p.relative_to(repo).as_posix() for n in names for p in (repo / n).parents if repo in p.parents and not p.exists()}
     state['directories'] = sorted(set(state.get('directories', [])) | new_dirs, key=lambda n: n.count('/'), reverse=True)
-    _save_record_after_exclude(repo, state, exclude, previous)
+    _write_exclude(repo, state, exclude, block, grown)
 
 
 def shrink_exclude(repo, state, names):
@@ -1107,10 +1156,7 @@ def shrink_exclude(repo, state, names):
     exclude, block = exclusions(repo, state)
     drop = {'/' + n for n in names}
     shrunk = b''.join(line for line in block.splitlines(keepends=True) if line.rstrip(b'\r\n').decode() not in drop)
-    previous = exclude.read_bytes()
-    core.atomic_write(exclude, previous.replace(block, shrunk, 1))
-    state['exclude_block'] = base64.b64encode(shrunk).decode()
-    _save_record_after_exclude(repo, state, exclude, previous)
+    _write_exclude(repo, state, exclude, block, shrunk)
 
 
 WITHOUT_PLUGIN = ('.claude/settings.local.json', '.mcp.json')  # Claude files the plugin replaces; render() stops producing them in plugin mode
@@ -1145,9 +1191,10 @@ def codex_refresh(raw, entry, root, remove=False):
     if hashlib.sha256(block.replace('\r\n', '\n').encode()).hexdigest() != entry.get('block_sha', entry['sha']): return None
     if core.toml_mask_multiline_strings(text)[match.start():match.end()] != match[0]: return None
     end = match.start() + len(match[0].rstrip('\r\n'))
-    rest = text[:match.start()] + text[match.end():]
+    rest = text[:match.start()] + re.sub(r'\A\r?\n', '', text[end:])  # our table and its own line end, nothing else
     if core._toml_has_workspace_entry(rest): return None
-    fresh = '' if remove else core.codex_mcp_config(root).rstrip('\n')
+    if remove: return rest.encode()
+    fresh = core.codex_mcp_config(root).rstrip('\n')
     if '\r\n' in match[0]: fresh = fresh.replace('\n', '\r\n')
     return (text[:match.start()] + fresh + text[end:]).encode()
 
@@ -1163,13 +1210,28 @@ def wiring_summary(name, old, new):
 QUIET_HINT = 'Full diff: ws start --diff (asks before applying), or ws start --dry-run (no writes).'
 
 
-def show_wiring(name, old, new, quiet, replaced=()):
+def show_wiring(name, old, new, quiet, replaced=(), root=None):
     if replaced:
         print(f'Local edits will be replaced in {name}: {"; ".join(replaced)}. Compare with ws start --diff before approving.', file=sys.stderr)
-    print(wiring_summary(name, old, new) if quiet else wiring_diff(name, old, new), file=sys.stderr)
+    print(wiring_summary(name, old, new) if quiet else wiring_diff(name, old, new, root), file=sys.stderr)
 
 
-def wiring_diff(name, old, new):
+def _own_commands(name, root):
+    """Each hook command ws itself writes into `name` for this root (today's and 0.4.1's form), with the text the preview shows."""
+    client, shown = CLIENT_OF.get(name), {}
+    if not client or root is None: return shown
+    for command in _strings(_generated_hooks(root, client, False)):
+        bare = core.MISSING_WS_GUARD.sub('', command)
+        parts = _ws_hook_parts(bare)
+        if not parts: continue
+        for line in (command, bare, core.command_line(parts), ' '.join([core.command_line(parts[:4]), *parts[4:]])):
+            shown[line] = line
+        if command.startswith(core._HOOK_PREFIX[0] + ' '):  # base64 cannot be reviewed: show what it runs
+            shown[command] = ' '.join(core._HOOK_PREFIX) + ' <runs: ' + core.command_line(parts) + '>'
+    return shown
+
+
+def wiring_diff(name, old, new, root=None):
     """A text preview, with path spelling changes labeled only when the whole file agrees."""
     old, new = old.decode('utf-8', errors='replace'), new.decode('utf-8', errors='replace')
     def canonical(text):
@@ -1181,7 +1243,8 @@ def wiring_diff(name, old, new):
             except (OSError, ValueError): return match[0]  # a command line, not a path: Python 3.9 on Windows refuses it
         return re.sub(r'"(?:[^"\\]|\\.)*"', resolve, text)
     label = '  (symlink-only path resolution)\n' if old != new and canonical(old) == canonical(new) else ''
-    return label + _mask_preview(''.join(difflib.unified_diff(_mask_lines(old, name), _mask_lines(new, name), fromfile=name, tofile=name, n=8)))
+    own = _own_commands(name, root)
+    return label + _mask_preview(''.join(difflib.unified_diff(_mask_lines(old, name, own), _mask_lines(new, name, own), fromfile=name, tofile=name, n=8)))
 
 
 _SECRET_KEY = re.compile(r'(?i)(key|token|secret|pass|auth|cred|cookie|session|bearer|header)')
@@ -1225,18 +1288,20 @@ def _owned_value(value):
     return ' '.join(p if _ws_token(p) else _EDITED for p in parts) + tail if parts else value
 
 
-def _mask_json(value, owned=False, key=''):
+def _mask_json(value, owned=False, key='', mine=None):
     """Deny by default: keys, numbers and booleans show; strings show only inside an entry ws wrote, never env/headers."""
     if isinstance(value, dict):
         own = owned or key == 'ai-dev-workspace' or bool(_WS_CMD.search(str(value.get('command', ''))))
         return {k: (_R if _SECRET_SUBTREE.search(k) and not isinstance(v, (dict, list)) else
-                    _mask_json(v, own and not _SECRET_SUBTREE.search(k), k) if isinstance(v, (dict, list)) else
-                    _mask_json(v, own and k in _OWNED_KEYS, k)) for k, v in value.items()}
+                    _mask_json(v, own and not _SECRET_SUBTREE.search(k), k, mine) if isinstance(v, (dict, list)) else
+                    _mask_json(v, own and k in _OWNED_KEYS, k, mine)) for k, v in value.items()}
     if isinstance(value, list):
-        out = [_mask_json(v, owned, key) for v in value]
+        out = [_mask_json(v, owned, key, mine) for v in value]
         for i in range(1, len(value)):  # ["--token", "X"]: the value after a secret flag
             if isinstance(value[i - 1], str) and _SECRET_FLAG.match(value[i - 1]): out[i] = _R
         return out
+    if mine and key == 'command' and isinstance(value, str) and value in mine:  # equal to the whole line ws writes, nothing added
+        return mine[value]
     if isinstance(value, str) and owned and key in ('command', 'args'):
         return _owned_value(value)
     if isinstance(value, str) and not (owned or key in _SAFE_KEYS):
@@ -1244,7 +1309,7 @@ def _mask_json(value, owned=False, key=''):
     return value
 
 
-def _mask_lines(text, name='x.toml'):
+def _mask_lines(text, name='x.toml', mine=None):
     """Preview lines, deny by default; the files on disk are untouched.
 
     JSON (even minified) is parsed and masked by structure. TOML lines show values only in the
@@ -1256,7 +1321,7 @@ def _mask_lines(text, name='x.toml'):
         except ValueError:
             parsed = None
         if isinstance(parsed, (dict, list)):
-            return (json.dumps(_mask_json(parsed), indent=2) + '\n').splitlines(True)
+            return (json.dumps(_mask_json(parsed, mine=mine), indent=2) + '\n').splitlines(True)
         return [_R + '\n'] if text.strip() else []  # unparseable JSON: show nothing of it
     if suffix != '.toml':
         return text.splitlines(True)  # instruction files ws writes: core.redact runs over the diff
@@ -1376,7 +1441,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
             print('  ' + str(target) + (' (new)' if name in new or not target.exists() else ''), file=sys.stderr)
             if name in HOOK_FILES and name in state['files'] and target.exists() and hashlib.sha256(old).hexdigest() != state['files'][name]['sha']:
                 print('User-edited hooks will be refreshed: ' + name, file=sys.stderr)
-            show_wiring(name, old, data, quiet, replaced_edits(name, state['files'].get(name), old, data))
+            show_wiring(name, old, data, quiet, replaced_edits(name, state['files'].get(name), old, data), root)
         for name in gone:
             if name in RETIRED and not path(repo, name).is_file() and not state['files'][name].get('before'): continue  # nothing to say or keep
             note = ('(ws entries removed)' if name not in RETIRED else '(you deleted it; it stays deleted)' if not path(repo, name).is_file()
@@ -1388,7 +1453,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
             original = base64.b64decode(entry['before']) if entry.get('before') else b''
             rest = stripped(name, old, original) if name in JSON_FILES else None
             data = _dump_json(rest, old) if rest is not None else original
-            show_wiring(name, old, data, quiet, replaced_edits(name, entry, old, data))
+            show_wiring(name, old, data, quiet, replaced_edits(name, entry, old, data), root)
             if name == 'CLAUDE.local.md' and b'@AGENTS.md' in old and _claude_skips_agents(repo, original):
                 print('Claude got AGENTS.md through this file, and your own CLAUDE.md or CLAUDE.local.md makes it skip AGENTS.md. To keep those rules, add the line @AGENTS.md to that file.', file=sys.stderr)
         if quiet: print(QUIET_HINT, file=sys.stderr)
@@ -1403,6 +1468,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
                 raw = path(repo, name).read_bytes()
                 if codex_refresh(raw, codex, root) != data: raise core.WsError('Local config changed during confirmation; rerun ws start.')
                 user = codex_refresh(raw, codex, root, remove=True)
+                state['files'][name]['was'] = dict(sha=hashlib.sha256(raw).hexdigest(), block_sha=codex.get('block_sha', codex['sha']))
                 state['files'][name]['before'] = base64.b64encode(user).decode() if user.strip() else None
                 state['files'][name]['block_sha'] = hashlib.sha256(core.codex_mcp_config(root).encode()).hexdigest()
                 state['files'][name]['sha'] = hashlib.sha256(raw).hexdigest()
@@ -1412,10 +1478,14 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
             core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
         if gone: shrink_exclude(repo, state, gone)
     if dry_run: return sorted({*changes, *gone})
+    finish_exclude(repo, state)
+    listed = base64.b64decode(state['exclude_block']).decode().splitlines()
+    stale = [n for n in FILES if n not in state['files'] and '/' + n in listed]  # not ws's (stopped run): the block must not hide them
+    if stale: shrink_exclude(repo, state, stale)
     # Kept (user-edited) files stay pending unless customized-but-current: the version moves only once every recorded file is current. Packs and plugin describe the hook/MCP files only,
     # so they move as soon as none of those is kept; otherwise a stale value would hide a later flip back (the rest was already rewritten).
-    if selected is None and not set(keep) - set(current): state['kit_version'] = core.kit_meta()['version']
     covered = selected is None or set(state.get('assistants', ['claude', 'codex'])) <= set(selected)  # a narrower run leaves other clients' hook files untouched
+    if covered and not set(keep) - set(current): state['kit_version'] = core.kit_meta()['version']
     if covered and not {*HOOK_FILES, '.mcp.json'} & set(keep): state['hook_packs'] = hook_packs(root); state['plugin'] = plugin
     if claude_dir(): state['claude_config_dir'] = claude_dir()  # kept when a later shell lacks CLAUDE_CONFIG_DIR
     core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
@@ -1527,6 +1597,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
         if not assistants.strip(): raise core.WsError('No assistants given; valid: ' + ', '.join(name for name in setup.assistant_names() if name != 'ollama') + '.')
         selected = setup.validate_assistants([name.strip().lower() for name in assistants.split(',')])
         if 'ollama' in selected: raise core.WsError('Ollama has no repo wiring; choose another assistant for ws start.')
+    if why := core.unclear_tree('so nothing was set up or removed'): raise core.WsError(why)
     try: result = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, encoding='utf-8', errors='replace', timeout=10)
     except (OSError, subprocess.SubprocessError) as exc: raise core.WsError('Cannot inspect this Git repo; check git and retry ws start: ' + str(exc))
     if result.returncode: raise core.WsError('Run ws start inside a git code repository.')
@@ -1567,7 +1638,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
                     try: importing = _answer('the repair was not applied') in ('y', 'yes')
                     except EOFError: print(file=sys.stderr)
             if importing: memory_import.unchanged(repo, memory_dir, rows, ours)  # before the undo: a refusal changes nothing
-            undone = undo(repo, state)
+            undone = undo(repo, state, redo=True)
             if undone.get('partial'):
                 print('Setup is incomplete or local files changed; review them before using this recovery:\n' + reconnect_text(repo, state), file=sys.stderr); return undone
             return start(True, False, root, False, memory_dir, not importing, assistants=','.join(clients), diff=diff, approved=rows if importing else None)
@@ -1594,7 +1665,8 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
         aside = set(repairs) | set(blocked.values()) | set(skipped)  # ws does not look through a symlink, nor judge a file it left alone
         incomplete = any(not path(repo, n).is_file() for n in state['files'] if n not in aside and n not in RETIRED)
         edited = [n for n, e in state['files'].items() if n not in aside and path(repo, n).is_file() and hashlib.sha256(path(repo, n).read_bytes()).hexdigest() != e['sha']
-                  and not (n in JSON_FILES and stripped(n, path(repo, n).read_bytes()) is not None)]  # valid JSON is merged, not kept
+                  and not (n in JSON_FILES and stripped(n, path(repo, n).read_bytes()) is not None)  # valid JSON is merged, not kept
+                  and not (n in RETIRED and e.get('before') is not None and path(repo, n).read_bytes() == base64.b64decode(e['before']))]  # already given back
         intact = [n for n in edited if n == '.codex/config.toml' and codex_block_current(root, path(repo, n).read_bytes())]  # customized, but ws's own entry is intact
         customized = [n for n in edited if n not in intact and not (n == '.codex/config.toml' and codex_refresh(path(repo, n).read_bytes(), state['files'][n], root) is not None)]
         partial = incomplete or bool(customized) or bool(blocked)
@@ -1626,7 +1698,9 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
                 where, _ = hook_file_state(repo, root, client, claude_plugin_enabled(repo, state.get('claude_config_dir', '')))
                 if where in ('missing', 'unreadable', 'unwired'): unconfigured[client] = name
         partial = partial or bool(unconfigured)
-        return dict(root=str(root), repo=str(repo), already=True, partial=partial, unconfigured=unconfigured, refreshed=refreshed, assistants=state.get('assistants', ['claude', 'codex']), task=task, branch=current, codex_status=state.get('codex_status', 'connected'), cli_found=core.cli_found())
+        behind = core._vtuple(state.get('kit_version') or '0.0.0') < core._vtuple(core.kit_meta()['version'])  # as ws status --versions sees it
+        stale = [c for c in previous_clients if c not in selected] if selected is not None and behind else []
+        return dict(root=str(root), repo=str(repo), stale=stale, already=True, partial=partial, unconfigured=unconfigured, refreshed=refreshed, assistants=state.get('assistants', ['claude', 'codex']), task=task, branch=current, codex_status=state.get('codex_status', 'connected'), cli_found=core.cli_found())
     if remove: raise core.WsError('No repo setup to undo; run ws start first.')
     root = workspace_path(workspace or Path.home() / '.ai-dev-workspace' / repo.name)
     shared = None  # the checkout whose workspace this worktree joins
@@ -1686,7 +1760,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
     for name in (LINK, *desired): print('  ' + str(repo / name), file=sys.stderr)
     if 'claude' in clients and CLAUDE_RULE not in desired: report_skipped(repo, CLAUDE_RULE, off_limits(repo, CLAUDE_RULE), root)
     for name, data in desired.items():
-        show_wiring(name, before[name] or b'', data, quiet)
+        show_wiring(name, before[name] or b'', data, quiet, root=root)
     if quiet: print(QUIET_HINT, file=sys.stderr)
     print('  ' + str(exclude) + ' (local exclusions)', file=sys.stderr)
     yours = [n for n, data in before.items() if data is not None]  # existing untracked files join the exclude block

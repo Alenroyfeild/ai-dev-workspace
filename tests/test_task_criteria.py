@@ -29,7 +29,7 @@ class TaskCriteriaTests(unittest.TestCase):
         core.task_criteria(self.root, 'T1', 'add', 'undo leaves the repo clean')
         res = core.task_criteria(self.root, 'T1', 'pass', '1', 'ran ws brief in a new process: decision shown')
         self.assertEqual((res['met'], res['total']), (1, 2))
-        self.assertIn('Acceptance: 1/2 met; next: undo leaves the repo clean', core.brief(self.root))
+        self.assertIn('Done when: 1 of 2 open. Next: "undo leaves the repo clean"', core.brief(self.root))
         res = core.task_criteria(self.root, 'T1', 'fail', '1', 'regressed after refactor')
         self.assertEqual(res['met'], 0)
         self.assertEqual(res['criteria'][0]['text'], 'brief shows the decision in a new session')  # text unchanged

@@ -306,6 +306,177 @@ class TaskProofTests(unittest.TestCase):
         shutil.move(str(self.tmp / 'a-moved' / '.ws-start.json'), str(self.tmp / 'link'))  # as if it was deleted
         for folder in (other, self.tmp): self.nothing_at(folder)
 
+    def test_a_git_hook_of_another_repository_opens_nothing(self):
+        """Git sets GIT_DIR for the hooks of a linked worktree, and `git -C <any folder>` obeys it."""
+        other = self.repo('other')
+        self.git(self.a, 'checkout', '-q', '-b', 'aside')
+        self.git(other, 'checkout', '-q', '-b', 'aside')
+        for repo, name in ((other, 'theirs'), (self.a, 'ours')):
+            self.git(repo, 'worktree', 'add', '-q', str(self.tmp / name), 'fix')
+        def from_hook(folder): self.env['GIT_DIR'] = self.git(folder, 'rev-parse', '--absolute-git-dir').stdout.strip()
+        from_hook(self.tmp / 'theirs')
+        self.nothing_at(self.tmp / 'theirs')
+        self.assertNotIn(TEXT, self.mcp(self.tmp / 'theirs', 'brief', {}))
+        del self.env['GIT_DIR']
+        from_hook(self.tmp / 'ours')
+        self.assertIn(TEXT, self.ok(self.ws(self.tmp / 'ours', 'brief')))
+        shown = self.ok(self.ws(self.tmp / 'ours', 'check', '--task', self.task, '--', sys.executable, '-c', "import os; print('sees', os.environ['GIT_DIR'])"))
+        self.assertIn('sees ' + self.env['GIT_DIR'], shown)  # the command itself is still called from the hook
+
+    def test_git_names_do_not_change_a_folder_outside_git(self):
+        """A hook may enter a plain folder: there, ws answers as it does without Git's names."""
+        plain = self.tmp / 'plain'; plain.mkdir()
+        self.assertIn(TEXT, self.ok(self.ws(plain, 'brief')))
+        for names in ({'GIT_DIR': str(self.a / '.git')}, {'GIT_DIR': str(self.a / '.git'), 'GIT_WORK_TREE': str(self.a)}):
+            with self.subTest(names):
+                self.env.update(names)
+                self.assertIn(TEXT, self.ok(self.ws(plain, 'brief')))
+                self.assertNotIn('not in the workspace', self.ok(self.ws(plain, 'resume')))
+
+    def test_a_plugin_hook_started_with_the_git_names_of_another_repository_loads_its_own_task(self):
+        other = self.repo('other')
+        (self.a / '.claude' / 'settings.local.json').unlink()  # the plugin's hook runs only where ws start's own does not
+        self.env.update(GIT_DIR=str(other / '.git'), GIT_WORK_TREE=str(other))
+        payload = json.dumps({'hook_event_name': 'SessionStart', 'source': 'startup', 'session_id': 's1', 'cwd': str(self.a)})
+        for folder in (self.a, other):
+            self.assertIn(TEXT, self.ok(self.run_at(folder, [sys.executable, str(KIT / 'bin' / 'ws-plugin'), '--client', 'claude'], payload)))
+
+    def test_a_home_folder_kept_as_a_bare_repository_opens_nothing(self):
+        home = self.tmp / 'dotfiles'
+        home.mkdir()
+        self.git(self.tmp, 'init', '-q', '--bare', 'bare.git')
+        self.assertIn(TEXT, self.ok(self.ws(home, 'brief')))  # a plain folder, as before
+        self.env.update(GIT_DIR=str(self.tmp / 'bare.git'), GIT_WORK_TREE=str(home))
+        before = self.records()
+        self.assertNotIn(TEXT, self.ok(self.ws(home, 'brief')))
+        self.assertEqual(self.ws(home, 'remember', 'Wrong place').returncode, 2)
+        self.assertEqual(self.records(), before)
+        self.assertIn(TEXT, self.ok(self.ws(self.a, 'brief')))  # the folder decides, not the name
+
+    def test_a_listed_home_folder_kept_as_a_bare_repository_keeps_working(self):
+        home = self.tmp / 'dotfiles'
+        home.mkdir()
+        self.git(self.tmp, 'init', '-q', '--bare', '-b', 'fix', 'bare.git')  # a branch of the same name as in `a`
+        self.env.update(GIT_DIR=str(self.tmp / 'bare.git'), GIT_WORK_TREE=str(home))
+        manifest = self.mem / 'workspace.json'
+        data = json.loads(manifest.read_text(encoding='utf-8'))
+        manifest.write_text(json.dumps(dict(data, repos=[*data['repos'], str(home)])), encoding='utf-8')
+        before = self.records()
+        self.ok(self.ws(home, 'remember', 'Home only rule'))
+        brief = self.ok(self.ws(home, 'brief'))
+        self.assertIn('Home only rule', brief)
+        self.assertNotIn(TEXT, brief)
+        self.assertEqual({name: self.records()[name] for name in before}, before)
+        payload = json.dumps({'hook_event_name': 'SessionStart', 'source': 'startup', 'session_id': 's1', 'cwd': str(self.a)})
+        self.assertIn(TEXT, self.ok(self.ws(home, 'brief', '--hook', stdin=payload)))  # started here for another folder
+        del self.env['WS_ROOT']
+        self.ok(self.ws(home, 'start', '--yes', '--no-import', '--workspace', str(self.tmp / 'mem2')))
+        self.ok(self.ws(home, 'brief'))
+        self.ok(self.ws(home, 'start', '--undo'))
+        self.assertFalse((home / '.ws-start.json').exists())
+
+    def test_a_home_folder_kept_as_a_bare_repository_inside_another_repository_stays_itself(self):
+        """Every branch has its own name here: with one name for all, a wrong task looks right."""
+        outer = self.repo('outer')
+        self.git(outer, 'checkout', '-q', '-b', 'outer-branch')
+        home = outer / 'home'
+        (home / 'deep').mkdir(parents=True)
+        self.git(self.tmp, 'init', '-q', '--bare', '-b', 'home-branch', 'bare.git')
+        del self.env['WS_ROOT']
+        self.ok(self.ws(outer, 'start', '--yes', '--no-import', '--workspace', str(self.tmp / 'mem-outer')))
+        self.ok(self.ws(outer, 'remember', 'Outer only rule'))
+        tasks = self.tmp / 'mem-outer' / 'vault' / 'Tasks'
+        before = {path.name: path.read_bytes() for path in tasks.iterdir()}
+        self.env.update(GIT_DIR=str(self.tmp / 'bare.git'), GIT_WORK_TREE=str(home))
+        self.ok(self.ws(home, 'start', '--yes', '--no-import', '--workspace', str(self.tmp / 'mem-home')))
+        self.ok(self.ws(home, 'remember', 'Home only rule'))
+        self.assertEqual([path.stem for path in (self.tmp / 'mem-home' / 'vault' / 'Tasks').glob('*.md')], ['home-branch'])
+        for folder in (home, home / 'deep'):
+            brief = self.ok(self.ws(folder, 'brief'))
+            self.assertIn('Home only rule', brief)
+            self.assertNotIn('Outer only rule', brief)
+        self.ok(self.ws(home, 'start', '--undo'))
+        self.env['WS_ROOT'] = str(self.tmp / 'mem-outer')  # the workspace of the repository around it
+        self.assertNotIn('Outer only rule', self.ok(self.ws(home, 'brief')))
+        self.assertEqual(self.ws(home, 'remember', 'Wrong place').returncode, 2)
+        self.assertEqual({path.name: path.read_bytes() for path in tasks.iterdir()}, before)
+
+    def test_a_hook_of_a_bare_home_folder_that_moved_into_another_repository_opens_nothing(self):
+        """Git hands such a hook GIT_WORK_TREE=. , which then names whatever folder the hook goes to."""
+        home, sub = self.tmp / 'dotfiles', self.a / 'sub'
+        home.mkdir()
+        sub.mkdir()
+        self.git(self.tmp, 'init', '-q', '--bare', '-b', 'home-branch', 'bare.git')
+        hook, seen = self.tmp / 'bare.git' / 'hooks' / 'post-commit', self.tmp / 'seen'
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text(f'#!/bin/sh\nprintf %s "$GIT_WORK_TREE" > "{seen}"\n')
+        hook.chmod(0o755)
+        self.env.update(GIT_DIR=str(self.tmp / 'bare.git'), GIT_WORK_TREE=str(home))
+        self.git(home, 'commit', '--allow-empty', '-qm', 'x')
+        self.env['GIT_WORK_TREE'] = seen.read_text()  # what Git really sets
+        before = self.records()
+        self.assertIn('Set it to the full path', self.ok(self.ws(sub, 'brief')))
+        self.assertEqual(self.ws(sub, 'remember', 'Wrong place').returncode, 2)
+        self.assertEqual(self.ws(sub, 'start', '--yes', '--no-import').returncode, 2)
+        self.assertEqual(self.records(), before)
+        self.assertIn(TEXT, self.ok(self.ws(self.a, 'brief')))
+
+    def test_a_hook_of_a_bare_home_folder_may_enter_a_subfolder(self):
+        home, deep = self.tmp / 'dotfiles', self.tmp / 'dotfiles' / 'deep' / 'er'
+        deep.mkdir(parents=True)
+        self.git(self.tmp, 'init', '-q', '--bare', '-b', 'home-branch', 'bare.git')
+        del self.env['WS_ROOT']
+        self.env.update(GIT_DIR=str(self.tmp / 'bare.git'), GIT_WORK_TREE=str(home))
+        self.ok(self.ws(home, 'start', '--yes', '--no-import', '--workspace', str(self.tmp / 'mem-home')))
+        self.ok(self.ws(home, 'remember', 'Home only rule'))
+        self.env['GIT_WORK_TREE'] = '.'  # what Git gives a hook, see the test above
+        for folder in (home, deep.parent, deep):
+            self.assertIn('Home only rule', self.ok(self.ws(folder, 'brief')), folder)
+            self.ok(self.ws(folder, 'remember', f'Said in {folder.name}'))
+        self.assertEqual([path.stem for path in (self.tmp / 'mem-home' / 'vault' / 'Tasks').glob('*.md')], ['home-branch'])
+        self.assertIn(TEXT, self.ok(self.ws(self.a, 'brief')))  # a repository of its own is not taken for the home folder
+        before = self.records(), {path: path.read_bytes() for path in (self.tmp / 'mem-home' / 'vault' / 'Tasks').iterdir()}
+        setup = json.loads((self.a / '.ws-start.json').read_text(encoding='utf-8'))
+        others = [json.dumps(dict(setup, exclude=made_for)) for made_for in (setup['exclude'], str(self.tmp / 'nowhere' / 'info' / 'exclude'), 7)]
+        for text in (*others, '[]', '{'):  # a setup somebody else put into a subfolder
+            (deep.parent / '.ws-start.json').write_text(text, encoding='utf-8')
+            for folder in (deep.parent, deep):
+                told = self.ws(folder, 'brief')
+                self.assertNotIn(TEXT, told.stdout, folder)
+                self.assertNotIn('Home only rule', told.stdout, folder)
+                self.assertNotIn('Traceback', told.stderr)
+                self.assertEqual(self.ws(folder, 'remember', 'Wrong place').returncode, 2)
+        self.assertEqual(({path: path.read_bytes() for path in (self.tmp / 'mem-home' / 'vault' / 'Tasks').iterdir()}), before[1])
+        self.assertEqual(self.records(), before[0])
+
+    def test_git_names_that_do_not_belong_together_open_nothing(self):
+        """Left over from `a`: its GIT_DIR, and a GIT_WORK_TREE that is not its folder."""
+        other, notes = self.repo('other'), self.tmp / 'notes'
+        self.git(other, 'checkout', '-q', '-b', 'aside')
+        (other / 'sub').mkdir()
+        notes.mkdir()
+        manifest = self.mem / 'workspace.json'
+        data = json.loads(manifest.read_text(encoding='utf-8'))
+        manifest.write_text(json.dumps(dict(data, repos=[*data['repos'], str(other), str(notes)])), encoding='utf-8')
+        before = self.records()
+        for folder in (other / 'sub', notes):
+            self.env.update(GIT_DIR=str(self.a / '.git'), GIT_WORK_TREE=str(folder))
+            brief = self.ok(self.ws(folder, 'brief'))
+            self.assertNotIn(TEXT, brief)
+            self.assertIn('env -u GIT_DIR', brief)
+            self.assertEqual(self.ws(folder, 'remember', 'Wrong place').returncode, 2)
+            self.assertEqual(self.ws(folder, 'start', '--yes', '--no-import').returncode, 2)
+            self.assertEqual(self.records(), before)
+            self.assertFalse((folder / '.ws-start.json').exists())
+        self.env.update(GIT_WORK_TREE=str(self.a))
+        self.assertIn(TEXT, self.ok(self.ws(self.a, 'brief')))  # these two do
+        del self.env['GIT_DIR'], self.env['GIT_WORK_TREE']
+        store = self.repo('store')  # a home folder kept in an ordinary clone: core.worktree says so
+        self.git(self.tmp, '--git-dir', str(store / '.git'), 'config', 'core.worktree', str(notes))
+        self.env.update(GIT_DIR=str(store / '.git'), GIT_WORK_TREE=str(notes))
+        self.ok(self.ws(notes, 'remember', 'Notes only rule'))
+        self.assertIn('Notes only rule', self.ok(self.ws(notes, 'brief')))
+
     def test_a_repository_above_a_listed_plain_folder_opens_only_that_folder(self):
         self.outer()
         notes, other = self.tmp / 'notes', self.repo('other')

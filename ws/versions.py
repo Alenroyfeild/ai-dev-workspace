@@ -92,8 +92,8 @@ def _repo_rows(root, declared, cli_version):
             state = complete
         elif relation == 'newer':
             state = 'newer'
-        elif complete == 'interrupted':
-            state = 'interrupted'
+        elif complete in ('interrupted', 'undo_unfinished'):
+            state = complete
         elif complete != 'complete':
             state = 'unknown'
         elif recorded['blocked_by'] or recorded['missing']:
@@ -109,6 +109,9 @@ def _repo_rows(root, declared, cli_version):
                 try: imports = repo.load(Path(directory)).get('import_memory') is True
                 except (OSError, ValueError, RecursionError, core.WsError): imports = False
                 if not imports: action = 'ws start --no-import'
+            commands = [repo.setup_command(['cd', directory]), action]
+        elif state == 'undo_unfinished':
+            action = 'ws start --undo'
             commands = [repo.setup_command(['cd', directory]), action]
         elif state == 'not_started':
             action = repo.setup_command(['ws', 'start', '--workspace', str(root)])
@@ -127,6 +130,14 @@ def _repo_rows(root, declared, cli_version):
                      'state': state, 'version_relation': relation, 'next': action, 'then': then, 'commands': commands,
                      'reason': reason, 'missing': recorded['missing'], 'blocked_by': recorded['blocked_by']})
     return rows, len(rows) == len(declared)
+
+
+def interrupted(root):
+    """The repo rows whose setup or undo stopped half-way, for ws doctor; ws status --versions names the same step."""
+    declared = core.config(root).get('repos', [])
+    if not isinstance(declared, list): return []
+    rows = _repo_rows(root, [d for d in declared if isinstance(d, str) and d], core.kit_meta()['version'])[0]
+    return [row for row in rows if row['state'] in ('interrupted', 'undo_unfinished')]
 
 
 def observe(start, reload_note):

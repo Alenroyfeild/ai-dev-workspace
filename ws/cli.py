@@ -194,6 +194,9 @@ def doctor_verdict(report):
     if not report.get('workspace'): return 'Needs attention: no workspace found. Next: in a git repo run ws start; otherwise ws init <dir>.'
     if not report.get('valid'): return 'Needs attention: workspace invalid. Next: run ws validate.'
     if report.get('upgrade_due'): return 'Needs attention: workspace was written by an older kit. Next: ws upgrade --dry-run to preview, then ws upgrade.'
+    for row in report.get('interrupted_setups', []):
+        what, more = ('undo is unfinished', '; it names the files it kept') if row['state'] == 'undo_unfinished' else ('setup was interrupted', '')
+        return f"Needs attention: {what} in {row['repo']}. Next: run `{row['next']}` in that repo{more}."
     bad_files = [i for i in report.get('repo_hook_files', []) if i['state'] != 'ok']
     damaged = report.get('repo_instruction_files', [])
     if bad_files and (not damaged or any(i['state'] == 'unreadable' or i.get('detail') for i in bad_files)): return hook_files_verdict(bad_files[0], names)
@@ -225,6 +228,9 @@ def text_doctor(report):
     if report.get('setup'):
         assistants = ', '.join(report['setup']['assistants'])
         lines.append('Setup preset: ' + report['setup']['preset'] + (f' ({assistants})' if assistants else ''))
+    for row in report.get('interrupted_setups', []):
+        lines.append(('Undo unfinished — ' if row['state'] == 'undo_unfinished' else 'Setup interrupted — ') + row['repo'] + '; run:')
+        lines += ['  ' + command for command in row['commands']]
     for path in report.get('codex_manual_pending', []): lines.append('Codex: manual step pending — ' + path)
     for item in report.get('stale_hooks', []):
         if item.get('missing') == '--workspace-root':
@@ -434,9 +440,11 @@ def main(argv=None):
     if stderr is not None: sys.stderr = _CleanStream(stderr)  # fd 2 closed: sys.stderr is None and print() skips it
     try: folder = os.getcwd()
     except OSError: folder = None
+    core.drop_caller_git()
     try: return _main(argv)
     finally:
         sys.stderr = stderr
+        os.environ.update(core.CALLER_GIT); core.CALLER_GIT.clear(); core.CALLER_TREE.clear()
         if folder:  # a hook may have moved to the folder its payload names
             try: os.chdir(folder)
             except OSError: pass
@@ -748,6 +756,8 @@ def _main(argv=None):
             if result:
                 pending = a.dry_run and result.get('refreshed')
                 out(('Partial setup: ' if result.get('partial') else 'Refresh pending (preview only, run ws start to apply it): ' if pending else 'Already set up: ' if result['already'] else 'Set up: ') + result['root'] + '; assistants: ' + (', '.join(result['assistants']) or 'none detected') + start_summary(result))
+                if result.get('stale') and not result.get('partial'):
+                    out(f"Not yet refreshed for this version: {', '.join(result['stale'])}. Run ws start without --assistants to refresh {'it' if len(result['stale']) == 1 else 'them'}.")
                 if result.get('new_memory'): out(f"{result['root']} was empty, so this is a NEW memory. {repo.EMPTY_CHECK}")
                 if result['already'] and a.assistants is None and not {'claude', 'codex'}.issubset(result['assistants']):
                     out('To add assistants, run ws start --assistants claude,codex (include the assistants you want).')
@@ -1103,7 +1113,7 @@ def _main(argv=None):
                 raise core.WsError('Hook input must be a JSON object; check the client hook config (ws connect).')
             cwd = payload.get('cwd')  # a client may start the hook elsewhere: answer for the folder it names
             if isinstance(cwd, str) and os.path.isabs(cwd):
-                try: os.chdir(cwd)
+                try: os.chdir(cwd); core.drop_caller_git()
                 except OSError: pass
             if a.cmd == 'nudge' and (a.pause or a.resume):
                 if a.hook and not payload.get('session_id'):

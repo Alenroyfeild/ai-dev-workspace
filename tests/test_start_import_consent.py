@@ -164,8 +164,8 @@ class RepairImportConsentTests(unittest.TestCase):
 
     def test_a_change_after_the_check_imports_the_shown_text(self):
         self.sources(); real = repo_module.undo
-        def undo_then_change(*args):
-            result = real(*args)
+        def undo_then_change(*args, **named):
+            result = real(*args, **named)
             (self.mem / 'a.md').write_text('UNSEEN\n', encoding='utf-8')
             (self.mem / 'b.md').write_text('UNSEEN-NEW\n', encoding='utf-8')
             return result

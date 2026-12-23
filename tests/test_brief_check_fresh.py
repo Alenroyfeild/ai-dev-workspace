@@ -46,25 +46,25 @@ class BriefCheckFreshTests(Base):
         repo = self.setup_task()
         short = self.git(repo, 'rev-parse', '--short=7', 'HEAD')
         self.commit(repo, 'b.py', 'v1\n'); self.commit(repo, 'a.py', 'v2\n')
-        self.assertEqual(self.lines(), [f'Last passing check: python -m unittest at {short}, 2 commits and 2 files changed since; rerun before relying on it.'])
+        self.assertEqual(self.lines(), [f'Last passing check (information only): python -m unittest at {short}, 2 commits and 2 files changed since; not verified now.'])
 
     def test_one_commit_one_file_is_singular(self):
         repo = self.setup_task()
         short = self.git(repo, 'rev-parse', '--short', 'HEAD')
         self.commit(repo, 'a.py', 'v2\n')
-        self.assertEqual(self.lines(), [f'Last passing check: python -m unittest at {short}, 1 commit and 1 file changed since; rerun before relying on it.'])
+        self.assertEqual(self.lines(), [f'Last passing check (information only): python -m unittest at {short}, 1 commit and 1 file changed since; not verified now.'])
 
     def test_dirty_tree_is_not_current(self):
         repo = self.setup_task()
         (repo / 'a.py').write_text('edited\n')
         (repo / 'new.py').write_text('x\n')
         line = self.lines()[0]
-        self.assertIn('the files now differ from the ones it tested; rerun before relying on it.', line)
+        self.assertIn('the files now differ from the ones it tested; not verified now.', line)
         self.assertNotIn('still current', line)
 
     def test_unknown_sha(self):
         self.setup_task(sha='deadbeefdeadbeefdeadbeefdeadbeefdeadbeef')
-        self.assertEqual(self.lines(), ["Last passing check's commit is not in this repo; rerun it."])
+        self.assertEqual(self.lines(), ["Last passing check's commit is not in this repo; not verified."])
 
     def test_no_git_evidence_warns_after_task_gets_a_repo(self):
         for label in ('no repo', 'no-git'):
@@ -81,7 +81,7 @@ class BriefCheckFreshTests(Base):
                 seeded_repo(repo, 'main', {'example.txt': 'fixture'})
                 path.write_text(core.set_meta(record, {'repo': label}), encoding='utf-8')
                 with mock.patch.object(core.Path, 'cwd', return_value=repo):
-                    self.assertEqual(self.lines(), ["Last passing check's commit is not in this repo; rerun it."])
+                    self.assertEqual(self.lines(), ["Last passing check's commit is not in this repo; not verified."])
 
     def test_no_evidence_line_prints_nothing(self):
         self.setup_task(evidence=False)
@@ -113,7 +113,7 @@ class BriefCheckFreshTests(Base):
         self.assertLessEqual(len(brief.split()), core.BRIEF_WORDS)
 
     # A long handoff switches the brief to its index form; no form may show the saved pass without saying whether it still holds.
-    RERUN = 'rerun before relying on it'
+    RERUN = 'not verified now'
 
     def remember_words(self, words, name):
         core.remember(self.root, f'We decided to use plan {name}: ' + ' '.join(f'{name}{i}' for i in range(words - 6)) + '.')
@@ -211,7 +211,7 @@ class BriefCheckFreshTests(Base):
         for line in (self.RERUN, 'use the persisted outbox instead of direct retries', 'Next action: ' + ' '.join(['Write'] * next_words),
                      'Blockers: Wait for the fixture migration before testing.', core.PLAN_WARNING):
             self.assertIn(line, text)
-        self.assertLessEqual(len(text.split()), 194, text)
+        self.assertLessEqual(len(text.split()), 196, text)  # 194 and the two-word information-only label
         return text
 
     def test_full_long_form_keeps_what_not_to_repeat_and_the_rules_whole(self):

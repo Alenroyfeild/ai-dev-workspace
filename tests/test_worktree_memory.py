@@ -43,6 +43,24 @@ class SharedMemory(unittest.TestCase):
     def task(self, branch):
         return [t for t in core.task_list(self.root) if t['branch'] == branch]
 
+    def test_brief_names_the_folder_of_a_moved_worktree(self):
+        side = self.worktree(self.started())
+        self.ok(side, 'remember', 'Side decision: keep the cache')
+        task = self.task('feature-b')[0]['id']
+        moved = side.with_name('moved wt')
+        git(self.repo, 'worktree', 'move', str(side), str(moved))
+        record = core.task_path(self.root, task).read_bytes()
+
+        def repo_line(cwd):
+            here = Path.cwd(); os.chdir(cwd)
+            try: text = core.brief(self.root, task)
+            finally: os.chdir(here)
+            return next(line for line in text.splitlines() if line.startswith('Repo:'))
+
+        self.assertTrue(repo_line(moved).endswith('moved wt'), repo_line(moved))
+        self.assertTrue(repo_line(self.repo).endswith('side wt'), repo_line(self.repo))  # not used from here: the saved folder stays
+        self.assertEqual(core.task_path(self.root, task).read_bytes(), record)
+
     def text(self, task_id):
         return core.task_path(self.root, task_id).read_text(encoding='utf-8')
 

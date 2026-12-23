@@ -225,7 +225,7 @@ def _stream(command):
     A segment ends at a line break or a lone CR; a partial line shows when it ends or the command exits. A line over
     LINE_CAP is dropped whole (never part of a line redacted); memory stays bounded."""
     try:
-        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env={**os.environ, **core.CALLER_GIT})
     except OSError as exc:
         raise CommandNotStarted(exc) from exc
     output = getattr(sys.stdout, 'buffer', None)
@@ -289,7 +289,7 @@ def _stream_tail(root, task_id, command, tail):
     """Run the command; redact its output line by line into a log file (no raw output reaches disk) and print only
     the last `tail` lines and the path. Memory stays bounded however long the output is."""
     try:
-        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env={**os.environ, **core.CALLER_GIT})
     except OSError as exc:
         raise CommandNotStarted(exc) from exc
     path, log = _open_log(root, task_id)
@@ -392,7 +392,7 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         if after.get('conflicted'):
             raise core.WsError(core.conflict_hint(task_id))
         sha = expected_sha if expected_sha is not None else after['sha']
-        detail = " ".join(core.command_text(command).splitlines())[:160]
+        detail = " ".join(core.command_text(command).splitlines())[:core.CHECK_COMMAND_CHARS]
         head = core._task_git(root, task_id, 'rev-parse', 'HEAD').strip()
         stamp = core.now().replace('+00:00', 'Z')
         if code == 0:
@@ -409,6 +409,9 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         if code == 0:
             status = 'done' if after['meta'].get('status') == 'done' else 'review'
         core.checkpoint(root, task_id, status, next_action, sha, worker, token, note_values)
+        if code == 0:
+            try: core.save_check_run(root, task_id, line, command)
+            except (core.WsError, OSError, RuntimeError): pass  # no home folder or a read-only one: the check is saved, the brief then only reports it
         if why and line.endswith(' [files-v1 unrecorded]'):
             try: core.save_check_reason(root, task_id, line, why[0])
             except OSError: pass  # the check is saved; freshness then just names no reason
