@@ -4,7 +4,7 @@
 
 ## Core command reference
 
-Nine core CLI paths (ten invocations with cleanup): `ws start`, `ws remember`, `ws checkpoint`, `ws brief`, `ws task new`, `ws task list`, `ws task show`, `ws claim`, `ws release`. Flag variations, including `ws start --undo`, use the same path. The default MCP profile lists seven tools: `brief`, `find_task`, `read_task`, `checkpoint`, `remember`, `search_vault`, `add_lesson`. [Core reference](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/COMMANDS.md#core).
+Ten core commands: `ws start`, `ws remember`, `ws checkpoint`, `ws brief`, `ws check`, `ws task new`, `ws task list`, `ws task show`, `ws claim`, `ws release`. Flag variations, including `ws start --undo`, belong to the same command. The default MCP profile lists seven tools: `brief`, `find_task`, `read_task`, `checkpoint`, `remember`, `search_vault`, `add_lesson`. [Core reference](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/COMMANDS.md#core).
 
 ## Stable — published 0.5.0
 

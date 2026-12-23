@@ -106,6 +106,10 @@ class CommandsDocTests(unittest.TestCase):
             with self.subTest(file=name):
                 self.assertLessEqual(len(paths), 10, sorted(paths))
             union.update(paths)
+        # The README's trial line runs `ws demo`; the reference lists it under Experimental, so it is not one of the ten.
+        self.assertNotIn('ws demo', core_command_paths((KIT / 'docs/COMMANDS.md').read_text(encoding='utf-8')))
+        self.assertIn('| `ws demo` |', (KIT / 'docs/COMMANDS.md').read_text(encoding='utf-8').split('\n## Experimental', 1)[1])
+        union.discard('ws demo')
         self.assertLessEqual(len(union), 10, sorted(union))
 
     def test_command_count_tracks_subcommands_flags_and_section_boundaries(self):
