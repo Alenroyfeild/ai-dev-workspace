@@ -94,5 +94,31 @@ class RegistryEntryTests(unittest.TestCase):
             with self.subTest(text=text), self.assertRaisesRegex(ValueError, 'mcp-name'): self.verify(info=dict(self.info, description=text))
 
 
+    def test_the_whole_entry_is_compared_because_it_can_never_be_changed(self):
+        entry = json.loads((ROOT / 'server.json').read_text(encoding='utf-8')); version = entry['version']
+        page = {'info': {'version': version, 'description': 'mcp-name: io.github.Alenroyfeild/ai-dev-workspace -->'}}
+        def verify(change):
+            other = json.loads(json.dumps(entry)); change(other)
+            with tempfile.TemporaryDirectory() as folder:
+                path = Path(folder) / 'server.json'; path.write_text(json.dumps(other), encoding='utf-8')
+                return load().verify('v' + version, path, fetch=lambda url: page)
+        self.assertEqual(verify(lambda e: e.update(title='Another title', description='Another sentence.')), version)  # free text
+        package = lambda e: e['packages'][0]
+        wrong = {
+            'another package index': lambda e: package(e).update(registryBaseUrl='https://example.invalid'),
+            'no package index': lambda e: package(e).pop('registryBaseUrl'),
+            'arguments for the program': lambda e: package(e).update(packageArguments=[{'type': 'positional', 'value': 'x'}]),
+            'another transport': lambda e: package(e).update(transport={'type': 'sse', 'url': 'https://example.invalid'}),
+            'another runtime': lambda e: package(e).update(runtimeHint='npx'),
+            'a remote server': lambda e: e.update(remotes=[{'type': 'sse', 'url': 'https://example.invalid'}]),
+            'a field in other letters': lambda e: e.update(Packages=[]),
+            'another repository': lambda e: e['repository'].update(url='https://example.invalid'),
+            'another home page': lambda e: e.update(websiteUrl='https://example.invalid'),
+            'a schema from elsewhere': lambda e: e.update({'$schema': 'https://example.invalid/server.schema.json'}),
+            'a title that is no text': lambda e: e.update(title=['x']),
+            'no description': lambda e: e.pop('description')}
+        for name, change in wrong.items():
+            with self.subTest(name), self.assertRaisesRegex(ValueError, r'^server\.json '): verify(change)
+
 if __name__ == '__main__':
     unittest.main()
