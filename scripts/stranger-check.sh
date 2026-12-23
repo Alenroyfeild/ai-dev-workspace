@@ -21,13 +21,13 @@ DEAD_END = 'Raw requests were tried; they duplicate writes'
 TASK = BRANCH = 'my-first-task'
 MANUAL = """# Record a live handoff
 
-Use a fresh disposable clone of https://github.com/octocat/Hello-World.git.
+Use a fresh disposable demo repository created by the tutorial.
 Use your normal signed-in Claude Code or Codex client for both sessions.
 
-1. Start a stopwatch when you open the project README. Follow Quick start through
-   `git switch -c my-first-task` and `ws start --assistants <client> --no-import`
+1. Start a stopwatch when you open the project README. Follow tutorial steps 1 and 2: make the demo repo and
+   run `ws start --assistants <client> --no-import`
    (replace <client> with claude or codex). Read the preview and decline first;
-   rerun and approve only in this disposable clone. Open your assistant there and trust
+   rerun and approve only in this disposable demo repository. Open your assistant there and trust
    the project hooks/MCP when the client asks.
 2. Session 1. Ask the assistant: "Remember that the demo greeting is 'Hello,
    pilot'. Save a checkpoint with the next action 'Add a greeting example to
@@ -36,7 +36,7 @@ Use your normal signed-in Claude Code or Codex client for both sessions.
 3. Session 2. Start a new assistant session on the same repo and branch. Ask:
    "Which task ID, repo and branch, decision, next action and rejected approach
    were saved? Report them without editing." Stop the timer when it answers.
-   Check the identity against the clone and task created in step 1, and all three values
+   Check the identity against the demo repository and task created in step 1, and all three values
    without your repeating them in session 2. Record any recovery steps.
 
 - Outcome (write exactly one of the four words below):

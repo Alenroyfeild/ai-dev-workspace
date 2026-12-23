@@ -21,16 +21,16 @@ pipx install ai-dev-workspace
 `command not found: ws`? Run `pipx ensurepath` (uv: `uv tool update-shell`) and open a new terminal. Then put your own path into the first line:
 ```bash
 cd path/to/your/repository &&
-ws start &&
-ws remember "Totals are stored in integer cents" &&
-ws brief
+ws start
 ```
-`ws start` lists the files it will write and asks; Enter declines. They stay out of your commits. `ws start --dry-run` only shows the plan, `--assistants claude` or `--assistants codex` picks one assistant, `--no-import` leaves your existing memory files alone, `WS_OFFLINE=1` stops the network checks, and `--undo` removes the wiring but keeps saved memory. The hooks also read local session transcripts, even with `--no-import`, and the brief becomes part of your assistant session ([privacy](#privacy--safety)).
+`ws start` sets up Claude Code and Codex: it lists the files it will write and asks; Enter declines. They stay out of your commits. If you decline, the path is wrong, or setup fails, stop here. `ws start --dry-run` only shows the plan, `--assistants claude` or `--assistants codex` picks one assistant, `--no-import` leaves your existing memory files alone, `WS_OFFLINE=1` stops the network checks, and `--undo` removes the wiring but keeps saved memory. The hooks also read local session transcripts, even with `--no-import`, and the brief becomes part of your assistant session, so its provider receives it ([privacy](#privacy--safety)).
 
-**3. Restart and check.** Save where you stop: `ws checkpoint --status in_progress --next "Write the storage tests"`. Then open a fresh session of your assistant on the same branch and ask what was decided and what comes next. In Codex, trust the folder first, type `/hooks` and approve the entries from `.codex/hooks.json`; until then nothing loads by itself. Trust only reviewed hooks; loading is best-effort. If the answer is missing, run `ws brief`, share only the relevant lines and follow the [startup diagnosis](docs/TUTORIAL.md#4-session-2-what-the-next-assistant-sees). A manual brief is recovery, not proof of automatic startup. **Did your first restart recover the decision and next step?** [Tell us](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) in one sentence, even if it worked. The form is public: leave out private repo names and session text.
-
-A throwaway repository first, or neither pipx nor uv? The [tutorial](docs/TUTORIAL.md#1-install-and-make-a-demo-repo) has both. Other installs and supported systems: [Setup guide](docs/SETUP.md) and [client support](#compatibility).
-More: [5-minute tutorial](docs/TUTORIAL.md) · [CLI commands](docs/COMMANDS.md) · [Advanced usage](docs/ADVANCED.md).
+Only after setup confirms the intended repository, save a decision you actually made, in place of the example text:
+```bash
+ws remember "<your actual decision>" && ws brief
+```
+**3. Restart and check.** Save where you stop with `ws checkpoint --status in_progress --next "<your actual next step>"`. Then open a fresh session of your assistant on the same branch and ask what was decided and what comes next. In Codex, trust the folder first, type `/hooks` and approve the entries from `.codex/hooks.json`; until then nothing loads by itself. Trust only reviewed hooks; loading is best-effort. If the answer is missing, run `ws brief`, share only the relevant lines and follow the [startup diagnosis](docs/TUTORIAL.md#4-session-2-what-the-next-assistant-sees). A manual brief is recovery, not proof of automatic startup. **Did your first restart recover the decision and next step?** [Tell us](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) in one sentence, even if it worked. The form is public: leave out private repo names and session text.
+A throwaway repository first, or neither pipx nor uv? The [tutorial](docs/TUTORIAL.md#1-install-and-make-a-demo-repo) has both. Other installs and supported systems: [Setup guide](docs/SETUP.md) and [client support](#compatibility). More: [CLI commands](docs/COMMANDS.md) · [Advanced usage](docs/ADVANCED.md).
 
 ## The 5 commands
 
