@@ -6100,6 +6100,18 @@ def check_update(force=False):
     return result
 
 
+def one_time_copy(prefix=None):
+    """True for a copy made by `uvx` or `pipx run`: it lies in their cache and is deleted later. An installed one has its own folder."""
+    prefix = Path(prefix or sys.prefix)
+    if re.fullmatch(r'(archive|environments|builds)-v\d+', prefix.parent.name): return True  # uv's cache
+    if (prefix / 'pipx_metadata.json').is_file(): return prefix.parent.name != 'venvs'
+    return prefix.parent.name == 'pipx' and prefix.parent.parent.name in ('.cache', 'Caches')
+
+
+ONE_TIME = ('This ws is a one-time copy from uvx or pipx run. It lies in a cache that is cleared later, and then the hooks would point to nothing. '
+            'Install it first: `uv tool install ai-dev-workspace` or `pipx install ai-dev-workspace`. Then run `ws start` here again.')
+
+
 def package_upgrade_command(prefix=None):
     """`uv tool install` leaves uv-receipt.toml in the tool environment; other package installs get pipx."""
     if (Path(prefix or sys.prefix) / 'uv-receipt.toml').is_file():
