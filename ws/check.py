@@ -354,6 +354,17 @@ def _with_line(evidence, line):
     return '\n'.join(i for n, i in enumerate(lines) if n not in drop).strip('\n')
 
 
+def _changed_note(first, last):
+    """What to do about files that changed while a passing command ran; .gitignore helps only for files that Git does not track."""
+    names = sorted(n for n in first.keys() | last.keys() if first.get(n, (0, b''))[1] != last.get(n, (0, b''))[1])
+    kept = [n for n in names if (last.get(n) or first[n])[0]]
+    shown = ', '.join(f'`{core.printable(core.redact(os.fsdecode(n)))}`' for n in names[:3]) + (f' and {len(names) - 3} more' if len(names) > 3 else '')
+    if not kept: advice = 'If the test writes them, add them to .gitignore and run the check again.'
+    elif len(kept) == len(names): advice = 'Git tracks what changed, so .gitignore does not help here: run the check again, and if it changes every time, let the test write somewhere else.'
+    else: advice = 'If the test writes them, add the new ones to .gitignore and let it write the ones that Git tracks somewhere else. Then run the check again.'
+    return f'ws check: files changed while this command ran: {shown}. So ws cannot say later whether the result still counts. {advice}'
+
+
 def run(root, task_id, command, next_action=None, expected_sha=None, worker=None, token=None, notes=None, tail=None):
     """Run the command, then checkpoint its result without guessing a next action."""
     task_id = core.claimed_task_id(
@@ -372,13 +383,13 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
     repo = core._task_repo(root, task_id)
     saved = snapshot['meta'].get('repo')
     core.require_task_checkout(root, task_id, repo or (core.repo_path(root, saved).resolve() if saved else None))
-    before, why = None, []
+    before, why, seen = None, [], ({}, {})
     if repo is not None:  # the tested files: fingerprint them before the command can change anything
         try:
             same = os.path.realpath(core._git_out(Path.cwd(), 'rev-parse', '--show-toplevel')) == os.path.realpath(core._git_out(repo, 'rev-parse', '--show-toplevel'))
         except (OSError, subprocess.SubprocessError):
             same = False  # the command does not run in the task's repo, so nothing here says what it tested
-        before = core.tree_fingerprint(root, repo, budget=120, why=why) if same else None
+        before = core.tree_fingerprint(root, repo, budget=120, why=why, seen=seen[0]) if same else None
         if same and before is None and why: print(f'ws check: the tested files cannot be recorded ({why[0]}); freshness will read as unknown.', file=sys.stderr)
     try:
         if tail is None:
@@ -407,7 +418,7 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         head = core._task_git(root, task_id, 'rev-parse', 'HEAD').strip()
         stamp = core.now().replace('+00:00', 'Z')
         if code == 0:
-            tag = core.check_fingerprint_tag(root, task_id, before, core.tree_fingerprint(root, repo, budget=120, why=why) if before else None)
+            tag = core.check_fingerprint_tag(root, task_id, before, core.tree_fingerprint(root, repo, budget=120, why=why, seen=seen[1]) if before else None)
             if not tag and repo is not None and head: tag = ' [files-v1 unrecorded]'  # a new record, but the tested files could not be read
             line = f'{CHECK_LINE}{detail} at {head[:7] or "no-git"} on {stamp}{tag}'
         else:
@@ -439,8 +450,7 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
             except OSError: pass  # the check is saved; freshness then just names no reason
         print(f'ws check: checkpoint saved with status {status}.', file=sys.stderr)
         if code == 0 and tag.startswith(' [files-v1 changed '):
-            print('ws check: files changed while this command ran, so ws cannot say later whether the result still counts. '
-                  'If the test writes them (for example `__pycache__/`), add them to .gitignore and run the check again.', file=sys.stderr)
+            print(_changed_note(*seen), file=sys.stderr)
         if 'replaced_next' in saved: print(f'ws check: replaced the next step: {core.printable(saved["replaced_next"])}', file=sys.stderr)
     except (core.WsError, OSError) as exc:
         print(f'ws check: checkpoint not saved: {core.redact(str(exc))}', file=sys.stderr)

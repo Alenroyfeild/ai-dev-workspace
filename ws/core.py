@@ -3857,12 +3857,13 @@ def own_names(root, top):
     return names
 
 
-def tree_fingerprint(root, repo, budget=4, why=None):
+def tree_fingerprint(root, repo, budget=4, why=None, seen=None):
     """Versioned snapshot of raw visible file bytes; never stage files or write Git objects.
 
     Git supplies paths and index types, not file contents. Gitlinks, unresolved
     entries, unsupported filesystem types, and incomplete scans are unknown.
     When `why` is a list, the short reason for an unknown result is appended to it.
+    When `seen` is a dict, it receives each file: name -> (tracked by Git, state).
     """
     def unknown(reason):  # returns None, the unknown result, after noting why
         if why is not None and reason in FINGERPRINT_REASONS: why.append(reason)
@@ -3897,6 +3898,7 @@ def tree_fingerprint(root, repo, budget=4, why=None):
             if stage != b'0' or mode == b'160000':
                 return unknown('unmerged file' if stage != b'0' else 'nested repo or submodule')
             names.add(name)
+        tracked = frozenset(names)
         names.update(n for n in inventory('--others', '--exclude-standard') if included(n))
         digest = hashlib.sha256(b'ws raw files v1')
         total = 0
@@ -3956,6 +3958,7 @@ def tree_fingerprint(root, repo, budget=4, why=None):
             else:
                 return unknown('nested repo or submodule' if stat.S_ISDIR(mode) else 'unsupported file type')
             digest.update(len(name).to_bytes(8, 'big') + name + kind + value)
+            if seen is not None: seen[name] = (name in tracked, kind + value)
         checkout = hashlib.sha256(os.fsencode(os.path.normcase(os.path.realpath(top)))).hexdigest()[:12]
         return digest.hexdigest(), checkout
     except (TimeoutError, subprocess.TimeoutExpired):

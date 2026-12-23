@@ -182,6 +182,31 @@ class CheckFreshTruthTests(Base):
         self.assertNotIn('files changed', result.stderr)
         self.assertIn('still current', self.one())
 
+    def changed_note(self, code):
+        """The sentence after a passing run whose command executed `code`."""
+        lines = [l for l in self.check(sys.executable, '-c', 'import pathlib; P = pathlib.Path; ' + code).stderr.splitlines() if 'files changed' in l]
+        self.assertEqual(len(lines), 1, lines)
+        return lines[0]
+
+    def test_the_sentence_names_a_new_file_and_gitignore(self):
+        note = self.changed_note("P('report.xml').write_text('1')")
+        self.assertIn('`report.xml`', note)
+        self.assertIn('.gitignore', note)
+
+    def test_the_sentence_names_a_tracked_file_without_advising_gitignore(self):
+        for code in ("P('state.txt').write_text('mutated')", "P('state.txt').unlink()"):
+            with self.subTest(code=code):
+                note = self.changed_note(code)
+                self.git('checkout', '--', 'state.txt')
+                self.assertIn('`state.txt`', note)
+                self.assertIn('.gitignore does not help', note)  # it does nothing for a tracked file
+                self.assertNotIn('to .gitignore', note)
+
+    def test_the_sentence_counts_what_it_does_not_name(self):
+        note = self.changed_note("[P(f'out{n}.txt').write_text('1') for n in range(5)]")
+        self.assertIn('`out0.txt`, `out1.txt`, `out2.txt` and 2 more', note)
+        self.assertNotIn('out3', note)
+
     def test_a_failed_run_or_unchanged_files_get_no_such_sentence(self):
         for command, code in (((sys.executable, '-c', self.WRITES, '1'), 1), (self.reads('old'), 0)):
             self.assertNotIn('files changed', self.check(*command, code=code).stderr)
@@ -372,7 +397,7 @@ class CheckFreshTruthTests(Base):
     def test_the_saved_reason_belongs_to_one_check_and_is_never_free_text(self):
         real = core.tree_fingerprint
 
-        def too_large(root, repo, budget=4, why=None):
+        def too_large(root, repo, budget=4, why=None, seen=None):
             why.append('too large')
         with mock.patch('ws.check.core.tree_fingerprint', too_large):
             self.check_here('old')
