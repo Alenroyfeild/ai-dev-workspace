@@ -238,35 +238,62 @@ class DoneWhenTests(Setup):
         for n in range(decisions): core.remember(self.root, f'We decided PLAN{n}: ' + words(size - 3, f'd{n}x') + '.')
         return lambda text: [n for n in range(decisions) if f'PLAN{n}:' in text]
 
-    def test_a_crowded_brief_keeps_the_point_whole_and_every_decision(self):
-        for sizes in ((31, 40, 5, 26, (14, 17)), (43, 20, 3, 26, (8, 20)), (27, 20, 4, 19, (24, 25))):
-            with self.subTest(sizes):
-                case = type(self)(); case.setUp(); self.addCleanup(case.doCleanups)
-                kept = case.crowd(*sizes); before = kept(case.brief())
-                core.task_criteria(case.root, 'CF-1', 'add', 'the totals match the bank statement of the month')
-                text = case.brief()
-                self.assertIn('Done when: 1 of 1 open. Next: "the totals match the bank statement of the month"', text.splitlines())
-                self.assertEqual(kept(text), before)
+    POINT = 'the totals match the bank statement of the month'
 
-    def test_at_the_word_limit_the_count_stands_alone(self):
-        self.crowd(40, 40, 3, 20, (30, 28))
-        core.task_criteria(self.root, 'CF-1', 'add', 'the totals match the bank statement of the month')
-        text = self.brief()
-        self.assertLess(len(resume.brief_with_commands(self.root, text).split()), 280)
-        self.assertIn('Done when: 1 of 1 open.', text.splitlines())
+    def with_and_without_a_point(self, *sizes, extra=None):
+        """The brief of a crowded task without an open point, then with one."""
+        case = type(self)(); case.setUp(); self.addCleanup(case.doCleanups)
+        case.crowd(*sizes)
+        if extra: extra(case)
+        plain = resume.brief_with_commands(case.root, case.brief())
+        core.task_criteria(case.root, 'CF-1', 'add', self.POINT)
+        return plain.splitlines(), resume.brief_with_commands(case.root, case.brief()).splitlines()
 
-    def test_the_information_only_label_never_takes_the_place_of_a_decision(self):
-        real = core._check_freshness
-        plain = lambda *a, **k: real(*a, **k).replace(' (information only)', '').replace('not verified now', 'rerun before relying on it')
-        for sizes in ((43, 40, 3, 18, (29,)), (37, 35, 4, 14, (29, 22)), (44, 5, 4, 16, (20,))):
-            with self.subTest(sizes):
-                case = type(self)(); case.setUp(); self.addCleanup(case.doCleanups)
-                case.check(sys.executable, '-c', 'pass'); (case.repo / 'a.py').write_text('v2\n')
-                core._check_run_file(case.root, 'CF-1').unlink()
-                kept = case.crowd(*sizes); text = case.brief()
-                self.assertIn('(information only)', text)
-                with mock.patch.object(core, '_check_freshness', plain): bare = case.brief()
-                self.assertEqual((kept(text), len(text.split())), (kept(bare), len(bare.split())))
+    def test_an_open_point_only_adds_its_own_line(self):
+        def others(case):  # what else wants words: dead ends and a long written handoff
+            path = core.task_path(case.root, 'CF-1'); text = path.read_text(encoding='utf-8')
+            text = core.set_section(text, 'Do not redo', '\n'.join(f'- DEAD{n} ' + ' '.join(['tried'] * 18) for n in range(4)))
+            path.write_text(core.set_section(text, 'Handoff', core.section(text, 'Handoff') + '\n' + ' '.join(['prose'] * 60)), encoding='utf-8')
+        shown = set()
+        for step, blocker, decisions, size, rules in ((31, 40, 5, 26, (14, 17)), (43, 20, 3, 26, (8, 20)), (27, 20, 4, 19, (24, 25)),
+                                                      (31, 37, 3, 12, (14, 14, 14)), (40, 40, 3, 20, (30, 28)), (30, 38, 2, 24, (17, 17, 17))):
+            for extra in (None, others):
+                with self.subTest(step=step, rules=rules, more=bool(extra)):
+                    plain, text = self.with_and_without_a_point(step, blocker, decisions, size, rules, extra=extra)
+                    self.assertEqual([l for l in text if not l.startswith('Done when: ')], plain)
+                    self.assertLess(len(' '.join(text).split()), 280)
+                    shown |= {l for l in text if l.startswith('Done when: ')}
+        self.assertEqual(shown, {'Done when: 1 of 1 open.', f'Done when: 1 of 1 open. Next: "{self.POINT}"'})  # whole or the count, never half
+
+    def test_a_point_that_would_make_the_brief_too_long_is_only_counted(self):
+        fields = [('Done when:', '1 of 1 open. Next: "' + 'x' * 300 + '"', 20)]
+        place = lambda text, room=50: core._place_done_when(text + '\n' + core.DONE_WHEN_HERE + '\nend', fields, room)
+        self.assertEqual(place('start'), 'start\nDone when: 1 of 1 open.\nend')
+        self.assertEqual(place('start', 8), 'start\nDone when: 1 of 1 open.\nend')
+        self.assertEqual(place('start', 7), 'start\nend')
+        self.assertEqual(place('s' * 9990), 's' * 9990 + '\nend')
+
+    def test_the_information_only_wording_has_as_many_words_as_the_other(self):
+        self.check(sys.executable, '-c', 'pass'); (self.repo / 'a.py').write_text('v2\n')
+        path, note = core.task_path(self.root, 'CF-1'), core._check_run_file(self.root, 'CF-1')
+        note.unlink()
+        saved = path.read_text(encoding='utf-8'); line = next(l for l in saved.splitlines() if l.startswith('- Check passed'))
+        failed = '- Check failed (exit 1): fetch-and-run at 1234567 on 2026-12-23T05:00:00Z'
+        for change in ({}, {line: line + '\n' + failed}, {line: re.sub(r'checkout [0-9a-f]{12}', 'checkout ' + '0' * 12, line)},
+                       {line: re.sub(r' at [0-9a-f]{7,} on ', ' at 1234567 on ', line)}):
+            text = saved
+            for old, new in change.items():
+                self.assertNotEqual(old, new); text = text.replace(old, new)
+            path.write_text(text, encoding='utf-8')
+            with self.subTest(change):
+                evidence = self.evidence()
+                info, plain = (core._check_freshness(self.root, 'CF-1', evidence, suggest=s) for s in (True, False))
+                self.assertIn('rerun', plain.lower())
+                self.assertNotIn('rerun', info.lower())  # nobody is asked to run a command that may be someone else's
+                self.assertIn('not verified', info)
+                self.assertTrue(info.startswith(INFO) or 'commit is not in this repo' in info, info)
+                self.assertLessEqual(len(info.split()), len(plain.split()))
+                self.assertIn(info, self.brief())
 
     def test_private_text_around_the_section_stays_hidden(self):
         path = core.task_path(self.root, 'CF-1')

@@ -3793,11 +3793,11 @@ def save_check_run(root, task_id, line, command):
     for old in sorted(file.parent.glob('*.json'), key=lambda note: note.stat().st_mtime, reverse=True)[CHECK_RUNS_KEPT:]: old.unlink(missing_ok=True)
 
 
-def _check_again(root, task_id, record, stale, later_fail=False):
+def _check_again(root, task_id, record, line, later_fail=False):
     """The brief's line for an out-of-date check. Saved memory can come from someone else, so its command is offered
     as a step only when `ws check` ran that exact line for this user on this computer, and only at the top of the
     checkout, where it ran; otherwise it is named as information. `ws check` notes only lines that name the tested files.
-    After a later failed check the line already says what to rerun, so it is only marked."""
+    After a later failed check the line names that one, so nothing is offered."""
     command = record['cmd']
     first = CHECK_AGAIN + command
     try:
@@ -3808,8 +3808,7 @@ def _check_again(root, task_id, record, stale, later_fail=False):
         ran_here = False
     if ran_here and not later_fail and command.isprintable() and redact(strip_private(command)) == command and len(first.split()) <= 30:
         return first
-    # No request to run it: the command may be someone else's. As many words as without the label, so a full brief loses no decision.
-    return '; not verified now'.join(stale.replace(f'{CHECK_FRESH}:', CHECK_INFO, 1).rsplit('; rerun before relying on it', 1))
+    return line
 
 
 def _check_freshness(root, task_id, evidence, ignore_workspace=False, suggest=False):
@@ -3817,7 +3816,8 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False, suggest=Fa
 
     Says "still current" only when the guarded raw-file snapshot matches the one
     taken before that check ran and the caller uses the same checkout. Anything ws cannot establish (older record, other checkout, tree edited during the check, git error)
-    reads as unknown. Never runs a saved command. suggest=True (the brief) words a changed result with _check_again."""
+    reads as unknown. Never runs a saved command. suggest=True (the brief) words a changed result with _check_again, and
+    asks nobody to run anything else: that command may be someone else's. Both wordings have the same number of words."""
     try:
         records = [m for m in map(_CHECK_EVIDENCE_RE.match, (l.strip() for l in evidence.splitlines())) if m]
         passes = [n for n, m in enumerate(records) if m['kind'] == 'passed']
@@ -3827,8 +3827,9 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False, suggest=Fa
         repo = _task_repo(root, task_id)
         command, sha = last['cmd'], last['sha']
         label = _clean_command(command)
-        tail = f"; a later check failed: {_clean_command(later_fail['cmd'])}. Rerun it." if later_fail else '.'
-        unknown = lambda why: f'Last passing check: {label}, freshness unknown ({why}); rerun before relying on it{tail}'
+        lead, advice = (CHECK_INFO, 'not verified now') if suggest else (f'{CHECK_FRESH}:', 'rerun before relying on it')
+        tail = f"; a later check failed: {_clean_command(later_fail['cmd'])}.{'' if suggest else ' Rerun it.'}" if later_fail else '.'
+        unknown = lambda why: f'{lead} {label}, freshness unknown ({why}); {advice}{tail}'
         if repo is None:
             return ''
         try:
@@ -3840,23 +3841,23 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False, suggest=Fa
         if not head:
             return unknown('git could not compare')
         known = sha not in ('no repo', 'no-git') and git_read(repo, 'rev-parse', '--verify', '--quiet', sha + '^{commit}').strip()
-        if not known: return "Last passing check's commit is not in this repo; rerun it."
+        if not known: return f"{CHECK_FRESH}'s commit is not in this repo; {'not verified' if suggest else 'rerun it'}."
         short = git_read(repo, 'rev-parse', '--short', known).strip() or sha[:7]
         count = git_read(repo, 'rev-list', '--count', f'{known}..{head}').strip()
         if not count.isdigit(): return unknown('git could not compare')
         recorded = (last['tree'], last['co']) if last['format'] == 'files-v1' else None
         if last['unrec']:  # scanning today cannot recover the state the check actually tested
-            return f'Last passing check: {label} at {short}, freshness unknown (the tested files could not be recorded{_check_reason(root, task_id, last.string)}); rerun before relying on it{tail}'
+            return f'{lead} {label} at {short}, freshness unknown (the tested files could not be recorded{_check_reason(root, task_id, last.string)}); {advice}{tail}'
         why = []
         now = tree_fingerprint(root, repo, why=why) if recorded else None
-        unknown = lambda why: f'Last passing check: {label} at {short}, freshness unknown ({why}); rerun before relying on it{tail}'
-        counts = lambda n, f: (f'Last passing check: {label} at {short}, {n} commit{"" if n == 1 else "s"} and {len(f)} file{"" if len(f) == 1 else "s"} changed since'
-                               f'; rerun before relying on it{tail}')
+        unknown = lambda why: f'{lead} {label} at {short}, freshness unknown ({why}); {advice}{tail}'
+        counts = lambda n, f: (f'{lead} {label} at {short}, {n} commit{"" if n == 1 else "s"} and {len(f)} file{"" if len(f) == 1 else "s"} changed since'
+                               f'; {advice}{tail}')
         comparable = bool(recorded and now and recorded[1] == now[1] and recorded[0] != 'changed')
         def stale(line):  # the tested code changed
             return _check_again(root, task_id, last, line, bool(later_fail)) if suggest else line
         if comparable and recorded[0] == now[0]:
-            return f'Last passing check: {label} at {short}, still current{tail}'
+            return f'{CHECK_FRESH}: {label} at {short}, still current{tail}'
         files = set()
         if int(count) and (not recorded or comparable):
             # Compare committed trees only. `git status` can invoke repo-specific
@@ -3870,7 +3871,7 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False, suggest=Fa
             files = {n for n in files if not mine(n)}
         if comparable:
             if int(count): return stale(counts(int(count), files))
-            return stale(f'Last passing check: {label} at {short}, the files now differ from the ones it tested; rerun before relying on it{tail}')
+            return stale(f'{lead} {label} at {short}, the files now differ from the ones it tested; {advice}{tail}')
         if not recorded:
             return stale(counts(int(count), files)) if int(count) else unknown('older record without the tested files')
         if not now: return unknown('could not read the files now: ' + why[0] if why else 'git could not compare')
@@ -4060,7 +4061,21 @@ def _clip_chars(line, limit):
     return line[:end].rstrip() + ' […] ' + line[start:].lstrip()
 
 
-def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, items=None, done_when=False):
+DONE_WHEN_HERE = '\x1f'  # marks the place of `Done when:` in a brief; str.split() counts it as no word
+
+
+def _place_done_when(text, fields, room):
+    """Put `Done when:` at its mark, in the room the finished brief left over: whole, else the count alone, else nothing.
+    Every other line is settled before, so this one never costs a decision, a rule or a blocker its place."""
+    from . import answers
+    value = next((redact(strip_private(f[1])) for f in fields if f[0] == 'Done when:'), '')
+    room -= len(text.split())
+    fits = lambda line: len(line.split()) <= room and len(line) <= 200 and len(text) + len(line) < answers.LIMIT  # a longer brief is cut at its end
+    line = next((l for l in (f'Done when: {v}' for v in (value, value.partition(' Next: ')[0]) if value) if fits(l)), '')
+    return '\n'.join(line if l == DONE_WHEN_HERE else l for l in text.split('\n') if line or l != DONE_WHEN_HERE)
+
+
+def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, items=None):
     verbatim, items = verbatim or {}, items or {}
     bounded, remaining = [], budget
     fields = sorted(fields, key=lambda f: f[0].endswith('team notes:'))  # stable: that hint goes last, so it drops first
@@ -4068,10 +4083,11 @@ def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, i
     for index, (prefix, value, limit) in enumerate(fields):
         if value and (prefix in _BRIEF_PRIORITY or value == PLAN_WARNING):
             pending[index] = len(prefix.split()) + min(limit, len(value.split()))
-        elif not prefix and value.startswith((CHECK_FRESH, CHECK_AGAIN)) or prefix == 'Done when:' and done_when or prefix == 'Blockers:' and 0 < len(value.split()) <= 40 or prefix == 'Do not redo:' and value:
+        elif not prefix and value.startswith((CHECK_FRESH, CHECK_AGAIN)) or prefix == 'Blockers:' and 0 < len(value.split()) <= 40 or prefix == 'Do not redo:' and value:
             late[index] = len(prefix.split()) + min(limit, len(value.split()))
     for index, (prefix, value, limit) in enumerate(fields):
         if not value: continue
+        if prefix == 'Done when:': bounded.append(DONE_WHEN_HERE); continue  # outside the budget: see _place_done_when
         pending.pop(index, None); late.pop(index, None)
         value = plain_text(value) if prefix in verbatim else redact(strip_private(value))
         held = sum(pending.values())  # later priority fields keep their words, even from earlier ones
@@ -4092,8 +4108,6 @@ def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, i
             space = allowance - len(must[0].split())
             clipped = (_capture_words(value[:must.start()].strip(), space) + ' ' if space > 0 else '') + must[0] if space >= 0 else ''
             truncated = True
-        elif prefix == 'Done when:' and len(value.split()) > allowance:  # the count alone, never half a point
-            clipped = count if len((count := value.partition(' Next: ')[0]).split()) <= allowance else ''
         elif not prefix and len(value.split()) <= limit:
             clipped = ' '.join(value.split()) if len(value.split()) <= allowance else ''  # a fixed warning line is whole or absent
             truncated |= not clipped
@@ -4562,7 +4576,11 @@ def _brief_once(root, task_id=None, hint=False):
     lessons = relevant_lessons(root, task)
     fields += [('Lesson:', line, 25) for line in lessons[:3]]
     if len(lessons) > 3: fields.append(('Lessons:', f'{len(lessons) - 3} more (ws lesson search)', 8))
-    extra = sum(len(f'{f[0]} {f[1]}'.split()) for f in fields if f[0] == 'Done when:')  # words of its own: it never takes a decision's place
+    from . import resume
+    # The hook appends the checkpoint commands, which repeat the next action: keep brief plus commands under the total.
+    commands = ' '.join('Checkpoint: ' + c for c in resume.checkpoint_commands(task['id'], next_action if saved_next else '', unsaved=task['status'] in resume.OFFER_NEXT and not saved_next and not hidden_next))
+    most = BRIEF_TOTAL_WORDS - len(commands.split())
+    finished = lambda *parts: _place_done_when('\n'.join(filter(None, parts)), fields, most - 1)
     if len(handoff.split()) > 75 and len(task_items(root, task['id'])) >= 2:
         items = task_items(root, task['id'])
         visible = [(i, item) for i, item in enumerate(items, 1)
@@ -4583,7 +4601,7 @@ def _brief_once(root, task_id=None, hint=False):
         primary += [f for f in compact_fields if f[0] not in placed and (f[0] or f not in primary)]
         base = _bounded_brief(primary, verbatim={handoff_label: '',
             'Next action:': '', 'Blockers:': '', 'Do not redo:': '', CAPTURE_CORRECTION_LABEL: ''},
-            budget=min(181 - len(split_hint.split()), 155 + len(f'{dead_ends} {plan_warning} {fresh}'.split())) - reserved + extra, done_when=True)  # the index below gives way to these
+            budget=min(181 - len(split_hint.split()), 155 + len(f'{dead_ends} {plan_warning} {fresh}'.split())) - reserved)  # the index below gives way to these
         if latest and latest[1] not in base: latest = None
         candidates = [(i, item) for i, item in reversed(visible) if not latest or i != latest[0]]
         index, whole = [], []
@@ -4600,33 +4618,29 @@ def _brief_once(root, task_id=None, hint=False):
             # Account for the final omitted-count pointer before accepting a line.
             pointer = f'(+{len(items)} older items: ws task show {task["id"]} --item N)'
             tail = ('\n' + split_hint) if split_hint else ''
-            if len((base + '\n' + '\n'.join(index + [line]) + '\n' + pointer + tail).split()) > 194 - reserved + extra: break
+            if len((base + '\n' + '\n'.join(index + [line]) + '\n' + pointer + tail).split()) > 194 - reserved: break
             index.append(line); whole.append(head + ' '.join(full) if (number, item) in explicit_items else line)  # captured text is unverified and stays short
         omitted = len(items) - len(index) - int(latest is not None)
         # Room that is left finishes cut items, the shortest missing part first; then the newest one still cut gets the rest.
         size = lambda lines: len('\n'.join([base, *lines, pointer if omitted else '', split_hint]).split())
-        room = 194 - reserved + extra - size(index) if index else 0
+        room = 194 - reserved - size(index) if index else 0
         missing = {n: len(whole[n].split()) - len(line.split()) for n, line in enumerate(index) if whole[n] != line}
         for n in sorted(missing, key=missing.get):
             if missing[n] <= room: index[n] = whole[n]; room -= missing.pop(n)
         if missing and room > 0:
             n = min(missing); index[n] = ' '.join(whole[n].split()[:len(index[n].split()) + room]) + '…'
         if omitted: index.append(f'(+{omitted} older items: ws task show {task["id"]} --item N)')
-        return ('\n'.join(filter(None, (note, base, *index, split_hint))),
+        return (finished(note, base, *index, split_hint),
                 _summary_line(task['id'], remembered, shown_next if saved_next or hidden_next else '', saved_context, unverified_count))
-    from . import resume
-    # The hook appends the checkpoint commands, which repeat the next action: keep brief plus commands under the total.
-    commands = ' '.join('Checkpoint: ' + c for c in resume.checkpoint_commands(task['id'], next_action if saved_next else '', unsaved=task['status'] in resume.OFFER_NEXT and not saved_next and not hidden_next))
-    most = BRIEF_TOTAL_WORDS - 5 - len(commands.split())
-    words = min(BRIEF_WORDS + extra, most) - reserved
+    words = min(BRIEF_WORDS, most - 5) - reserved
     brief = _bounded_brief(fields, truncated, verbatim={
                 handoff_label: explicit,
                 'Next action:': next_action,
                 'Do not redo:': '',
                 CAPTURE_CORRECTION_LABEL: '',
             }, budget=words - len(split_hint.split()) if split_hint else words,
-            items={CAPTURE_CONSTRAINT_PREFIX: constraint_items} if constraint_items else None, done_when=BRIEF_WORDS + extra <= most)
-    return ('\n'.join(filter(None, (note, brief, split_hint))),
+            items={CAPTURE_CONSTRAINT_PREFIX: constraint_items} if constraint_items else None)
+    return (finished(note, brief, split_hint),
             _summary_line(task['id'], remembered, shown_next if saved_next or hidden_next else '', saved_context, unverified_count))
 
 

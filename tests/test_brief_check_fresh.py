@@ -64,7 +64,7 @@ class BriefCheckFreshTests(Base):
 
     def test_unknown_sha(self):
         self.setup_task(sha='deadbeefdeadbeefdeadbeefdeadbeefdeadbeef')
-        self.assertEqual(self.lines(), ["Last passing check's commit is not in this repo; rerun it."])
+        self.assertEqual(self.lines(), ["Last passing check's commit is not in this repo; not verified."])
 
     def test_no_git_evidence_warns_after_task_gets_a_repo(self):
         for label in ('no repo', 'no-git'):
@@ -81,7 +81,7 @@ class BriefCheckFreshTests(Base):
                 seeded_repo(repo, 'main', {'example.txt': 'fixture'})
                 path.write_text(core.set_meta(record, {'repo': label}), encoding='utf-8')
                 with mock.patch.object(core.Path, 'cwd', return_value=repo):
-                    self.assertEqual(self.lines(), ["Last passing check's commit is not in this repo; rerun it."])
+                    self.assertEqual(self.lines(), ["Last passing check's commit is not in this repo; not verified."])
 
     def test_no_evidence_line_prints_nothing(self):
         self.setup_task(evidence=False)
