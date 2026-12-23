@@ -38,6 +38,7 @@ def load(repo):
     return data
 
 
+CODEX_CONFIG = '.codex/config.toml'
 CHECKSUMS = ('sha', 'owned', 'block_sha')
 
 
@@ -131,11 +132,12 @@ def exclusions(repo, state):
     return exclude, block
 
 
-def restore_file(repo, state, name, outside=False, tracked=False):
+def restore_file(repo, state, name, outside=False, tracked=False, redo=False):
     """Put one recorded file back as it was before ws wrote it and drop it from the record; False if it was edited since.
     A file the user deleted stays deleted; its earlier text is backed up (`outside` the workspace when that is being deleted).
     A `tracked` file is never deleted: where restoring would delete it, it is emptied if it is a JSON or TOML file holding
-    only what ws wrote, unchanged; otherwise it is left as it is and False is returned."""
+    only what ws wrote, unchanged; otherwise it is left as it is and False is returned.
+    An edited Codex file loses only the table ws wrote; not in a `redo`, whose fresh setup never writes into a user's file."""
     entry = state['files'][name]
     if name in (CLAUDE_RULE, *RETIRED) and off_limits(repo, name).startswith('it is a symlink'):  # never write through a link
         if entry['before'] is not None: return False
@@ -163,7 +165,10 @@ def restore_file(repo, state, name, outside=False, tracked=False):
         else: core.atomic_write(target, _dump_json(rest, current))
         del state['files'][name]
         return True
-    if current != old and hashlib.sha256(current).hexdigest() != entry['sha']: return False
+    if current != old and hashlib.sha256(current).hexdigest() != entry['sha']:
+        rest = codex_refresh(current, entry, None, remove=True) if name == CODEX_CONFIG and not redo else None
+        if rest is None: return False
+        old = rest if rest.strip() else None  # the user's own lines, or nothing but blank ones
     if old is None:
         if not tracked: target.unlink(missing_ok=True)
         elif name == '.codex/config.toml': core.atomic_write(target, b'')  # unchanged since ws created it, so all of it is ws's
@@ -210,7 +215,7 @@ def reconnect_text(project, state=None):
     return '\n'.join('  ' + command for command in commands)
 
 
-def undo(repo, state, outside=False):
+def undo(repo, state, outside=False, redo=False):
     reconnect = reconnect_commands(repo, state)
     gone = not os.path.exists(state['workspace'])  # before any backup below recreates the folder
     for name in state['files']:  # a file too deeply nested to read stops the undo before anything is removed
@@ -222,19 +227,20 @@ def undo(repo, state, outside=False):
     kept, left = [], {}
     for name in state.get('left', []):  # tracked files an earlier, unfinished undo could not clear
         if name in FILES and (what := _ws_left(repo, name)): left[name] = what
-    config = state['files'].get('.codex/config.toml')
-    backup = '.codex/config.toml.ws-backup'
+    config = state['files'].get(CODEX_CONFIG)
+    backup = CODEX_CONFIG + '.ws-backup'
     if config and backup in state['files']:
-        target = path(repo, '.codex/config.toml')
+        target = path(repo, CODEX_CONFIG)
         old = base64.b64decode(config['before']) if config['before'] is not None else None
         current = target.read_bytes() if target.exists() else None
-        if current is not None and current != old and hashlib.sha256(current).hexdigest() != config['sha']:
-            if '.codex/config.toml' in tracked: del state['files'][backup]  # the config stays, so its backup does too
+        if (current is not None and current != old and hashlib.sha256(current).hexdigest() != config['sha']
+                and (redo or codex_refresh(current, config, None, remove=True) is None)):
+            if CODEX_CONFIG in tracked: del state['files'][backup]  # the config stays, so its backup does too
             else: kept.append(backup)
     for name in list(state['files']):
         if name in tracked:
-            if what := _release_tracked(repo, state, name, outside): left[name] = what
-        elif name not in kept and not restore_file(repo, state, name, outside): kept.append(name)
+            if what := _release_tracked(repo, state, name, outside, redo): left[name] = what
+        elif name not in kept and not restore_file(repo, state, name, outside, redo=redo): kept.append(name)
     if kept:
         state['left'] = sorted(left)
         state['complete'] = False  # the files undo removed are gone: a later ws start must not say "Already set up"
@@ -267,7 +273,7 @@ def _ws_left(repo, name):
     return f'the instructions from the line "{RULES_MARK.decode().strip()}"' if RULES_MARK in raw else ''
 
 
-def _release_tracked(repo, state, name, outside):
+def _release_tracked(repo, state, name, outside, redo=False):
     """Undo for a file Git tracks: take out ws's own part when that is safe, else leave it, and stop recording it either way.
     Returns what of ws is still in the file."""
     if core.is_link(repo / name) or any(core.is_link(p) for p in (repo / name).parents if repo in p.parents):  # never read or write through a link
@@ -275,7 +281,7 @@ def _release_tracked(repo, state, name, outside):
         print(f'Kept {name} because Git tracks it, so ws left it unchanged.', file=sys.stderr); return _ws_left(repo, name)
     target = path(repo, name)
     before = target.read_bytes() if target.exists() else None
-    cleared = restore_file(repo, state, name, outside, tracked=True)
+    cleared = restore_file(repo, state, name, outside, tracked=True, redo=redo)
     if not cleared: del state['files'][name]
     if before is None: return ''  # the user deleted it; there is nothing to keep
     how = 'so ws left it unchanged.' if target.read_bytes() == before else 'and took only the ws part out of it. Commit that change.'
@@ -1185,9 +1191,10 @@ def codex_refresh(raw, entry, root, remove=False):
     if hashlib.sha256(block.replace('\r\n', '\n').encode()).hexdigest() != entry.get('block_sha', entry['sha']): return None
     if core.toml_mask_multiline_strings(text)[match.start():match.end()] != match[0]: return None
     end = match.start() + len(match[0].rstrip('\r\n'))
-    rest = text[:match.start()] + text[match.end():]
+    rest = text[:match.start()] + re.sub(r'\A\r?\n', '', text[end:])  # our table and its own line end, nothing else
     if core._toml_has_workspace_entry(rest): return None
-    fresh = '' if remove else core.codex_mcp_config(root).rstrip('\n')
+    if remove: return rest.encode()
+    fresh = core.codex_mcp_config(root).rstrip('\n')
     if '\r\n' in match[0]: fresh = fresh.replace('\n', '\r\n')
     return (text[:match.start()] + fresh + text[end:]).encode()
 
@@ -1612,7 +1619,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
                     try: importing = _answer('the repair was not applied') in ('y', 'yes')
                     except EOFError: print(file=sys.stderr)
             if importing: memory_import.unchanged(repo, memory_dir, rows, ours)  # before the undo: a refusal changes nothing
-            undone = undo(repo, state)
+            undone = undo(repo, state, redo=True)
             if undone.get('partial'):
                 print('Setup is incomplete or local files changed; review them before using this recovery:\n' + reconnect_text(repo, state), file=sys.stderr); return undone
             return start(True, False, root, False, memory_dir, not importing, assistants=','.join(clients), diff=diff, approved=rows if importing else None)

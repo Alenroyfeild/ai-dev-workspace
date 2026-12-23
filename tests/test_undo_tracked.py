@@ -92,7 +92,7 @@ class UndoTrackedTests(Case):
         data = json.loads(settings.read_text(encoding='utf-8'))
         data['hooks']['SessionStart'][0]['hooks'][0]['timeout'] = 30  # the user's change to a ws hook
         settings.write_text(json.dumps(data), encoding='utf-8')
-        toml.write_bytes(toml.read_bytes() + b'\n[mine]\nkeep = 1\n')
+        toml.write_bytes(toml.read_bytes().replace(b'enabled = true', b'enabled = false') + b'\n[mine]\nkeep = 1\n')  # a change inside our table
         names = ('.claude/settings.local.json', '.codex/config.toml', RULE)
         git(repo, 'add', '-f', *names)
         before = {n: (repo / n).read_bytes() for n in names}
