@@ -1794,7 +1794,8 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
                 f'Workspace belongs elsewhere or is not a workspace: {root}. Leave it unchanged. Next: use an unused folder:\n  '
                 + _rerun(selected, _free_workspace(root, repo), memory_dir, no_import))
     task = branch_task(root, repo, current)
-    clients = ['claude', 'codex'] + [d['assistant'] for d in setup.detect() if d['assistant'] in ('cursor', 'copilot', 'gemini', 'antigravity') and (d['cli_available'] or d['apps'])]
+    detected = [d['assistant'] for d in setup.detect() if d['cli_available'] or d['apps']]
+    clients = ['claude', 'codex'] + [c for c in detected if c in ('cursor', 'copilot', 'gemini', 'antigravity')]
     if selected is not None: clients = selected
     plugin = claude_plugin_enabled(repo)  # the plugin brings Claude's memory hooks and MCP server; pack hooks stay
     desired = render(repo, root, clients, lambda n: path(repo, n).read_bytes() if path(repo, n).exists() else None, plugin)
@@ -1810,10 +1811,18 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
     if shared: print(f'Another worktree of this repository ({shared}) uses this workspace; this folder joins it and shares its memory.', file=sys.stderr)
     emptied = fresh and root.exists()  # a disconnected disk can leave an empty folder where saved memory was expected
     if emptied: print(f'{root} is empty: this creates a NEW memory. {EMPTY_CHECK}', file=sys.stderr)
-    print('Assistant files: only for ' + ', '.join(clients) + ', as chosen with --assistants.' if selected is not None else
-          'Assistant files: Claude and Codex by default, plus detected assistants; use ws start --assistants to select.', file=sys.stderr)
+    which = ('only for ' + ', '.join(clients) + ', as chosen with --assistants.' if selected is not None else
+             'Claude and Codex by default, plus detected assistants: ' + ', '.join(clients) + '.')
+    missing = [c for c in clients if c not in detected]
+    if missing: which += ' Not found on this computer: ' + ', '.join(missing) + '.'
+    if len(clients) > 1:
+        one = next((c for c in clients if c in detected), clients[0])
+        which += ' For one only: ' + _rerun([one], workspace and root, memory_dir, no_import)
+    print('Assistant files: ' + which, file=sys.stderr)
     if set(desired) & set(HOOK_FILES):
         print('Local hooks can run automatically after approval in a supported assistant; review ws start --diff before applying.', file=sys.stderr)
+        print('They can also read the local session transcript before compaction and at stop, to save what sounds like a decision, marked unverified '
+              '(also with --no-import). What a brief shows goes to the provider of your assistant.', file=sys.stderr)
     if 'copilot' in clients: print('Copilot instructions are normally shared; these stay private for local VS Code. Cloud agents require a committed copy; ask before sharing.', file=sys.stderr)
     quiet = not dry_run and not diff
     for name in (LINK, *desired): print('  ' + str(repo / name), file=sys.stderr)

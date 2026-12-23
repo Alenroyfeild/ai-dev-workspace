@@ -5,6 +5,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -196,6 +197,24 @@ class StartTests(unittest.TestCase):
         self.assertIn('Claude and Codex', preview)
         self.assertIn('detected assistants', preview)
         self.assertIn('ws start --assistants', preview)
+
+    def test_the_preview_names_the_assistants_and_how_to_take_only_one(self):
+        """Nobody learns only after the setup that files for an assistant were written that is not on this computer."""
+        found = [dict(assistant='claude', cli_available=False, apps=[]), dict(assistant='codex', cli_available=True, apps=[]),
+                 dict(assistant='cursor', cli_available=False, apps=['Cursor']), dict(assistant='gemini', cli_available=False, apps=[])]
+        def line(text): return next(row for row in text.splitlines() if row.startswith('Assistant files: '))
+        with mock.patch('ws.setup.detect', return_value=found):
+            preview = self.start_ok('--dry-run', '--no-import')[2]
+            self.assertIn('detected assistants: claude, codex, cursor. Not found on this computer: claude. For one only: ws start --assistants ', line(preview))
+            again = line(preview).split('For one only: ')[1]  # the printed command keeps the other choices of this run
+            self.assertEqual(again, repo_module.setup_command(['ws', 'start', '--assistants', 'codex', '--no-import']))
+            seen = []
+            def answer(): seen.append(sys.stderr.getvalue()); return 'y'
+            with mock.patch('builtins.input', side_effect=answer) as ask: self.start_ok('--assistants', 'claude')
+        ask.assert_called_once()
+        self.assertEqual(line(seen[0]), 'Assistant files: only for claude, as chosen with --assistants. Not found on this computer: claude.')
+        self.assertIn('read the local session transcript', seen[0].split('Apply this setup')[0])  # before the question, not after it
+        self.assertTrue((self.repo / '.claude/settings.local.json').is_file()); self.assertFalse((self.repo / '.codex/hooks.json').exists())
 
     def test_confirmed_start_summarizes_private_files_and_dry_run_lists_them(self):
         listed = self.start('--dry-run')[2]
