@@ -54,11 +54,13 @@ class LoadReceiptTests(Base):
         self.folder.mkdir(parents=True, exist_ok=True)
         (self.folder / name).write_text(json.dumps(row), encoding='utf-8')
 
-    def test_hook_stores_client_time_task_and_version_only(self):
+    def test_hook_stores_no_text_of_the_notes(self):
         before = int(time.time())
         self.assertIn('T-1', self.hook('codex'))
         row, = self.rows()
-        self.assertEqual(sorted(row), ['at', 'client', 'task', 'ws'])
+        self.assertEqual(sorted(row), ['at', 'client', 'parts', 'place', 'task', 'ws'])
+        self.assertEqual(row['parts'], ['Evidence', 'Blockers', 'Next action', 'Handoff', 'Do not redo'])  # headings only
+        self.assertRegex(row['place'], r'^([0-9a-f]{16})?$')  # a digest, no path and no branch name
         self.assertEqual((row['client'], row['task'], row['ws']), ('codex', 'T-1', core.kit_meta()['version']))
         self.assertTrue(before <= row['at'] <= time.time())
         stored = ''.join(p.name + p.read_text(encoding='utf-8') for p in self.folder.iterdir())

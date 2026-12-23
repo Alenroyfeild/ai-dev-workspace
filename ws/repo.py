@@ -859,13 +859,18 @@ def rehome(repo, root, state, yes, dry_run):
     return True
 
 
+def branch_file(branch):
+    """The record name setup gives a branch."""
+    name = (re.sub(r'[^A-Za-z0-9._-]+', '-', branch).strip('._-') or 'branch')[:80].rstrip('._-')
+    return 'branch-' + name[:73] if re.fullmatch(r'(?i)(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\..*)?', name) else name
+
+
 def branch_task(root, repo, branch):
     matches, has_memory = [], not empty_folder(root) and root.exists()
     if has_memory: matches = [task['id'] for task in core.branch_matches(root, repo, branch, core.task_list(root))]
     if len(matches) > 1: raise core.WsError('Several tasks match this repo and branch; resolve them before ws start.')
     if matches: return matches[0]
-    name = (re.sub(r'[^A-Za-z0-9._-]+', '-', branch).strip('._-') or 'branch')[:80].rstrip('._-')
-    if re.fullmatch(r'(?i)(con|prn|aux|nul|com[0-9]|lpt[0-9])(?:\..*)?', name): name = 'branch-' + name[:73]
+    name = branch_file(branch)
     if has_memory and core.task_path(root, name).exists():
         name = name[:71] + '-' + core.digest_text(str(repo) + '\0' + branch)[:8]
         if core.task_path(root, name).exists(): raise core.WsError('Branch task name collision; resolve existing records before ws start.')

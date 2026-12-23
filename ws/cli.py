@@ -1116,10 +1116,11 @@ def _main(argv=None):
             collision_notices(result)
             out(result)
         elif a.cmd in ('brief', 'nudge'):
+            from . import start_line
             if a.hook: core.memo_git(True)  # session_task, observe and the brief share one git state
             try: payload = core.stdin_json() if a.hook else {}
             except ValueError: raise core.WsError('Hook input must be a JSON object; stdin was empty or not JSON. Check the client hook config (ws connect).')
-            branch_task = None
+            branch_task, trouble = None, ''
             if not isinstance(payload, dict):
                 raise core.WsError('Hook input must be a JSON object; check the client hook config (ws connect).')
             cwd = payload.get('cwd')  # a client may start the hook elsewhere: answer for the folder it names
@@ -1148,6 +1149,7 @@ def _main(argv=None):
                 update = team_auto.maybe_pull(root)
                 if update and update.get('warning'): print(update['warning'], file=sys.stderr)
                 try: branch_task = core.session_task(root, payload.get('cwd'), session_id=payload.get('session_id'), client=a.client)
+                except core.MemoryTrouble as exc: trouble = str(exc)
                 except core.WsError: branch_task = None  # a bad cwd must not hide the brief
             if a.hook:
                 try: assist.observe(root, {**payload, 'client': a.client}, selected_task=branch_task)
@@ -1159,7 +1161,16 @@ def _main(argv=None):
             def handed_over():
                 from . import handover
                 sys.stdout.flush()  # record only what really left the hook
-                handover.record(root, a.client, core.brief_task())
+                task = core.brief_task()
+                handover.record(root, a.client, task, start_line.receipt(root, task, core.session_place()) if task and not trouble else None)
+            def at_start():
+                """The brief and the user's line; notes that were not loaded, or only partly, come first in both."""
+                message, summary = brief_with_commands(branch_task)
+                if not a.hook: return message, summary
+                task = core.brief_task()
+                loud = trouble or task and start_line.cut_off(root, task)
+                if loud: return '\n\n'.join(filter(None, (loud, message))), loud
+                return message, start_line.with_check(root, task, summary)
             notice = ''
             def capture(client):
                 nonlocal notice
@@ -1176,7 +1187,7 @@ def _main(argv=None):
                                        session_selected=bool(branch_task))
                 if a.cmd == 'nudge' and payload.get('hook_event_name') in ('PreCompact', 'Stop', 'preCompact', 'stop', 'sessionEnd', 'PreCompress', 'AfterAgent', 'SessionEnd'):
                     capture(a.client)
-                message, summary = brief_with_commands(branch_task) if a.cmd == 'brief' else ('', '')
+                message, summary = at_start() if a.cmd == 'brief' else ('', '')
                 delivered = bool(message)
                 if a.client == 'antigravity':
                     out({'injectSteps': [{'systemMessage': {'systemMessage': message}}]} if message else {})
@@ -1195,7 +1206,7 @@ def _main(argv=None):
             if a.hook and a.cmd == 'nudge' and payload.get('hook_event_name') in ('PreCompact', 'Stop', 'SessionEnd'):
                 capture('claude')
             if a.cmd == 'brief' and a.refresh: core.refresh_native(root)
-            message, summary = brief_with_commands(branch_task) if a.cmd == 'brief' else (core.nudge(root, payload.get('session_id') if a.hook else None), '')
+            message, summary = at_start() if a.cmd == 'brief' else (core.nudge(root, payload.get('session_id') if a.hook else None), '')
             if a.hook and a.cmd == 'nudge':
                 if payload.get('hook_event_name') == 'Stop':
                     uses = claude_tool_uses(payload.get('transcript_path'))
@@ -1445,7 +1456,8 @@ def _main(argv=None):
     except Exception as exc:
         if a.cmd in ('guard', 'discipline', 'digest-hint') or getattr(a, 'hook', False) and a.cmd in ('brief', 'nudge', 'paste'):
             print(f'ws: hook skipped ({type(exc).__name__}: {str(exc)[:200]})', file=sys.stderr)  # fail open: exit 2 would block the client
-            print('{}'); return 0
+            from . import start_line
+            print(json.dumps(start_line.failed(a.client, exc) if a.cmd == 'brief' else {})); return 0
         if isinstance(exc, OSError) and exc.filename is None:  # e.g. a failed launchd call: its own words say more than a file hint
             exc = core.WsError(str(exc))
         elif isinstance(exc, OSError):  # a file that cannot be read or written is a user-fixable state, not a ws bug

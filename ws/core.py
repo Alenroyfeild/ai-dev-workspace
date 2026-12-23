@@ -211,6 +211,10 @@ class WsError(ValueError):
     """A user-facing error; the message says what to do."""
 
 
+class MemoryTrouble(WsError):
+    """The branch's own saved record is damaged or gone: the user must read it, nothing may cover it up."""
+
+
 def load_json(text, name, fix='restore it from a backup or fix the JSON by hand'):
     """json.loads that names the damaged file and the recovery instead of a bare decoder message."""
     try:
@@ -521,6 +525,7 @@ def find_root(start=None):
 
 def _linked_root(candidate):
     """The private workspace named by the setup record in candidate, after checking both ends of the link."""
+    from . import start_line
     from .repo import load
     link = candidate / '.ws-start.json'
     if link.is_symlink() or not link.is_file():
@@ -529,7 +534,7 @@ def _linked_root(candidate):
         lookup = subprocess.run(['git', '-C', str(candidate), 'rev-parse', '--show-toplevel'],
                                 capture_output=True, text=True, encoding='utf-8', timeout=10)
         if lookup.returncode or Path(lookup.stdout.strip()).resolve() != candidate:
-            raise WsError('Repo memory link must be at the Git checkout root; review .ws-start.json.')
+            raise WsError(start_line.lost_main(candidate) or 'Repo memory link must be at the Git checkout root; review .ws-start.json.')
         target = load(candidate).get('workspace')
         if not isinstance(target, str) or not Path(target).is_absolute(): raise ValueError('Invalid workspace path')
         root = Path(target).resolve()
@@ -542,7 +547,7 @@ def _linked_root(candidate):
     except WsError:
         raise
     except (OSError, ValueError, TypeError, subprocess.SubprocessError):
-        raise WsError('Cannot verify repo memory link; check Git and restore .ws-start.json or run ws start --undo.') from None
+        raise WsError(start_line.link_trouble(candidate) or 'Cannot verify repo memory link; check Git and restore .ws-start.json or run ws start --undo.') from None
     return root
 
 
@@ -2322,6 +2327,9 @@ def _adopt_branch_task(root):
         raise WsError(_done_branch_task_text(guess, name))
     renamed = not existed and _rename_candidate(root, here, name)  # session_task reports a followed rename itself
     try: task = session_task(root, str(Path.cwd()))
+    except MemoryTrouble as exc:
+        print(exc, file=sys.stderr)
+        existed, task = False, session_task(root, str(Path.cwd()), anew=True)
     except WsError: return ''
     if task and not renamed:
         print(f'{"Claimed" if existed else "Created and claimed"} task {task} for branch {name}.', file=sys.stderr)
@@ -3519,8 +3527,8 @@ def branch_matches(root, repo, branch, tasks):
     return here or moved
 
 
-def session_task(root, cwd=None, *, session_id=None, client=None):
-    """Create/claim local branch memory only; never start assistant work."""
+def session_task(root, cwd=None, *, session_id=None, client=None, anew=False):
+    """Create/claim local branch memory only; never start assistant work. anew=True: the user was told that the old record is lost."""
     if not (root / 'workspace.json').is_file() or config(root).get('capture') is False: return None
     if cwd is not None and (not isinstance(cwd, str) or not Path(cwd).is_absolute()):
         raise WsError('Hook cwd must be an absolute directory path; check the hook payload sent by the client.')
@@ -3534,6 +3542,8 @@ def session_task(root, cwd=None, *, session_id=None, client=None):
     repo = inside(Path(result.stdout.strip()), read_roots(root))
     current = current_branch(repo)  # not setup.branch: importing setup is slow on the hook path
     if not current or unlisted_repository(root, repo) or _several_claims(root): return None
+    place = digest_text(str(repo) + '\0' + current)
+    _BRIEF_GIT.place = place[:16]
     from . import closed_followup
     closed_followup.catchup(root, repo)
     if current_task(root)[0] is None and session_id:
@@ -3579,7 +3589,13 @@ def session_task(root, cwd=None, *, session_id=None, client=None):
             print(f'Task {renamed[1]} follows the renamed branch {renamed[0]} -> {current}.', file=sys.stderr)
             return renamed[1]
     created = not matches
-    task = matches[0]['id'] if matches else 'BR-' + digest_text(str(repo) + '\0' + current)[:10]
+    task = matches[0]['id'] if matches else 'BR-' + place[:10]
+    if created and anew:
+        while os.path.lexists(task_path(root, task)): task = 'BR-' + digest_text(task + place)[:10]  # the damaged record stays as it is
+    elif created:
+        from . import start_line
+        from .repo import branch_file
+        start_line.refuse_second(root, place[:16], (task, branch_file(current)))
     if created:
         try: task_new(root, task, current, branch=current, repo=str(repo))
         except WsError:
@@ -3982,8 +3998,10 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False, suggest=Fa
         comparable = bool(recorded and now and recorded[1] == now[1] and recorded[0] != 'changed')
         def stale(line):  # the tested code changed
             return _check_again(root, task_id, last, line, bool(later_fail)) if suggest else line
-        if comparable and recorded[0] == now[0]:
+        if comparable:
             meta = task_read(root, task_id, ['Objective'])['meta']
+            if meta.get('branch') and meta['branch'] == current_branch(repo): _BRIEF_GIT.checked = (task_id, last.string, recorded[0] == now[0])
+        if comparable and recorded[0] == now[0]:
             if meta.get('branch') and meta['branch'] != current_branch(repo):  # these files are not the task's: answer as `ws needs-you` does
                 from .check_age import CheckAge
                 # A done task's deleted branch leaves nothing to compare: the files here are the tested ones.
@@ -4210,11 +4228,13 @@ def _place_done_when(text, fields, room):
 
 
 def _quote_imitations(value):
-    """Saved text of several lines, for example a pasted brief: a line in it that starts like ours about the last check is quoted,
-    so that no saved text, also not somebody else's, offers a command or calls a check current in our name."""
+    """Saved text of several lines, for example a pasted brief: a line in it that starts like ours about the last check or about
+    memory that was not loaded is quoted, also behind a list sign or bold, so that no saved text speaks in our name."""
+    from . import start_line
     lines = value.splitlines(True)
     if len(lines) < 2: return value  # it stands behind its label
-    return ''.join('> ' + line if ' '.join(line.split()).startswith((CHECK_FRESH, CHECK_AGAIN.split(',')[0])) else line for line in lines)
+    ours = (CHECK_FRESH, CHECK_AGAIN.split(',')[0], start_line.NOT_LOADED.strip(), start_line.PARTLY.strip())
+    return ''.join('> ' + line if re.sub(r'^[^\w>]+', '', ' '.join(line.split())).startswith(ours) else line for line in lines)
 
 
 def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, items=None):
@@ -4382,6 +4402,11 @@ def brief(root, task_id=None):
     return _brief(root, task_id)[0]
 
 
+def session_place():
+    """Digest of the checkout and branch the last session task was looked up for on this thread; '' when there was none."""
+    return getattr(_BRIEF_GIT, 'place', '')
+
+
 def brief_task():
     """Task ID of the last brief built on this thread; '' when it had none."""
     return getattr(_BRIEF_GIT, 'task', '')
@@ -4539,7 +4564,7 @@ def _branch_hint(root):
 
 def _brief(root, task_id=None, hint=False):
     from .answers import text_limit
-    _BRIEF_GIT.task = ''
+    _BRIEF_GIT.task, _BRIEF_GIT.checked = '', None
     def answer():
         text, summary = _brief_once(root, task_id, hint)
         cut = text_limit(text, 'ws task show <ID> --section "Next action"')

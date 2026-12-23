@@ -1,5 +1,5 @@
-"""Local record of when a hook handed the brief to each assistant: client, time, task ID and ws version only.
-Handed over is not read by the model."""
+"""Local record of when a hook handed the brief to each assistant: client, time, task ID, ws version, a digest of the
+checkout and branch, and which parts the task record had, so the next start notices a loss. Handed over is not read by the model."""
 import datetime
 import json
 import os
@@ -17,14 +17,14 @@ def _folder(root):
     return None if core.is_link(folder) or core.is_link(folder.parent) else folder
 
 
-def record(root, client, task):
+def record(root, client, task, more=None):
     """One file per client and task, replaced atomically without a lock. Never raises: the brief is already printed."""
     try:
         folder = _folder(root)
         if folder is None or client not in LABELS: return
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / f'{client}-{core.digest_text(task)[:16]}.json'
-        row = {'client': client, 'task': task, 'at': int(time.time()), 'ws': core.kit_meta()['version']}
+        row = {**(more or {}), 'client': client, 'task': task, 'at': int(time.time()), 'ws': core.kit_meta()['version']}
         handle, temporary = tempfile.mkstemp(suffix='.tmp', dir=folder)
         try:
             with os.fdopen(handle, 'w', encoding='utf-8') as stream: json.dump(row, stream)
@@ -59,10 +59,16 @@ def _entries(root):
             task, at, version = row['task'], row['at'], row['ws']
             if (row['client'] != client or type(at) is not int or not 0 < at < 10 ** 11 or not isinstance(version, str)
                     or not isinstance(task, str) or task and not core.ID_RE.fullmatch(task)): raise ValueError('Invalid record')
-            rows.append({'client': client, 'task': task, 'at': at, 'ws': version})
+            rows.append({**{k: row[k] for k in ('place', 'parts', 'seen') if k in row}, 'client': client, 'task': task, 'at': at, 'ws': version})
         except (OSError, ValueError, KeyError, TypeError, RecursionError):
             damaged.add(client)
     return rows, damaged, False
+
+
+def last(root, **match):
+    """The newest record with these values that a start compares with; {} when there is none."""
+    rows = [r for r in _entries(root)[0] if 'parts' in r and all(r.get(k) == v for k, v in match.items())]
+    return max(rows, key=lambda r: r['at'], default={})
 
 
 def _connected(root):

@@ -1,0 +1,133 @@
+"""What the user reads at session start: whether the last check still counts, and a loud line when saved notes were not loaded."""
+import json
+import re
+from pathlib import Path
+
+from . import core
+from .check_age import CheckAge
+
+NOT_LOADED = 'Memory NOT loaded: '
+PARTLY = 'Memory only partly loaded: '
+NEW_TASK = 'until then the next save starts a new task.'
+UNREADABLE = 'cannot be read'
+PARTS = ('Evidence', 'Blockers', 'Next action', 'Handoff', 'Do not redo')  # what the brief reads; ws itself never removes one
+CHECK_WORDS = (('The last check is older', 'last check older than the code'), ('The last check failed', 'last check failed'),
+               ('Cannot tell', 'cannot tell whether the last check still counts'))
+
+
+def shown(path):
+    """A path for the user's line, on one line and with `~` for the home folder."""
+    return ' '.join(core.printable(core.HOME_PATH_RE.sub('~', str(path))).split())
+
+
+def damage(path):
+    """What keeps a task record from being read, in the user's words; '' when it is fine."""
+    try: data = core.retry_file_access(Path(path).read_bytes)
+    except FileNotFoundError: return 'is gone'
+    except OSError: return UNREADABLE
+    if not data.strip(): return 'is empty'
+    if b'\0' in data: return 'is damaged (it holds zero bytes)'
+    text = data.decode('utf-8', 'replace').removeprefix('\ufeff').replace('\r\n', '\n')
+    return '' if text.startswith('---\n') and '\n---' in text[4:] else 'has lost its header (the lines between `---`)'
+
+
+def refuse_second(root, place, own):
+    """Stop before a second, empty task is made for a branch whose own record was there at the last start or is still there damaged."""
+    from . import handover
+    known = handover.last(root, place=place).get('task', '')
+    for task in dict.fromkeys((known, *own)):
+        if not task: continue
+        path = core.task_path(root, task)
+        wrong = damage(path)
+        if wrong and (task == known or wrong != 'is gone'):
+            way = 'check its permissions' if wrong == UNREADABLE else 'restore it from a backup'
+            raise core.MemoryTrouble(f'{NOT_LOADED}{shown(path)} {wrong}. Next: {way}; {NEW_TASK}')
+
+
+def _parts(root, task):
+    """(the parts of the record that are there, a digest of its body); ([], '') when it cannot be read."""
+    try: text = core.read_text(core.task_path(root, task), [root])
+    except (core.WsError, OSError): return [], ''
+    return [p for p in PARTS if re.search(rf'^## {p}[ \t]*$', text, re.M)], core.digest_text(text.split('\n---', 1)[-1])[:16]
+
+
+def cut_off(root, task):
+    """The line for a record that lost whole parts since the last start; it ends once the record is changed."""
+    from . import handover
+    row = handover.last(root, task=task)
+    if not isinstance(row.get('parts'), list): return ''
+    parts, body = _parts(root, task)
+    lost = [p for p in PARTS if p in row['parts'] and p not in parts]
+    if not lost or row.get('seen', body) != body: return ''
+    return f'{PARTLY}{shown(core.task_path(root, task))} lost its part{"s" * (len(lost) > 1)} {", ".join(lost)} since the last start. Next: restore it from a backup.'
+
+
+def receipt(root, task, place):
+    """What the next start compares with. After a cut the old parts stay, with the body the user was told about."""
+    from . import handover
+    parts, body = _parts(root, task)
+    if cut_off(root, task): return {'place': place, 'parts': handover.last(root, task=task)['parts'], 'seen': body}
+    return {'place': place, 'parts': parts}
+
+
+def with_check(root, task, summary):
+    """The summary line plus whether the last `ws check` of this task still counts; unchanged when there was none."""
+    if not task or not summary.startswith('Remembered: '): return summary
+    try:
+        record = core.task_read(root, task, ['Evidence'])
+        evidence = core.strip_private(record['sections']['Evidence'])
+        newest = next((l.strip() for l in reversed(evidence.splitlines()) if l.strip().startswith(('- Check passed', '- Check failed'))), '')
+        if not newest: return summary
+        checked = getattr(core._BRIEF_GIT, 'checked', None)  # the brief just compared these files: one answer, and not twice the time
+        said = (('' if checked[2] else CHECK_WORDS[0][0]) if checked and checked[:2] == (task, newest) else
+                CheckAge(root)(task, evidence, record['meta'].get('branch', '')))
+    except (core.WsError, OSError, ValueError): return summary
+    words = next((short for start, short in CHECK_WORDS if said.startswith(start)), 'last check still counts')
+    before, found, after = summary.partition('next: ')
+    return f'{before if before.endswith(("· ", "Remembered: ")) else before + " · "}{words}' + (f' · {found}{after}' if found else '')
+
+
+def reply(client, line):
+    """Hook output that tells the user, where the client can show it, and the assistant."""
+    if client == 'antigravity': return {'injectSteps': [{'systemMessage': {'systemMessage': line}}]}
+    if client == 'cursor': return {'additional_context': line}
+    context = {'hookSpecificOutput': {'hookEventName': 'SessionStart', 'additionalContext': line}}
+    return {'systemMessage': line, **context} if client in ('claude', 'codex') else context
+
+
+def failed(client, exc):
+    """Hook output when the brief itself failed: the session goes on, but nobody takes silence for an empty memory."""
+    text = str(exc)
+    if isinstance(exc, core.WsError) and text.startswith(('No workspace.json found', 'Hook input must be')): return {}
+    if isinstance(exc, OSError): text = f'{shown(exc.filename or "a file")}: {exc.strerror or exc}. Next: check that path, then run `ws brief`.'
+    elif not isinstance(exc, core.WsError): text = f'{type(exc).__name__}: {text}. Next: run `ws doctor`.'
+    text = ' '.join(core.redact(core.printable(text)).split())
+    return reply(client, NOT_LOADED + (text if len(text) <= 400 else text[:399] + '…'))
+
+
+def lost_main(folder):
+    """For a worktree whose main folder was moved or renamed: the way back; '' for anything else."""
+    try: main = core.read_text(Path(folder) / '.git').strip().removeprefix('gitdir: ')
+    except (core.WsError, OSError): return ''
+    if not main or Path(folder, main).exists(): return ''
+    return (f'Git no longer finds the main folder of this worktree. Next: in that folder\'s new place run '
+            f'`{core.command_line(["git", "worktree", "repair", str(folder)])}`, then `ws start` there.')
+
+
+def link_trouble(repo):
+    """Which end of the link between a repository and its private folder is broken, and the way out; '' when it is neither."""
+    link = Path(repo) / '.ws-start.json'
+    try: target = json.loads(core.retry_file_access(link.read_text, encoding='utf-8'))
+    except OSError: return f'{shown(link)} cannot be read. Next: check its permissions.'
+    except (ValueError, RecursionError):
+        return f'{shown(link)} is damaged. Next: restore it from a backup; your notes are not in this file, they are in the private folder.'
+    target = target.get('workspace') if isinstance(target, dict) else None
+    if not isinstance(target, str) or not Path(target).is_absolute(): return ''
+    file = Path(target) / 'workspace.json'
+    try: value = core.json_loads(core.retry_file_access(file.read_text, encoding='utf-8'))
+    except FileNotFoundError:
+        return (f'{shown(file)} is gone. Next: restore it from a backup.' if Path(target).is_dir() else
+                f'the private folder {shown(target)} is gone. Next: move it back to that place or restore it from a backup.')
+    except OSError: return f'{shown(file)} cannot be read. Next: check the permissions of that folder.'
+    except (ValueError, RecursionError): value = None
+    return '' if isinstance(value, dict) else f'{shown(file)} is damaged. Next: restore it from a backup, or fix the JSON by hand.'

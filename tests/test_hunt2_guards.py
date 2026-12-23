@@ -43,7 +43,7 @@ class DoctorBrokenLinkTests(Base):
         (repo / '.ws-start.json').write_text('{bad')
         text = self.doctor_text(repo)
         self.assertIn('Needs attention', text)
-        self.assertIn('ws start --undo', text)
+        self.assertIn('.ws-start.json is damaged. Next: restore it from a backup', text)  # `ws start --undo` needs this file too
 
     def test_corrupt_workspace_json_is_reported_from_a_started_repo(self):
         repo, root = self.started()

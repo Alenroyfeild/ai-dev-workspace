@@ -49,6 +49,19 @@ On Windows, generated hooks containing `%` in a workspace, kit or interpreter pa
 | Skills | fixture-tested | fixture-tested | Preview plugin only; fixture-tested | not wired yet (client supports skills) | not wired yet (client supports skills) | not wired |
 | Automatic capture | proven | proven | fixture-tested | fixture-tested, v1 transcript only | fixture-tested | not wired |
 
+#### What is saved and shown without being asked
+
+| | Claude Code | Codex | Cursor | Copilot (VS Code Local) | Gemini CLI | Antigravity |
+|---|---|---|---|---|---|---|
+| Saved from the conversation, marked unverified | sentences that sound like a decision, and the last summary | the same | the same | the same, v1 transcript only | the same | nothing |
+| When | each time it finishes an answer, and before the conversation is compacted | the same, and at the next start what came after that | after an answer, before compaction, at the end | after an answer and before compaction | after an answer, before compaction, at the end | never |
+| Reminded to save | yes, when files changed but the task was not updated, or the last save is 30 minutes old | no | no | no | no | no |
+| The assistant gets at session start | the brief | the brief, once you trust the hook | the brief; may arrive late | the brief | the brief | the brief |
+| You see at session start | one line | one line | nothing | nothing | nothing | nothing |
+| Tried in real sessions | yes | yes | tests only | tests only | tests only | tests only |
+
+Do not rely on the first row alone. It looks for certain words and misses most decisions said in everyday words, and it never changes the saved next step, the blockers or a check result. Those are right only when you or the assistant save them: `ws remember`, `ws checkpoint --next "..."`, `ws check -- <test>`.
+
 The table describes repo wiring from `ws start`. All three native plugins are
 **Preview**: Claude Code needs the CLI and `ws start`, is not in Anthropic's official
 directory, and is untested on Windows; Codex hooks need a trusted manual desktop
