@@ -76,3 +76,14 @@ class OneTimeCopyTests(unittest.TestCase):
                     if metadata: (folder / metadata).write_text('{}', encoding='utf-8')
                     with mock.patch.object(core, 'KIT', folder / 'lib/ws'):
                         self.assertIs(core.one_time_copy(folder), expected)
+
+    def test_an_installed_copy_made_of_links_into_the_cache_is_installed(self):
+        # `uv tool install` with UV_LINK_MODE=symlink: the files are links into uv's cache, the folder is the tool's own.
+        with tempfile.TemporaryDirectory() as tmp:
+            tool, cache = Path(tmp) / 'uv/tools/ai-dev-workspace', Path(tmp) / 'cache/uv/archive-v0/abc'
+            here = str(tool / 'lib/site-packages/ws/core.py')
+            with mock.patch.object(core, 'KIT', cache / 'ws'), mock.patch.object(core, '__file__', here):
+                self.assertFalse(core.one_time_copy(tool))
+                self.assertTrue(core.one_time_copy(Path(tmp) / 'cache/uv/builds-v0/xyz'))  # `uv run --with`: the code is only in the cache
+            with mock.patch.object(core, 'KIT', cache / 'ws'), mock.patch.object(core, '__file__', str(cache / 'lib/ws/core.py')):
+                self.assertTrue(core.one_time_copy(cache))  # uvx
