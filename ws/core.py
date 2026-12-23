@@ -4209,6 +4209,14 @@ def _place_done_when(text, fields, room):
     return '\n'.join(line if l == DONE_WHEN_HERE else l for l in text.split('\n') if line or l != DONE_WHEN_HERE)
 
 
+def _quote_imitations(value):
+    """Saved text of several lines, for example a pasted brief: a line in it that starts like ours about the last check is quoted,
+    so that no saved text, also not somebody else's, offers a command or calls a check current in our name."""
+    lines = value.splitlines(True)
+    if len(lines) < 2: return value  # it stands behind its label
+    return ''.join('> ' + line if ' '.join(line.split()).startswith((CHECK_FRESH, CHECK_AGAIN.split(',')[0])) else line for line in lines)
+
+
 def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, items=None):
     verbatim, items = verbatim or {}, items or {}
     bounded, remaining = [], budget
@@ -4224,6 +4232,7 @@ def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, i
         if prefix == 'Done when:': bounded.append(DONE_WHEN_HERE); continue  # outside the budget: see _place_done_when
         pending.pop(index, None); late.pop(index, None)
         value = plain_text(value) if prefix in verbatim else redact(strip_private(value))
+        if prefix: value = _quote_imitations(value)
         held = sum(pending.values())  # later priority fields keep their words, even from earlier ones
         if not (prefix.startswith('Task ') or prefix in ('Status:', 'Claim:', CAPTURE_CORRECTION_LABEL) or not prefix and index < 3):
             # Rules, the next action and blockers stay whole; they leave "Do not redo" at least the words that name it.

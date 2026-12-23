@@ -1,0 +1,1 @@
+Fixed: a line in a saved next step or handoff that looks like the brief's own line about the last check, for example from a pasted brief, is shown as a quotation (`> `). Only `ws` itself can say "First: run the last check again" or "still current".
