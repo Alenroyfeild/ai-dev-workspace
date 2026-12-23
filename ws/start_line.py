@@ -1,5 +1,6 @@
 """What the user reads at session start: whether the last recorded check still counts, and a loud line when saved notes were not loaded."""
 import json
+import os
 import re
 from pathlib import Path
 
@@ -99,9 +100,12 @@ def reply(client, line):
 LONGEST = 600  # characters of a failure; `lost_main` keeps its command well below it
 
 
-def failed(client, exc):
-    """Hook output when the brief itself failed: the session goes on, but nobody takes silence for an empty memory."""
+def failed(client, exc, root=None):
+    """Hook output when the brief itself failed: the session goes on, but nobody takes silence for an empty memory.
+
+    `root` is the private folder that the hook command names; when it is the trouble, the line says so."""
     text = str(exc)
+    if root and (trouble := folder_trouble(root)): exc = core.WsError(trouble); text = trouble
     if isinstance(exc, core.WsError) and text.startswith(('No workspace.json found', 'Hook input must be')): return {}
     if isinstance(exc, OSError): text = f'{shown(exc.filename or "a file")}: {exc.strerror or exc}. Next: check that path, then run `ws brief`.'
     elif not isinstance(exc, core.WsError): text = f'{type(exc).__name__}: {text}. Next: run `ws doctor`.'
@@ -135,7 +139,20 @@ def link_trouble(repo):
     except (ValueError, RecursionError):
         return f'{shown(link)} is damaged. Next: restore it from a backup; your notes are not in this file, they are in the private folder.'
     target = target.get('workspace') if isinstance(target, dict) else None
-    if not isinstance(target, str) or not Path(target).is_absolute(): return ''
+    return folder_trouble(target) if isinstance(target, str) and Path(target).is_absolute() else ''
+
+
+def require_link(folder):
+    """Stop with the words of `ws brief` when the link of this folder, or of one above it, is broken; a hook that names the private folder never reads it."""
+    if not isinstance(folder, (str, Path)): return
+    folder = Path(folder).resolve()
+    for candidate in (folder, *folder.parents):
+        if os.path.lexists(candidate / '.ws-start.json'):
+            core._linked_root(candidate); return
+
+
+def folder_trouble(target):
+    """What is wrong with the private folder itself, and the way out; '' when its workspace.json is fine."""
     file = Path(target) / 'workspace.json'
     try: value = core.json_loads(core.retry_file_access(file.read_text, encoding='utf-8'))
     except FileNotFoundError:

@@ -1190,6 +1190,7 @@ def _main(argv=None):
                 """The brief and the user's line; notes that were not loaded, or only partly, come first in both."""
                 message, summary = brief_with_commands(branch_task)
                 if not a.hook: return message, summary
+                if core.UNPICKED in message: start_line.require_link(payload.get('cwd') or Path.cwd())
                 task = core.brief_task()
                 loud = trouble or task and start_line.cut_off(root, task)
                 if loud: return '\n\n'.join(filter(None, (loud, message))), loud
@@ -1483,7 +1484,7 @@ def _main(argv=None):
         if a.cmd in ('guard', 'discipline', 'digest-hint') or getattr(a, 'hook', False) and a.cmd in ('brief', 'nudge', 'paste'):
             print(f'ws: hook skipped ({type(exc).__name__}: {str(exc)[:200]})', file=sys.stderr)  # fail open: exit 2 would block the client
             from . import start_line
-            print(json.dumps(start_line.failed(a.client, exc) if a.cmd == 'brief' else {})); return 0
+            print(json.dumps(start_line.failed(a.client, exc, a.workspace_root) if a.cmd == 'brief' else {})); return 0
         if isinstance(exc, OSError) and exc.filename is None:  # e.g. a failed launchd call: its own words say more than a file hint
             exc = core.WsError(str(exc))
         elif isinstance(exc, OSError):  # a file that cannot be read or written is a user-fixable state, not a ws bug

@@ -13,10 +13,12 @@ from testutil import isolate_home, rmtree_owned, run_ws
 from ws import core, handover, plugin_runtime, start_line
 
 LOST = 'Memory NOT loaded: '
+HOOK_FILES = {'claude': '.claude/settings.local.json', 'codex': '.codex/hooks.json'}
 
 
 class StartLineTests(unittest.TestCase):
     """The line a user reads at session start: the last check, and saved notes that were not loaded."""
+    ASSISTANTS = 'claude'
 
     def setUp(self):
         self.base = Path(tempfile.mkdtemp()).resolve()
@@ -35,7 +37,7 @@ class StartLineTests(unittest.TestCase):
         self.git(repo, 'config', 'core.autocrlf', 'false')
         (repo / 'a.py').write_bytes(b'a = 1\n')
         self.git(repo, 'add', 'a.py'); self.git(repo, 'commit', '-qm', 'one')
-        self.ws(repo, 'start', '--yes', '--assistants', 'claude')
+        self.ws(repo, 'start', '--yes', '--assistants', self.ASSISTANTS)
         return repo
 
     def ws(self, repo, *args, code=0, **more):
@@ -290,6 +292,30 @@ class ExactCommandTests(unittest.TestCase):
                 self.assertEqual(command in said, exact, said)
                 self.assertIn('then `ws start` there.', said)
                 if not exact: self.assertIn('`git worktree repair` followed by the path of this worktree in quotes', said)
+
+
+
+@unittest.skipIf(os.name == 'nt', 'the written command is run in a POSIX shell')
+class WrittenHookTests(StartLineTests):
+    """Every case above once more, with the hook command exactly as `ws start` wrote it.
+
+    That command names the private folder (`--workspace-root`), so the program takes another way than `ws brief --hook` alone."""
+    ASSISTANTS = 'claude,codex'
+
+    def start(self, repo=None, client='claude'):
+        if client not in HOOK_FILES: return super().start(repo, client)
+        repo = repo or self.repo
+        name = HOOK_FILES[client]
+        source = repo if (repo / name).is_file() else self.repo  # a second folder of the same workspace has no hooks of its own
+        hooks = json.loads((source / name).read_text(encoding='utf-8'))['hooks']['SessionStart']
+        commands = [h['command'] for group in hooks for h in group['hooks'] if ' brief ' in h['command']]
+        self.assertEqual(len(commands), 1, commands)
+        self.assertIn('--workspace-root', commands[0])
+        payload = {'hook_event_name': 'SessionStart', 'cwd': str(repo), 'session_id': 's1', 'source': 'startup'}
+        run = subprocess.run(commands[0], shell=True, cwd=repo, input=json.dumps(payload), capture_output=True, text=True, encoding='utf-8', timeout=60)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        reply = json.loads(run.stdout)
+        return reply.get('systemMessage', ''), reply.get('hookSpecificOutput', {}).get('additionalContext', '')
 
 
 if __name__ == '__main__':
