@@ -4,6 +4,7 @@ import json
 import os
 import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 import unittest.mock
@@ -132,6 +133,19 @@ class StartLineTests(unittest.TestCase):
     def test_a_deleted_record_is_said(self): self.damaged(lambda p: p.unlink(), 'is gone')
     def test_zero_bytes_are_said(self): self.damaged(lambda p: p.write_bytes(bytes(900)), 'zero bytes')
     def test_a_lost_header_is_said(self): self.damaged(lambda p: p.write_bytes(p.read_bytes().replace(b'---', b'', 1)), 'lost its header')
+    def test_git_conflict_marks_are_said(self):
+        self.damaged(lambda p: p.write_bytes(p.read_bytes().replace(b'## Handoff', b'<<<<<<< ours\n## Handoff\n=======\n>>>>>>> theirs', 1)), 'unresolved git conflict markers')
+    def test_conflict_marks_are_named_by_every_command_and_nothing_is_saved(self):
+        record = self.saved(); good = record.read_bytes()
+        record.write_bytes(good.replace(b'## Handoff', b'<<<<<<< ours\n## Handoff\n=======\n>>>>>>> theirs', 1)); marked, before = record.read_bytes(), self.tasks()
+        for args in (('brief',), ('remember', 'x'), ('checkpoint', '--status', 'in_progress', '--next', 'x'), ('check', '--next', 'x', '--', 'git', '--version')):
+            with self.subTest(args[0]):
+                r = subprocess.run([sys.executable, str(core.KIT / 'bin/ws'), *args], cwd=self.repo, capture_output=True, encoding='utf-8')
+                self.assertEqual(r.returncode, 0 if args[0] == 'brief' else 2, r.stdout + r.stderr)
+                self.assertIn('feat has unresolved git conflict markers: open vault/Tasks/feat.md', r.stdout + r.stderr)
+        self.assertEqual((record.read_bytes(), self.tasks()), (marked, before))
+        record.write_bytes(good); self.assertTrue(self.start()[0].startswith('Remembered: 3 decisions'))
+
     def test_a_header_cut_in_the_middle_is_said(self): self.damaged(lambda p: p.write_bytes(p.read_bytes()[:40]), 'lost its header')
 
     @unittest.skipIf(os.name == 'nt' or hasattr(os, 'geteuid') and os.geteuid() == 0, 'permissions are not enforced here')

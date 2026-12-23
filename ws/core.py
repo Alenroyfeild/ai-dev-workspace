@@ -2405,8 +2405,10 @@ def _adopt_branch_task(root, refuse=None):
     if not target or _several_claims(root): return ''  # unknown or detached, or several tasks or claims
     here, name, guess = target
     existed = task_path(root, guess).exists()
-    if existed and task_read(root, guess, ['Next action'])['meta'].get('status') == 'done':
-        raise WsError(_done_branch_task_text(guess, name))
+    if existed:
+        record = task_read(root, guess, ['Next action'])
+        if record.get('conflicted'): raise WsError(conflict_hint(guess))
+        if record['meta'].get('status') == 'done': raise WsError(_done_branch_task_text(guess, name))
     renamed = not existed and _rename_candidate(root, here, name)  # session_task reports a followed rename itself
     if refuse: refuse(read_exact(task_path(root, renamed[1] if renamed else guess)) if existed or renamed else '')
     try: task = session_task(root, str(Path.cwd()))
@@ -3708,7 +3710,11 @@ def session_task(root, cwd=None, *, session_id=None, client=None, anew=False):
             meta = task_read(root, task, ['Next action'])['meta']
             if meta.get('branch') != current or meta.get('repo') != str(repo): raise
             created = False  # A concurrent local SessionStart created the same branch task.
-    if task_read(root, task, ['Next action'])['meta'].get('status') == 'done': return None
+    record = task_read(root, task, ['Next action'])
+    if record.get('conflicted'):
+        from . import start_line
+        raise MemoryTrouble(start_line.NOT_LOADED + conflict_hint(task))
+    if record['meta'].get('status') == 'done': return None
     claim(root, task, 'local')
     if created: checkpoint(root, task, 'in_progress', BRANCH_NEXT)
     return task
@@ -4693,7 +4699,9 @@ def _branch_hint(root):
     here, name, task = target
     capture = config(root).get('capture') is not False  # capture off: a save never creates or claims the branch task
     if task_path(root, task).exists():
-        if task_read(root, task, ['Next action'])['meta'].get('status') == 'done': return _done_branch_task_text(task, name)
+        record = task_read(root, task, ['Next action'])
+        if record.get('conflicted'): return conflict_hint(task)
+        if record['meta'].get('status') == 'done': return _done_branch_task_text(task, name)
         if not capture: return f'Branch {name} has task {task}: run ws claim {task}.'
         return f'Branch {name} has task {task}: the next ws remember or ws checkpoint claims it, or run ws claim {task}.'
     if not capture:
