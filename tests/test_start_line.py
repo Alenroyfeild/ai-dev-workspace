@@ -142,7 +142,7 @@ class StartLineTests(unittest.TestCase):
             with self.subTest(args[0]):
                 r = subprocess.run([sys.executable, str(core.KIT / 'bin/ws'), *args], cwd=self.repo, capture_output=True, encoding='utf-8')
                 self.assertEqual(r.returncode, 0 if args[0] == 'brief' else 2, r.stdout + r.stderr)
-                self.assertIn('feat has unresolved git conflict markers: open vault/Tasks/feat.md', r.stdout + r.stderr)
+                self.assertIn(f'feat has unresolved git conflict markers: open {start_line.shown(record)}, keep one side', r.stdout + r.stderr)  # the whole way: nobody knows `vault`
         self.assertEqual((record.read_bytes(), self.tasks()), (marked, before))
         record.write_bytes(good); self.assertTrue(self.start()[0].startswith('Remembered: 3 decisions'))
 

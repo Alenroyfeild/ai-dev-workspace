@@ -56,7 +56,7 @@ def items(root):
     for task in core.task_list(root):
         status, task_id = task['status'], task['id']
         if status == 'conflicted':
-            found.append(dict(kind='conflict', id=task_id, title=task['title'], detail=core.conflict_hint(task_id),
+            found.append(dict(kind='conflict', id=task_id, title=task['title'], detail=core.conflict_hint(root, task_id),
                               command=f'ws task show {task_id}'))
         elif status in ('review', 'blocked'):
             try: record = core.task_read(root, task_id)['text']

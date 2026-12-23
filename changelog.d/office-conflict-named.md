@@ -1,1 +1,1 @@
-Fixed: When the task record of a branch has Git conflict markers, the line at session start, `ws brief` and every refused save now say so and name the file. Before, `ws brief` announced that the next save would claim the task, and the save was then refused without the reason.
+Fixed: When the task record of a branch has Git conflict markers, the line at session start, `ws brief` and every refused save now say so and name the file with its whole path. Before, `ws brief` announced that the next save would claim the task, and the save was then refused without the reason.

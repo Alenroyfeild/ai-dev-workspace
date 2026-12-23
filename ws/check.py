@@ -381,7 +381,7 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         root, task_id, 'pass the ID: `ws check --task <id> --next "<exact next action>" -- <command>`')
     snapshot = core.task_read(root, task_id, ['Next action'])
     if snapshot.get('conflicted'):
-        raise core.WsError(core.conflict_hint(task_id))
+        raise core.WsError(core.conflict_hint(root, task_id))
     if not given:  # only to refuse early; what is saved is read again after the run
         next_action = _saved_step(snapshot)
         core.refuse_placeholder_next(core.plain_text(next_action))
@@ -436,7 +436,7 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         while True:
             after = core.task_read(root, task_id, ['Next action', 'Evidence'])  # the check may have run long: use the task as it is now
             if after.get('conflicted'):
-                raise core.WsError(core.conflict_hint(task_id))
+                raise core.WsError(core.conflict_hint(root, task_id))
             if not given: next_action = _saved_step(after)  # also one saved in another terminal while the check ran
             result_only = not next_action
             note_values['Evidence'] = _with_line(after['sections']['Evidence'], line)

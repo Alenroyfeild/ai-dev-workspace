@@ -1670,8 +1670,9 @@ def keep_ours(text):
     return re.sub(r'^<<<<<<< [^\n]*\n(.*?)(?:^(?:=======|\|\|\|\|\|\|\| )[^\n]*\n.*?)?^>>>>>>> [^\n]*\n?', r'\1', text, flags=re.M | re.S)
 
 
-def conflict_hint(task_id):
-    return (f'{task_id} has unresolved git conflict markers: open vault/Tasks/{task_id}.md, keep one side, '
+def conflict_hint(root, task_id):
+    from .start_line import shown
+    return (f'{task_id} has unresolved git conflict markers: open {shown(task_path(root, task_id))}, keep one side, '
             'delete the <<<<<<< ======= >>>>>>> lines, then `git add` it (docs/TEAM.md).')
 
 
@@ -2119,7 +2120,7 @@ def task_split_log(root, task_id, dry_run=False, worker=None, token=None):
     with lock(root):
         path = existing_task_path(root, task_id)
         text = read_exact(path)
-        if conflicted(text): raise WsError(conflict_hint(task_id))
+        if conflicted(text): raise WsError(conflict_hint(root, task_id))
         meta = parse_meta(text)
         if not dry_run:
             worker, token = _claim_defaults(root, task_id, worker, token)
@@ -2214,7 +2215,7 @@ def _claim_locked(root, task_id, worker):
     """
     path = existing_task_path(root, task_id)
     text = read_exact(path)
-    if conflicted(text): raise WsError(conflict_hint(task_id))
+    if conflicted(text): raise WsError(conflict_hint(root, task_id))
     meta = parse_meta(text)
     if meta.get('claimed_by'):
         # The local claim file (gitignored) proves this workspace made the claim: a later session here resumes it.
@@ -2272,7 +2273,7 @@ def release(root, task_id, worker=None, token=None):
         worker, token = _claim_defaults(root, task_id, worker, token)
         path = existing_task_path(root, task_id)
         text = read_exact(path)
-        if conflicted(text): raise WsError(conflict_hint(task_id))
+        if conflicted(text): raise WsError(conflict_hint(root, task_id))
         meta = parse_meta(text)
         if meta.get('claimed_by') != worker or meta.get('claim_token') != token:
             raise WsError('Worker/token do not match the claim; nothing changed. Use the worker and token from the claim.')
@@ -2334,7 +2335,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
         worker, token = _claim_defaults(root, task_id, worker, token)
         path = existing_task_path(root, task_id)
         text = before = read_exact(path)
-        if conflicted(text): raise WsError(conflict_hint(task_id))
+        if conflicted(text): raise WsError(conflict_hint(root, task_id))
         meta = parse_meta(text)
         if meta.get('claimed_by') and (worker != meta['claimed_by'] or token != meta.get('claim_token')):
             raise WsError(f'{task_id} is claimed by {meta["claimed_by"]}; pass its worker and token.')
@@ -2443,7 +2444,7 @@ def _adopt_branch_task(root, refuse=None):
     existed = task_path(root, guess).exists()
     if existed:
         record = task_read(root, guess, ['Next action'])
-        if record.get('conflicted'): raise WsError(conflict_hint(guess))
+        if record.get('conflicted'): raise WsError(conflict_hint(root, guess))
         if record['meta'].get('status') == 'done': raise WsError(_done_branch_task_text(guess, name))
     renamed = not existed and _rename_candidate(root, here, name)  # session_task reports a followed rename itself
     if refuse: refuse(read_exact(task_path(root, renamed[1] if renamed else guess)) if existed or renamed else '')
@@ -2543,7 +2544,7 @@ def remember(root, text, task_id=None, replaces=None):
         if not path.is_file():
             raise WsError(f'No task {task_id}. Create it with `ws task new {task_id} "<title>"`.')
         original = read_exact(path)
-        if conflicted(original): raise WsError(conflict_hint(task_id))
+        if conflicted(original): raise WsError(conflict_hint(root, task_id))
         meta = parse_meta(original)
         worker, token = _claim_defaults(root, task_id, None, None)
         if meta.get('claimed_by') and (worker != meta['claimed_by'] or token != meta.get('claim_token')):
@@ -2629,7 +2630,7 @@ def pr_notes(root, task_id=None, link=True):
     if not task_id:
         raise WsError('No current task. Pass one: ws pr-notes <ID>.')
     record = task_read(root, task_id)
-    if record.get('conflicted'): raise WsError(conflict_hint(task_id))
+    if record.get('conflicted'): raise WsError(conflict_hint(root, task_id))
     text, template = record['text'], (KIT / 'template/vault/Templates/Task.md').read_text(encoding='utf-8')
 
     def body(name):
@@ -3748,7 +3749,7 @@ def _follow_rename(root, task, old, current):
     with lock(root):
         path = task_path(root, task)
         original = read_exact(path)
-        if conflicted(original): raise WsError(conflict_hint(task))
+        if conflicted(original): raise WsError(conflict_hint(root, task))
         head, tail = _split_handoff(original)
         line = f'Branch renamed {old} to {current} ({now()[:10]}).'
         text = set_section(original, 'Handoff', '\n'.join(filter(None, (head, line))) + ('\n\n' + tail if tail else ''))
@@ -3850,7 +3851,7 @@ def session_task(root, cwd=None, *, session_id=None, client=None, anew=False):
     record = task_read(root, task, ['Next action'])
     if record.get('conflicted'):
         from . import start_line
-        raise MemoryTrouble(start_line.NOT_LOADED + conflict_hint(task))
+        raise MemoryTrouble(start_line.NOT_LOADED + conflict_hint(root, task))
     if record['meta'].get('status') == 'done': return None
     claim(root, task, 'local')
     if created: checkpoint(root, task, 'in_progress', BRANCH_NEXT)
@@ -4596,7 +4597,7 @@ def task_criteria(root, task_id, action='list', value='', evidence=''):
     with lock(root):
         path = existing_task_path(root, task_id)
         text = read_exact(path)
-        if conflicted(text): raise WsError(conflict_hint(task_id))
+        if conflicted(text): raise WsError(conflict_hint(root, task_id))
         meta = parse_meta(text)
         worker, token = _claim_defaults(root, task_id, None, None)
         if meta.get('claimed_by') and (worker != meta['claimed_by'] or token != meta.get('claim_token')):
@@ -4625,7 +4626,7 @@ def task_criteria(root, task_id, action='list', value='', evidence=''):
 def start_here(root, task_id):
     """A human 'start here' page for one task, built from saved memory (read-only, redacted, private text removed)."""
     record = task_read(root, task_id)
-    if record.get('conflicted'): raise WsError(conflict_hint(task_id))
+    if record.get('conflicted'): raise WsError(conflict_hint(root, task_id))
     text = record['text']
     meta = parse_meta(text)
     template = (KIT / 'template/vault/Templates/Task.md').read_text(encoding='utf-8')
@@ -4864,7 +4865,7 @@ def _branch_hint(root):
     capture = config(root).get('capture') is not False  # capture off: a save never creates or claims the branch task
     if task_path(root, task).exists():
         record = task_read(root, task, ['Next action'])
-        if record.get('conflicted'): return conflict_hint(task)
+        if record.get('conflicted'): return conflict_hint(root, task)
         if record['meta'].get('status') == 'done': return _done_branch_task_text(task, name)
         if not capture: return f'Branch {name} has task {task}: run ws claim {task}.'
         return f'Branch {name} has task {task}: the next ws remember or ws checkpoint claims it, or run ws claim {task}.'
@@ -5908,7 +5909,7 @@ def validate(root):
         text, ok = decode(path)
         if not ok: continue
         if conflicted(text):
-            errors.append(f'{path.name}: ' + conflict_hint(path.stem)); continue
+            errors.append(f'{path.name}: ' + conflict_hint(root, path.stem)); continue
         meta = parse_meta(text)
         kb = len(text.encode('utf-8')) / 1024
         if kb > budget_kb:
@@ -6030,7 +6031,7 @@ def status(root):
         counts[t['status']] = counts.get(t['status'], 0) + 1
     report = {'workspace': config(root)['name'], 'packs': config(root).get('packs', []), 'tasks': counts,
               'active_claims': [f"{t['id']} by {shown(t['claimed_by'])}" for t in tasks if t['claimed_by']],
-              'conflicted': [conflict_hint(t['id']) for t in tasks if t['status'] == 'conflicted'],
+              'conflicted': [conflict_hint(root, t['id']) for t in tasks if t['status'] == 'conflicted'],
               'blocked': [f"{t['id']}: {shown(t['next'])}" for t in tasks if t['status'] == 'blocked'],
               'open_feedback': len(feedback_list(root)), 'lessons': len(lesson_search(root, '')),
               'runs': run_report(root), 'repo_wiring': repo.wiring_status(root)}
@@ -6408,7 +6409,7 @@ def doctor(root=None, mcp=False):
         report['notes_in_git'] = notes_in_git(root)
         report['upgrade_due'] = upgrade_due(root)
         report['half_migrated'] = bool(cfg.get('upgrade_pending') or any(p.is_file() for p in root.rglob('*.ws-new*')))
-        report['conflicted'] = [conflict_hint(t['id']) for t in task_list(root) if t['status'] == 'conflicted']
+        report['conflicted'] = [conflict_hint(root, t['id']) for t in task_list(root) if t['status'] == 'conflicted']
         team = _team_checks(root)
         if team is not None: report['team'] = team
         from . import repo
