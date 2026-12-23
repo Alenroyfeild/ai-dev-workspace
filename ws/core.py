@@ -4154,7 +4154,8 @@ def _captured_step(summary):
     for match in re.finditer(r'\bnext (?:step|action)\s*[*_`]*(?::|\bis\b|\bwill be\b|,)\s*[*_`]*\s*(?:-\s+)?', summary, re.I):
         if re.search(r'\b(?:no|not(?:\s+(?:have|take|perform|run|execute))?|without)\s+(?:a\s+|the\s+)?$', summary[:match.start()], re.I): continue
         prefix = re.sub(r'\s*[*_`]+', '', ' '.join(match.group().split())).rstrip(' -')
-        latest = prefix + ' ' + re.split(r'(?<=[.!?])\s+|\n+', summary[match.end():])[0]
+        words = re.split(r'(?<=[.!?])\s+|\n+', summary[match.end():])[0]
+        if words.strip(): latest = prefix + ' ' + words  # a step whose text was private is no step
     return latest
 
 
@@ -4881,12 +4882,13 @@ def capture_notice(root, reason, session):
     return message
 
 
-def capture_decisions(root, transcript_path, client='claude', task_id=None, session_id=None, *, _source=None, _reasons=None):
+def capture_decisions(root, transcript_path, client='claude', task_id=None, session_id=None, *, _source=None, _reasons=None, last_assistant_message=None):
     """Capture bounded, unverified transcript memory to a locally owned task."""
     with lock(root):
         options = {'_source': _source} if _source is not None else {}
         warning = []
-        reason = _capture_decisions(root, transcript_path, client, task_id, session_id, _warnings=warning, **options)
+        reason = _capture_decisions(root, transcript_path, client, task_id, session_id, _warnings=warning,
+                                    last_assistant_message=last_assistant_message, **options)
         if _reasons is not None: _reasons.append(reason)
         outcome = reason if reason in ('captured', 'unchanged') else 'skipped'
         health = {'date': now(), 'client': client if client in ('claude', 'codex', 'cursor', 'gemini', 'vscode') else 'unsupported',
@@ -4898,7 +4900,7 @@ def capture_decisions(root, transcript_path, client='claude', task_id=None, sess
     return reason == 'captured'
 
 
-def _capture_decisions(root, transcript_path, client, task_id=None, session_id=None, *, _source=None, _warnings=None):
+def _capture_decisions(root, transcript_path, client, task_id=None, session_id=None, *, _source=None, _warnings=None, last_assistant_message=None):
     if not isinstance(transcript_path, str) or not transcript_path:
         return 'missing_transcript_path'
     try:
@@ -4977,6 +4979,15 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
                                      for item in re.split(r';?\s+(?=\(\d+\)\s)', sentence))
         # Newest assistant message that still has text once private spans are cut.
         summary = next(filter(str.strip, (localize_paths(redact(strip_private(text)), root) for text in reversed(summaries))), '')
+        # Claude Stop can include its latest message before the transcript is fully updated.
+        # Only a bounded explicit next step in the already verified session is considered;
+        # it remains an unverified summary, never a user constraint or completed check.
+        if (client == 'claude' and source is not None and not closed and recognized
+                and isinstance(last_assistant_message, str) and len(last_assistant_message) <= 16384
+                and not re.search(r'#private\b', last_assistant_message, re.I)
+                and not last_assistant_message.lstrip().lower().startswith('/private')):
+            candidate = _captured_step(localize_paths(redact(strip_private(last_assistant_message)), root))
+            if candidate: summary = candidate
     except WsError:
         return 'unreadable_transcript'
     except (OSError, UnicodeError, ValueError, TypeError, AttributeError, KeyError, RecursionError):

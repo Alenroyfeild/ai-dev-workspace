@@ -1176,8 +1176,11 @@ def _main(argv=None):
                 nonlocal notice
                 if core.unlisted_repository(root): return  # an unproven folder's session is not saved into a task
                 reasons = []
+                latest = (payload.get('last_assistant_message') if client == 'claude'
+                          and payload.get('hook_event_name') == 'Stop' else None)
                 core.capture_decisions(root, payload.get('transcript_path'), client,
-                                       assist.session_task(root, payload.get('session_id')), payload.get('session_id'), _reasons=reasons)
+                                       assist.session_task(root, payload.get('session_id')), payload.get('session_id'),
+                                       _reasons=reasons, last_assistant_message=latest)
                 # Only a Stop reply reaches the user; PreCompact stdout steers the compaction summary.
                 if payload.get('hook_event_name') == 'Stop' and client in ('claude', 'codex') and reasons:
                     notice = core.capture_notice(root, reasons[0], payload.get('session_id') or payload.get('transcript_path'))
