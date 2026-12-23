@@ -54,6 +54,34 @@ class PrivateSavesTests(unittest.TestCase):
         for kept in ('/private/tmp/build.log: read it', '/private/tmp/build.log is new', '#privateField', 'stays out'): self.assertIn(kept, text)
         self.assertNotIn('SECRET', text)
 
+    def test_marks_behind_list_signs_and_odd_spaces_are_refused_by_both(self):
+        self.started()
+        for text in ('\u00a0/private SECRET', '\ufeff/private SECRET', '1. /private SECRET', '- [ ] /private SECRET', '+ /private SECRET', '> /private SECRET',
+                     '**/private** SECRET', '_/private_ SECRET', '_#private_ SECRET', 'First line\n/private SECRET'):
+            with self.subTest(text=text):
+                self.refused('remember', text)
+                self.refused('checkpoint', '--status', 'in_progress', '--next', 'Go on', '--note', f'Handoff=Start\n{text}')
+
+    def test_names_that_begin_like_the_mark_are_saved(self):
+        self.started()
+        lines = ['/private-api/users returns 500', '- /private.env is ignored', 'this.#private_key is unset', '`/private` hides a prompt']
+        code, _, err = self.run_ws('checkpoint', '--status', 'in_progress', '--next', 'Go on', '--note', 'Handoff=' + '\n'.join(lines))
+        self.assertEqual(code, 0, err)
+        for line in lines: self.assertIn(line, core.read_exact(self.path))
+
+    def test_an_old_mark_does_not_block_a_save_without_an_id_after_a_release(self):
+        self.started()
+        old = core.set_section(core.read_exact(self.path), 'Handoff', 'Old line #private')
+        core.atomic_write(self.path, core.set_section(old, 'Do not redo', '- Old idea #private'))
+        local = core.task_read(self.root, self.path.stem, ['Next action'])['meta']
+        core.release(self.root, self.path.stem, local['claimed_by'], local['claim_token'])
+        self.refused('checkpoint', '--status', 'in_progress', '--next', 'Go on', '--note', 'Handoff=SECRET #private')
+        self.assertFalse(core.task_read(self.root, self.path.stem, ['Next action'])['meta'].get('claimed_by'))
+        code, _, err = self.run_ws('checkpoint', '--status', 'in_progress', '--next', 'Go on', '--note', 'Handoff=Old line #private\nNew line',
+                                   '--note', 'Do not redo=Old idea #private')
+        self.assertEqual(code, 0, err)
+        self.assertIn('New line', core.read_exact(self.path))
+
     def test_an_old_mark_in_the_record_does_not_block_later_saves(self):
         self.started()
         old = core.set_section(core.read_exact(self.path), 'Handoff', 'Old line #private\nPlain line')
@@ -95,7 +123,12 @@ class PrivateSavesTests(unittest.TestCase):
         code, out, err = self.run_ws('task', 'import', str(plan), '--yes')
         self.assertNotEqual(code, 0, out)
         self.assertIn('Nothing imported', err)
+        self.assertIn('SPEC-2 is marked private', err)
         self.assertFalse(core.task_path(self.root, 'SPEC-1').exists())
+        core.atomic_write(core.task_path(self.root, 'SPEC-2'), core.read_exact(self.path).replace(task, 'SPEC-2'))  # an older version imported it
+        code, _, err = self.run_ws('task', 'import', str(plan), '--yes')
+        self.assertEqual(code, 0, err)
+        self.assertTrue(core.task_path(self.root, 'SPEC-1').exists())
 
     def test_nothing_is_created_for_a_refused_checkpoint(self):
         self.started()
