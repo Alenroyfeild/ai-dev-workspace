@@ -21,6 +21,7 @@ body:
       options:
         - worked automatically
         - recovered manually
+        - partly worked, still needed my help
         - wrong task
         - gave up
         - other
@@ -29,9 +30,16 @@ body:
   - type: textarea
     id: text
     attributes:
-      label: What were you trying to do, and what happened? (optional)
-      description: One sentence is enough, even if it worked. This is public. Redact secrets and private data; do not paste a transcript or repository URL.
+      label: What did you expect, what happened, and what still needed your help? (optional)
+      description: One sentence is enough, even if it worked. This is public. Redact secrets and private data; no source code, transcript or repository link.
       placeholder: I tried …, but …
+    validations:
+      required: false
+  - type: input
+    id: assistants
+    attributes:
+      label: Which assistant, and which version? (optional)
+      placeholder: Claude Code, Codex
     validations:
       required: false
   - type: input
