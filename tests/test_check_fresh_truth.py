@@ -203,6 +203,42 @@ class CheckFreshTruthTests(Base):
         (self.repo / '__pycache__/kept.pyc').write_text('2')
         self.assert_not_current(self.one())
 
+    # Imports `totals` as a test does and writes the cache beside it, also with Apple's Python or PYTHONDONTWRITEBYTECODE.
+    IMPORTS = 'import sys; sys.dont_write_bytecode = False; sys.pycache_prefix = None; sys.path.insert(0, "."); import totals'
+
+    def test_a_changed_source_is_seen_although_its_cache_is_left_out(self):
+        source = self.repo / 'totals.py'
+        def same_size_and_time():  # Python itself would load the old cache here
+            then = source.stat(); source.write_text('TOTAL = 9\n'); os.utime(source, ns=(then.st_atime_ns, then.st_mtime_ns))
+        for tracked in (False, True):
+            for label, change in (('edited', lambda: source.write_text('TOTAL = 10\n')), ('same size and time', same_size_and_time), ('removed', source.unlink)):
+                with self.subTest(tracked=tracked, change=label):
+                    source.write_text('TOTAL = 1\n')
+                    if tracked: self.git('add', 'totals.py'); self.git('commit', '-q', '--allow-empty', '-m', 'totals')
+                    self.assertNotIn('files changed', self.check(sys.executable, '-c', self.IMPORTS).stderr)
+                    self.assertTrue(list((self.repo / '__pycache__').glob('totals.*.pyc')))
+                    self.assertIn('still current', self.one())
+                    change()
+                    self.assertIn('the files now differ from the ones it tested', self.assert_not_current(self.one()))
+
+    def changed_afterwards(self, name, track=False):
+        file = self.repo / name; file.parent.mkdir(parents=True, exist_ok=True); file.write_text('1')
+        if track: self.git('add', '-f', name); self.git('commit', '-qm', 'tracked')
+        self.check(*self.reads('old')); self.assertIn('still current', self.one())
+        file.write_text('2')
+        self.assertIn('the files now differ from the ones it tested', self.assert_not_current(self.one()))
+
+    def test_a_cache_file_that_git_tracks_still_counts(self):
+        self.changed_afterwards('__pycache__/kept.cpython-314.pyc', track=True)
+
+    def test_a_pyc_outside_the_cache_folder_still_counts(self):  # Python can load this one without a source
+        self.changed_afterwards('plugin.pyc')
+        self.changed_afterwards('lib/plugin.cpython-314.pyc')
+
+    def test_another_file_in_the_cache_folder_still_counts(self):
+        self.changed_afterwards('__pycache__/fixture.json')
+        self.changed_afterwards('__pycache__/deep/a.pyc')
+
     def test_a_record_that_still_counted_the_cache_asks_for_one_more_run(self):
         (self.repo / '__pycache__').mkdir(); (self.repo / '__pycache__/state.cpython-314.pyc').write_text('1')
         with mock.patch('ws.core._python_cache', return_value=False): self.check_here('old')  # as 0.5.0 recorded it
