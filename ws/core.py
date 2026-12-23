@@ -4483,20 +4483,25 @@ def start_here(root, task_id):
 
 
 def _dead_ends(sections, template, room=24):
-    """Approaches already tried and rejected, so the next session (any assistant) does not retry them, in at most `room` words."""
-    bodies, lines = [], []
+    """Approaches already tried and rejected, so the next session (any assistant) does not retry them, in at most `room` words.
+    When not all of them fit, the newest of each section come first: the last thing that failed is the likeliest to be tried again."""
+    bodies, entries = [], []
     for name in ('Do not redo', 'Failures'):
         body = rejected_only(_drop_captured(sections[name]), name).strip()
         if body and body != section(template, name).strip():
             bodies.append(body)
-            lines += [l.strip().lstrip('-* ').strip() for l in body.splitlines() if l.strip()]
+            own = []
+            for line in filter(str.strip, body.splitlines()):
+                if own and line[:1] in ' \t': own[-1] += ' ' + line.strip()  # continues the entry above
+                else: own.append(line.strip().lstrip('-* ').strip())
+            entries += reversed(own)
     if sum(len(body.split()) for body in bodies) <= room:
         return _shown_dead_ends('\n\n'.join(bodies))
     kept, words = [], 0
-    for line in lines:  # whole items only, so a dead end is never cut mid-sentence; one too long for the budget is counted
-        if words + len(line.split()) <= room: kept.append(line); words += len(line.split())
-    if not kept and lines: return f"{len(lines)} saved; read the task's Do not redo/Failures before retrying"
-    more = len(lines) - len(kept)
+    for entry in entries:  # whole items only, so a dead end is never cut mid-sentence; one too long for the budget is counted
+        if words + len(entry.split()) <= room: kept.append(entry); words += len(entry.split())
+    if not kept and entries: return f"{len(entries)} saved; read the task's Do not redo/Failures before retrying"
+    more = len(entries) - len(kept)
     return '; '.join(kept) + (f' (+{more} more in the task\'s Do not redo/Failures)' if more else '')
 
 
