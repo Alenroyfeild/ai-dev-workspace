@@ -3,9 +3,9 @@
 The pre-1.0 tool is usable for personal session memory and consent-based team sharing.
 Compatibility claims stay limited to tested behavior; see the [client table](CLIENT-VERIFICATION.md).
 
-## 0.5.0 (in release candidate)
+## 0.5.0 (released)
 
-See [the 0.5.0 changelog](../CHANGELOG.md#050-unreleased) for the full release and its limits.
+See [the 0.5.0 changelog](../CHANGELOG.md#050-2026-12-28) for the full release and its limits.
 
 - [x] The README has a text to paste into Claude Code, which then sets `ws` up and asks before it writes.
 - [x] Every view names the newest `ws check` and says separately whether the last pass still matches your files; `ws needs-you` and `ws recap` name checks that are older than the code.
