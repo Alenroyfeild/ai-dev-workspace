@@ -1,0 +1,1 @@
+Changed: `ws doctor` no longer lists optional products of other makers; `ws tools` still shows them when you ask. For people who use only Codex, its lines come before those about Claude settings files.

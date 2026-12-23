@@ -230,9 +230,12 @@ class CliPolishTests(unittest.TestCase):
         from ws import cli
         report = {'core': {}, 'workspace': '/w', 'valid': True, 'toolbox': [{'name': 'codeburn'}, {'name': 'graphify'}]}
         text = cli.text_doctor(report)
-        self.assertIn('Optional tools (ws works without them): codeburn, graphify; details: ws tools', text)
         self.assertNotIn('Missing', text)
-        self.assertNotIn('Optional tools', cli.text_doctor({**report, 'toolbox': []}))
+        self.assertNotIn('Optional tools', text)
+        self.assertNotIn('codeburn', text)
+        self.assertNotIn('graphify', text)
+        self.assertEqual(text, cli.text_doctor({**report, 'toolbox': []}))
+        self.assertEqual([tool['name'] for tool in report['toolbox']], ['codeburn', 'graphify'])
 
     def test_unreadable_workspace_keeps_json_and_actionable_doctor_verdict(self):
         from ws import cli

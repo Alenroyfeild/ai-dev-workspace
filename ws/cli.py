@@ -251,15 +251,18 @@ def text_doctor(report):
     for path in report.get('claude_plugin_duplicates', []): lines.append('Claude: plugin and ws start hooks both active (two briefs per session) — ' + path + '; disable one')
     for path in report.get('claude_plugin_missing', []): lines.append('Claude: the plugin was enabled when ws start ran but is not now, so Claude has no memory hooks — ' + path + '; run ws start to restore Claude hooks')
     settings = report.get('claude_settings')
+    claude_lines = []
     if settings:
-        lines.append('Claude settings files (' + settings['worktree'] + '; file observations only):')
+        claude_lines.append('Claude settings files (' + settings['worktree'] + '; file observations only):')
         for row in settings['files']:
-            lines.append(f"  {row['scope']}: {row['file']} (disableAllHooks: {row['state']})")
-        lines.append(settings['note'])
+            claude_lines.append(f"  {row['scope']}: {row['file']} (disableAllHooks: {row['state']})")
+        claude_lines.append(settings['note'])
         if settings.get('attention') and report.get('configured_clients') and not claude_connected(report):
-            lines.append('Note: Claude settings files: ' + settings['attention'] + '. Claude is not connected to this workspace, so the first line does not count this.')
+            claude_lines.append('Note: Claude settings files: ' + settings['attention'] + '. Claude is not connected to this workspace, so the first line does not count this.')
+    if claude_connected(report): lines.extend(claude_lines)
     from . import handover
     lines.extend(handover.lines(report.get('brief_handovers', {})))
+    if not claude_connected(report): lines.extend(claude_lines)
     if report.get('half_migrated'): lines.append('Half-migrated store: pending .ws-new proposals await review; review them and run ws upgrade')
     clients = report.get('configured_clients', {})
     if clients:
@@ -292,8 +295,6 @@ def text_doctor(report):
         lines.append(f"MCP tools listed: {tools['listed']} ({tools['profile']}; set \"mcp_tools\": \"all\" in workspace.json to list every tool)")
     from . import rules_audit
     lines.extend(rules_audit.text(report.get('broad_allows', [])))
-    missing = [item['name'] for item in report.get('toolbox', [])]
-    if missing: lines.append('Optional tools (ws works without them): ' + ', '.join(missing) + '; details: ws tools')
     if 'mcp' in report:
         lines.append('MCP checks: ' + (', '.join(f"{item['client']} {'ok' if item['ok'] else 'failed'}" for item in report['mcp']) or 'none configured'))
     return '\n'.join(lines)

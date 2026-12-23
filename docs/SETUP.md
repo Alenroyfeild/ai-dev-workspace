@@ -2,7 +2,7 @@
 
 Quick path: `ws start` ([README](../README.md), [tutorial](TUTORIAL.md)). This page is the advanced, manual path: `ws init` then `ws connect`.
 
-Every step after 2 is optional. `ws doctor` tells you what is missing and how to install it: a short text summary in a terminal, JSON when piped or with `--json`.
+Every step after 2 is optional. `ws doctor` checks your workspace and assistant setup: a short text summary in a terminal, JSON when piped or with `--json`. For optional products, explicitly run `ws tools`.
 
 ## 1. Install the kit
 
