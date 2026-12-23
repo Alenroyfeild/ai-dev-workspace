@@ -1,0 +1,1 @@
+Fixed: A linked worktree that was set up by itself and then moved with `git worktree move` can be connected again: run `ws start` in the new place. Before, `ws start` stopped with "Linked workspace belongs elsewhere", and the saved notes could not be used there.

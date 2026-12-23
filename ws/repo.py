@@ -92,7 +92,23 @@ def moved(repo, state):
     except (OSError, ValueError, TypeError, KeyError): return ''
     old = os.path.abspath(state['exclude'])
     if str(repo) in repos: return ''
-    return next((r for r in repos if isinstance(r, str) and old == os.path.join(os.path.abspath(r), '.git', 'info', 'exclude')), '')
+    main = next((r for r in repos if isinstance(r, str) and old == os.path.join(os.path.abspath(r), '.git', 'info', 'exclude')), '')
+    return main or _moved_worktree(repo, state, repos)
+
+
+def _moved_worktree(repo, state, repos):
+    """The listed path a linked worktree had before `git worktree move`; '' when that is not clear.
+
+    Its exclude file is the main folder's, so only the tasks tell: the missing path with a task on this branch,
+    and no other missing path without tasks, which could be this one too."""
+    if not (repo / '.git').is_file() or Path(state['exclude']).resolve() != own_exclude(repo).resolve(): return ''
+    branches = {r: set() for r in repos if isinstance(r, str) and not os.path.lexists(r)}
+    if not branches: return ''
+    metas = {}; core.task_list(Path(state['workspace']), metas)
+    for meta in metas.values():
+        if meta.get('repo') in branches: branches[meta['repo']].add(meta.get('branch'))
+    here = [r for r, names in branches.items() if setup.branch(repo) in names]
+    return here[0] if len(here) == 1 and all(branches.values()) else ''
 
 
 def own_exclude(repo):

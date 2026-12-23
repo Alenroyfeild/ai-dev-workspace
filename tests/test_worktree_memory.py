@@ -61,6 +61,64 @@ class SharedMemory(unittest.TestCase):
         self.assertTrue(repo_line(self.repo).endswith('side wt'), repo_line(self.repo))  # not used from here: the saved folder stays
         self.assertEqual(core.task_path(self.root, task).read_bytes(), record)
 
+    def alone(self, *names):
+        """Worktrees that were each set up by themselves in one workspace, then moved with git; (old, new) paths."""
+        base = Path(self.tmp.name).resolve(); pairs = []; root = None
+        for name in names:
+            side = self.worktree(base / f'{name} old', name)
+            self.ok(side, 'start', '--yes', '--no-import', *(['--workspace', str(root)] if root else []))
+            root = Path(json.loads((side / '.ws-start.json').read_text(encoding='utf-8'))['workspace'])
+            pairs.append((side, base / f'{name} new'))
+        self.root = root
+        return pairs
+
+    def move(self, old, new):
+        git(self.repo, 'worktree', 'move', str(old), str(new))
+
+    def test_start_connects_a_moved_worktree_that_was_set_up_by_itself(self):
+        (old, new), = self.alone('pay')
+        self.ok(old, 'remember', 'Totals are integer cents')
+        self.move(old, new)
+        self.assertNotEqual(self.ws_proc(new, 'brief')[0], 0)
+        self.ok(new, 'start', '--yes', '--no-import')
+        self.assertIn('Totals are integer cents', self.ok(new, 'brief'))
+        self.assertEqual(core.config(self.root)['repos'], [str(new)])
+        self.assertEqual([core.parse_meta(self.text(t['id']))['repo'] for t in self.task('pay')], [str(new)])
+        self.assertEqual(git(new, 'status', '--short').strip(), '')
+
+    def test_two_moved_worktrees_each_find_their_own_task(self):
+        pay, tax = self.alone('pay', 'tax')
+        for old, _ in (pay, tax): self.ok(old, 'remember', f'Decision of {old.name}')
+        for old, new in (pay, tax): self.move(old, new)
+        for old, new in (tax, pay):
+            self.ok(new, 'start', '--yes', '--no-import')
+            text = self.ok(new, 'brief')
+            self.assertIn(f'Decision of {old.name}', text)
+        self.assertEqual(sorted(core.config(self.root)['repos']), sorted([str(pay[1]), str(tax[1])]))
+
+    def refuses_start(self, cwd):
+        files = (self.root / 'workspace.json', cwd / '.ws-start.json', *(self.root / 'vault/Tasks').glob('*.md'))
+        before = [f.read_bytes() for f in files]
+        code, out, err = self.ws_proc(cwd, 'start', '--yes', '--no-import')
+        self.assertNotEqual(code, 0, out)
+        self.assertIn('belongs elsewhere', err)
+        self.assertEqual([f.read_bytes() for f in files], before)
+
+    def test_a_worktree_is_not_connected_while_its_old_place_is_unclear(self):
+        pay, tax = self.alone('pay', 'tax')
+        self.ok(pay[0], 'remember', 'Decision of pay')
+        for task in self.task('tax'): core.task_path(self.root, task['id']).unlink()  # nothing says which branch that folder had
+        for old, new in (pay, tax): self.move(old, new)
+        self.refuses_start(pay[1])
+        self.refuses_start(tax[1])
+
+    def test_a_copied_record_does_not_take_over_a_living_worktree(self):
+        (old, _), = self.alone('pay')
+        self.ok(old, 'remember', 'Totals are integer cents')
+        other = self.worktree(Path(self.tmp.name).resolve() / 'other', 'other')
+        (other / '.ws-start.json').write_bytes((old / '.ws-start.json').read_bytes())
+        self.refuses_start(other)
+
     def text(self, task_id):
         return core.task_path(self.root, task_id).read_text(encoding='utf-8')
 
