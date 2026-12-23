@@ -465,6 +465,8 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         if code == 0 and tag.startswith(' [files-v1 changed '):
             print(_changed_note(*seen), file=sys.stderr)
         if 'replaced_next' in saved: print(f'ws check: replaced the next step: {core.printable(saved["replaced_next"])}', file=sys.stderr)
+        from . import resume
+        if said := resume.left_out(root, task_id, [next_action if given else '', *(notes or {}).values()]): print(said, file=sys.stderr)
     except (core.WsError, OSError) as exc:
         print(f'ws check: {"result" if result_only else "checkpoint"} not saved: {core.redact(str(exc))}', file=sys.stderr)
         if code == 0:

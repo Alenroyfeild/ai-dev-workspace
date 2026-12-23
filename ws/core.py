@@ -4926,7 +4926,7 @@ def _brief(root, task_id=None, hint=False):
     finally: _BRIEF_GIT.memo = None
 
 
-def _brief_once(root, task_id=None, hint=False):
+def _brief_once(root, task_id=None, hint=False, state=None):
     """(brief, its line for the user). `state` stands in for the line about the last check, so that no files are compared."""
     guard = repeat_guard(root)
     task, others = current_task(root)
@@ -5032,7 +5032,7 @@ def _brief_once(root, task_id=None, hint=False):
     handoff_label = 'Explicit Handoff (saved task record):'
     memory_check = _memory_check(root, task['id'], meta, '\n'.join([next_action, explicit, captured[-1] if captured else '']),
                                  '\n'.join([explicit, captured[-1] if captured else '']))
-    fresh = _check_freshness(root, task['id'], sections['Evidence'], suggest=True)
+    fresh = _check_freshness(root, task['id'], sections['Evidence'], suggest=True) if state is None else state
     fields += [(handoff_label, explicit, 75),
                ('Memory check:', memory_check.removeprefix('Memory check: ').strip(), 60),
                ('Next action:', shown_next, max(45, len(shown_next.split())) if len(shown_next) <= 400 else 45),

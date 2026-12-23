@@ -197,8 +197,8 @@ def _mcp_command(command):
     return 'checkpoint tool with ' + json.dumps(args, ensure_ascii=False)
 
 
-def build(root, task_id=None, *, notices=None, mcp=False):
-    """Return a fixed-size result; callers supply notices and own their side effects.
+def build(root, task_id=None, *, notices=None, mcp=False, state=None):
+    """Return a fixed-size result; callers supply notices and own their side effects. `state` stands in for the line about the last check.
     mcp=True names MCP tools instead of shell commands."""
     refresh = ' (local; the notices tool refreshes)' if mcp else ' (local; ws notices refreshes)'
     # An MCP answer that is too long is cut at its end, where the check and the commands stand: so this page itself stays below that limit.
@@ -240,7 +240,7 @@ def build(root, task_id=None, *, notices=None, mcp=False):
     handoff = core.drop_replaced(core.section(safe, 'Handoff'))
     evidence = core.section(safe, 'Evidence')
     lessons = _visible_lessons(root, safe_task)
-    fresh = core._check_freshness(root, task['id'], evidence)
+    fresh = core._check_freshness(root, task['id'], evidence) if state is None else state
     notice_text = _notice_text(notices, mcp)
     team = _team_context(root, safe_title, action, handoff)
     rejected, rejected_less, rejected_short = _rejected(safe, task['id'], mcp)
@@ -325,6 +325,26 @@ def build(root, task_id=None, *, notices=None, mcp=False):
             'Use the read_task tool with the sections argument (for example "Next action") to read one section at a time.' if mcp
             else 'Use `ws task show <id> --section "Next action"` to read one section at a time.'))
     return output
+
+
+def left_out(root, task_id, saved):
+    """After a save: the sentence for the user when the brief that now results does not hold the `saved` texts whole, with the command
+    that does; '' when it does. Never an error, the save is done. The line about the last check is only as long as the real one."""
+    flat = lambda text: ' '.join(re.sub(r'(?m)^(\s*(?:[-*] )?)> ', r'\1', text).split())
+    try:
+        parts = [flat(part) for text in saved for part in core._list_items(core.plain_text(core.redact(core.strip_private(text or ''))))]
+        parts = [part for part in parts if part.lower().rstrip('.') not in ('', 'none', 'none yet')]
+        if not parts: return ''
+        safe = core.strip_private(core.task_read(root, task_id)['text'])
+        ran = re.findall(r'(?m)^- Check (?:passed|failed) \([^)]*\): (.*?) at \S+ on ', core.section(safe, 'Evidence'))
+        state = f'{core.CHECK_INFO} {core._clean_command(ran[-1])} at 0000000, 1 commit and 1 file changed since; not verified now.' if ran else ''
+        brief = flat(brief_with_commands(root, core._brief_once(root, task_id, state=state)[0]))
+        missing = [part for part in parts if part not in brief]
+        if not missing: return ''
+        page = flat(build(root, task_id, notices=[], state=state))
+    except (core.WsError, OSError, ValueError, subprocess.SubprocessError): return ''
+    where = 'ws resume' if all(part in page for part in missing) else f'ws task show {shlex.quote(task_id)}'
+    return f"Saved in full. Some details don't fit in the current brief. Run `{where}` to review them."
 
 
 def brief_with_commands(root, text):

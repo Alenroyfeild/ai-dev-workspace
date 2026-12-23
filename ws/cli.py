@@ -975,6 +975,9 @@ def _main(argv=None):
             from . import resume
             message, summary = core.brief_and_summary(root, task_id, hint=True)
             return resume.brief_with_commands(root, message), summary
+        def say_left_out(task_id, *saved):
+            from . import resume
+            if said := resume.left_out(root, task_id, saved): print(said, file=sys.stderr)
         @core.contextlib.contextmanager
         def saved_locally():  # the record is already saved; say so when sharing it cannot go ahead
             try: yield
@@ -1383,12 +1386,14 @@ def _main(argv=None):
             if not a.id and (note := core.other_task_note(root, result['task'], 'ws checkpoint {id} --status in_progress --next "<exact next step>"')): print(note, file=sys.stderr)
             if warning := checkpoint_warning.done_next_warning(result, a.next): print(warning, file=sys.stderr)
             if result['status'] == 'done' and (hint := native.goal_hint(root, a.id)): print(hint, file=sys.stderr)  # stderr keeps stdout JSON clean
+            elif result['status'] != 'done': say_left_out(result['task'], a.next, *notes.values())
         elif a.cmd == 'remember':
             result = core.remember(root, a.text, a.task, a.replaces)
             said = ('Already saved in' if 'already_saved' in result else 'Remembered in') + f" {result['task']}: {result['remembered']}"
             said += f" (replaced: {result['replaced']})" if 'replaced' in result else ' (nothing changed)' if 'already_saved' in result else ''
             out(said if human() else result)
             if not a.task and (note := core.other_task_note(root, result['task'], 'ws remember "<decision>" --task {id}')): print(note, file=sys.stderr)
+            if 'already_saved' not in result: say_left_out(result['task'], result['remembered'])
             if a.team:
                 from . import sharing
                 with saved_locally(): share_gate(sharing.standalone(root, 'decision', a.text))

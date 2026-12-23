@@ -14,9 +14,9 @@ class ReplacedNextTests(Base):
         super().setUp()
         core.claim(self.root, 'T-1', 'synthetic')
 
-    def save(self, *args):
+    def save(self, *args, said=''):
         result = run_ws('--workspace-root', self.root, 'checkpoint', 'T-1', *args)
-        self.assertEqual((result.returncode, result.stderr), (0, ''))
+        self.assertEqual((result.returncode, result.stderr), (0, said))
         return json.loads(result.stdout)
 
     def step(self, text, *more): return self.save('--status', 'in_progress', '--next', text, *more)
@@ -66,7 +66,8 @@ class ReplacedNextTests(Base):
         self.assertEqual(core._replaced_next(before, '## Next action\nSend the draft\n'), {})
 
     def test_a_long_step_is_cut(self):
-        self.step('word ' * 400)
+        said = "Saved in full. Some details don't fit in the current brief. Run `ws task show T-1` to review them.\n"
+        self.save('--status', 'in_progress', '--next', 'word ' * 400, said=said)
         named = self.step('Go on.')['replaced_next']
         self.assertEqual((len(named), named[-1]), (600, '…'))
 
