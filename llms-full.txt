@@ -98,7 +98,7 @@ Labels in the release sections below are as published in that release; the curre
 - The tutorial explains what to do when `ws start` reports `configured (CLI not found)`.
 - On Windows, `ws remember` and other workspace readers retry briefly while another `ws` process saves the same task.
 - The first `ws check` with no claimed task shows a retry command that works, including the next action a new task needs.
-- When the default workspace folder already belongs to something else, `ws start` says to leave it unchanged and how to retry with a new path.
+- When the default workspace folder already belongs to something else, `ws start` says to leave it unchanged and how to retry with a new path. When it holds notes from another project that was in the same folder, `ws start` stops with "Existing notes found" and prints two commands: one for a new project, one to go on with these notes.
 - Docs: clearer README opening, plugin and package descriptions, and an install-by-client guide. Full list: [CHANGELOG](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/CHANGELOG.md).
 
 ## Released in 0.4.0

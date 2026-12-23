@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from . import core, setup, upgrade, memory_import, safe_delete, codex_rules, start_line
+from . import closed_followup, core, setup, upgrade, memory_import, safe_delete, codex_rules, start_line
 
 LINK = '.ws-start.json'
 CLAUDE_RULE = '.claude/rules/ai-dev-workspace.md'
@@ -1598,6 +1598,34 @@ def _lists(root, repo):
     except (OSError, ValueError, AttributeError, TypeError, RecursionError): return False
 
 
+def _earlier_notes(root, repo):
+    """(what the notes for this place are, in words; whether this repository has a commit they name) before a first setup takes them over.
+
+    '' when nothing was saved. True: at least one commit is here. False: they name commits, and none is here, so another project
+    may have been at this place. None: they name no commit, or Git gives no answer."""
+    metas, saved, commits = {}, [], set()
+    for task in core.task_list(root, metas):
+        meta = metas.get(task['id'], {})
+        try: claim = json.loads(core._local_claim_path(root, task['id']).read_text(encoding='utf-8'))
+        except (OSError, ValueError): claim = {}
+        if not isinstance(claim, dict): claim = {}
+        place = meta.get('repo')
+        if place and core.repo_path(root, place).resolve() != repo and not core._same_dir(claim.get('common') or '', core._common_dir(repo)): continue
+        checked = re.findall(r'(?m)^- Check (?:passed|failed) \(.* at ([0-9a-f]{7,64}) on \d{4}-', core.task_read(root, task['id'], ['Evidence'])['sections']['Evidence'])
+        commits |= {c for c in (claim.get('git_head'), meta.get('checkpoint_commit'), *checked) if isinstance(c, str) and re.fullmatch(r'[0-9a-f]{7,64}', c)}
+        if not closed_followup.empty_branch(root, task, include_start=True): saved.append((meta.get('updated', '')[:10], task['id']))
+    more = len(core.lesson_search(root, '')) + sum(p.name != 'INDEX.md' for p in (core.vault(root) / 'Knowledge').glob('*.md'))
+    words = [f'{len(saved)} task{"s" * (len(saved) != 1)}, the newest {max(saved)[1]} of {max(saved)[0]}'] if saved else []
+    if more: words.append(f'{more} other note{"s" * (more != 1)}')
+    if not words: return '', None
+    try:  # one call for all; a short commit that several objects begin with counts as here
+        run = subprocess.run(['git', '-C', str(repo), 'cat-file', '--batch-check'], input='\n'.join(sorted(commits)) + '\n', capture_output=True,
+                             encoding='utf-8', errors='replace', timeout=core.git_timeout(), env={**os.environ, 'GIT_NO_LAZY_FETCH': '1'}) if commits else None
+        lines = run.stdout.splitlines() if run and run.returncode == 0 else []
+    except (OSError, subprocess.SubprocessError): lines = []
+    return '; '.join(words), None if not commits or len(lines) != len(commits) else not all(line.endswith(' missing') for line in lines)
+
+
 def _one_move_at_a_time(why, found, old):
     return (f'{why}, and only one step can be connected at a time. Nothing was changed. Next: move {start_line.shown(found)} back to {start_line.shown(old)}, '
             'run `ws start` here, then move it again and repeat this command.')
@@ -1830,6 +1858,13 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
             raise core.WsError(
                 f'Workspace belongs elsewhere or is not a workspace: {root}. Leave it unchanged. Next: use an unused folder:\n  '
                 + _rerun(selected, _free_workspace(root, repo), memory_dir, no_import))
+    earlier, known = _earlier_notes(root, repo) if not fresh and not workspace and not shared else ('', None)  # who names the folder has answered
+    if earlier and known is False:
+        new = found[0][0] if found else _free_workspace(root, repo)  # a worktree joins the notes of its own repository
+        raise core.WsError(
+            f"Existing notes found in {start_line.shown(root)}: {earlier}. They remain unchanged, and nothing was set up. We can't confirm that they belong "
+            'to this repository: it has none of the commits they name. Next: for a new project, run\n  ' + _rerun(selected, new, memory_dir, no_import)
+            + '\nor, if it is the same project, go on with these notes:\n  ' + _rerun(selected, root, memory_dir, no_import))
     task = branch_task(root, repo, current)
     detected = [d['assistant'] for d in setup.detect() if d['cli_available'] or d['apps']]
     clients = ['claude', 'codex'] + [c for c in detected if c in ('cursor', 'copilot', 'gemini', 'antigravity')]
@@ -1844,6 +1879,8 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
     block = ('\n# ws:start:' + core.digest_text(str(repo))[:12] + '\n' + '\n'.join('/' + n for n in (LINK, *desired, '.claude/worktrees/')) + '\n# /ws:start\n').encode()  # Claude Code's linked worktrees live under .claude/worktrees/
     before = {n: path(repo, n).read_bytes() if path(repo, n).exists() else None for n in desired}
     print(f'Preview: files in {repo} (Git-excluded) and private workspace {root}', file=sys.stderr)
+    if earlier and known is None: print(f'Notes from before are taken over: {earlier}. Another project was at this place? Then use a folder of its own: '
+                                        + _rerun(selected, _free_workspace(root, repo), memory_dir, no_import), file=sys.stderr)
     if around := core.notes_in_git(root): print(core.notes_in_git_text(around), file=sys.stderr)
     if shared: print(f'Another worktree of this repository ({shared}) uses this workspace; this folder joins it and shares its memory.', file=sys.stderr)
     emptied = fresh and root.exists()  # a disconnected disk can leave an empty folder where saved memory was expected

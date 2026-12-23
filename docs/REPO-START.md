@@ -73,3 +73,12 @@ Sources: [Claude local memory](https://code.claude.com/docs/en/memory),
 [VS Code local hooks](https://code.visualstudio.com/docs/agent-customization/hooks),
 [Copilot instructions and harnesses](https://code.visualstudio.com/docs/agent-customization/custom-instructions),
 [Gemini hooks](https://geminicli.com/docs/hooks/reference/).
+
+## Another project in the same folder
+
+After you rename or move a project, run `ws start` in its new place to connect its notes again.
+
+Notes stay when you delete or rename a project. If you then set up another project in the
+same folder, `ws start` finds them. When they name commits and none of those is in your
+repository, it stops, changes nothing and prints two commands: one for a new project, one
+to go on with these notes. A folder that you name with `--workspace` is taken as your answer.
