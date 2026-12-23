@@ -43,9 +43,9 @@ class PrintedCommandTests(unittest.TestCase):
                     self.run_in(repo, 'git', 'rm', '-q', '--cached', '-r', '.'); self.run_in(repo, 'git', 'add', 'first'); (repo / name).unlink()
 
     def test_init_names_the_new_folder(self):
-        for name in NAMES:
+        for name in (*NAMES, '~/x', '-x', 'deep/er'):  # a quoted `~` is a folder of that name, not the home folder
             with self.subTest(name=name):
-                said = self.run_in(self.base, sys.executable, str(WS), 'init', name, '--name', 'demo')
+                said = self.run_in(self.base, sys.executable, str(WS), 'init', '--name', 'demo', '--', name)
                 self.assertEqual(said.returncode, 0, said.stderr)
                 command = said.stdout.split('Next: ', 1)[1].split(' && ws connect', 1)[0]
                 self.assertEqual(self.paste(self.base, command + ' && pwd -P').rstrip('\n'), str(self.base / name))
