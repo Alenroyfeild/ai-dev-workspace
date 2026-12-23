@@ -1,7 +1,7 @@
 import re
 
 from test_ws import Base
-from ws import core
+from ws import core, resume
 
 
 class OlderDecisionsTests(Base):
@@ -25,29 +25,33 @@ class OlderDecisionsTests(Base):
         for mark in ('style K7, not ISO.', 'RX-58 still imports it.', 'under 90 seconds.', 'pool ZK7 leave it empty.', 'CFG-62.'):
             self.assertIn(mark, brief)
         self.assertNotIn('…', brief)
-        self.assertLessEqual(len(brief.split()), 194)
+        self.assertLess(len(resume.brief_with_commands(self.root, brief).split()), core.BRIEF_TOTAL_WORDS)
 
     def long_ones(self, count):
         return self.brief(*(f'D{n} ' + ' '.join(f'w{n}x{i}' for i in range(40)) + '.' for n in range(count)))
 
     def test_without_room_for_all_the_newest_cut_one_gets_the_rest(self):
         brief = self.long_ones(9)
-        self.assertLessEqual(len(brief.split()), 194)
+        self.assertLess(len(resume.brief_with_commands(self.root, brief).split()), core.BRIEF_TOTAL_WORDS)
         index = re.findall(r'(?m)^\[\d+\] .*$', brief)
         self.assertEqual(len(index), 8)
-        self.assertGreater(len(index[0].split()), len(index[1].split()))
-        self.assertTrue(all(line.endswith('…') for line in index), index)
+        sizes = [len(line.split()) for line in index]
+        self.assertEqual(sizes, sorted(sizes, reverse=True))  # newest first: whole while there is room, then the newest cut one
+        cut = [n for n, line in enumerate(index) if line.endswith('…')]
+        self.assertTrue(cut and cut == list(range(cut[0], 8)), index)
+        self.assertGreater(sizes[cut[0]], sizes[-1])
+        self.assertIn('(cut older items: ws task show T-1 --item N)', brief)
 
     def test_many_long_ones_keep_the_limit_and_the_count_of_the_rest(self):
-        brief = self.long_ones(20)
-        self.assertLessEqual(len(brief.split()), 194)
+        brief = self.long_ones(30)
+        self.assertLess(len(resume.brief_with_commands(self.root, brief).split()), core.BRIEF_TOTAL_WORDS)
         shown = len(re.findall(r'(?m)^\[\d+\] ', brief))
         self.assertGreater(shown, 5)
-        self.assertIn(f'(+{19 - shown} older items: ws task show T-1 --item N)', brief)
+        self.assertIn(f'(+{29 - shown} older items: ws task show T-1 --item N)', brief)
 
     def test_a_short_first_sentence_says_that_more_follows(self):
         brief = self.brief(*(f'Keep part {n}. ' + ' '.join(f'w{n}x{i}' for i in range(40)) + '.' for n in range(12)))
-        self.assertRegex(brief, r'(?m)^\[1?\d\] undated Decision: Keep part \d\.…$')
+        self.assertRegex(brief, r'(?m)^\[1?\d\] Decision: Keep part \d\.…$')
 
     def test_an_item_with_private_text_stays_out(self):
         token = 'ghp_' + 'c' * 36
@@ -72,5 +76,5 @@ class OlderDecisionsTests(Base):
                  '- always run the slow tests twice before the long report is written down\n<!-- /ws:captured -->\n')
         path.write_text(text.replace(first, block + first, 1), encoding='utf-8')
         brief = core.brief(self.root, 'T-1')
-        self.assertIn('[2] undated Decision: Keep number 0 as it is in the list of the export and tell nobody about it.', brief)
+        self.assertIn('[2] Decision: Keep number 0 as it is in the list of the export and tell nobody about it.', brief)
         self.assertRegex(brief, r'(?m)^\[1\] 2026-12-17 always run the slow tests twice before the…$')

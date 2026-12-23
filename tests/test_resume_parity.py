@@ -44,7 +44,8 @@ class ResumeParityTests(Base):
             line = self.line(self.texts()[name])
             shown = line.count('way number')
             self.assertGreaterEqual(shown, 1, name)
-            self.assertIn(f"+{40 - shown} more in the task's Do not redo/Failures", line)
+            way = 'read_task tool, section Do not redo' if name == 'mcp' else 'ws task show T-1 --section "Do not redo"'
+            self.assertIn(f'(+{40 - shown} more: {way})', line)
 
     def test_private_and_secret_text_stays_out(self):
         self.note(Do_not_redo='the old host <private>HIDDEN_CANARY</private> password=hunter2secret')
@@ -57,16 +58,25 @@ class ResumeParityTests(Base):
         for name in ('resume', 'mcp'): self.assertNotIn('regex parser', self.texts('T-2')[name])
 
     def test_older_decisions_that_do_not_fit_are_counted(self):
-        for n in range(9): core.remember(self.root, f'Decision number {n}: keep module {n} on the blue form because the green one lost {n} rows in the import', task_id='T-1')
+        for n in range(30): core.remember(self.root, f'Decision number {n}: keep module {n} on the blue form because the green one lost {n} rows in the import', task_id='T-1')
         for name in ('resume', 'mcp'):
             text = self.texts()[name]
-            shown = sum(f'Decision number {n}:' in text for n in range(9))
-            self.assertIn('Decision number 8:', text)
-            self.assertIn(f'(+{9 - shown} more decisions: ', text)
+            shown = sum(f'Decision number {n}:' in text for n in range(30))
+            self.assertIn('Decision number 29:', text)
+            self.assertIn(f'(+{30 - shown} more decisions: ', text)
         core.checkpoint(self.root, 'T-1', 'in_progress', 'Write the storage test.')
         path = core.task_path(self.root, 'T-1')
         path.write_text(core.set_section(path.read_text(encoding='utf-8'), 'Handoff', 'Decision: use A\nDecision: use A and B'), encoding='utf-8')
         self.assertNotIn('more decision', self.texts()['resume'])
+
+    def test_a_long_page_through_mcp_is_shortened_by_importance_and_never_cut_at_its_end(self):
+        for n in range(12): core.remember(self.root, f'Decision number {n}: keep module {n} on the blue form because the green one lost {n} rows in the import', task_id='T-1')
+        for rejected in (20, 60, 200):
+            with self.subTest(rejected=rejected):
+                self.note(Do_not_redo='The "regex" parser ' + ' '.join(f'word{n}' for n in range(rejected)) + '.', Blockers='wait for the "key" ' + 'of the bank ' * 20)
+                text = self.texts()['mcp']
+                for part in ('Next action: Write the storage test.', 'Blockers: wait for the "key"', 'Do not redo: ', 'Decision number 11:', 'When finished: '): self.assertIn(part, text)
+                self.assertNotIn('[truncated; more', text)
 
     def full(self, fresh):
         """A record that needs more room than the page has, with this line about the last check."""

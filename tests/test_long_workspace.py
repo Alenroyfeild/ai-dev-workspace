@@ -170,7 +170,7 @@ class LongWorkspaceTests(unittest.TestCase):
             second = core.brief_and_summary(self.workspace, hint=True)[0]
         hint = 'Large task (130 checkpoints, 33 KB): consider topic tasks: ws task new <topic> "<title>"'
         self.assertEqual(first.count(hint), 1, first)
-        self.assertLessEqual(len(first.split()), 194)
+        self.assertLess(len(resume.brief_with_commands(self.workspace, first).split()), core.BRIEF_TOTAL_WORDS)
         self.assertNotIn(hint, second)
         state = json.loads((self.workspace / '.ws/task-split-hints.json').read_text())
         self.assertEqual(state['main'], '2026-11-29')
@@ -203,7 +203,7 @@ class LongWorkspaceTests(unittest.TestCase):
         import re
         result = self.ws('brief')
         self.assertEqual(result.returncode, 0, result.stderr)
-        lines = re.findall(r'^\[(\d+)\] (\d{4}-\d{2}-\d{2}|undated) .+$', result.stdout, re.M)
+        lines = re.findall(r'^\[(\d+)\] (\d{4}-\d{2}-\d{2} |)\S.+$', result.stdout, re.M)
         self.assertTrue(lines, result.stdout)
         marker = re.search(r'\(\+(\d+) older items: ws task show main --item N\)', result.stdout)
         self.assertIsNotNone(marker, result.stdout)
@@ -211,8 +211,6 @@ class LongWorkspaceTests(unittest.TestCase):
         self.assertEqual(int(marker.group(1)), len(all_items) - len(lines) - 1)
         commands = [l for l in result.stdout.splitlines() if l.startswith(('To save your place: ', 'When finished: '))]
         self.assertEqual(len(commands), 2, result.stdout)
-        brief_words = len(result.stdout.split()) - sum(len(l.split()) for l in commands)
-        self.assertLessEqual(brief_words, 194)  # the compact index keeps its own 194-word bound; commands come on top
         self.assertLess(len(result.stdout.split()), core.BRIEF_TOTAL_WORDS)
         self.assertIn(LATEST_DECISION, result.stdout)
         self.assertIn(NEXT_ACTION, result.stdout)

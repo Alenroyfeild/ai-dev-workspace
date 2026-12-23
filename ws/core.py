@@ -4456,7 +4456,8 @@ def _saved_lines(value, allowance):
 
 
 CAPTURED_STEP_WORDS = 40  # a captured next step is stored and shown whole up to this size
-BRIEF_WORDS = 240  # session-start brief, plus the truncation line
+BRIEF_WORDS = 240  # a brief without a task
+PART_WORDS = 40  # of a rejected approach that does not fit whole; the rest of the room is for decisions
 BRIEF_TOTAL_WORDS = 280  # the hook output: brief plus the exact checkpoint commands (resume.brief_with_commands)
 CAPTURE_CONSTRAINT_PREFIX = f'Captured last session (unverified): {CAPTURE_CONSTRAINT_LABEL}'
 CAPTURE_EARLIER_PREFIX = 'Captured in earlier sessions (unverified):'
@@ -4467,7 +4468,8 @@ CHECK_FAILED = 'Last recorded check failed'  # and this one, when no pass is the
 CHECK_AGAIN = 'First: run the last check again, the code changed since: '
 CHECK_INFO = f'{CHECK_FRESH} (information only):'
 CHECK_COMMAND_CHARS = 160  # `ws check` keeps this much of a command in Evidence
-DEAD_ENDS_SAVED = 'see the task record before retrying'  # when the entries themselves do not fit
+DEAD_ENDS_SAVED = 'read `ws task show {}` first'  # when not even the number of the entries fits
+BRIEF_FIRST = ('Status:', 'Claim:', 'Repo:', 'Standing rule:', 'Memory check:', 'Next action:', 'Blockers:')  # keep their words before a rejected approach
 _MEMORY_INSTRUCTION_RE = re.compile(r'(?:Re-read [^\n]{1,40}? before acting\. )?(?:Re-read|Check what replaced) [^\n]{1,40}? before acting; if it contradicts this handoff, stop and ask\.')
 _BRIEF_PRIORITY = ('Memory check:', 'Next action:', 'Captured next step (unverified):', CAPTURE_CORRECTION_LABEL, CAPTURE_CONSTRAINT_PREFIX)
 
@@ -4484,6 +4486,7 @@ def _clip_chars(line, limit):
     return line[:end].rstrip() + ' […] ' + line[start:].lstrip()
 
 
+DONE_WHEN_WORDS, DONE_WHEN_CHARS = 6, 30  # `Done when: 3 of 12 open.`
 DONE_WHEN_HERE = '\x1f'  # marks the place of `Done when:` in a brief; str.split() counts it as no word
 
 
@@ -4516,7 +4519,8 @@ def _quote_imitations(value):
     return ''.join('> ' + line if ours(line) and not line.lstrip().startswith('>') else line for line in lines)
 
 
-def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, items=None):
+def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, items=None, rejected=None):
+    """The fields in at most `budget` words. `rejected(room)` words what must not be tried again for less room than planned."""
     verbatim, items = verbatim or {}, items or {}
     bounded, remaining = [], budget
     fields = sorted(fields, key=lambda f: f[0].endswith('team notes:'))  # stable: that hint goes last, so it drops first
@@ -4558,7 +4562,8 @@ def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, i
             if not clipped and verbatim[prefix]:
                 # Old records can hold a whole session in a single paragraph.
                 clipped = _capture_words(plain_text(verbatim[prefix]), allowance)
-            if not clipped and prefix == 'Do not redo:' and len(DEAD_ENDS_SAVED.split()) <= allowance: clipped = DEAD_ENDS_SAVED
+            if prefix == 'Do not redo:' and rejected and len(value.split()) > allowance:  # whole entries, else what names the way to them
+                clipped = next((t for t in (plain_text(rejected(allowance)), rejected(-1)) if len(t.split()) <= allowance), '')
         elif prefix == 'Imported context (unverified):':
             clipped = _imported_items(value, allowance)
         else:
@@ -4567,8 +4572,7 @@ def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, i
         if not clipped: continue
         separator = '\n' if prefix in verbatim and '\n' in clipped else ' '
         line = (prefix + separator + clipped).strip().replace(DONE_WHEN_HERE, ' ')  # saved text never makes the mark
-        char_limits = {'Repo:': 200, 'Next action:': 400, 'Blockers:': 200,
-                       'Do not redo:': 300, 'Last evidence (saved):': 350,
+        char_limits = {'Repo:': 200, 'Next action:': 413, 'Blockers:': 300, 'Last evidence (saved):': 350,
                        'Explicit Handoff (saved task record):': 650}
         char_limit = char_limits.get(prefix, 200 if prefix.startswith('Task ') else 0)
         if char_limit and len(line) > char_limit:
@@ -4660,9 +4664,32 @@ def start_here(root, task_id):
     return '\n'.join(out) + '\n'
 
 
-def _dead_ends(sections, template, room=24):
-    """Approaches already tried and rejected, so the next session (any assistant) does not retry them, in at most `room` words.
-    When not all of them fit, the newest of each section come first: the last thing that failed is the likeliest to be tried again."""
+_SHORT_FORM = re.compile(r'(?:^|[\s("\'`\[])(?:[^\W\d_]|[^\W\d_]{1,3}(?:\.[^\W\d_]{1,3})+|etc|vs|approx|incl|resp|no|nr|fig|sec|min|max|ca|cf|mr|mrs|ms|dr|prof|st|jr|sr|inc|ltd|co|dept|est|ver)\.$', re.I)
+_TURNS = re.compile(r'\W*(?:but|except|exception|however|unless|only|not|never|no|instead|although|though|yet|still|otherwise)\b', re.I)
+
+
+def _whole_sentences(text, room, chars):
+    """The sentences at the start of `text` that fit into `room` words and `chars` characters. Never a piece of one: an end that is not certain is none, and
+    a sentence is not parted from an exception that follows it ("Use it for reads. But never for payments."). '' when nothing fits."""
+    spans, best = _tick_spans(text) if '`' in text else [], ''
+    for end in re.finditer(r'[.!?]["\')\]*_]*(?=\s+(\S.*))', text, re.S):
+        head, after = text[:end.end()], end[1]
+        if len(head.split()) > room or len(head) > chars: break
+        first = after.lstrip('"\'`([*_')[:1]
+        if (_inside_tick(spans, end.start()) or not (first.isupper() or first.isdigit()) or re.search(r'\.\.\W*$', head)
+                or _SHORT_FORM.search(head) or _TURNS.match(after)): continue
+        best = head
+    return best
+
+
+def rejected_where(task_id):
+    return lambda name: f'ws task show {shlex.quote(task_id)}' + (f' --section "{name}"' if ' ' in name else f' --section {name}' if name else '')
+
+
+def _dead_ends(sections, template, room, where, chars=10 ** 6):
+    """Approaches already tried and rejected, so the next session (any assistant) does not retry them, in at most `room` words and `chars` characters.
+    All of them when they fit. Else the newest of each section first, whole: the last thing that failed is the likeliest to be tried
+    again; the newest of all at least with its first sentences. The rest is counted; `where(section)` names what shows it whole."""
     bodies, entries = [], []
     for name in ('Do not redo', 'Failures'):
         body = rejected_only(_drop_captured(sections[name]), name).strip()
@@ -4672,15 +4699,21 @@ def _dead_ends(sections, template, room=24):
             for line in filter(str.strip, body.splitlines()):
                 if own and line[:1] in ' \t': own[-1] += ' ' + line.strip()  # continues the entry above
                 else: own.append(line.strip().lstrip('-* ').strip())
-            entries += reversed(own)
-    if sum(len(body.split()) for body in bodies) <= room:
-        return _shown_dead_ends('\n\n'.join(bodies))
-    kept, words = [], 0
-    for entry in entries:  # whole items only, so a dead end is never cut mid-sentence; one too long for the budget is counted
-        if words + len(entry.split()) <= room: kept.append(entry); words += len(entry.split())
-    if not kept and entries: return f"{len(entries)} saved; read the task's Do not redo/Failures before retrying"
-    more = len(entries) - len(kept)
-    return '; '.join(kept) + (f' (+{more} more in the task\'s Do not redo/Failures)' if more else '')
+            entries += [(name, entry) for entry in reversed(own)]
+    if not entries: return ''
+    fits = lambda texts: sum(len(t.split()) for t in texts) <= room and sum(len(t) + 2 for t in texts) <= chars
+    if fits(bodies): return _shown_dead_ends('\n\n'.join(bodies))
+    rest = lambda left: where(left[0][0] if len({name for name, _ in left}) == 1 else '')
+    room -= len(where('Do not redo').split()) + 5; chars -= len(where('Do not redo')) + 30  # for the words that say what is left out
+    kept, left = [], []
+    for name, entry in entries:
+        if fits([*kept, entry]): kept.append(entry)
+        elif not left and not kept and (start := _whole_sentences(entry, min(room, PART_WORDS), chars)): kept.append(start); left.append((name, None))
+        else: left.append((name, entry))
+    if not left: return '; '.join(kept)  # the marks of the list were what did not fit
+    if not kept: return f'{len(left)} saved; read before retrying: {rest(left)}'
+    if left[0][1] is None: return '; '.join(kept) + (f' (more of it and {len(left) - 1} others: ' if left[1:] else ' (more: ') + rest(left) + ')'
+    return '; '.join(kept) + f' (+{len(left)} more: {rest(left)})'
 
 
 def brief(root, task_id=None):
@@ -4894,6 +4927,7 @@ def _brief(root, task_id=None, hint=False):
 
 
 def _brief_once(root, task_id=None, hint=False):
+    """(brief, its line for the user). `state` stands in for the line about the last check, so that no files are compared."""
     guard = repeat_guard(root)
     task, others = current_task(root)
     open_tasks = _default_branch_open(root) if not task_id else []
@@ -5001,16 +5035,17 @@ def _brief_once(root, task_id=None, hint=False):
     fresh = _check_freshness(root, task['id'], sections['Evidence'], suggest=True)
     fields += [(handoff_label, explicit, 75),
                ('Memory check:', memory_check.removeprefix('Memory check: ').strip(), 60),
-               ('Next action:', shown_next, 45),
+               ('Next action:', shown_next, max(45, len(shown_next.split())) if len(shown_next) <= 400 else 45),
                ('Repeated lesson:', lesson_rules.hint(root), 8),
-               ('Blockers:', sections['Blockers'], 8),
-               ('Do not redo:', dead_ends := _dead_ends(sections, template), 32),
+               ('Blockers:', sections['Blockers'], 40),
+               ('Do not redo:', '', 0),  # below, when the room for it is known
                ('', plan_warning, 11),
                ('Captured next step (unverified):', captured_step, CAPTURED_STEP_WORDS),
                ('', fresh, 40)]
     imported = '\n'.join(filter(None, [sections['Imported memory'], *native_lines]))
     if imported: fields.append(('Imported context (unverified):', imported, 35))
-    evidence = '\n'.join(line for line in sections['Evidence'].splitlines() if line.strip())
+    failed_now = lambda line: CHECK_FAILED.lower() in fresh.lower() and (m := _CHECK_EVIDENCE_RE.match(line.strip())) and m['kind'] == 'failed' and _clean_command(m['cmd']) in fresh
+    evidence = '\n'.join(line for line in sections['Evidence'].splitlines() if line.strip() and not failed_now(line))  # the state of the check names it already
     if evidence:
         # Saved answer fields precede optional background so a long Handoff cannot starve them.
         answer_names = ('Next action:', 'Blockers:', 'Do not redo:')
@@ -5045,75 +5080,103 @@ def _brief_once(root, task_id=None, hint=False):
     if len(lessons) > 3: fields.append(('Lessons:', f'{len(lessons) - 3} more (ws lesson search)', 8))
     from . import resume
     # The hook appends the checkpoint commands, which repeat the next action: keep brief plus commands under the total.
-    commands = ' '.join(resume.command_lines(resume.checkpoint_commands(task['id'], next_action if saved_next else '', unsaved=task['status'] in resume.OFFER_NEXT and not saved_next and not hidden_next)))
+    commands = ' '.join(resume.command_lines(resume.checkpoint_commands(task['id'], next_action if saved_next else '', unsaved=task['status'] in resume.OFFER_NEXT and not saved_next and not hidden_next, once=True)))
     most = BRIEF_TOTAL_WORDS - len(commands.split())
+    # One limit for everything: the start text with its commands stays under BRIEF_TOTAL_WORDS. The count of open points always has its room,
+    # also when there is none: so a point never costs another line a word (_place_done_when).
+    total = most - 1 - reserved - DONE_WHEN_WORDS
+    # What must not be tried again gets what these leave: rules, blockers, next step, state of the check and the newest decision. Older
+    # decisions and everything optional give way to it.
+    first = [(p, ' '.join(v.split()[:n])) for p, v, n in fields if v and (not p or p.startswith('Task ') or p in (*BRIEF_FIRST, CAPTURE_CORRECTION_LABEL))]
+    first += [(handoff_label, ' '.join(explicit[explicit.rfind('\nDecision: ') + 1:].split()[:75])), ('', split_hint), ('', '[truncated: see task record]')]
+    from . import answers
+    room = max(35, total - sum(len(f'{p} {v}'.split()) for p, v in first) - 4)  # 4: its label, and one word of play in the plain form
+    chars = max(285, answers.LIMIT - DONE_WHEN_CHARS - sum(len(p) + len(v) + 2 for p, v in first) - 20)
+    rejected = lambda room: _dead_ends(sections, template, room, rejected_where(task['id']), chars) if room >= 0 else DEAD_ENDS_SAVED.format(shlex.quote(task['id']))
+    dead_ends = rejected(room)
+    fields = [(p, dead_ends, room) if p == 'Do not redo:' else (p, v, n) for p, v, n in fields]
+    def keep_chars(build, words):
+        """The text for `words` words, or for fewer while it has too many characters: cut at its end it would lose lines without a word."""
+        left = answers.LIMIT - DONE_WHEN_CHARS - len(note) - len(split_hint) - 3
+        while len(text := build(words)) > left and words > 60: words -= 5
+        return text
     finished = lambda *parts: _place_done_when('\n'.join(filter(None, parts)), fields, most - 1)
-    if len(handoff.split()) > 75 and len(task_items(root, task['id'])) >= 2:
-        items = task_items(root, task['id'])
-        visible = [(i, item) for i, item in enumerate(items, 1)
-                   if item.replace('\r\n', '\n') in safe]
-        explicit_items = [(i, item) for i, item in visible if not item.startswith(('### Captured ', '<!-- ws:captured:'))]
-        latest = explicit_items[-1] if explicit_items else None
-        # Reserve room for the index; verified decisions and saved action come first.
-        compact_fields = [field for field in fields if field[0] not in (
-            handoff_label, 'Captured last session (unverified): User constraints:',
-            CAPTURE_CONSTRAINT_PREFIX, CAPTURE_EARLIER_PREFIX, 'Captured next step (unverified):')]
-        primary = [f for f in compact_fields if f[0].startswith('Task ') or f[0] in ('Status:', 'Claim:', CAPTURE_CORRECTION_LABEL, 'Standing rule:')]
-        primary = compact_fields[:1] + [f for f in primary if f != compact_fields[0]]
-        primary += [f for f in compact_fields if not f[0] and re.fullmatch(r'\+\d+ standing rules: ws lesson list', f[1])]
-        if latest: primary.append((handoff_label, latest[1], 75))
-        primary += [(prefix, value, len(value.split())) for prefix, value, _ in compact_fields
-                    if prefix in ('Next action:', 'Blockers:')]
-        placed = {p[0] for p in primary if p[0]}  # one line per label; a line without a label is a warning of its own
-        primary += [f for f in compact_fields if f[0] not in placed and (f[0] or f not in primary)]
-        base = _bounded_brief(primary, verbatim={handoff_label: '',
-            'Next action:': '', 'Blockers:': '', 'Do not redo:': '', CAPTURE_CORRECTION_LABEL: ''},
-            budget=min(181 - len(split_hint.split()), 155 + len(f'{dead_ends} {plan_warning} {fresh}'.split())) - reserved)  # the index below gives way to these
-        if latest and latest[1] not in base: latest = None
-        candidates = [(i, item) for i, item in reversed(visible) if not latest or i != latest[0]]
-        index, whole = [], []
-        told = list(zip(captured, spoken))  # two sessions can hold the same words: the newer one is asked first
-        for number, item in candidates:
-            date = re.search(r'\b\d{4}-\d{2}-\d{2}\b', item); quoted = (number, item) not in explicit_items; value = item
-            if quoted:  # a captured session: its decisions, else the first other thing that the person said
-                block = next(iter(re.findall(capture_pattern, item.replace('\r\n', '\n'), re.S)), '')
-                at = next((n for n in range(len(told) - 1, -1, -1) if told[n][0] == block), None); kept = told.pop(at)[1] if at is not None else []
-                value = 'unverified: ' + ' '.join(kept) if kept else next((c for c in _captured_clauses(block)[0] if not _is_captured_decision_clause(c)), '')
-            value = value.strip(' \t\r\n-')
-            clause = re.split(r'(?<=[.!?])\s+|\n', value, maxsplit=1)[0]
-            words = redact(strip_private(clause)).split()
-            if not words: continue
-            full = redact(strip_private(value)).split()
-            head = f'[{number}] {date.group() if date else "undated"} '
-            line = head + ' '.join(words[:8]) + ('…' if len(full) > len(words[:8]) else '')
-            # Account for the final omitted-count pointer before accepting a line.
+    saved = [' '.join(line.split()) for line in explicit.splitlines() if line.startswith('Decision: ')]
+    def decisions_whole(text): return sum(line in text for line in saved)
+    def put_together(fields):
+        if len(handoff.split()) > 75 and len(task_items(root, task['id'])) >= 2:
+            items = task_items(root, task['id'])
+            visible = [(i, item) for i, item in enumerate(items, 1)
+                       if item.replace('\r\n', '\n') in safe]
+            explicit_items = [(i, item) for i, item in visible if not item.startswith(('### Captured ', '<!-- ws:captured:'))]
+            latest = explicit_items[-1] if explicit_items else None
+            # Reserve room for the index; verified decisions and saved action come first.
+            compact_fields = [field for field in fields if field[0] not in (
+                handoff_label, 'Captured last session (unverified): User constraints:',
+                CAPTURE_CONSTRAINT_PREFIX, CAPTURE_EARLIER_PREFIX, 'Captured next step (unverified):')]
+            primary = [f for f in compact_fields if f[0].startswith('Task ') or f[0] in ('Status:', 'Claim:', CAPTURE_CORRECTION_LABEL, 'Standing rule:')]
+            primary = compact_fields[:1] + [f for f in primary if f != compact_fields[0]]
+            primary += [f for f in compact_fields if not f[0] and re.fullmatch(r'\+\d+ standing rules: ws lesson list', f[1])]
+            if latest: primary.append((handoff_label, latest[1], 75))
+            primary += [(prefix, value, len(value.split())) for prefix, value, _ in compact_fields
+                        if prefix in ('Next action:', 'Blockers:')]
+            placed = {p[0] for p in primary if p[0]}  # one line per label; a line without a label is a warning of its own
+            primary += [f for f in compact_fields if f[0] not in placed and (f[0] or f not in primary)]
+            base = keep_chars(lambda words: _bounded_brief(primary, verbatim={handoff_label: '',
+                'Next action:': '', 'Blockers:': '', 'Do not redo:': '', CAPTURE_CORRECTION_LABEL: ''}, budget=words, rejected=rejected),
+                min(total - 13 - len(split_hint.split()), max(155 - reserved + len(f'{dead_ends} {plan_warning} {fresh}'.split()),
+                                                              sum(len(f'{p} {v}'.split()) for p, v in first) + len(dead_ends.split()) + 3)))  # the index below gives way to these
+            if latest and latest[1] not in base: latest = None
+            candidates = [(i, item) for i, item in reversed(visible) if not latest or i != latest[0]]
+            index, whole = [], []
+            told = list(zip(captured, spoken))  # two sessions can hold the same words: the newer one is asked first
             pointer = f'(+{len(items)} older items: ws task show {task["id"]} --item N)'
-            tail = ('\n' + split_hint) if split_hint else ''
-            if len((base + '\n' + '\n'.join(index + [line]) + '\n' + pointer + tail).split()) > 194 - reserved: break
-            index.append(line); whole.append(head + ' '.join(full) if not quoted or value.startswith('unverified: ') else line)  # other captured text stays short
-        omitted = len(items) - len(index) - int(latest is not None)
-        # Room that is left finishes cut items, the shortest missing part first; then the newest one still cut gets the rest.
-        size = lambda lines: len('\n'.join([base, *lines, pointer if omitted else '', split_hint]).split())
-        room = 194 - reserved - size(index) if index else 0
-        missing = {n: len(whole[n].split()) - len(line.split()) for n, line in enumerate(index) if whole[n] != line}
-        spoken_line = lambda n: ' unverified: ' in index[n]  # what somebody saved is finished first
-        for n in sorted(missing, key=lambda n: (spoken_line(n), missing[n])):
-            if missing[n] <= room: index[n] = whole[n]; room -= missing.pop(n)
-        if missing and room > 0:
-            n = min(missing, key=lambda n: (spoken_line(n), n)); index[n] = ' '.join(whole[n].split()[:len(index[n].split()) + room]) + '…'
-        if omitted: index.append(f'(+{omitted} older items: ws task show {task["id"]} --item N)')
-        return (finished(note, base, *index, split_hint),
-                _summary_line(task['id'], remembered, shown_next if saved_next or hidden_next else '', saved_context, unverified_count))
-    words = min(BRIEF_WORDS, most - 5) - reserved
-    brief = _bounded_brief(fields, truncated, verbatim={
-                handoff_label: explicit,
-                'Next action:': next_action,
-                'Do not redo:': '',
-                CAPTURE_CORRECTION_LABEL: '',
-            }, budget=words - len(split_hint.split()) if split_hint else words,
-            items={prefix: items for prefix, items in ((CAPTURE_CONSTRAINT_PREFIX, constraint_items), (CAPTURE_EARLIER_PREFIX, earlier_items)) if items})
-    return (finished(note, brief, split_hint),
-            _summary_line(task['id'], remembered, shown_next if saved_next or hidden_next else '', saved_context, unverified_count))
+            def fits(lines, *more):  # words and characters: a text cut at its end would lose the way to the older items
+                text = '\n'.join(filter(None, [note, base, *lines, *more, split_hint]))
+                return len(text.split()) <= total + reserved and len(text) + DONE_WHEN_CHARS < answers.LIMIT
+            for number, item in candidates:
+                date = re.search(r'\b\d{4}-\d{2}-\d{2}\b', item); quoted = (number, item) not in explicit_items; value = item
+                if quoted:  # a captured session: its decisions, else the first other thing that the person said
+                    block = next(iter(re.findall(capture_pattern, item.replace('\r\n', '\n'), re.S)), '')
+                    at = next((n for n in range(len(told) - 1, -1, -1) if told[n][0] == block), None); kept = told.pop(at)[1] if at is not None else []
+                    value = 'unverified: ' + ' '.join(kept) if kept else next((c for c in _captured_clauses(block)[0] if not _is_captured_decision_clause(c)), '')
+                value = value.strip(' \t\r\n-')
+                clause = re.split(r'(?<=[.!?])\s+|\n', value, maxsplit=1)[0]
+                words = redact(strip_private(clause)).split()
+                if not words: continue
+                full = redact(strip_private(value)).split()
+                head = f'[{number}] {date.group() + " " if date else ""}'
+                start = lambda count, head=head, words=words, full=full: head + ' '.join(words[:count]) + ('…' if len(full) > len(words[:count]) else '')
+                line = next((l for l in map(start, range(min(8, len(words)), 0, -1)) if fits([*index, l], pointer)), '')  # with the pointer, which may be needed
+                if not line: break
+                index.append(line); whole.append(head + ' '.join(full) if not quoted or value.startswith('unverified: ') else line)  # other captured text stays short
+            omitted = len(items) - len(index) - int(latest is not None)
+            # Room that is left finishes cut items, the shortest missing part first; then the newest one still cut gets the rest.
+            if not omitted and fits(whole): index = whole
+            missing = {n: len(whole[n].split()) - len(line.split()) for n, line in enumerate(index) if whole[n] != line}
+            spoken_line = lambda n: ' unverified: ' in index[n]  # what somebody saved is finished first
+            for n in sorted(missing, key=lambda n: (spoken_line(n), missing[n])):
+                if fits([*index[:n], whole[n], *index[n + 1:]], pointer): index[n] = whole[n]; del missing[n]
+            if missing:
+                n = min(missing, key=lambda n: (spoken_line(n), n)); parts = whole[n].split()
+                while fits([*index[:n], longer := ' '.join(parts[:len(index[n].split()) + 1]) + '…', *index[n + 1:]], pointer): index[n] = longer
+            if omitted: index.append(f'(+{omitted} older items: ws task show {task["id"]} --item N)')
+            elif missing: index.append(f'(cut older items: ws task show {task["id"]} --item N)')
+            return finished(note, base, *index, split_hint)
+        brief = keep_chars(lambda words: _bounded_brief(fields, truncated, verbatim={
+                    handoff_label: explicit,
+                    'Next action:': next_action,
+                    'Do not redo:': '',
+                    CAPTURE_CORRECTION_LABEL: '',
+                }, budget=words, items={prefix: items for prefix, items in ((CAPTURE_CONSTRAINT_PREFIX, constraint_items), (CAPTURE_EARLIER_PREFIX, earlier_items)) if items}, rejected=rejected),
+                total - 5 - len(split_hint.split()))  # 5: the truncation line
+        return finished(note, brief, split_hint)
+    text = put_together(fields)
+    # The details of the check are the last thing that keeps its place: they go when a decision fits instead. Its state stays.
+    if fresh and evidence and decisions_whole(text) < len(saved) and all(map(_CHECK_EVIDENCE_RE.match, map(str.strip, evidence.splitlines()[-2:]))):
+        shorter = put_together([f for f in fields if f[0] != 'Last evidence (saved):'])
+        if decisions_whole(shorter) > decisions_whole(text): text = shorter
+    return text, _summary_line(task['id'], remembered, shown_next if saved_next or hidden_next else '', saved_context, unverified_count)
 
 
 def _codex_cursor(root, task_id, value=None):

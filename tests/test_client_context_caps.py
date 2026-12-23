@@ -11,6 +11,7 @@ from unittest import mock
 
 from fixtures.long_workspace import create
 from testutil import rmtree_owned
+from ws import core
 
 KIT = Path(__file__).resolve().parents[1]
 CAP = 10000  # Claude Code additionalContext and Codex hook output (about 2,500 tokens)
@@ -44,7 +45,7 @@ class ClientContextCapTests(unittest.TestCase):
         path = self.workspace / f'vault/Tasks/{self.brief_task_id()}.md'
         head = path.read_text(encoding='utf-8').split('## Blockers')[0]
         if not index:  # a short Handoff keeps the brief off the compact index path, so the per-field word and char caps apply
-            if rich:  # every optional field filled, so the 240-word brief budget is what binds
+            if rich:  # every optional field filled, so the word limit of the whole text is what binds
                 head = head.replace('## Acceptance criteria\n', '## Acceptance criteria\n- [ ] ' + words(40, size) + '\n', 1)
                 head = head.replace('## Evidence\n', '## Evidence\n' + '\n'.join(f'- Evidence {i}: ' + words(100, size) for i in range(4)) + '\n', 1)
             path.write_text(head
@@ -103,7 +104,7 @@ class ClientContextCapTests(unittest.TestCase):
         self.check(500)  # 52,000 tokens x 500 chars is about 26 MB, under core.MAX_READ_BYTES (50 MB); at 5000 the record is unreadable
 
     def test_many_short_words_stay_under_the_word_cap(self):
-        self.check(1, max_words=250, index=False, rich=True)  # one-letter words fit the char clips, so only the word cap (BRIEF_TOTAL_WORDS, 280) holds the size
+        self.check(1, max_words=279 - core.DONE_WHEN_WORDS, index=False, rich=True)  # one-letter words fit the char clips, so only the word cap (BRIEF_TOTAL_WORDS, 280) holds the size
 
     def test_long_fields_stay_under_the_char_clips(self):
         self.check(500, index=False, max_chars=1600)  # clipped real output is about 1,200; unclipped it is about 2,000

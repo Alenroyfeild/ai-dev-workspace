@@ -267,7 +267,7 @@ class ForeignTaskNoteTests(Base):
             brief = core.brief_and_summary(self.root, hint=True)[0]
             self.assertEqual('older items' in brief, form == 'long', brief)
             hooked = self.hook(self.z).split('\n\nWorkspace rules')[0]
-            for text, limit in ((brief, core.BRIEF_WORDS if form == 'short' else 194), (hooked, core.BRIEF_TOTAL_WORDS)):
+            for text, limit in ((brief, core.BRIEF_TOTAL_WORDS - 20), (hooked, core.BRIEF_TOTAL_WORDS)):
                 with self.subTest(form=form, limit=limit):
                     for part in (NOTE, 'Alpha next step', 'Alpha blocker', 'Alpha dead end', 'passing check'): self.assertIn(part, text)
                     self.assertLessEqual(len(text.replace('[truncated: see task record]', '').split()), limit, text)
