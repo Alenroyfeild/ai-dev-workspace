@@ -226,6 +226,14 @@ class CliPolishTests(unittest.TestCase):
                 cli.main(['--workspace-root', str(workspace), 'doctor'])
             self.assertTrue(stream.getvalue().startswith(('OK:', 'Needs attention:')), stream.getvalue()[:80])  # terminal default is text
 
+    def test_doctor_text_does_not_call_optional_tools_missing(self):
+        from ws import cli
+        report = {'core': {}, 'workspace': '/w', 'valid': True, 'toolbox': [{'name': 'codeburn'}, {'name': 'graphify'}]}
+        text = cli.text_doctor(report)
+        self.assertIn('Optional tools (ws works without them): codeburn, graphify; details: ws tools', text)
+        self.assertNotIn('Missing', text)
+        self.assertNotIn('Optional tools', cli.text_doctor({**report, 'toolbox': []}))
+
     def test_unreadable_workspace_keeps_json_and_actionable_doctor_verdict(self):
         from ws import cli
         with tempfile.TemporaryDirectory() as temporary:

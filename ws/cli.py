@@ -293,7 +293,7 @@ def text_doctor(report):
     from . import rules_audit
     lines.extend(rules_audit.text(report.get('broad_allows', [])))
     missing = [item['name'] for item in report.get('toolbox', [])]
-    lines.append('Missing recommended tools: ' + (', '.join(missing) or 'none'))
+    if missing: lines.append('Optional tools (ws works without them): ' + ', '.join(missing) + '; details: ws tools')
     if 'mcp' in report:
         lines.append('MCP checks: ' + (', '.join(f"{item['client']} {'ok' if item['ok'] else 'failed'}" for item in report['mcp']) or 'none configured'))
     return '\n'.join(lines)
