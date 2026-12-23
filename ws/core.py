@@ -2236,7 +2236,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
     refuse_placeholder_next(next_action)
     if status != 'done' and not next_action.strip():
         raise WsError('Next action is required: pass next (CLI: --next) with exactly what the next person or AI should do (optional for done).')
-    if not task_id and not sole_local_claim(root): _adopt_branch_task(root)  # before the lock: it takes the lock itself
+    if not task_id and not _saving_claim(root): _adopt_branch_task(root)  # before the lock: it takes the lock itself
     with lock(root):
         if not task_id:
             open_tasks = _default_branch_open(root)
@@ -2318,7 +2318,7 @@ NEW_TASK_STEP = '`ws task list` to see task IDs, or `ws task new <id> "<title>"`
 
 def claimed_task_id(root, task_id=None, how='pass --task <id>'):
     """The given task ID, else the one claimed task; the error says how to get an ID (`how` is the command's own form)."""
-    task_id = task_id or sole_local_claim(root)
+    task_id = task_id or _saving_claim(root)
     if not task_id:
         if hint := unlisted_hint(root, how): raise WsError(hint)
         several = _local_claims_here(root)
@@ -2327,6 +2327,21 @@ def claimed_task_id(root, task_id=None, how='pass --task <id>'):
             raise WsError(f'No single claimed task: this branch has {len(several)} claimed tasks ({", ".join(several[:5])}); choose one ({how}).')
         raise WsError(f'No single claimed task. Run {NEW_TASK_STEP}, then `ws claim <id>` (or {how}).')
     return task_id
+
+
+def _saving_claim(root):
+    """The claim a save without an ID goes to: the only one, or the only one holding work; '' when ambiguous."""
+    claims = _local_claims_here(root)
+    if len(claims) < 2: return claims[0] if claims else ''
+    if _default_branch_open(root): return ''  # the briefs differ or show none there: the person chooses
+    worked = _holding_work(root, [t for t in task_list(root) if t['id'] in claims])
+    return worked[0]['id'] if len(worked) == 1 else ''
+
+
+def _holding_work(root, tasks):
+    """`tasks` without done ones and setup's untouched branch task: what a brief and a save choose among."""
+    from . import closed_followup
+    return [t for t in tasks if t['status'] != 'done' and not closed_followup.empty_branch(root, t, include_start=True)]
 
 
 def _adopt_branch_task(root):
@@ -2427,7 +2442,7 @@ def remember(root, text, task_id=None, replaces=None):
     decision = re.sub(r'^decision:\s*', '', decision, flags=re.I)  # the Handoff line adds the prefix itself
     if not decision:
         raise WsError('Nothing to save: say the decision, e.g. ws remember "use Postgres, not SQLite".')
-    if not task_id and not sole_local_claim(root): _adopt_branch_task(root)  # before the lock: it takes the lock itself
+    if not task_id and not _saving_claim(root): _adopt_branch_task(root)  # before the lock: it takes the lock itself
     with lock(root):
         task_id = claimed_task_id(root, task_id)
         path = task_path(root, task_id)
@@ -3570,7 +3585,7 @@ def session_task(root, cwd=None, *, session_id=None, client=None, anew=False):
         selected = sole_local_claim(root)
         return selected if selected in {t['id'] for t in open_tasks} else None
     if len(matches) > 1:
-        established = [task for task in matches if task not in shells]
+        established = _holding_work(root, matches)
         if len(established) == 1 and session_local_claim(root, established[0]['id']):
             return established[0]['id']
         raise WsError('Multiple tasks match this branch; choose one explicitly before continuing.')
@@ -4506,9 +4521,10 @@ def current_task(root):
     others = [t for t in tasks if t['claimed_by'] and t['status'] != 'done' and t['id'] not in own_ids and not elsewhere(t['id'], meta(t))]
     own = [t for t in own if _on_current_branch(root, t, elsewhere, meta(t))]
     bound = [t for t in own if t['branch']]
-    if len(bound) > 1:  # several claims on the branch: the person chooses (setup's untouched branch task is none)
-        from . import closed_followup
-        if sum(not closed_followup.empty_branch(root, t, include_start=True) for t in bound) > 1: return None, others
+    if len(bound) > 1:  # the one holding work wins; with several the person chooses
+        worked = _holding_work(root, bound)
+        if len(worked) > 1: return None, others
+        if worked: return worked[0], others
     mine = [t for t in active if t['id'] in own_ids]
     if mine or own:
         task = next((t for t in own if t['branch'] and t['branch'] == _task_git(root, t['id'], 'symbolic-ref', '--quiet', '--short', 'HEAD').strip()), (mine or own)[0])

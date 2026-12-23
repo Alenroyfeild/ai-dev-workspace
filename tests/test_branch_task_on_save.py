@@ -91,6 +91,7 @@ class BranchTaskOnSaveTests(unittest.TestCase):
         self.assertEqual(self.run_ws('remember', 'First')[0], 0)
         core.task_new(self.root, 'second-task', 'second-task', branch='second-task', repo=str(self.repo))
         self.assertEqual(self.run_ws('claim', 'second-task', '--worker', 'fixture')[0], 0)
+        self.assertEqual(self.run_ws('remember', 'In use', '--task', 'second-task')[0], 0)  # both tasks now hold work
         before = {t['id'] for t in core.task_list(self.root)}
         code, out, err = self.run_ws('remember', 'Which one?')
         self.assertNotEqual(code, 0)
