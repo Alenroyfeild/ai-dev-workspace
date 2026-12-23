@@ -71,7 +71,7 @@ class NotesInGitTests(unittest.TestCase):
         text = self.doctor('--text')
         self.assertEqual(text.splitlines()[0], first)
         self.assertIn('already tracks', text)
-        self.assertIn('rm -r --cached -- ' + core.command_line(['.ai-dev-workspace/repo']), text)
+        self.assertIn(core.command_line(['rm', '-r', '--cached', '--', '.ai-dev-workspace/repo']), text)
 
     @unittest.skipIf(core.os.name == 'nt', 'these folder names and this shell do not exist on Windows')
     def test_the_command_for_tracked_notes_is_safe_to_paste(self):
