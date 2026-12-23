@@ -22,7 +22,7 @@ ws checkpoint --status in_progress --next "<your actual next step>" && ws brief
 ```
 **3. Open a fresh session** of your assistant on the same branch and ask what was decided and what comes next. **In Codex, trust the folder, type `/hooks`, approve the entries from `.codex/hooks.json` and open a new session:** until then nothing loads by itself. Trust only reviewed hooks. Answer missing? Run `ws brief`, share only the relevant lines and see the [startup diagnosis](docs/TUTORIAL.md#4-session-2-what-the-next-assistant-sees). **Did your first restart bring your notes back?** [Tell us](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) in one sentence, also if it worked. The form is public: no private names, no session text.
 
-**Only want to look first?** On macOS or Linux, with [uv](https://docs.astral.sh/uv/getting-started/installation/), this saves an example, reads it back and removes it. No permanent install, no assistant starts. With pipx it is `pipx run --spec ai-dev-workspace ws demo`:
+**Rather let Claude Code do it?** [Paste this text](#let-claude-code-set-it-up); it asks before it writes. **Only want to look first?** On macOS or Linux, with [uv](https://docs.astral.sh/uv/getting-started/installation/), this saves an example, reads it back and removes it. No permanent install, no assistant starts. With pipx it is `pipx run --spec ai-dev-workspace ws demo`:
 ```bash
 uvx --from ai-dev-workspace ws demo
 ```
@@ -56,6 +56,18 @@ Method, costs and limits: [handoff vs plain Markdown](docs/MEASUREMENTS.md#hando
 Cursor, Copilot (older Local sessions in VS Code), Gemini CLI (company licenses and paid API keys) and Antigravity are fixture-tested: CI checks the hook and config files `ws` writes for them, but no live session is on record yet. Linux and Windows: CI only. Tried one of them? Tell us through [How did it go?](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml), even when it worked. Details: [Experimental features](docs/EXPERIMENTAL.md) and [client verification](docs/CLIENT-VERIFICATION.md).
 
 Other installs: [Setup guide](docs/SETUP.md).
+
+## Let Claude Code set it up
+
+Open Claude Code in your repository and paste this. It shows the plan and waits for your yes before it installs or writes; the approval of hooks and permissions stays with you. Tried with Claude Code only.
+```text
+Set up ws (the PyPI package ai-dev-workspace) in this repository. It saves my decisions and my next step for a new session. Keep this order, and do not go on without my yes:
+1. Run `ws --version`. If it is missing, show me `pipx install ai-dev-workspace` and wait for my yes before you run it.
+2. Run `ws start --dry-run --no-import`. Tell me the repository, the files it would write and the private folder, and that its hooks read local session transcripts. Then wait for my yes.
+3. Only after that yes run `ws start --yes --no-import`. After a no, change nothing.
+4. Ask me for one decision and my next step. Save my words with `ws remember "..."` and `ws checkpoint --status in_progress --next "..."`, then show me `ws brief`.
+5. Tell me to open a new session in this folder and to ask it what was decided. Never approve hooks or permissions for me.
+```
 
 ## Plugin and videos
 
