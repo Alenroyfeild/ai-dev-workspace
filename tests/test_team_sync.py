@@ -1,9 +1,11 @@
 import os
 import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 import test_sharing
-from ws import core, knowledge, sharing, team
+from ws import core, knowledge, sharing, team, team_sync
 
 
 class TeamSyncTests(unittest.TestCase):
@@ -134,3 +136,30 @@ class TeamSyncTests(unittest.TestCase):
         name='INDEX.md'
         blob=subprocess.run(['git','-C',str(self.clone),'cat-file','blob',result['commit']+':'+name],capture_output=True,check=True).stdout
         self.assertEqual(blob,plan['files'][name].encode('utf-8'))
+
+
+class PrintedCommandTests(unittest.TestCase):
+    @unittest.skipIf(os.name == 'nt', 'these file names and this shell do not exist on Windows')
+    def test_the_command_for_a_blocked_pull_is_safe_to_paste(self):
+        """File names in a team folder come from a teammate."""
+        names = ['$(touch PWNED).md', "it's.md", 'w*.md']
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp).resolve(); far, clone = tmp / 'far', tmp / "team's folder"
+            env = {**os.environ, 'GIT_AUTHOR_NAME': 'a', 'GIT_AUTHOR_EMAIL': 'a@x.invalid', 'GIT_COMMITTER_NAME': 'a', 'GIT_COMMITTER_EMAIL': 'a@x.invalid'}
+            git = lambda where, *a: subprocess.run(['git', '-C', str(where), *a], check=True, capture_output=True, text=True, env=env).stdout.strip()
+            def far_commit(text):
+                for name in (*names, 'w-other.md'): (far / name).write_text(text, encoding='utf-8')
+                git(far, 'add', '-A'); git(far, 'commit', '-qm', text)
+            far.mkdir(); git(far, 'init', '-q', '-b', 'main'); far_commit('one')
+            git(tmp, 'clone', '-q', str(far), str(clone)); far_commit('two')
+            for name in names: (clone / name).write_text('mine', encoding='utf-8')
+            head = git(clone, 'rev-parse', 'HEAD'); git(clone, 'fetch', '-q', 'origin', 'main')
+            with self.assertRaises(core.WsError) as caught: team_sync._pull(clone, head)
+            command = str(caught.exception).split('then run `', 1)[1].rsplit('` (untracked files', 1)[0]
+            run = subprocess.run(['/bin/sh', '-c', command], cwd=tmp, capture_output=True, text=True)
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertEqual({(clone / name).read_text(encoding='utf-8') for name in names}, {'one'})
+            self.assertFalse((tmp / 'PWNED').exists())
+            team_sync._pull(clone, head)  # nothing is in the way any more
+            self.assertEqual((clone / names[0]).read_text(encoding='utf-8'), 'two')
+
