@@ -67,6 +67,7 @@ The release workflow uses two promotion steps and tags the merge commit on `main
 4. **Tag on the `main` merge commit:**
    - The annotated tag `v<version>` is placed on the merge commit on `main` (never directly on `dev`).
    - The maintainer tags and pushes: `git tag -a v<version> -m "v<version>" <main-merge-sha> && git push origin v<version>`. Do not create the GitHub Release by hand.
+   - *Without a computer:* on the Actions page open "release", press "Run workflow", keep the branch `main` and type `v<version>`. It tests the newest commit of `main`, sets the annotated tag on it and prepares the same draft. It never moves a tag that exists. A release made with "Draft a new release" is no replacement: it is public before PyPI has the version, and step 5 then refuses it.
 
 5. **Automated GitHub Release (with fallback):**
    - `.github/workflows/release.yml` checks that the tag matches `kit.json`, runs the tests, and creates a draft GitHub Release with that CHANGELOG section plus upgrade steps. The draft is not visible to update checks.

@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Set an annotated release tag on one commit and push it. A tag that exists already is never moved.
+set -euo pipefail
+
+tag=${1:?usage: set-release-tag TAG COMMIT}
+commit=$(git rev-parse --verify "${2:?usage: set-release-tag TAG COMMIT}^{commit}")
+
+# The last line is the commit itself: for an annotated tag the remote lists the tag first, then the commit behind it.
+found=$(git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}" | tail -n 1 | cut -f 1)
+if [ -n "$found" ]; then
+  [ "$found" = "$commit" ] || { echo "Tag $tag is on $found, not on $commit. A tag is never moved." >&2; exit 1; }
+  echo "Tag $tag is on $commit already."
+  exit 0
+fi
+
+git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+  tag -a "$tag" -m "$tag" "$commit"
+git push origin "refs/tags/$tag"
+echo "Tag $tag set on $commit."

@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -110,7 +111,7 @@ exit 2
 
     def test_workflow_uses_tested_publisher(self):
         workflow = (ROOT / '.github/workflows/release.yml').read_text()
-        self.assertIn('scripts/publish-release "$GITHUB_REF_NAME" notes.md', workflow)
+        self.assertIn('scripts/publish-release "$RELEASE_TAG" notes.md', workflow)
         self.assertIn('### Upgrade', workflow)
 
     def test_new_release_is_draft_and_not_latest(self):
@@ -146,6 +147,83 @@ exit 2
     def test_workflow_does_not_mark_release_published(self):
         workflow = (ROOT / '.github/workflows/release.yml').read_text()
         self.assertNotIn('Published as Latest', workflow)
+
+
+class StartedByHandTests(unittest.TestCase):
+    """Without a computer the maintainer starts the same workflow on the Actions page: it tests main, sets the tag, makes the draft."""
+
+    def test_a_tag_or_a_start_by_hand_on_main_and_nothing_else(self):
+        workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        trigger = workflow.split('\npermissions:', 1)[0]
+        self.assertEqual(re.findall(r'(?m)^  (\w+):', trigger.split('\nenv:', 1)[0]), ['push', 'workflow_dispatch'])
+        self.assertIn("if: github.event_name == 'push' || github.ref == 'refs/heads/main'", workflow)
+        self.assertIn('RELEASE_TAG: ${{ inputs.tag || github.ref_name }}', workflow)
+        self.assertNotIn('GITHUB_REF_NAME', workflow)  # on a start by hand it is "main", not the tag
+        for line in workflow.splitlines():
+            if 'inputs.' in line: self.assertRegex(line, r'^  RELEASE_TAG: ')  # the typed text reaches the shell only as a variable
+
+    def test_the_tag_is_set_after_the_tests_and_before_the_draft_only_on_a_start_by_hand(self):
+        workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
+        order = ['Tag must match kit.json', 'python3 -m unittest discover', 'notes.md', 'scripts/verify-publish-tag "$RELEASE_TAG" .',
+                 'scripts/set-release-tag "$RELEASE_TAG" "$GITHUB_SHA"', 'scripts/publish-release "$RELEASE_TAG" notes.md']
+        self.assertEqual(sorted(order, key=workflow.index), order)
+        step = workflow.split('- name: Set the tag', 1)[1].split('- name:', 1)[0]
+        self.assertIn("if: github.event_name == 'workflow_dispatch'", step)
+
+
+class SetReleaseTagTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix='release-tag-'); self.addCleanup(self.temp.cleanup)
+        self.origin, self.repo = Path(self.temp.name) / 'origin.git', Path(self.temp.name) / 'repo'
+        self.bash = shutil.which('bash')
+        if not self.bash: self.skipTest('bash is required to exercise the script')
+        subprocess.run(['git', 'init', '-q', '--bare', str(self.origin)], check=True)
+        subprocess.run(['git', 'init', '-q', str(self.repo)], check=True)
+        self.git('remote', 'add', 'origin', str(self.origin))
+        self.first, self.second = self.commit('one'), self.commit('two')
+
+    def git(self, *args):
+        return subprocess.run(['git', '-c', 'user.name=fixture', '-c', 'user.email=fixture@example.invalid', *args], cwd=self.repo,
+                              check=True, text=True, capture_output=True).stdout.strip()
+
+    def commit(self, text):
+        (self.repo / 'file').write_text(text); self.git('add', 'file'); self.git('commit', '-q', '-m', text)
+        return self.git('rev-parse', 'HEAD')
+
+    def set_tag(self, commit):
+        return subprocess.run([self.bash, str(ROOT / 'scripts/set-release-tag'), 'v1.2.3', commit], cwd=self.repo, text=True, capture_output=True)
+
+    def on_origin(self):
+        return dict(reversed(line.split('\t')) for line in self.git('ls-remote', '--tags', 'origin').splitlines())
+
+    def test_an_annotated_tag_reaches_the_remote(self):
+        result = self.set_tag(self.first)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.on_origin().get('refs/tags/v1.2.3^{}'), self.first)  # only an annotated tag has this second line
+
+    def test_a_second_start_goes_on_with_the_same_tag(self):
+        self.assertEqual(self.set_tag(self.first).returncode, 0)
+        before = self.on_origin()
+        self.git('tag', '-d', 'v1.2.3')  # a new run starts from a fresh checkout without tags
+        result = self.set_tag(self.first)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.on_origin(), before)
+
+    def test_a_tag_is_never_moved(self):
+        for annotated in (True, False):
+            with self.subTest(annotated=annotated):
+                self.git('tag', '-f', *(['-a', '-m', 'v1.2.3'] if annotated else []), 'v1.2.3', self.first)
+                self.git('push', '-q', '-f', 'origin', 'v1.2.3'); self.git('tag', '-d', 'v1.2.3')
+                before = self.on_origin()
+                result = self.set_tag(self.second)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('never moved', result.stderr)
+                self.assertEqual(self.on_origin(), before)
+
+    def test_an_unreadable_remote_sets_nothing(self):
+        self.git('remote', 'set-url', 'origin', str(self.origin) + '-missing')
+        self.assertNotEqual(self.set_tag(self.first).returncode, 0)
+        self.assertEqual(self.git('tag'), '')
 
 
 if __name__ == '__main__':
