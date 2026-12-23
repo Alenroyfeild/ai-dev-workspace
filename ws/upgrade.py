@@ -85,9 +85,16 @@ def _invocations(text):
             segment = []
 
 
+def _launched(parts):
+    """The arguments inside our own encoded Windows launcher, read without running it; any other command stays as it is."""
+    try: return core.encoded_hook_args(parts)
+    except ValueError: return parts
+
+
 def _runs_ws(segment, sub):
     """True when the command-position `segment` is `ws <sub> --hook` (ws, <path>/ws, ws-python -m ws, python[3] -m ws, python[3] <path>/bin/ws)."""
     path = PureWindowsPath if core.WINDOWS else PurePath
+    segment = _launched(segment)
     head, rest = segment[0], segment[1:]
     if path(head).name.lower() in ('ws', 'ws.exe'): pass  # py -3 / pythonw launchers are a known limit
     elif path(head).name == 'ws-python' or _PY.fullmatch(path(head).name):
@@ -105,7 +112,7 @@ def _wraps_hook(command, want, root=None):
     Only a real invocation counts (see _invocations/_runs_ws): not an echo argument, a comment, or ws.py.
     Never true for guard (a comment must not switch off a safety hook) and never reads a script outside `root`."""
     if not isinstance(command, str) or not isinstance(want, str) or len(command) > 65536: return False  # shlex is quadratic: refuse before any tokenizing
-    sub = re.search(r'\b(brief|nudge|paste)\s+--hook\b', want)
+    sub = re.search(r'\b(brief|nudge|paste)\s+--hook\b', ' '.join(_launched(want.split())))
     if not sub: return False
     sub = sub.group(1)
     live = lambda text: len(text) <= 65536 and any(_runs_ws(seg, sub) for seg in _invocations(text))
