@@ -6223,7 +6223,7 @@ def one_time_copy(prefix=None):
 
 
 ONE_TIME = ('This ws is a one-time copy from uvx or pipx run. It lies in a cache that is cleared later, and then the hooks would point to nothing. '
-            'Install it first: `uv tool install ai-dev-workspace` or `pipx install ai-dev-workspace`. Then run `ws start` here again.')
+            'Install it first: `uv tool install ai-dev-workspace` or `pipx install ai-dev-workspace`. Then run the same command again.')
 
 
 def package_upgrade_command(prefix=None):
