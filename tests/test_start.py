@@ -4,6 +4,7 @@ import base64
 import io
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -785,6 +786,20 @@ class StartTests(unittest.TestCase):
                 with self.subTest(mark=ascii(mark)):
                     self.assertEqual(repo_module.setup_command(['ws', 'start', '--workspace', f'x{mark}; calc; {mark}']),
                                      f"ws start --workspace 'x{mark * 2}; calc; {mark * 2}'")
+
+    @unittest.skipUnless(shutil.which('powershell') or shutil.which('pwsh'), 'needs PowerShell')
+    def test_powershell_itself_names_the_same_quotation_marks_and_reads_the_name_back(self):
+        name = "x'\u2018\u2019\u201a\u201b; calc; '\u2019"
+        with mock.patch.object(core, 'WINDOWS', True): quoted = repo_module.setup_command(['ws', 'start', '--workspace', name]).split(' --workspace ', 1)[1]
+        script = ("$g = [Management.Automation.Language.CodeGeneration]; $found = foreach ($i in 1..65535) "
+                  "{ if ($g::EscapeSingleQuotedStringContent([string][char]$i).Length -gt 1) { $i } }; "
+                  f"'marks=' + ($found -join ','); $name = {quoted}; 'name=' + (([char[]]$name | ForEach-Object {{ [int]$_ }}) -join ',')")
+        shell = shutil.which('powershell') or shutil.which('pwsh')
+        run = subprocess.run([shell, '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', base64.b64encode(script.encode('utf-16-le')).decode()],
+                             capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn('marks=39,8216,8217,8218,8219', run.stdout.split())
+        self.assertIn('name=' + ','.join(str(ord(c)) for c in name), run.stdout.split())
 
     def test_workspace_override_and_undo_preserves_modified_local_file(self):
         workspace = self.home / 'private memory'
