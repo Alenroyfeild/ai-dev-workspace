@@ -1,1 +1,1 @@
-Fixed: `ws start` run with `uvx` or `pipx run` wrote hooks that pointed into their cache and were dead once it was cleared. It now stops before it writes, also in a repository that is already set up, and names the install command.
+Fixed: `ws start` run with `uvx` or `pipx run` wrote hooks that pointed into their cache and were dead once it was cleared; `ws init`, `ws connect`, `ws setup --apply` and `ws upgrade` did the same with the assistants' settings. They now stop before they write and name the install command. `ws demo` and looking (`--dry-run`) work as before.

@@ -1,10 +1,12 @@
+import contextlib
+import io
 import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
 
 import test_start
-from ws import core
+from ws import cli, core
 
 
 class OneTimeCopyTests(unittest.TestCase):
@@ -52,6 +54,31 @@ class OneTimeCopyTests(unittest.TestCase):
             code, out, err = self.start('--undo', '--yes')
             self.assertEqual(code, 0, err)
             self.assertFalse((self.repo / '.ws-start.json').exists())
+
+    def test_other_commands_that_wire_an_assistant_stop_too(self):
+        def ws(*args):
+            err = io.StringIO()
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err): code = cli.main(list(args))
+            return code, err.getvalue()
+
+        def files():
+            return {p.relative_to(self.tmp.name).as_posix(): p.read_bytes() for p in Path(self.tmp.name).rglob('*') if p.is_file()}
+
+        there, fresh = str(self.home / 'there'), self.home / 'fresh'
+        self.assertEqual(ws('init', there)[0], 0)
+        before = files()
+        with mock.patch.object(core, 'one_time_copy', return_value=True):
+            for args in (('init', str(fresh)), ('--workspace-root', there, 'connect', 'codex'), ('--workspace-root', there, 'connect', 'claude', '--write'),
+                         ('--workspace-root', there, 'setup', '--assistants', 'claude', '--apply'), ('--workspace-root', there, 'upgrade', '--yes')):
+                with self.subTest(args=args):
+                    code, err = ws(*args)
+                    self.assertEqual(code, 2, err)
+                    self.assertIn('uv tool install ai-dev-workspace', err)
+            self.assertEqual(files(), before)
+            self.assertFalse(fresh.exists())
+            for args in (('setup', '--assistants', 'claude'), ('upgrade', '--dry-run'), ('brief',)):  # looking is fine
+                with self.subTest(args=args): self.assertEqual(ws('--workspace-root', there, *args)[0], 0)
+        self.assertEqual(ws('init', str(fresh))[0], 0)
 
     def test_only_code_that_lies_in_the_copy_counts(self):
         with tempfile.TemporaryDirectory() as tmp:

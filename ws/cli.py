@@ -792,6 +792,9 @@ def _main(argv=None):
             from . import setup
             if a.assistants is not None or a.preset: raise core.WsError('--detect cannot configure assistants; run ws setup --detect alone, then ws setup --assistants a,b.')
             out(setup.detect()); return 0
+        # These write the path of this ws into an assistant's settings, as ws start does (it checks for itself).
+        if (a.cmd in ('init', 'connect') or a.cmd == 'setup' and a.apply or a.cmd == 'upgrade' and not a.dry_run) and core.one_time_copy():
+            raise core.WsError(core.ONE_TIME + ' Nothing was changed.')
         if a.cmd == 'init':
             cfg = core.init(a.dir, a.name or Path(a.dir).expanduser().resolve().name, a.pack, a.repo)
             collision_notices(cfg)
