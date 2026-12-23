@@ -438,6 +438,9 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
             try: core.save_check_reason(root, task_id, line, why[0])
             except OSError: pass  # the check is saved; freshness then just names no reason
         print(f'ws check: checkpoint saved with status {status}.', file=sys.stderr)
+        if code == 0 and tag.startswith(' [files-v1 changed '):
+            print('ws check: files changed while this command ran, so ws cannot say later whether the result still counts. '
+                  'If the test writes them (for example `__pycache__/`), add them to .gitignore and run the check again.', file=sys.stderr)
         if 'replaced_next' in saved: print(f'ws check: replaced the next step: {core.printable(saved["replaced_next"])}', file=sys.stderr)
     except (core.WsError, OSError) as exc:
         print(f'ws check: checkpoint not saved: {core.redact(str(exc))}', file=sys.stderr)

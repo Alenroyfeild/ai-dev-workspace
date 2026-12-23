@@ -170,6 +170,22 @@ class CheckFreshTruthTests(Base):
         self.assertIn('freshness unknown (files changed while it ran)', line)
         self.assertNotIn('still current', line)
 
+    WRITES = "import pathlib, sys, time; d = pathlib.Path('__pycache__'); d.mkdir(exist_ok=True); (d / 'a.pyc').write_text(str(time.time_ns())); sys.exit(int(sys.argv[1]))"
+
+    def test_a_passing_run_that_changed_files_says_so_at_once(self):
+        result = self.check(sys.executable, '-c', self.WRITES, '0')
+        self.assertEqual(result.stderr.count('files changed while this command ran'), 1, result.stderr)
+        self.assertIn('.gitignore', result.stderr)
+        self.assertNotIn('files changed', result.stdout + self.evidence())
+        self.write('.gitignore', '__pycache__/\n')  # what the sentence asks for
+        result = self.check(sys.executable, '-c', self.WRITES, '0')
+        self.assertNotIn('files changed', result.stderr)
+        self.assertIn('still current', self.one())
+
+    def test_a_failed_run_or_unchanged_files_get_no_such_sentence(self):
+        for command, code in (((sys.executable, '-c', self.WRITES, '1'), 1), (self.reads('old'), 0)):
+            self.assertNotIn('files changed', self.check(*command, code=code).stderr)
+
     def test_git_failure_is_unknown_not_a_crash(self):
         self.check(*self.reads('old'))
         with mock.patch('ws.core.tree_fingerprint', return_value=None):
