@@ -115,24 +115,25 @@ class NewestTruth(Base):
         self.assertEqual(self.section('Next action'), STEP_B + ' 0')
         self.assertEqual(self.section('Evidence').count('- Check passed'), 1)
 
+    @contextlib.contextmanager
     def busy_for(self, seconds):
         """Another update holds the workspace for this long, longer than one save waits for it."""
         held, free = threading.Event(), threading.Event()
         def hold():
             with core.lock(self.root): held.set(); free.wait(seconds)
         other = threading.Thread(target=hold); other.start()
-        self.addCleanup(other.join); self.addCleanup(free.set)
-        self.assertTrue(held.wait(30))
+        try:
+            self.assertTrue(held.wait(30))
+            yield
+        finally: free.set(); other.join()  # not addCleanup, which runs after tearDown: Windows cannot delete the open lock file
 
     def test_a_check_waits_for_a_busy_workspace_and_is_saved_once(self):
-        self.busy_for(1.5)
-        with mock.patch.object(core, 'LOCK_WAIT', .1): code, said = self.inline('--', sys.executable, '-c', '')
+        with self.busy_for(1.5), mock.patch.object(core, 'LOCK_WAIT', .1): code, said = self.inline('--', sys.executable, '-c', '')
         self.assertEqual(code, 0, said)
         self.assertEqual(self.section('Evidence').count('- Check passed'), 1)
 
     def test_the_wait_for_a_busy_workspace_has_an_end(self):
-        self.busy_for(60)
-        with mock.patch.object(core, 'LOCK_WAIT', .1), mock.patch.object(check, 'SAVE_SECONDS', .5): code, said = self.inline('--', sys.executable, '-c', '')
+        with self.busy_for(60), mock.patch.object(core, 'LOCK_WAIT', .1), mock.patch.object(check, 'SAVE_SECONDS', .5): code, said = self.inline('--', sys.executable, '-c', '')
         self.assertEqual(code, 3, said)
         self.assertIn('Another workspace update is running', said)
 

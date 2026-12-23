@@ -1,3 +1,4 @@
+import os
 import re
 import unittest
 from unittest import mock
@@ -79,7 +80,8 @@ class StartQuietTests(unittest.TestCase):
         """Copied as printed, the short hint showed the plan of another setup: all assistants, and the default folder."""
         folder = self.home / 'my memory'
         chosen = ['--assistants', 'claude', '--workspace', str(folder), '--no-import']
-        def command(*flags): return repo_module.setup_command(['ws', 'start', *flags, '--assistants', 'claude', '--workspace', str(folder.resolve()), '--no-import'])
+        def command(*flags):  # `start` gives the preview with forward slashes on every system
+            return repo_module.setup_command(['ws', 'start', *flags, '--assistants', 'claude', '--workspace', str(folder.resolve()), '--no-import']).replace(os.sep, '/')
         def check(text):
             self.assertIn(f"Changed lines: {command('--diff')} (asks before applying), or {command('--dry-run', '--diff')} (no writes).", text)
         code, _, plan = self.start('--dry-run', *chosen)
@@ -88,7 +90,7 @@ class StartQuietTests(unittest.TestCase):
         self.assertRegex(plan, r'plus \d+ private workspace files \(' + re.escape(command('--dry-run', '--diff')) + r' lists them\)')
         code, _, full = self.start('--dry-run', '--diff', *chosen)
         self.assertEqual(code, 0, full)
-        self.assertIn(f'private workspace {folder.resolve()}', full)
+        self.assertIn(f'private workspace {folder.resolve().as_posix()}', full)
         self.assertEqual(self.start('--yes', *chosen)[0], 0)
         self.age_setup('.claude/rules/ai-dev-workspace.md', b'Old generated instructions.\n')
         code, _, refresh = self.start('--dry-run', *chosen)
