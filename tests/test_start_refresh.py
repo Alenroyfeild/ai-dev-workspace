@@ -13,6 +13,28 @@ class RefreshTests(unittest.TestCase):
     start = test_start.StartTests.start
     age_setup = test_start.StartTests.age_setup
 
+    def test_already_set_up_names_the_assistant_left_on_old_wiring(self):
+        self.assertEqual(self.start('--yes', '--assistants', 'claude,codex')[0], 0)
+        record = self.repo / '.ws-start.json'
+
+        def older():
+            state = json.loads(record.read_text(encoding='utf-8'))
+            record.write_text(json.dumps(dict(state, kit_version='0.4.1')), encoding='utf-8')
+
+        line = 'Not yet refreshed for this version: codex.'
+        older()
+        code, out, err = self.start('--yes', '--assistants', 'claude')
+        self.assertEqual(code, 0, out + err)
+        self.assertIn('Already set up', out)
+        self.assertIn(line + ' Run ws start without --assistants to refresh it.', out)
+        for args in (('--yes',), ('--yes', '--assistants', 'claude'), ('--yes', '--assistants', 'claude,codex')):
+            older()
+            if args != ('--yes', '--assistants', 'claude,codex'): self.assertEqual(self.start('--yes')[0], 0)
+            out = self.start(*args)[1]
+            self.assertNotIn('Not yet refreshed', out, args)
+        self.assertEqual(json.loads(record.read_text(encoding='utf-8'))['kit_version'], core.kit_meta()['version'])  # every assistant was named
+        self.assertNotIn('Not yet refreshed', self.start('--yes', '--assistants', 'claude')[1])
+
     def test_replaced_hooks_are_named_in_preview(self):
         self.start('--yes')
         target = self.repo / '.codex/hooks.json'
