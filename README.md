@@ -10,7 +10,7 @@ Saving makes no background model calls. It also helps with switching assistants 
 ```bash
 uvx --from ai-dev-workspace ws demo
 ```
-You have [pipx](https://pipx.pypa.io/stable/installation/) instead? `pipx run --spec ai-dev-workspace ws demo`. Look for “Store totals as integer cents.” and “Write the storage tests.” A fresh process reads both back, then the demo removes its workspace. No assistant starts. The download needs internet, and only the cache of uv or pipx keeps a copy. You can stop here.
+You have [pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html) instead? `pipx run --spec ai-dev-workspace ws demo`. Look for “Store totals as integer cents.” and “Write the storage tests.” A fresh process reads both back, then the demo removes its workspace. No assistant starts. The download needs internet, and only the cache of uv or pipx keeps a copy. You can stop here.
 
 ![Offline simulation, no live assistant: a decision saved under Claude Code shows up in the brief that Codex starts from (animation)](https://raw.githubusercontent.com/Alenroyfeild/ai-dev-workspace/main/docs/demo.gif)
 
