@@ -89,7 +89,10 @@ class ClientContextCapTests(unittest.TestCase):
             self.assertLessEqual(len(field), max_chars, client)
             lengths[client] = len(field)
             if max_words:
-                self.assertLessEqual(len(field.split()), max_words, f'{client}: the brief word cap is not holding')
+                bare = [line for line in field.splitlines() if not line.startswith('Done when: ')]  # that line has words of its own
+                self.assertEqual(len(field.splitlines()) - len(bare), int(rich))
+                self.assertLessEqual(len(' '.join(bare).split()), max_words, f'{client}: the brief word cap is not holding')
+                self.assertLess(len(field.split()), 280, client)  # what the docs promise
             self.assertLessEqual(len(out.get('systemMessage', '')), CAP, client)
         print(f'size={size} brief chars per client: {lengths}', file=sys.stderr)
 
