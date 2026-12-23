@@ -1753,6 +1753,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
     block = ('\n# ws:start:' + core.digest_text(str(repo))[:12] + '\n' + '\n'.join('/' + n for n in (LINK, *desired, '.claude/worktrees/')) + '\n# /ws:start\n').encode()  # Claude Code's linked worktrees live under .claude/worktrees/
     before = {n: path(repo, n).read_bytes() if path(repo, n).exists() else None for n in desired}
     print('Preview: local repo files (Git-excluded) and private workspace ' + str(root), file=sys.stderr)
+    if around := core.notes_in_git(root): print(core.notes_in_git_text(around), file=sys.stderr)
     if shared: print(f'Another worktree of this repository ({shared}) uses this workspace; this folder joins it and shares its memory.', file=sys.stderr)
     emptied = fresh and root.exists()  # a disconnected disk can leave an empty folder where saved memory was expected
     if emptied: print(f'{root} is empty: this creates a NEW memory. {EMPTY_CHECK}', file=sys.stderr)

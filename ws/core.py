@@ -6042,6 +6042,7 @@ def doctor(root=None, mcp=False):
         selftests = root / '.ws/delegate-selftests.json'
         report['delegate_selftests'] = shown_tree(json.loads(retry_file_access(selftests.read_text, encoding='utf-8'))) if selftests.exists() else {}
         report['valid'] = validate(root)['valid']
+        report['notes_in_git'] = notes_in_git(root)
         report['upgrade_due'] = upgrade_due(root)
         report['half_migrated'] = bool(cfg.get('upgrade_pending') or any(p.is_file() for p in root.rglob('*.ws-new*')))
         report['conflicted'] = [conflict_hint(t['id']) for t in task_list(root) if t['status'] == 'conflicted']
@@ -6159,6 +6160,39 @@ def check_update(force=False):
     cache.parent.mkdir(parents=True, exist_ok=True)
     cache.write_text(json.dumps({'checked': time.time(), 'result': result}), encoding='utf-8')
     return result
+
+
+def notes_in_git(folder):
+    """The Git repository around this private folder whose `git add -A` would take the notes along, or None.
+
+    A home folder kept in Git is the usual case. A repository of the notes' own is fine, and so is any ignore rule that covers them."""
+    folder = start = Path(folder)
+    while not start.is_dir() and start != start.parent: start = start.parent
+    try:
+        found = _git(start, 'rev-parse', '--show-toplevel', '--show-prefix')
+        lines = found.stdout.split('\n')
+        if found.returncode or len(lines) != 3 or not lines[0]: return None
+        top, inside = lines[0], (lines[1] + folder.relative_to(start).as_posix()).rstrip('/')
+        inside = inside.removesuffix('/.')
+        if inside in ('', '.'): return None  # the notes have a repository of their own
+        tracked = bool(_git(top, '--literal-pathspecs', 'ls-files', '--', inside).stdout)
+        ignored = _git(top, 'check-ignore', '--', inside + '/workspace.json', inside + '/note.md')  # a rule for *.json alone does not cover the notes
+        if not tracked and (ignored.returncode not in (0, 1) or len(ignored.stdout.splitlines()) == 2): return None
+        exclude = _git(top, 'rev-parse', '--git-path', 'info/exclude').stdout.rstrip('\n')
+    except (OSError, subprocess.SubprocessError):
+        return None
+    parts = inside.split('/')
+    if '.ai-dev-workspace' in parts: parts = parts[:parts.index('.ai-dev-workspace') + 1]  # one line for all repos
+    return dict(repository=str(Path(top)), exclude=str(Path(top) / exclude), line='/' + re.sub(r'([\\*?\[])', r'\\\1', '/'.join(parts)) + '/', folder=inside, tracked=tracked)
+
+
+def notes_in_git_text(found):
+    """What it means and the one line that helps; ws itself changes nothing in that repository."""
+    line = f"add this line to {found['exclude']} (ws changes nothing there):\n  {found['line']}"
+    if found['tracked']:
+        return (f"The Git repository {found['repository']} already tracks files of this private workspace. If that is not on purpose, "
+                f"run `git -C \"{found['repository']}\" rm -r --cached -- \"{found['folder']}\"` (the files stay on disk, older commits keep their copy) and {line}")
+    return f"The private workspace lies inside another Git repository: {found['repository']}. Its next `git add -A` would take your notes along. To keep them out, {line}"
 
 
 def one_time_copy(prefix=None):

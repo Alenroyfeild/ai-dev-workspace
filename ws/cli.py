@@ -207,6 +207,8 @@ def doctor_verdict(report):
             return 'Needs attention: repo hook command is malformed. Next: edit it by hand in that repo.'
         return 'Needs attention: repo hooks point to something missing. Next: run ws start again in that repo.'
     if report.get('unwired_hooks'): return 'Needs attention: a repo hook file is not wired (' + report['unwired_hooks'][0]['file'] + '). Next: inspect the local hook file; see the repo guidance below.'
+    around = report.get('notes_in_git')
+    if around and not around['tracked']: return f"Needs attention: your private notes lie inside another Git repository ({around['repository']}). Next: add the line {around['line']} to {around['exclude']}."
     if not connected: return 'Needs attention: no assistant connected. Next: run ws start in your repo, or ws connect claude.'
     settings = report.get('claude_settings', {})
     if settings.get('attention') and claude_connected(report):
@@ -221,6 +223,9 @@ def text_doctor(report):
     lines = [doctor_verdict(report), f"Core: Python 3 {'available' if core.get('python3') else 'missing'}, Git {'available' if core.get('git') else 'missing'}"]
     if report.get('workspace'):
         lines.append(f"Workspace: {report['workspace']} ({'valid' if report.get('valid') else 'invalid'})")
+    if report.get('notes_in_git'):
+        from .core import notes_in_git_text
+        lines.append(notes_in_git_text(report['notes_in_git']))
     if report.get('team_workspace'):
         pulls = 'enabled (read-only)' if report['team_workspace'].get('auto_pull') is True else 'off (consent required)'
         lines.append('Team privacy: ' + report['team_workspace']['privacy'] + '; automatic pulls ' + pulls)

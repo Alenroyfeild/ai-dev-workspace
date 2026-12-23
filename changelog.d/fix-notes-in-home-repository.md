@@ -1,0 +1,1 @@
+Fixed: when the private workspace lies inside another Git repository, such as a home folder kept in Git, `ws start` says so before it writes and names the line that keeps your notes out of it; `ws doctor` says it for a setup that exists. ws changes nothing in that repository.
