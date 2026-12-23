@@ -1,0 +1,1 @@
+Added: `ws needs-you` and `ws recap` say when the last `ws check` of a task is older than the code, failed, or cannot be compared, also for a branch that is not open; a task in review that is finished and waits for nothing is named in one line instead of being listed.

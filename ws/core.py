@@ -3748,6 +3748,15 @@ FINGERPRINT_REASONS = ('git error', 'unmerged file', 'nested repo or submodule',
                        'changed while reading', 'too large', 'unsupported file type', 'file I/O error')
 
 
+def own_names(root, top):
+    """The workspace's own files inside the checkout at top, as Git names; they are not code that a check tested."""
+    names = []
+    for path in [vault(root), *(Path(root) / n for n in NATIVE_FILES)]:
+        try: names.append(os.fsencode(Path(os.path.realpath(path)).relative_to(os.path.realpath(top)).as_posix()))
+        except ValueError: pass
+    return names
+
+
 def tree_fingerprint(root, repo, budget=4, why=None):
     """Versioned snapshot of raw visible file bytes; never stage files or write Git objects.
 
@@ -3764,10 +3773,7 @@ def tree_fingerprint(root, repo, budget=4, why=None):
             top = Path(_git_out(repo, 'rev-parse', '--show-toplevel', env=env))
         except OSError:
             return unknown('git error')
-        skip = []
-        for path in [vault(root), *(Path(root) / n for n in NATIVE_FILES)]:
-            try: skip.append(os.fsencode(Path(os.path.realpath(path)).relative_to(os.path.realpath(top)).as_posix()))
-            except ValueError: pass
+        skip = own_names(root, top)
         def inventory(*args):
             left = deadline - time.monotonic()
             if left <= 0:
@@ -6384,9 +6390,10 @@ def recap(root, since='7d'):
             raise WsError('Use --since 7d (days) or a valid YYYY-MM-DD date.') from None
     else:
         raise WsError('Use --since 7d (days) or --since YYYY-MM-DD.')
-    tasks = []
+    from .check_age import CheckAge
+    tasks, check_age = [], CheckAge(root)
     for item in task_list(root):
-        record = task_read(root, item['id'], ['Handoff', 'Failures', 'Do not redo'])
+        record = task_read(root, item['id'], ['Handoff', 'Failures', 'Do not redo', 'Evidence'])
         updated = str(record.get('meta', {}).get('updated', ''))[:10]
         if updated < cutoff: continue
         # Captured blocks (also unterminated ones) are unverified guesses; placeholders and bullets are dropped as in pr_notes.
@@ -6398,6 +6405,7 @@ def recap(root, since='7d'):
                       'decisions': [l.strip()[9:].strip() for l in handoff.splitlines() if l.strip().startswith('Decision:')],
                       'rejected': rejected[:3], 'rejected_more': max(0, len(rejected) - 3),  # a summary: the task holds the rest
                       'next': '' if item['status'] == 'done' else (item['next'].splitlines() or [''])[0],  # first line, before cleaning joins lines
+                      'check': check_age(item['id'], record['sections']['Evidence'], item['branch'], item['status'] == 'done'),
                       **({'format_warning': item['format_warning']} if 'format_warning' in item else {})})
     rank = {s: i for i, s in enumerate(RECAP_ORDER)}
     tasks.sort(key=lambda t: t['updated'], reverse=True)  # newest first within each status group
@@ -6433,6 +6441,7 @@ def recap(root, since='7d'):
         lines += [f'  - Decision: {d}' for d in t['decisions']]
         lines += [f'  - Rejected: {r}' for r in t['rejected']]
         if t['rejected_more']: lines.append(f"  - (+{t['rejected_more']} more)")
+        if t['check']: lines.append(f"  - {t['check']}")
         if t['next']: lines.append(f"  - Next: {t['next']}")
     if not tasks: lines.append('- No task changes in this period.')
     if team or status:

@@ -3,8 +3,10 @@ import json
 from pathlib import Path
 
 from . import core, workers
+from .check_age import CheckAge
 
 LIMIT = 200  # characters of saved text per item, so the list stays short
+FINISHED = ('done', 'finished', 'complete', 'completed', 'nothing', 'nothing left', 'nothing left to do', 'none')  # the whole next step
 
 
 def _clip(text):
@@ -39,39 +41,49 @@ def _worker_verb(run):
 
 
 def items(root):
-    """Everything waiting on a person, oldest kind of wait first. Reads only; never changes task memory."""
-    found = []
+    """Everything waiting on a person, oldest kind of wait first. Reads only; never changes task memory.
+
+    A task in review whose whole next step says that it is finished is only named, unless something about it is open."""
+    found, finished, check_age = [], [], CheckAge(root)
     for task in core.task_list(root):
         status, task_id = task['status'], task['id']
         if status == 'conflicted':
             found.append(dict(kind='conflict', id=task_id, title=task['title'], detail=core.conflict_hint(task_id),
                               command=f'ws task show {task_id}'))
         elif status in ('review', 'blocked'):
-            try: sections = core.task_read(root, task_id, ['Next action', 'Blockers'])['sections']
+            try: sections = core.task_read(root, task_id, ['Next action', 'Blockers', 'Evidence', 'Acceptance criteria'])['sections']
             except core.WsError: sections = {}
             next_action = sections.get('Next action') or task['next']
+            check = {'check': said} if (said := check_age(task_id, sections.get('Evidence', ''), task['branch'])) else {}
             if status == 'review':
+                criteria = core._criteria('## Acceptance criteria\n' + sections.get('Acceptance criteria', ''))
+                if (next_action.strip().lower().rstrip('.!') in FINISHED and not check and not _blockers(sections.get('Blockers'))
+                        and all(met for met, _ in criteria)):
+                    finished.append(dict(id=task_id, title=task['title']))
+                    continue
                 found.append(dict(kind='review', id=task_id, title=task['title'], detail=_clip(next_action),
-                                  command=f'ws task show {task_id}'))
+                                  command=f'ws task show {task_id}', **check))
             else:
                 found.append(dict(kind='blocked', id=task_id, title=task['title'], detail=_clip(_blockers(sections.get('Blockers')) or next_action),
-                                  command=f'ws task show {task_id} --section Blockers'))
+                                  command=f'ws task show {task_id} --section Blockers', **check))
     for run in _worker_runs(root):
         reason = run.get('reason') or ''
         verb = _worker_verb(run)
         found.append(dict(kind='worker', id=run['id'], title=f"Worker run for {run.get('task', '?')}",
                           detail=_clip(reason or f"{len(run.get('changed') or [])} changed files"),
                           command=f"ws worker {verb} {run['id']}", action=verb))
-    return {'count': len(found), 'items': found}
+    return {'count': len(found), 'items': found, **({'finished': finished} if finished else {})}
 
 
 def text(report):
-    if not report['items']: return 'Nothing needs you.'
+    finished = ['Finished and waiting for nothing: ' + ', '.join(f"{t['id']} {t['title']}" for t in report['finished'])] if report.get('finished') else []
+    if not report['items']: return '\n'.join(['Nothing needs you.', *finished])
     labels = {'conflict': 'Conflict', 'review': 'Review', 'blocked': 'Blocked', 'worker': 'Worker review'}
     worker_labels = {'discard': 'Worker blocked', 'accept': 'Worker approved'}
     lines = [f"Needs you: {report['count']}"]
     for item in report['items']:
         lines.append(f"- {worker_labels.get(item.get('action')) or labels[item['kind']]}: {item['id']} {item['title']}")
         if item['detail']: lines.append(f"  {item['detail']}")
+        if item.get('check'): lines.append(f"  {item['check']}")
         lines.append(f"  Next: {item['command']}")
-    return '\n'.join(lines)
+    return '\n'.join(lines + finished)
