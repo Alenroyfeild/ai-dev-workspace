@@ -142,8 +142,8 @@ class CliPolishTests(unittest.TestCase):
         lines = readme.splitlines()
         self.assertLessEqual(len(lines), 180)
         first_12 = '\n'.join(lines[:12])
-        self.assertIn('**Lost a decision or your next step after compaction or a new session?** Save it once with `ws`: the next session '
-                      'on that Git branch starts with it, and with what not to retry. Local Markdown, for Claude Code and Codex.', first_12)
+        self.assertIn('**Lost a decision or your next step after compaction or a new session?** Save it once with `ws`: a new session '
+                      'on that Git branch can start with it, and with what not to retry. If it does not, `ws brief` shows it. Local Markdown, for Claude Code and Codex.', first_12)
         self.assertIn('## Quick start', first_12)
         self.assertIn('<!-- Demo GIF -->', readme)
         sections = ('## Quick start', '## The 5 commands', '## Results', '## Compatibility', '## Example', '## Features',

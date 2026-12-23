@@ -1,4 +1,4 @@
-# Your first handoff in 5 minutes
+# Your first handoff
 
 Already installed and finished the offline demo? Continue at [Make a demo repo](#make-a-demo-repo). Otherwise install and run the offline demo first. Then save one decision, next step and dead end in a throwaway repo, and verify a fresh assistant session recovers them. If automatic recovery does not happen, use the manual fallback. No real project is needed.
 

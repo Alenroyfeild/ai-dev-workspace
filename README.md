@@ -1,5 +1,5 @@
 # AI Dev Workspace
-**Lost a decision or your next step after compaction or a new session?** Save it once with `ws`: the next session on that Git branch starts with it, and with what not to retry. Local Markdown, for Claude Code and Codex.
+**Lost a decision or your next step after compaction or a new session?** Save it once with `ws`: a new session on that Git branch can start with it, and with what not to retry. If it does not, `ws brief` shows it. Local Markdown, for Claude Code and Codex.
 
 Saving makes no background model calls. It also helps with switching assistants and usage limits. If native resume or a maintained `HANDOFF.md` already works for you, keep doing that. [Compare options](#compared-with).
 
@@ -10,12 +10,12 @@ Saving makes no background model calls. It also helps with switching assistants 
 ```bash
 pipx install ai-dev-workspace
 ```
-`command not found: ws`? Run `pipx ensurepath` (uv: `uv tool update-shell`) and open a new terminal. Put your own path below; any folder of the repository works. `ws start` lists the files it will write for Claude Code and Codex and asks; Enter declines. Only one of them? Add `--assistants claude` or `--assistants codex`. The files stay out of your commits. The hooks also read local session transcripts, even with `--no-import`, and your assistant's provider receives the brief ([privacy](#privacy--safety)). If the path is wrong or setup fails, stop.
+`command not found: ws`? Run `pipx ensurepath` (uv: `uv tool update-shell`) and open a new terminal. Put your own path below; any folder of the repository works. `ws start` lists the files it will write in your repository for Claude Code and Codex, counts those in the private folder, and asks; Enter declines. Only one of them? Add `--assistants claude` or `--assistants codex`. The files stay out of your commits. The hooks also read local session transcripts, even with `--no-import`, and your assistant's provider receives the brief ([privacy](#privacy--safety)). If the path is wrong or setup fails, stop.
 ```bash
 cd path/to/your/repository &&
 ws start
 ```
-**2. Save where you stop.** Only after setup confirms the intended repository, type this yourself (a chat that is already open may not be carried over): a decision you made, and in `--next` where you stopped and what comes next. `ws brief` shows what the next session gets:
+**2. Save where you stop.** Only after setup confirms the intended repository, type this yourself (a chat that is already open may not be carried over): a decision you made, and in `--next` where you stopped and what comes next. `ws brief` shows what is saved for the next session:
 ```bash
 ws remember "<your actual decision>" &&
 ws checkpoint --status in_progress --next "<your actual next step>" && ws brief
@@ -29,7 +29,7 @@ uvx --from ai-dev-workspace ws demo
 ![Offline simulation, no live assistant: a decision saved under Claude Code shows up in the brief that Codex starts from (animation)](https://raw.githubusercontent.com/Alenroyfeild/ai-dev-workspace/main/docs/demo.gif)
 
 `ws start --dry-run` only shows the plan, `--no-import` leaves your existing memory files alone, `WS_OFFLINE=1` stops the network checks.
-More: [5-minute tutorial](docs/TUTORIAL.md) · [CLI commands](docs/COMMANDS.md) · [Advanced usage](docs/ADVANCED.md).
+More: [Tutorial](docs/TUTORIAL.md) · [CLI commands](docs/COMMANDS.md) · [Advanced usage](docs/ADVANCED.md).
 
 ## The 5 commands
 
@@ -53,7 +53,7 @@ Method, costs and limits: [handoff vs plain Markdown](docs/MEASUREMENTS.md#hando
 | Claude Code | supported, tested live on macOS | CI-tested; [live sessions](docs/MEASUREMENTS.md#claude-and-cross-assistant-runs-2026-10-09) |
 | Codex | supported, tested live on macOS | CI-tested; [live sessions](docs/MEASUREMENTS.md#claude-and-cross-assistant-runs-2026-10-09) |
 
-Cursor, Copilot (VS Code), Gemini CLI and Antigravity are fixture-tested: CI checks the hook and config files `ws` writes for them, but no live session is on record yet. Linux and Windows: CI only. Tried one of them? Tell us through [How did it go?](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml), even when it worked. Details: [Experimental features](docs/EXPERIMENTAL.md) and [client verification](docs/CLIENT-VERIFICATION.md).
+Cursor, Copilot (older Local sessions in VS Code), Gemini CLI (company licenses and paid API keys) and Antigravity are fixture-tested: CI checks the hook and config files `ws` writes for them, but no live session is on record yet. Linux and Windows: CI only. Tried one of them? Tell us through [How did it go?](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml), even when it worked. Details: [Experimental features](docs/EXPERIMENTAL.md) and [client verification](docs/CLIENT-VERIFICATION.md).
 
 Other installs: [Setup guide](docs/SETUP.md).
 
@@ -117,7 +117,7 @@ Not available yet: one plugin manifest shared by all assistants (PLG3) and an MC
 
 ## Documentation
 
-- **Start:** [5-minute tutorial](docs/TUTORIAL.md) · [Setup guide](docs/SETUP.md) · [Demo walkthrough](docs/DEMO.md) · [Cross-client guide](docs/guides/share-memory-claude-code-codex.md)
+- **Start:** [Tutorial](docs/TUTORIAL.md) · [Setup guide](docs/SETUP.md) · [Demo walkthrough](docs/DEMO.md) · [Cross-client guide](docs/guides/share-memory-claude-code-codex.md)
 - **Use:** [CLI commands](docs/COMMANDS.md) · [Packs catalog](docs/PACKS.md) · [Skills distribution](docs/SKILLS.md) · [MCP server](docs/MCP.md) · [Advanced usage](docs/ADVANCED.md)
 - **Guides:** [Keep decisions without background AI](docs/guides/keep-decisions-without-background-ai.md) · [Stop retrying dead ends](docs/guides/stop-retrying-failed-approaches.md) · [Keep the next step through compaction](docs/guides/keep-the-next-step-through-compaction.md) · [Ten habits for clear briefs](docs/guides/get-better-results-with-fewer-tokens.md)
 - **Reference:** [Overview](docs/OVERVIEW.md) · [Architecture](docs/ARCHITECTURE.md) · [Benchmark measurements](docs/MEASUREMENTS.md) · [Client verification](docs/CLIENT-VERIFICATION.md) · [Windows support](docs/WINDOWS.md) · [Roadmap](docs/ROADMAP.md)
