@@ -763,7 +763,7 @@ class StartTests(unittest.TestCase):
         subprocess.run(['git', 'checkout', '-q', '--detach'], check=True)
         self.assertEqual(self.start('--yes')[0], 2); self.assertFalse((self.repo / '.ws-start.json').exists())
         subprocess.run(['git', 'checkout', '-q', 'feature/synthetic'], check=True)
-        (self.repo / '.mcp.json').write_text('{}'); subprocess.run(['git', 'add', '.mcp.json'], check=True)
+        (self.repo / '.claude').mkdir(); (self.repo / '.claude/settings.local.json').write_text('{}'); subprocess.run(['git', 'add', '-f', '.claude/settings.local.json'], check=True)
         self.assertEqual(self.start('--yes')[0], 2); self.assertFalse((self.repo / '.ws-start.json').exists())
         self.assertFalse((self.home / '.ai-dev-workspace').exists())
         workspace = self.home / '.ai-dev-workspace/repo'; core.init(workspace, 'other', clients=[])

@@ -27,28 +27,29 @@ class FirstUseTests(unittest.TestCase):
         return shlex.split(err.strip().splitlines()[-1])[2:]
 
     def test_tracked_claude_file_names_claude_and_a_selection_that_works(self):
-        for name in ('.mcp.json', '.claude/settings.local.json'):
-            with self.subTest(name):
-                self.commit(name, '{}\n')
+        for others in ((), ('.mcp.json',)):  # a tool file of the team beside it changes nothing: it is left out by itself
+            with self.subTest(others):
+                name = '.claude/settings.local.json'
+                for file in (name, *others): self.commit(file, '{}\n')
                 code, _, err = self.start('--yes', '--no-import')
                 self.assertEqual(code, 2, err)
                 self.assertIn(name + ' (written for Claude)', err)
                 self.assertNotIn('--help', err)
                 self.assertEqual(self.printed(err), ['--assistants', 'codex', '--no-import'])
                 self.start_ok('--yes', *self.printed(err))
-                self.assertEqual((self.repo / name).read_text(), '{}\n')
+                for file in (name, *others): self.assertEqual((self.repo / file).read_text(), '{}\n')
                 self.start_ok('--undo', '--yes')
-                subprocess.run(['git', 'rm', '-qf', name], check=True)
+                subprocess.run(['git', 'rm', '-qf', name, *others], check=True)
 
     def test_tracked_file_offers_no_selection_when_none_avoids_it(self):
-        self.commit('.mcp.json', '{}\n')
+        self.commit('.claude/settings.local.json', '{}\n')
         code, _, err = self.start('--yes', '--assistants', 'claude')
         self.assertEqual(code, 2, err)
         self.assertIn('untrack', err)
         self.assertNotIn('--assistants', err)
 
     def test_tracked_file_in_a_second_worktree_keeps_the_shared_memory(self):
-        self.commit('.mcp.json', '{}\n')
+        self.commit('.claude/settings.local.json', '{}\n')
         subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid', 'commit', '-qm', 'mcp'], check=True)
         self.start_ok('--yes', '--assistants', 'codex')
         shared = core.find_root(self.repo)

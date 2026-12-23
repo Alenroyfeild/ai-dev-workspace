@@ -1299,7 +1299,8 @@ def client_connected(root, client, global_only=False):
         try: state = repo.load(checkout); files = state['files']
         except (OSError, ValueError, WsError): continue
         if state.get('plugin') is True: return True  # Claude Code plugin mode: the plugin brings the MCP server
-        if {'.mcp.json', '.claude/settings.local.json'} <= set(files) and has_entry(checkout / '.mcp.json'): return True
+        if '.claude/settings.local.json' not in files: continue
+        if '.mcp.json' in files and has_entry(checkout / '.mcp.json') or '.mcp.json' in (state.get('left_out') or []): return True  # left out: in Git
     return False
 
 

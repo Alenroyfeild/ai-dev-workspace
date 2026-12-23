@@ -1,0 +1,1 @@
+Fixed: `ws start` no longer stops when your team keeps `.mcp.json` (or `.cursor/mcp.json`, `.vscode/mcp.json`, `.agents/mcp_config.json`) in Git. It leaves that file as it is, says so, and sets up the notes, the hooks and the rules; only the ws tools (MCP) of that assistant are left out. Before, it wrote nothing and advised a setup without the assistant.

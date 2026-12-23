@@ -40,10 +40,11 @@ class Hunt2RepoTests(unittest.TestCase):
 
     def test_start_from_subdirectory_refuses_tracked_files_like_the_root(self):
         self.mcp = b'{"mcpServers": {"mine": {"command": "x"}}}\n'
-        (self.repo / '.mcp.json').write_bytes(self.mcp); self.git('add', '.mcp.json')
+        (self.repo / '.mcp.json').write_bytes(self.mcp); self.git('add', '.mcp.json')  # left out by itself; the file with the hooks stops the setup
+        (self.repo / '.claude').mkdir(); (self.repo / '.claude/settings.local.json').write_text('{}\n'); self.git('add', '-f', '.claude/settings.local.json')
         os.chdir(self.repo / 'pkg')
         code, _, err = self.ws('start', '--yes')
-        self.assertEqual(code, 2); self.assertIn('tracked', err)
+        self.assertEqual(code, 2); self.assertIn('tracked local files: .claude/settings.local.json', err)
         self.assertEqual((self.repo / '.mcp.json').read_bytes(), self.mcp)
         self.assertFalse((self.repo / '.ws-start.json').exists())
 

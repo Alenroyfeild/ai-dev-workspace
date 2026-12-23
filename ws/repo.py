@@ -461,7 +461,7 @@ def repair_plan(repo, root, state, clients, hint):
         elif data == old or hashlib.sha256(data).hexdigest() == entry['sha']: return old
         if name not in stops: stops.append(name)
         return data
-    desired = render(repo, root, clients, restored, claude_plugin_enabled(repo))
+    desired = render(repo, root, clients, restored, claude_plugin_enabled(repo), state['files'])
     if 'codex' in clients and not core.client_connected(root, 'codex', global_only=True) and restored('.codex/config.toml') is None:
         desired['.codex/config.toml'] = core.codex_mcp_config(root).encode()
     print('Plan:', file=sys.stderr)
@@ -1135,9 +1135,30 @@ def hook_file_report(root, only=None):
     return found
 
 
-def render(repo, root, clients, prior, plugin=False):
-    """Repo wiring for this kit, built on each file's bytes from before ws (prior(name) -> bytes or None)."""
-    instructions = repo_instructions(root)
+TOOL_FILES = tuple(name for name, _ in core.MCP_LOCATIONS.values() if name not in HOOK_FILES)  # hold the tool server and nothing else of ws
+
+
+def _in_git(repo, names):
+    """Those of the names that Git tracks."""
+    if not names: return set()
+    return set(subprocess.check_output(['git', '-C', str(repo), 'ls-files', '-z', '--', *names], encoding='utf-8', errors='replace').split('\0')) & set(names)
+
+
+def left_out(repo, clients, plugin, recorded=()):
+    """{file: client} of the tool server files that a team keeps in Git. ws never wrote them, does not edit them, and sets up the rest."""
+    names = {core.MCP_LOCATIONS['vscode' if c == 'copilot' else c][0]: c for c in clients if c != 'codex' and not (plugin and c == 'claude')}
+    tracked = _in_git(repo, [n for n in names if n in TOOL_FILES and n not in recorded])
+    return {name: client for name, client in names.items() if name in tracked}
+
+
+def _say_left_out(left):
+    if left: print(f'Left out, because ws does not edit files that are in Git: {", ".join(left)}. {" and ".join(c.title() for c in left.values())} '
+                   f'{"gets" if len(left) == 1 else "get"} no ws tools (MCP) from this setup; the saved notes, the hooks and the `ws` commands work without them.', file=sys.stderr)
+
+
+def render(repo, root, clients, prior, plugin=False, recorded=()):
+    """Repo wiring for this kit, built on each file's bytes from before ws (prior(name) -> bytes or None); `recorded`: files ws wrote before."""
+    instructions = repo_instructions(root); left = left_out(repo, clients, plugin, recorded)
     desired = {}
     # A rules file leaves AGENTS.md loading alone; Codex has no such file, so its SessionStart hook carries the instructions.
     if 'claude' in clients and not off_limits(repo, CLAUDE_RULE):
@@ -1161,6 +1182,7 @@ def render(repo, root, clients, prior, plugin=False):
     for client in clients:
         if client == 'codex' or plugin and client == 'claude': continue  # the plugin brings the MCP server
         name, key = core.MCP_LOCATIONS['vscode' if client == 'copilot' else client]
+        if name in left: continue
         data = _json(desired[name] if name in desired else prior(name) or b'{}', name)
         if not isinstance(data, dict) or not isinstance(data.get(key, {}), dict): raise core.WsError('Invalid MCP settings: ' + name)
         servers = data.setdefault(key, {})
@@ -1487,7 +1509,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
     off = bool(state.get('plugin')) and not plugin  # the plugin was switched off since ws start: its Claude files must come back
     hint = ' The Claude plugin is no longer enabled, so ws must restore its Claude hooks and MCP entry: enable the plugin again, or move your file aside and rerun ws start. If you need to undo and reconnect, use these commands:\n' + reconnect_text(repo, state)
     clients = selected if selected is not None else state.get('assistants', ['claude', 'codex'])
-    try: desired = render(repo, root, clients, before, plugin)
+    try: desired = render(repo, root, clients, before, plugin, state['files'])
     except core.WsError as exc: raise core.WsError(str(exc) + (hint if off else ''))
     def merged(name):
         """The merge for a JSON file, rebuilt from its bytes now if it changed while the preview was open (a user edit is kept)."""
@@ -1495,7 +1517,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
             raw = path(repo, name).read_bytes() if path(repo, name).exists() else None
             if raw == basis.get(name): return desired[name]
             if raw is not None and stripped(name, raw) is None: break
-            basis.clear(); desired.update(render(repo, root, clients, before, plugin))
+            basis.clear(); desired.update(render(repo, root, clients, before, plugin, state['files']))
         raise core.WsError('Local file changed during confirmation; rerun ws start: ' + name)
     codex = state['files'].get('.codex/config.toml')
     if codex and 'codex' in clients:
@@ -1509,6 +1531,12 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
     gone = [n for n in WITHOUT_PLUGIN if 'claude' in clients and n in state['files'] and n not in desired and n not in keep]
     gone += [n for n in (codex_rules.NAME,) if 'codex' in clients and n in state['files'] and n not in desired and n not in keep]  # guards pack removed
     gone += [n for n, client in RETIRED.items() if client in clients and n in state['files'] and n not in keep and not off_limits(repo, n)]
+    told = state.get('left_out') or []  # what the first setup or an earlier refresh said already
+    _say_left_out({name: client for name, client in left_out(repo, clients, plugin, state['files']).items() if name not in told})
+    for name in sorted(_in_git(repo, [n for n in (*changes, *gone) if n in TOOL_FILES])):  # committed since ws wrote it: the rest goes on
+        gone = [n for n in gone if n != name]
+        print(f'Left out, because ws does not edit files that are in Git: {name}. ' + ('Its ai-dev-workspace entry is out of date; it should be: ' + json.dumps(core.mcp_command(root))
+              if changes.pop(name, None) is not None else 'Its ai-dev-workspace entry is no longer needed; take it out by hand.'), file=sys.stderr)
     for name in keep:
         if name not in current: print('Kept your edits, not refreshed: ' + str(repo / name), file=sys.stderr)
         if name in RETIRED and path(repo, name).is_file():
@@ -1573,6 +1601,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
     if covered and not set(keep) - set(current): state['kit_version'] = core.kit_meta()['version']
     if covered and not {*HOOK_FILES, '.mcp.json'} & set(keep): state['hook_packs'] = hook_packs(root); state['plugin'] = plugin
     if claude_dir(): state['claude_config_dir'] = claude_dir()  # kept when a later shell lacks CLAUDE_CONFIG_DIR
+    if covered: state['left_out'] = sorted(left_out(repo, clients, plugin, state['files']))
     core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
     return sorted({*changes, *gone})
 
@@ -1955,6 +1984,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
     if set(desired) & set(HOOK_FILES):
         print('Once approved in the assistant, the hooks run by themselves. Before compaction and at stop they read the local session transcript, to save '
               'what sounds like a decision, marked unverified (also with --no-import). What a brief shows goes to the provider of your assistant.', file=sys.stderr)
+    left = left_out(repo, clients, plugin); _say_left_out(left)
     if 'copilot' in clients: print('Copilot instructions are normally shared; these stay private for local VS Code. Cloud agents require a committed copy; ask before sharing.', file=sys.stderr)
     quiet = not diff
     if quiet: print(f'  {LINK}: the record of this setup', file=sys.stderr)
@@ -2001,7 +2031,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
     owned = {n: dict(before=base64.b64encode(data).decode() if data is not None else None, sha=hashlib.sha256(data or b'').hexdigest()) for n, data in before.items()}
     directories = {p.relative_to(repo).as_posix() for n in desired for p in (repo / n).parents if repo in p.parents and not p.exists()}
     if leftover != previous_exclude: core.atomic_write(exclude, leftover); previous_exclude = leftover
-    state = dict(kit_version=core.kit_meta()['version'], hook_packs=hook_packs(root), plugin=plugin, claude_config_dir=claude_dir(), codex_status='connected' if '.codex/config.toml' in desired else 'connected via global config' if core.client_connected(root, 'codex', global_only=True) else 'manual step pending', workspace=str(root), files=owned, import_memory=not no_import, complete=False, exclude_previous='', exclude_before=base64.b64encode(previous_exclude).decode(), assistants=clients, repo=str(repo), directories=sorted(directories, key=lambda n: n.count('/'), reverse=True), exclude=str(exclude), exclude_block=base64.b64encode(block).decode())
+    state = dict(kit_version=core.kit_meta()['version'], hook_packs=hook_packs(root), plugin=plugin, claude_config_dir=claude_dir(), codex_status='connected' if '.codex/config.toml' in desired else 'connected via global config' if core.client_connected(root, 'codex', global_only=True) else 'manual step pending', workspace=str(root), files=owned, left_out=sorted(left), import_memory=not no_import, complete=False, exclude_previous='', exclude_before=base64.b64encode(previous_exclude).decode(), assistants=clients, repo=str(repo), directories=sorted(directories, key=lambda n: n.count('/'), reverse=True), exclude=str(exclude), exclude_block=base64.b64encode(block).decode())
     if shared:  # list this checkout, after confirmation, if the other one still vouches for it
         if (root, shared) not in core.repository_setups(repo)[0]: raise core.WsError('The other worktree setup changed during setup; review it before retrying ws start.')
         with core.lock(root):

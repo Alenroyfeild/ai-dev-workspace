@@ -16,9 +16,12 @@ exists. ws changes nothing in that repository.
 
 Claude gets .claude/rules/ai-dev-workspace.md, settings.local.json and a project
 .mcp.json; Codex gets project hooks. Git's local info/exclude keeps all repo
-additions private. Setup stops if a target file is tracked or is a symlink. Only the
-instruction files are skipped instead, with a message: the Claude rules file, and an
-old CLAUDE.local.md or AGENTS.override.md. Without the rules file, Claude gets the
+additions private. Setup stops if a target file is tracked or is a symlink, with two
+exceptions. A tracked .mcp.json, .cursor/mcp.json, .vscode/mcp.json or
+.agents/mcp_config.json stays as it is and is left out, with a message: that assistant
+gets no ws tools (MCP) from this setup, and the notes, the hooks and the `ws` commands
+work without them. The instruction files are skipped with a message too: the Claude
+rules file, and an old CLAUDE.local.md or AGENTS.override.md. Without the rules file, Claude gets the
 rules from the session-start hook.
 
 Your AGENTS.md keeps loading as before: ws writes no CLAUDE.local.md or
