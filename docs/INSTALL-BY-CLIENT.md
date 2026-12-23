@@ -1,10 +1,12 @@
 # Install AI Dev Workspace for your assistant
 
-**Start with the offline demo.** On macOS or Linux, with Python 3.9+, Git and [pipx](https://pipx.pypa.io/stable/installation/):
+**Start with the offline demo.** On macOS or Linux, with Python 3.9+, Git and [uv](https://docs.astral.sh/uv/getting-started/installation/); it installs nothing:
 
 ```bash
-pipx install ai-dev-workspace && ws demo
+uvx --from ai-dev-workspace ws demo
 ```
+
+You have [pipx](https://pipx.pypa.io/stable/installation/) instead? `pipx run --spec ai-dev-workspace ws demo`.
 
 Already installed? Run `ws demo`. Installation needs internet; the demo runs offline without opening an assistant. For other systems or install methods, see [Setup](SETUP.md). When ready, use the [throwaway repo exercise](TUTORIAL.md#1-install-and-make-a-demo-repo) and review the setup preview before approving it. The `ws` CLI and per-repo setup are still required for a real handoff. A marketplace listing, plugin installation, hook approval, and a successful fresh-session handoff are four different things.
 
