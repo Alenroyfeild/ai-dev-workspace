@@ -235,12 +235,14 @@ class ForeignTaskNoteTests(Base):
         self.assertNotIn(b'Zeta', self.record())
 
     def test_long_record_keeps_its_lines_inside_the_limits(self):
-        self.listed(self.a, self.a.with_name('gone'))  # z looks like the moved one: still picked there, with the note
+        self.listed(self.a, self.a.with_name('gone'))  # z looks like the moved one
         (self.z / '.ws-start.json').write_text(json.dumps({'workspace': str(self.root)}))
         words = ' '.join(f'w{i:02d}' for i in range(40))
         core.checkpoint(self.root, 'FT-1', 'in_progress', 'Alpha next step ' + words[:200],
                         notes={'Blockers': 'Alpha blocker ' + words[:100], 'Do not redo': 'Alpha dead end', 'Objective': words,
                                'Evidence': '- Check passed (exit 0): true at 0000000 on 2026-12-15T10:00:00Z'})
+        # No longer picked in z (test_unknown_branch); this test is about the lines and the limits when the note is there.
+        picked = mock.patch.object(core._Elsewhere, '__call__', return_value=False); picked.start(); self.addCleanup(picked.stop)
         for form, decisions in (('short', 1), ('long', 8)):
             for n in range(decisions): core.remember(self.root, f'{form} rule {n}: {words}', 'FT-1')
             os.chdir(self.z)

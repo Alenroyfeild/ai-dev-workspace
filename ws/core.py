@@ -2305,6 +2305,7 @@ def claimed_task_id(root, task_id=None, how='pass --task <id>'):
     if not task_id:
         if hint := unlisted_hint(root, how): raise WsError(hint)
         several = _local_claims_here(root)
+        if not several and (hint := unread_hint(root, how)): raise WsError(hint)
         if len(several) > 1:
             raise WsError(f'No single claimed task: this branch has {len(several)} claimed tasks ({", ".join(several[:5])}); choose one ({how}).')
         raise WsError(f'No single claimed task. Run {NEW_TASK_STEP}, then `ws claim <id>` (or {how}).')
@@ -3198,6 +3199,7 @@ def unlisted_hint(root, how=''):
         ids = ', '.join(_claimed_of_repository(root, folder)[:5]) or 'none'
         return (f'HEAD is detached in {folder}, {UNPICKED}. Claimed tasks of this repository: {ids}. '
                 f'Create a branch here (`git switch -c <name>`) and run `ws start`, or {named}: `ws resume <ID>`.')
+    if hint := unread_hint(root, how): return hint  # a task is saved for this very folder: `ws start` here is not the way out
     start = '`unset WS_ROOT`, then `ws start`' if os.environ.get('WS_ROOT') else '`ws start`'
     return UNLISTED.format(root=root, start=start, how=how and f' ({how})')
 
@@ -3244,7 +3246,7 @@ class _Elsewhere:
     repository, and in the only listed one."""
 
     def __init__(self, root):
-        self.root, self.here, self.seen, self.repos = root, None, {}, []
+        self.root, self.here, self.seen, self.repos, self.moved = root, None, {}, [], False
         foreign = unlisted_repository(root)
         if foreign:
             self.here = foreign
@@ -3257,8 +3259,9 @@ class _Elsewhere:
             here = _repository_of(checkout_top(cwd) or cwd)
             if here not in names:
                 around = [r for r in self.repos if r == cwd or r in cwd.parents]
-                if not around: return
-                here = _repository_of(max(around, key=lambda r: len(r.parts)))
+                if around: here = _repository_of(max(around, key=lambda r: len(r.parts)))
+                elif (top := checkout_top(cwd)) and _moved_here(root.resolve(), top): self.moved = True
+                else: return
             self.here = here
         except (OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError):
             return
@@ -3273,9 +3276,13 @@ class _Elsewhere:
             if repo in self.seen: return self.seen[repo]
             declared = repo_path(self.root, repo).resolve()
             if declared.is_dir():
-                self.seen[repo] = _repository_of(declared) != self.here
+                name = _repository_of(declared)
+                # From a moved repository, its own worktrees cannot be placed until they are repaired: not proven to be another one.
+                lost = self.moved and _top_of(declared) and not os.path.isfile(os.path.join(name, 'HEAD'))
+                self.seen[repo] = name != self.here and not lost
                 return self.seen[repo]
             theirs = _task_common(self.root, task_id, declared)  # a removed worktree, known per task
+            if self.moved: return os.path.isdir(theirs) and not _same_folder(theirs, self.here)  # gone as well: may be this one's old place
             if theirs: return not _same_folder(theirs, self.here)
             return not any(_repository_of(r) == self.here for r in self.repos if r in declared.parents)
         except (WsError, OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError):
@@ -3287,14 +3294,41 @@ def _other_repository(root, task_id):
     return _Elsewhere(root)(task_id)
 
 
-def _on_current_branch(root, task, elsewhere=None, meta=None):
+def _branch_instead(root):
+    """The branch to compare with when a task's own folder is gone: the one here, in the workspace's own repository
+    (moved, or at another path on this computer); '' when that is not known."""
+    here = _branch_here(root)
+    if here is None or not here.is_dir():
+        top = checkout_top(Path.cwd())
+        here = top if top and _moved_here(root.resolve(), top) else None
+    return (current_branch(here) or _read_head(here)) if here else ''
+
+
+def _read_head(folder):
+    """What the checkout's own HEAD file says when Git cannot be asked (not installed, too slow, refuses the folder): the
+    branch, a commit when detached, '' when unreadable or kept in another format."""
+    top = checkout_top(folder)
+    head = _git_file(top, 'HEAD').removeprefix('ref: refs/heads/') if top else ''
+    return '' if head == '.invalid' else head
+
+
+def _without_git(folder):
+    """A folder that is there, can be read and lies in no Git checkout: it has no branch to compare with."""
+    return folder.is_dir() and os.access(folder, os.R_OK | os.X_OK) and checkout_top(folder) is None
+
+
+def _on_current_branch(root, task, elsewhere=None, meta=None, unsure=None):
+    """Whether a task belongs to the branch checked out here. When nobody can tell, the answer is no, never yes;
+    the list `unsure` then gets the task's ID and folder, for `unread_hint`."""
     if (elsewhere or _Elsewhere(root))(task['id'], meta): return False
     if not task['branch']: return True
     try:  # cwd in another worktree of the task's repo: that checkout's branch is the one that counts
         repo = (meta if meta is not None else task_read(root, task['id'], ['Objective'])['meta']).get('repo')
         theirs = _task_common(root, task['id'], repo_path(root, repo)) if repo else ''
         if theirs and _same_dir(theirs, _common_dir(Path.cwd())):
-            return current_branch(Path.cwd()) == task['branch']
+            name = current_branch(Path.cwd()) or _read_head(Path.cwd())
+            if not name and unsure is not None: unsure.append((task['id'], repo_path(root, repo)))
+            return name == task['branch']
     except (WsError, OSError, ValueError, subprocess.SubprocessError): pass
     current = _task_git(root, task['id'], 'symbolic-ref', '--quiet', '--short', 'HEAD', meta=meta).strip()
     if not current:
@@ -3302,7 +3336,45 @@ def _on_current_branch(root, task, elsewhere=None, meta=None):
             repo = (meta if meta is not None else task_read(root, task['id'], ['Objective'])['meta']).get('repo')
             current = _recorded_branch(repo_path(root, repo)) if repo else ''
         except (WsError, OSError, ValueError): current = ''
-    return current == task['branch'] if current else not _task_git(root, task['id'], 'rev-parse', '--is-inside-work-tree', meta=meta).strip()
+    if current: return current == task['branch']
+    if _task_git(root, task['id'], 'rev-parse', '--is-inside-work-tree', meta=meta).strip(): return False  # a detached HEAD
+    folder = None
+    try:
+        repo = (meta if meta is not None else task_read(root, task['id'], ['Objective'])['meta']).get('repo')
+        if not repo: return True  # saved for no repository
+        folder = repo_path(root, repo)
+        if _without_git(folder): return True
+        name = _read_head(inside(folder, read_roots(root))) if folder.exists() else _branch_instead(root)
+        if name: return name == task['branch']
+    except (WsError, OSError, ValueError, RuntimeError): pass
+    if unsure is not None: unsure.append((task['id'], folder))
+    return False
+
+
+def unread_hint(root, how=''):
+    """Why an unfinished task was left out although it may be this folder's: neither Git nor ws could tell its branch.
+    '' when there is none, or when the branch here is known and a save goes to its own task."""
+    if _branch_task_target(root): return ''
+    unsure, metas, elsewhere = [], {}, _Elsewhere(root)
+    for task in task_list(root, metas):
+        if task['branch'] and task['status'] not in ('done', 'conflicted'): _on_current_branch(root, task, elsewhere, metas.get(task['id']), unsure)
+    folder = next((folder for _, folder in unsure if folder), None)
+    if not folder: return ''
+    ids = ', '.join(task for task, at in unsure if at == folder)
+    named = f'name a task by its ID{how and f" ({how})"}'
+    start = f'Task {ids} is saved for {folder}, but '
+    if not folder.exists():
+        return f'{start}that folder is gone, {UNPICKED}. If you moved it, run `ws start` in its new place, or {named}.'
+    try:
+        main = Path(_common_dir(folder))
+        new = main.name == '.git' and not any(_same_folder(main.parent, repo_path(root, repo)) for repo in config(root).get('repos', []))
+    except (WsError, OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError): new = False
+    if new: return f'{start}the main folder {main.parent} is not in the workspace, {UNPICKED}. Run `ws start` in {main.parent}, or {named}.'
+    git = folder / '.git'
+    if git.is_file() and not _git_file(folder, 'HEAD'):
+        return (f'{start}Git no longer finds its main folder, {UNPICKED}. If you moved the main folder, run there '
+                f'`git worktree repair {shlex.quote(str(folder))}`, then `ws start`; or {named}.')
+    return f'{start}Git could not read it, {UNPICKED}. `git -C {shlex.quote(str(folder))} status` says why; or {named}.'
 
 
 BRANCH_NEXT = 'Follow the current request; save the next action before stopping.'
@@ -4419,7 +4491,7 @@ def _brief_once(root, task_id=None, hint=False):
         return closed_followup.render(closed, '\n'.join(filter(None, (note, _bounded_brief(rules, budget=120)))), next_hint=bool(placeholder) and not task['id'].startswith('BR-')), ''
     if not task:
         from . import knowledge
-        fields = [('', guard or unlisted_hint(root) or open_hint or several_claims_hint(root) or ('No in-progress task. ' + (_branch_hint(root) or f'Find or create the task before working: {NEW_TASK_STEP}.')), 194)]
+        fields = [('', guard or unlisted_hint(root) or open_hint or several_claims_hint(root) or unread_hint(root) or ('No in-progress task. ' + (_branch_hint(root) or f'Find or create the task before working: {NEW_TASK_STEP}.')), 194)]
         fields += _user_standing_fields(root, include_repo=False)
         fields += [('', line, 18) for line in others_line()]
         return _bounded_brief(fields + knowledge.onboarding_fields(root)), ''

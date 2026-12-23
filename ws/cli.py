@@ -923,7 +923,7 @@ def _main(argv=None):
             from . import resume
             picked = '' if a.cmd in ('resume', 'export') else core.sole_local_claim(root)
             if not picked and a.cmd in ('pr-notes', 'resume', 'export'): picked = (resume._task(root, None) or {}).get('id')
-            if not picked and a.cmd in ('pr-notes', 'resume', 'export') and (hint := core.unlisted_hint(root) or core.several_claims_hint(root)): print(hint, file=sys.stderr)
+            if not picked and a.cmd in ('pr-notes', 'resume', 'export') and (hint := core.unlisted_hint(root) or core.several_claims_hint(root) or core.unread_hint(root)): print(hint, file=sys.stderr)
             if note := core.foreign_task_note(root, picked): print(note, file=sys.stderr)
         def brief_with_commands(task_id):
             from . import resume
