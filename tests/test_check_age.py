@@ -1,3 +1,4 @@
+import os
 import subprocess
 import unittest
 from unittest import mock
@@ -186,6 +187,106 @@ class CheckAgeTests(Base):
         self.assertEqual({p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()}, kept)
         from ws import check_age
         with mock.patch.object(check_age, 'SECONDS', 0): self.assertEqual(self.said('A-1'), UNSURE)
+
+    def evidence(self, task_id):
+        return core.task_read(self.root, task_id, ['Evidence'])['sections']['Evidence']
+
+    def tree(self, path):
+        return {p.relative_to(path).as_posix(): p.read_bytes() for p in path.rglob('*') if p.is_file()}
+
+    def test_a_partial_clone_is_not_read_and_downloads_nothing(self):
+        origin = self.repo
+        self.git('switch', '-qc', 'feature/a'); self.commit('a.py', 'v2\n'); self.git('switch', '-q', 'main')
+        self.git('config', 'uploadpack.allowFilter', 'true')
+        clone = self.root / 'clone'
+        subprocess.run(['git', 'clone', '-q', '-c', 'core.autocrlf=false', '--filter=blob:none', origin.as_uri(), str(clone)], check=True, capture_output=True)
+        self.repo = clone
+        self.git('switch', '-q', 'feature/a'); self.task('A-1', 'feature/a'); self.git('switch', '-q', 'main')
+        self.repo = origin; self.git('switch', '-q', 'feature/a'); self.commit('a.py', 'v3\n')
+        self.repo = clone; self.git('fetch', '-q'); self.git('branch', '-qf', 'feature/a', 'origin/feature/a')
+        before = self.tree(clone / '.git')
+        self.assertEqual(self.said('A-1'), UNSURE)
+        self.assertEqual(self.tree(clone / '.git'), before)
+
+    def test_the_branch_open_in_another_worktree_is_read_there_from_every_folder(self):
+        self.task('A-1', 'feature/a'); self.git('switch', '-q', 'main')
+        side = self.root / 'side'
+        self.git('worktree', 'add', '-q', str(side), 'feature/a')
+        (side / 'a.py').write_bytes(b'not committed\n')
+        self.addCleanup(os.chdir, os.getcwd())
+        for folder in (self.repo, side, self.root):
+            os.chdir(folder)
+            self.assertEqual(self.said('A-1'), OLDER, folder)
+
+    def test_resume_says_still_current_only_when_needs_you_says_nothing(self):
+        self.task('A-1', 'feature/a'); self.git('switch', '-q', 'main'); self.git('switch', '-q', 'feature/a')
+        self.git('update-index', '--chmod=+x', 'a.py'); self.git('commit', '-qm', 'runnable'); self.git('switch', '-qf', 'main')
+        self.assertEqual(self.said('A-1'), OLDER)
+        line = core._check_freshness(self.root, 'A-1', self.evidence('A-1'), ignore_workspace=True)
+        self.assertIn("the task's branch has changed since", line)
+        self.git('branch', '-qD', 'feature/a')
+        line = core._check_freshness(self.root, 'A-1', self.evidence('A-1'), ignore_workspace=True)
+        self.assertIn("freshness unknown (the task's branch could not be compared)", line)
+
+    def test_each_commit_is_read_once_for_a_list(self):
+        from ws import check_age
+        self.task('A-1', 'feature/a')
+        for n in range(3): self.commit('a.py', f'later {n}\n')
+        self.git('switch', '-q', 'main')
+        path = core.task_path(self.root, 'A-1')
+        for n in (2, 3, 4):
+            core.task_path(self.root, f'A-{n}').write_text(path.read_text(encoding='utf-8').replace('id: A-1', f'id: A-{n}'), encoding='utf-8')
+        read, git = [], check_age.CheckAge._git
+        def counted(age, repo, *args, **kwargs):
+            if args[0] == 'ls-tree': read.append(args[-1])
+            return git(age, repo, *args, **kwargs)
+        with mock.patch.object(check_age.CheckAge, '_git', counted):
+            self.assertEqual({i['check'] for i in needs_you.items(self.root)['items']}, {OLDER})
+        self.assertEqual(len(read), len(set(read)))
+
+    def test_more_than_three_cannot_tell_answers_are_one_line(self):
+        for n in (1, 2, 3): self.task(f'A-{n}', 'feature/a')
+        self.git('switch', '-q', 'main'); self.git('branch', '-qD', 'feature/a')
+        self.assertEqual(needs_you.text(needs_you.items(self.root)).count(UNSURE), 3)
+        core.task_new(self.root, 'A-4', 'Title of A-4', repo=str(self.repo), branch='feature/a')
+        core.checkpoint(self.root, 'A-4', 'review', 'Read it', notes={'Evidence': self.evidence('A-1')})
+        line = 'Cannot tell whether the last check still counts for 4 items: A-1, A-2, A-3, A-4'
+        for said in (needs_you.text(needs_you.items(self.root)), core.recap(self.root)['markdown']):
+            self.assertEqual(said.count('Cannot tell'), 1, said)
+            self.assertIn(line, said)
+        self.assertEqual([i['check'] for i in needs_you.items(self.root)['items']], [UNSURE] * 4)
+
+    def test_finished_never_hides_an_open_box_a_failure_or_a_risk(self):
+        self.task('A-1', 'feature/a', next_step='Finished')
+        path = core.task_path(self.root, 'A-1'); kept = path.read_text(encoding='utf-8')
+        self.assertEqual(needs_you.items(self.root)['count'], 0)
+        for added in ('- [ ] ship', '* [ ] ship', '+ [ ] ship', '1. [ ] ship', '2) [ ] ship', '  - [ ] ship', '## Failures\ndeploy failed', '## Risks\nmay break'):
+            with self.subTest(added):
+                text = kept + '\n' + added + '\n' if added.startswith('##') else kept.replace('## Acceptance criteria\n', '## Acceptance criteria\n' + added + '\n')
+                if added.startswith('##'):
+                    name, body = added[3:].split('\n')
+                    text = core.set_section(kept, name, body) if f'## {name}\n' in kept else text
+                path.write_text(text, encoding='utf-8')
+                self.assertEqual(needs_you.items(self.root)['count'], 1)
+
+    def test_line_endings_alone_never_make_a_check_older(self):
+        self.git('config', 'core.autocrlf', 'true')
+        self.task('A-1', 'feature/a'); self.git('switch', '-q', 'main')  # tested with LF, checked out with CRLF from here on
+        side = self.root / 'side'
+        self.git('worktree', 'add', '-q', str(side), 'feature/a')
+        self.assertEqual(self.said('A-1'), '')
+        self.git('worktree', 'remove', '--force', str(side))
+        self.write('.git/info/attributes', '* text eol=crlf\n')
+        self.git('switch', '-q', 'feature/a'); (self.repo / 'a.py').unlink(); self.git('checkout', '-q', 'a.py')
+        self.assertEqual(self.said('A-1'), '')
+
+    def test_a_branch_name_is_never_run_and_a_missing_tested_commit_is_unproven(self):
+        for n, branch in enumerate(('a/b', '$(x)')):
+            self.task(f'B-{n}', branch); self.commit('a.py', f'{n}\n'); self.git('switch', '-q', 'main')
+            self.assertEqual(self.said(f'B-{n}'), OLDER)
+        path = core.task_path(self.root, 'B-0')
+        path.write_text(path.read_text(encoding='utf-8').replace(' at ' + self.evidence('B-0').split(' at ')[1].split()[0], ' at 1234567'), encoding='utf-8')
+        self.assertEqual(self.said('B-0'), UNSURE)
 
 
 if __name__ == '__main__':

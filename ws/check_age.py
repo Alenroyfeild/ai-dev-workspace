@@ -3,6 +3,7 @@ import hashlib
 import os
 import subprocess
 import time
+from pathlib import Path
 
 from . import core
 
@@ -10,13 +11,20 @@ SECONDS = 8  # for all tasks of one list together; after that the answer is "can
 COMMITS = 30  # after the check, searched for the tested files
 MEGABYTES = 64  # of committed files read for one list
 KINDS = {b'100644': b'F', b'100664': b'F', b'100755': b'X', b'120000': b'L'}
+UNSURE = 'Cannot tell whether the last check still counts'
+
+
+def fold(tasks):
+    """More than three "cannot tell" answers are one line at the end: (their IDs, that line)."""
+    ids = [t['id'] for t in tasks if t.get('check', '').startswith(UNSURE)]
+    return (set(ids), f'{UNSURE} for {len(ids)} items: {", ".join(ids)}') if len(ids) > 3 else (set(), '')
 
 
 class CheckAge:
     """One list of tasks: call it with a task; '' means the check still counts or there is none."""
 
     def __init__(self, root):
-        self.root, self.deadline, self.left, self.blobs = root, time.monotonic() + SECONDS, MEGABYTES << 20, {}
+        self.root, self.deadline, self.left, self.blobs, self.seen = root, time.monotonic() + SECONDS, MEGABYTES << 20, {}, {}
 
     def __call__(self, task_id, evidence, branch='', done=False):
         records = [m for m in map(core._CHECK_EVIDENCE_RE.match, (l.strip() for l in evidence.splitlines())) if m]
@@ -28,39 +36,99 @@ class CheckAge:
         except (core.WsError, OSError, ValueError, subprocess.SubprocessError): older = None
         if older: return f'The last check is older than the code: {label}'
         # Finished work is often merged and its branch deleted: nothing left to compare is no news then.
-        return '' if done or older is False else f'Cannot tell whether the last check still counts: {label}'
+        return '' if done or older is False else f'{UNSURE}: {label}'
+
+    def _once(self, key, make):
+        """One answer per key and list, so identical tasks get identical answers. None: could not tell."""
+        if key not in self.seen:
+            try: self.seen[key] = make()
+            except (core.WsError, OSError, ValueError, subprocess.SubprocessError): self.seen[key] = None
+        return self.seen[key]
 
     def _older(self, repo, last, branch, done):
         """True or False when proven, None when not. Contents decide: the files a check tested against the files of the
-        task's branch now, in the folder when that branch is open there, else in its newest commit."""
-        def commit(name): return core.git_read(repo, 'rev-parse', '--verify', '--quiet', name + '^{commit}').strip()
-        default = core.git_read(repo, 'symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD').strip().removeprefix('refs/remotes/origin/')
+        task's branch now, in the folder that has it open, else in its newest commit."""
+        key = ('older', str(repo), last['sha'], last['format'], last['tree'], last['co'], branch, done)
+        return self._once(key, lambda: self._compare(repo, last, branch, done))
+
+    def _compare(self, repo, last, branch, done):
+        def commit(name): return self._say(repo, 'rev-parse', '--verify', '--quiet', name + '^{commit}')
+        if self._once(('partial', str(repo)), lambda: self._partial(repo)) is not False: return None  # reading could download
+        default = self._say(repo, 'symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD').removeprefix('refs/remotes/origin/')
         default = default or next((name for name in ('main', 'master', 'trunk') if commit('refs/heads/' + name)), '')
         if done and branch in ('', default): return None  # later tasks change the same branch and would make each finished one look older
         if last['format'] != 'files-v1' or last['tree'] == 'changed': return None
         name = branch or default  # work without a branch belongs to the default one
         tip, tested = commit('refs/heads/' + name), commit(last['sha'])
         if not tip or not tested: return None
-        if not branch and core.git_read(repo, 'rev-list', '--count', f'{tip}..{tested}').strip() != '0': return None  # tested on another branch
-        if core.current_branch(repo) == name:
-            now = core.tree_fingerprint(self.root, repo, budget=min(4, self.deadline - time.monotonic()))
-            if not now: return None
-            if now[0] == last['tree']: return False
-            if now[1] == last['co']: return True  # the same folder, other files
-        elif self._print(repo, tip) == last['tree']: return False
-        later = core.git_read(repo, 'rev-list', '--reverse', f'{tested}..{tip}').split()[:COMMITS]
-        return True if any(self._print(repo, one) == last['tree'] for one in [tested, *later]) else None
+        if not branch and self._say(repo, 'rev-list', '--count', f'{tip}..{tested}') != '0': return None  # tested on another branch
+        def searched():  # True when a commit after the check holds the tested files, and what is there now differs
+            later = self._say(repo, 'rev-list', '--reverse', f'{tested}..{tip}').split()[:COMMITS]
+            return True if any(self._print(repo, one) == last['tree'] for one in [tested, *later]) else None
+        def commits():  # what the commits alone prove
+            return False if self._print(repo, tip) == last['tree'] else searched()
+        folder = self._folder(repo, name)
+        if not folder: return commits()
+        now = self._once(('now', str(folder)), lambda: core.tree_fingerprint(self.root, folder, budget=min(4, self.deadline - time.monotonic())))
+        if not now: return None
+        if now[0] == last['tree']: return False
+        same = now[1] == last['co']
+        if not self._once(('clean', str(folder)), lambda: self._clean(folder)): return True if same else searched()
+        # Git has nothing to commit here, so line endings or a filter may be all that differs from the tested bytes.
+        proven = commits()
+        if proven is not None or not same: return proven
+        return None if self._once(('converts', str(folder)), lambda: self._converts(folder)) is not False else True
 
-    def _git(self, repo, *args, data=None):
+    def _clean(self, folder):
+        """Nothing to commit, told by file times and names only: no file is read, so no filter runs."""
+        quiet = ('-c', 'core.fsmonitor=false')
+        return not any(self._git(folder, *quiet, *args) for args in
+                       (('diff-files', '--name-only'), ('diff-index', '--cached', '--name-only', 'HEAD'), ('ls-files', '--others', '--exclude-standard')))
+
+    def _converts(self, folder):
+        """Git writes other bytes than it keeps, for some file here."""
+        if self._say(folder, 'config', '--get', 'core.autocrlf').lower() in ('true', 'input'): return True
+        said = self._git(folder, 'check-attr', '-z', '--stdin', 'filter', 'text', 'eol', 'crlf', 'ident', 'working-tree-encoding',
+                         data=self._git(folder, 'ls-files', '-z'))
+        return any(value not in (b'unspecified', b'unset') for value in said.split(bytes(1))[2::3])
+
+    def _folder(self, repo, name):
+        """The checkout that has this branch open, also another worktree; None when none is there to read."""
+        if core.current_branch(repo) == name: return repo
+        common = lambda at: os.path.realpath(os.path.join(at, self._say(at, 'rev-parse', '--git-common-dir')))
+        for block in self._say(repo, 'worktree', 'list', '--porcelain').split('\n\n'):
+            lines = block.splitlines()
+            if 'branch refs/heads/' + name not in lines: continue
+            folder = Path(lines[0].removeprefix('worktree '))
+            if folder.is_dir() and os.access(folder, os.R_OK | os.X_OK) and common(folder) == common(repo): return folder
+        return None
+
+    def _partial(self, repo):
+        """A partial clone fetches missing objects when they are read."""
+        keys = self._say(repo, 'config', '--get-regexp', r'^(remote\..*\.promisor|extensions\.partialclone)$')
+        for key, _, value in (line.partition(' ') for line in keys.splitlines()):
+            if key.startswith('extensions.') or value.lower() not in ('false', 'no', 'off', '0'): return True
+        return False
+
+    def _git(self, repo, *args, data=None, check=True):
         left = self.deadline - time.monotonic()
         if left <= 0: raise subprocess.SubprocessError('no time left')
-        return subprocess.run(['git', '-C', str(repo), *args], input=data, capture_output=True, check=True, timeout=left).stdout
+        env = {**os.environ, 'GIT_NO_LAZY_FETCH': '1', 'GIT_OPTIONAL_LOCKS': '0'}
+        return subprocess.run(['git', '-C', str(repo), *args], input=data, capture_output=True, check=check, timeout=left, env=env).stdout
+
+    def _say(self, repo, *args):
+        """Git's answer as text; '' when it has none."""
+        return self._git(repo, *args, check=False).decode('utf-8', 'replace').strip()
 
     def _print(self, repo, commit):
         """What core.tree_fingerprint gives for a checkout of exactly this commit, without checking it out."""
-        if core.git_read(repo, 'config', '--get', 'extensions.partialclone').strip(): raise ValueError('reading could download')
-        top = os.path.realpath(core._git_out(repo, 'rev-parse', '--show-toplevel'))
-        skip = core.own_names(self.root, top)
+        top = os.path.realpath(self._say(repo, 'rev-parse', '--show-toplevel'))
+        skip = tuple(core.own_names(self.root, top))
+        found = self._once(('print', skip, commit), lambda: self._read(repo, commit, skip))  # each commit is read once
+        if not found: raise ValueError('the commit could not be read')
+        return found
+
+    def _read(self, repo, commit, skip):
         files, sizes = [], {}
         for entry in self._git(repo, 'ls-tree', '-r', '-l', '-z', '--full-tree', commit).split(bytes(1)):
             if not entry: continue

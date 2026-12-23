@@ -1,11 +1,13 @@
 """Read-only list of what is waiting on a person: tasks in review or blocked, conflicted tasks and worker runs to review."""
 import json
+import re
 from pathlib import Path
 
 from . import core, workers
-from .check_age import CheckAge
+from .check_age import CheckAge, fold
 
 LIMIT = 200  # characters of saved text per item, so the list stays short
+OPEN_BOX = re.compile(r'^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[\s?\]', re.M)  # every Markdown form of an unchecked box
 FINISHED = ('done', 'finished', 'complete', 'completed', 'nothing', 'nothing left', 'nothing left to do', 'none')  # the whole next step
 
 
@@ -17,6 +19,12 @@ def _clip(text):
 def _blockers(text):
     """The task template says 'None yet.'; that and 'None' mean no blocker was recorded."""
     return '' if (text or '').strip().lower().rstrip('.') in ('', 'none', 'none yet') else text
+
+
+def _open(record):
+    """Something in the record is not settled: an unchecked box anywhere, or text under Failures or Risks."""
+    kept = [re.sub(r'<!--.*?-->', '', core.section(record, name), flags=re.S).strip() for name in ('Failures', 'Risks')]
+    return bool(OPEN_BOX.search(record)) or any(_blockers(text) for text in kept)
 
 
 def _worker_runs(root):
@@ -51,14 +59,14 @@ def items(root):
             found.append(dict(kind='conflict', id=task_id, title=task['title'], detail=core.conflict_hint(task_id),
                               command=f'ws task show {task_id}'))
         elif status in ('review', 'blocked'):
-            try: sections = core.task_read(root, task_id, ['Next action', 'Blockers', 'Evidence', 'Acceptance criteria'])['sections']
-            except core.WsError: sections = {}
+            try: record = core.task_read(root, task_id)['text']
+            except core.WsError: record = None
+            sections = {name: core.section(record, name) for name in ('Next action', 'Blockers', 'Evidence')} if record else {}
             next_action = sections.get('Next action') or task['next']
             check = {'check': said} if (said := check_age(task_id, sections.get('Evidence', ''), task['branch'])) else {}
             if status == 'review':
-                criteria = core._criteria('## Acceptance criteria\n' + sections.get('Acceptance criteria', ''))
                 if (next_action.strip().lower().rstrip('.!') in FINISHED and not check and not _blockers(sections.get('Blockers'))
-                        and all(met for met, _ in criteria)):
+                        and record and not _open(record)):
                     finished.append(dict(id=task_id, title=task['title']))
                     continue
                 found.append(dict(kind='review', id=task_id, title=task['title'], detail=_clip(next_action),
@@ -81,9 +89,10 @@ def text(report):
     labels = {'conflict': 'Conflict', 'review': 'Review', 'blocked': 'Blocked', 'worker': 'Worker review'}
     worker_labels = {'discard': 'Worker blocked', 'accept': 'Worker approved'}
     lines = [f"Needs you: {report['count']}"]
+    folded, unsure = fold(report['items'])
     for item in report['items']:
         lines.append(f"- {worker_labels.get(item.get('action')) or labels[item['kind']]}: {item['id']} {item['title']}")
         if item['detail']: lines.append(f"  {item['detail']}")
-        if item.get('check'): lines.append(f"  {item['check']}")
+        if item.get('check') and item['id'] not in folded: lines.append(f"  {item['check']}")
         lines.append(f"  Next: {item['command']}")
-    return '\n'.join(lines + finished)
+    return '\n'.join(lines + finished + ([unsure] if unsure else []))

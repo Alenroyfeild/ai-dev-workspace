@@ -3983,6 +3983,12 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False, suggest=Fa
         def stale(line):  # the tested code changed
             return _check_again(root, task_id, last, line, bool(later_fail)) if suggest else line
         if comparable and recorded[0] == now[0]:
+            meta = task_read(root, task_id, ['Objective'])['meta']
+            if meta.get('branch') and meta['branch'] != current_branch(repo):  # these files are not the task's: answer as `ws needs-you` does
+                from .check_age import CheckAge
+                said = CheckAge(root)(task_id, last.string, meta['branch'], meta.get('status') == 'done')
+                if said.startswith('The last check is older'): return f"{lead} {label} at {short}, the task's branch has changed since; {advice}{tail}"
+                if said: return unknown("the task's branch could not be compared")
             return f'{CHECK_FRESH}: {label} at {short}, still current{tail}'
         files = set()
         if int(count) and (not recorded or comparable):
@@ -6390,7 +6396,7 @@ def recap(root, since='7d'):
             raise WsError('Use --since 7d (days) or a valid YYYY-MM-DD date.') from None
     else:
         raise WsError('Use --since 7d (days) or --since YYYY-MM-DD.')
-    from .check_age import CheckAge
+    from .check_age import CheckAge, fold
     tasks, check_age = [], CheckAge(root)
     for item in task_list(root):
         record = task_read(root, item['id'], ['Handoff', 'Failures', 'Do not redo', 'Evidence'])
@@ -6435,14 +6441,16 @@ def recap(root, since='7d'):
     tasks, team, status = map(clean, (tasks, team, status))
     lines = [f'### Recap since {cutoff}']
     lines += [f"- Note: {t['format_warning']}" for t in tasks if t.get('format_warning')][:1]  # one warning, not one per task
+    folded, unsure = fold(tasks)
     for t in tasks:
         ident = '' if t['title'] == t['id'] else f"{t['id']}, "
         lines.append(f"- **{t['title']}** ({ident}{t['status'].replace('_', ' ')}, {t['updated']})")
         lines += [f'  - Decision: {d}' for d in t['decisions']]
         lines += [f'  - Rejected: {r}' for r in t['rejected']]
         if t['rejected_more']: lines.append(f"  - (+{t['rejected_more']} more)")
-        if t['check']: lines.append(f"  - {t['check']}")
+        if t['check'] and t['id'] not in folded: lines.append(f"  - {t['check']}")
         if t['next']: lines.append(f"  - Next: {t['next']}")
+    if unsure: lines.append(f'- {unsure}')
     if not tasks: lines.append('- No task changes in this period.')
     if team or status:
         import html
