@@ -3110,12 +3110,13 @@ def _unproven(root, at=None):
     try:
         cwd, home = Path(at or Path.cwd()).resolve(), root.resolve()
         here = checkout_top(cwd)
-        if not (here or CALLER_GIT) or cwd == home or home in cwd.parents: return None
+        if not (here or CALLER_TREE.get('kept') or CALLER_TREE.get('unclear')) or cwd == home or home in cwd.parents: return None
         if (tree := CALLER_TREE.get('unclear')) and tree in (cwd, *cwd.parents) and (not here or here in tree.parents): return 'unclear', tree
         repos = [repo_path(root, r).resolve() for r in config(root).get('repos', [])]
         if not repos: return None
         if not here:  # files of a repository kept elsewhere; a listed repository around that folder is another one
             tree = CALLER_TREE.get('kept')
+            if not tree or tree not in (cwd, *cwd.parents): return None  # Git's names are about another folder: this one is outside Git
             return None if any((folder := _within(cwd, r)) and not (tree and folder in tree.parents and checkout_top(folder)) for r in repos) else ('unlisted', cwd)
         tops = [_top_of(r) or r for r in repos]
         notes = {os.path.normcase(p) for p in _linked_notes(home)}
