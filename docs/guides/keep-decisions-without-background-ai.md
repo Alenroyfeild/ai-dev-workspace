@@ -4,7 +4,7 @@ Each Claude Code session begins with a fresh context. `CLAUDE.md` and Claude's o
 
 ## How they differ
 
-**claude-mem** (Apache-2.0, per its README) captures tool usage through lifecycle hooks (SessionStart, PostToolUse, Stop and others), compresses it with AI into summaries, and stores sessions and observations in SQLite with full-text search plus a Chroma vector database for semantic search. It has a local web viewer and optional cloud sync. Its README lists Claude Code, Codex, Gemini and several other clients.
+**claude-mem** (Apache-2.0, per its README) captures tool usage through lifecycle hooks (SessionStart, PostToolUse, Stop and others), compresses it with AI into summaries, and stores sessions and observations in SQLite with full-text search and optional semantic search. It can also save a note on purpose. It has a local web viewer and optional cloud sync. Its README lists Claude Code, Codex, Gemini and several other clients.
 
 **ai-dev-workspace** keeps only what is written explicitly: decisions, the next action, blockers and dead ends, as plain Markdown outside your repo. It makes no model calls of its own ([Concepts](../CONCEPTS.md)). A short brief is injected at session start in Claude Code, Codex and the other connected assistants. Hooks can also capture cue-word decisions, but those are redacted, unverified and best-effort ([Commands](../COMMANDS.md)).
 

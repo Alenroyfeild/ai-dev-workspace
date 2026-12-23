@@ -54,7 +54,7 @@ Method, costs and limits: [handoff vs plain Markdown](docs/MEASUREMENTS.md#hando
 | Claude Code | supported, tested live on macOS | CI-tested; [live sessions](docs/MEASUREMENTS.md#claude-and-cross-assistant-runs-2026-10-09) |
 | Codex | supported, tested live on macOS | CI-tested; [live sessions](docs/MEASUREMENTS.md#claude-and-cross-assistant-runs-2026-10-09) |
 
-Cursor, Copilot (older Local sessions in VS Code), Gemini CLI (company licenses and paid API keys) and Antigravity are fixture-tested: CI checks the hook and config files `ws` writes for them, but no live session is on record yet. Linux and Windows: CI only. Tried one of them? Tell us through [How did it go?](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml), even when it worked. Details: [Experimental features](docs/EXPERIMENTAL.md) and [client verification](docs/CLIENT-VERIFICATION.md).
+Cursor (now called Grok Build), Copilot (older Local sessions in VS Code), Gemini CLI (company licenses and paid API keys) and Antigravity are fixture-tested: CI checks the hook and config files `ws` writes for them, but no live session is on record yet. Linux and Windows: CI only. Tried one of them? Tell us through [How did it go?](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml), even when it worked. Details: [Experimental features](docs/EXPERIMENTAL.md) and [client verification](docs/CLIENT-VERIFICATION.md).
 
 Other installs: [Setup guide](docs/SETUP.md).
 
@@ -100,10 +100,10 @@ Local Git branch task → saved Markdown → bounded brief, on demand or via rev
 
 | Alongside | What it gives you | What `ws` adds |
 |---|---|---|
-| Built-in automatic memory (Claude Code auto memory, Codex memories) | Each assistant keeps its own notes and chooses what goes in | One brief per Git branch for both: next action, decisions, blockers and `Do not redo:`. The [native import](docs/COMMANDS.md#import-existing-memory) reads existing memory files |
-| Built-in memory files (CLAUDE.md, AGENTS.md) | Plain instructions per assistant | Cross-assistant handoffs, active task state and `Do not redo:` constraints |
-| A plain HANDOFF.md | Manual notes; it did well in earlier runs ([bench/README.md](bench/README.md)) | Cross-assistant automation, structured brief injection and staleness warnings |
-| [claude-mem](https://github.com/thedotmack/claude-mem) | Captures tool use through hooks and compresses it with AI into SQLite + vector search, with no explicit commands | Explicit Markdown you own, no background model calls for memory, durable handoffs with next steps and dead ends ([guide](docs/guides/keep-decisions-without-background-ai.md)) |
+| Built-in automatic memory (Claude Code auto memory, Codex memories) | Each assistant can keep its own notes and chooses what goes in; you can read and edit them (Codex: off until you turn it on) | One brief per Git branch for both: next action, decisions, blockers and `Do not redo:`. The [native import](docs/COMMANDS.md#import-existing-memory) reads existing memory files |
+| Built-in memory files (CLAUDE.md, AGENTS.md) | Rules that always hold; Claude Code and Codex can share one `AGENTS.md` | The state of one task on one branch |
+| A plain HANDOFF.md | Manual notes; it did well in earlier runs ([bench/README.md](bench/README.md)) | The note of this branch when a session starts, and whether your last recorded check still counts |
+| [claude-mem](https://github.com/thedotmack/claude-mem) | Records work through hooks, summarizes it with AI and makes it searchable in SQLite; it can also save a note on purpose | Markdown files you own, no background model calls for memory, next steps and dead ends per branch ([guide](docs/guides/keep-decisions-without-background-ai.md)) |
 | When to skip `ws` | A HANDOFF.md you reliably keep, or one assistant's own memory, may be enough if you switch assistants or sessions rarely | The measured gain over plain Markdown is not clear: the pass-difference interval includes 0, at 1.33x the tokens ([measurements](docs/MEASUREMENTS.md#handoff-as-written-vs-plain-markdown-2026-12-09)). `ws` earns its place when the handoff keeps getting skipped or stale |
 
 ## Known limits

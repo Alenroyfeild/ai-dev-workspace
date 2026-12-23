@@ -11,7 +11,7 @@ Nine core CLI paths (ten invocations with cleanup): `ws start`, `ws remember`, `
 - Local Markdown task records, explicit `ws remember`, `ws checkpoint` and `ws brief`.
 - Seven core MCP tools by default; other tools remain callable by name.
 - Claude Code and Codex have historical [live sessions](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/MEASUREMENTS.md#claude-and-cross-assistant-runs-2026-10-09).
-  Cursor, Copilot (older Local sessions in VS Code), Gemini CLI (company licenses and paid API keys) and Antigravity are fixture-tested (CI).
+  Cursor (now called Grok Build), Copilot (older Local sessions in VS Code), Gemini CLI (company licenses and paid API keys) and Antigravity are fixture-tested (CI).
   Linux: CI only; no live session on record. Windows: CI only.
 - Only saved information is remembered; automatic transcript capture is best-effort.
 - The optional guards pack is a safety net, not a security boundary.
