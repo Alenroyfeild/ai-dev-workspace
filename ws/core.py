@@ -3048,6 +3048,70 @@ def _task_common(root, task_id, declared):
     return saved if isinstance(saved, str) else ''
 
 
+def _git_at(common, *args, given=''):
+    """The lines Git prints for the repository with this common folder, [] when it gives no answer; nothing is fetched. Memoised like git_read."""
+    memo, key = getattr(_BRIEF_GIT, 'memo', None), (str(common), args, given)
+    if memo is not None and key in memo: return memo[key]
+    env = {**os.environ, 'GIT_NO_LAZY_FETCH': '1', 'GIT_OPTIONAL_LOCKS': '0'}
+    try:
+        result = subprocess.run(['git', '-C', str(common), *args], input=given, env=env, capture_output=True, encoding='utf-8', errors='replace', timeout=git_timeout())
+        lines = result.stdout.splitlines() if result.returncode == 0 else []
+    except (OSError, subprocess.SubprocessError): lines = []
+    if memo is not None: memo[key] = lines
+    return lines
+
+
+def _holds(common, commit):
+    """Whether the repository with this common Git folder has the commit; None when Git does not say it for certain."""
+    answer = ''.join(_git_at(common, 'cat-file', '--batch-check', given=commit + '\n'))
+    if answer == commit + ' missing': return None if os.path.exists(os.path.join(common, 'shallow')) else False  # a shallow clone leaves commits out
+    return True if answer.startswith(commit + ' commit ') else None
+
+
+def _one_history(theirs, mine, commit):
+    """Whether the commit may come from the project in `mine` too, although it is not there: never pushed, or rewritten since.
+    Only first commits that are all missing say no."""
+    first = _git_at(theirs, 'rev-list', '--max-parents=0', commit)
+    return not first or any(_holds(mine, one) is not False for one in first)
+
+
+def saved_by_another(root, task_id, here, meta=None):
+    """(common Git folder, both) when the claim proves that another repository saved this task at the place where the
+    checkout `here` belongs now, or that this place is gone; else None. `both`: the one here has the saved commit too, so it
+    is a copy or a clone.
+
+    Without `both` it is another project, and the task is not shown. That needs every proof: the claim is the task's own and
+    names the task's place, the repository it names is still there and has the commit saved with it, and the one here has
+    neither that commit nor the first ones before it. After a move with an older version the claim names the old place, where
+    anything may be now: any doubt is None. In the notes folder, which may be a Git repository too, nothing is left out."""
+    try:
+        mine = here and _files_common(here)
+        if not mine: return None
+        local = json.loads(read_text(_local_claim_path(root, task_id), [root]))
+        theirs, commit = local.get('common'), local.get('git_head')
+        if not isinstance(theirs, str) or not theirs or _same_folder(theirs, mine) or not os.path.isfile(os.path.join(theirs, 'HEAD')): return None
+        if not isinstance(commit, str) or not re.fullmatch(r'[0-9a-f]{40,64}', commit): return None
+        if meta is None: meta = task_read(root, task_id, ['Objective'])['meta']
+        if not meta.get('repo') or local.get('repo') != meta['repo'] or not local.get('token') or local['token'] != meta.get('claim_token'): return None
+        place = repo_path(root, meta['repo']).resolve(); top = _top_of(place)
+        if not (_same_folder(_files_common(top) or top, mine) if top else not os.path.lexists(place) and not _same_folder(checkout_top(root) or root, here)): return None
+        if not _holds(theirs, commit): return None
+        both = _holds(mine, commit)
+        return None if both is None or not both and _one_history(theirs, mine, commit) else (theirs, both)
+    except (WsError, OSError, ValueError, TypeError, AttributeError, RuntimeError, subprocess.SubprocessError): return None
+
+
+def _another_project(root, task_id, here, meta=None):
+    """Whether a task is proven to be another project's than the one in the checkout `here` (saved_by_another). Memoised like
+    git_read: one hook goes through all tasks several times."""
+    memo, key = getattr(_BRIEF_GIT, 'memo', None), ('another project', str(root), task_id, str(here))
+    if memo is not None and key in memo: return memo[key]
+    found = saved_by_another(root, task_id, here, meta)
+    answer = bool(found) and not found[1]
+    if memo is not None: memo[key] = answer
+    return answer
+
+
 def task_checkout(root, task_id, meta, here=None):
     """The checkout a task's git facts come from: the one asking, when it is a checkout of the same repository
     on the task's branch; otherwise its saved `repo`. One branch is one task in every worktree."""
@@ -3310,7 +3374,7 @@ def _claimed_of_repository(root, folder):
         try:
             meta = metas.get(task['id']) or task_read(root, task['id'], ['Next action'])['meta']
             if (meta.get('repo') and _repository_of(repo_path(root, meta['repo']).resolve()) == mine
-                    and _local_claim_matches(root, task['id'], meta)): found.append(task['id'])
+                    and _local_claim_matches(root, task['id'], meta) and not _another_project(root, task['id'], folder, meta)): found.append(task['id'])
         except (WsError, OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError): continue
     return found
 
@@ -3397,10 +3461,13 @@ class _Elsewhere:
     """Which tasks belong to a repository other than the one this folder is in. Built once for one pass over the
     tasks and then dropped, so it follows a changed workspace.json or folder. In a Git repository the workspace does
     not list, every task saved for a repository is elsewhere. Every answer is False outside Git and every listed
-    repository, and in the only listed one."""
+    repository. In the only listed one it is True only for a task that another project saved at this same place."""
 
     def __init__(self, root):
         self.root, self.here, self.seen, self.repos, self.moved = root, None, {}, [], None
+        self.top, self.replaced = None, {}
+        try: self.top = checkout_top(Path.cwd())
+        except (OSError, RuntimeError): pass  # the folder one stood in is gone
         foreign = unlisted_repository(root)
         if foreign:
             self.here = foreign
@@ -3421,6 +3488,11 @@ class _Elsewhere:
             return
 
     def __call__(self, task_id, meta=None):
+        if self._at_another_place(task_id, meta): return True
+        if task_id not in self.replaced: self.replaced[task_id] = _another_project(self.root, task_id, self.top, meta)
+        return self.replaced[task_id]
+
+    def _at_another_place(self, task_id, meta):
         if self.here is None: return False
         try:
             if meta is None: meta = task_read(self.root, task_id, ['Objective'])['meta']
@@ -3585,9 +3657,11 @@ def _default_branch_open(root, repo=None):
         found = []
         for task in task_list(root):
             if task['branch'] or task['status'] != 'in_progress': continue
-            declared = task_read(root, task['id'], ['Next action'])['meta'].get('repo')
+            meta = task_read(root, task['id'], ['Next action'])['meta']
+            declared = meta.get('repo')
             if declared and (repo_path(root, declared).resolve() == repo.resolve()
-                             or _same_dir(_task_common(root, task['id'], repo_path(root, declared)), _common_dir(repo))):
+                             or _same_dir(_task_common(root, task['id'], repo_path(root, declared)), _common_dir(repo))) \
+                    and not _another_project(root, task['id'], repo, meta):
                 found.append(task)
         return sorted(found, key=lambda t: t['id'])
     except (WsError, OSError, ValueError, TypeError, subprocess.SubprocessError):
@@ -3623,9 +3697,11 @@ def _rename_candidate(root, repo, current):
     found = []
     for candidate in task_list(root):
         if candidate['branch'] != old: continue
-        declared = task_read(root, candidate['id'], ['Next action'])['meta'].get('repo')
+        meta = task_read(root, candidate['id'], ['Next action'])['meta']
+        declared = meta.get('repo')
         if declared and (repo_path(root, declared).resolve() == Path(repo).resolve()
-                         or _same_dir(_task_common(root, candidate['id'], repo_path(root, declared)), _common_dir(repo))):
+                         or _same_dir(_task_common(root, candidate['id'], repo_path(root, declared)), _common_dir(repo))) \
+                and not _another_project(root, candidate['id'], repo, meta):
             found.append(candidate)
     if len(found) != 1 or found[0]['status'] in ('done', 'conflicted'): return None
     return old, found[0]['id']
@@ -3652,6 +3728,7 @@ def branch_matches(root, repo, branch, tasks):
         if candidate['branch'] != branch: continue
         meta = task_read(root, candidate['id'], ['Next action'])['meta']
         if not meta.get('repo'): continue
+        if _another_project(root, candidate['id'], repo, meta): continue
         if repo_path(root, meta['repo']).resolve() == repo: here.append(candidate)
         elif task_checkout(root, candidate['id'], meta, here=repo) == repo: moved.append(candidate)
     return here or moved
@@ -3703,7 +3780,7 @@ def session_task(root, cwd=None, *, session_id=None, client=None, anew=False):
                 declared = meta.get('repo')
                 saved = meta.get('checkpoint_at') or record['sections']['Handoff'].strip()
                 if (declared and repo_path(root, declared).resolve() == repo and (not shells or saved)
-                        and _capture_claim_matches(root, candidate['id'], meta)):
+                        and _capture_claim_matches(root, candidate['id'], meta) and not _another_project(root, candidate['id'], repo, meta)):
                     eligible.append(candidate['id'])
             except (WsError, OSError, ValueError, TypeError, RuntimeError, RecursionError):
                 continue  # A bad optional candidate must not block SessionStart.
@@ -3720,6 +3797,7 @@ def session_task(root, cwd=None, *, session_id=None, client=None, anew=False):
             return renamed[1]
     created = not matches
     task = matches[0]['id'] if matches else 'BR-' + place[:10]
+    while created and os.path.lexists(task_path(root, task)) and _another_project(root, task, repo): task = 'BR-' + digest_text(task + place)[:10]  # it was at this place before
     if created and anew:
         while os.path.lexists(task_path(root, task)): task = 'BR-' + digest_text(task + place)[:10]  # the damaged record stays as it is
     elif created:

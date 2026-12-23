@@ -108,6 +108,14 @@ def _moved_worktree(repo, state, repos):
     return old if isinstance(old, str) and old in repos and (not os.path.lexists(old) or core._same_folder(Path(old), repo)) else ''
 
 
+def _saved_by_original(repo, root, task, common, assistants, memory_dir, no_import):
+    """Why `ws start` does not give a copy or clone the notes that the original saved in this folder, and both ways on."""
+    original = common.parent if common.name == '.git' else common
+    return (f'Nothing was changed. Task {task} was saved in {repo} by the repository {original}, and this folder now belongs to a copy or clone of it. '
+            f'Next: to go on with its notes here, run\n  {setup_command(["ws", "--workspace-root", str(root), "release", task])}\n  {_rerun(assistants, root, memory_dir, no_import)}\n'
+            f'or, to begin with new notes here,\n  {_rerun(assistants, _free_workspace(root, repo), memory_dir, no_import)}')
+
+
 def _belongs_elsewhere(repo, root, state):
     """Why `ws start` does not connect this folder to the workspace in its record, and for a linked worktree the way out."""
     first = 'Linked workspace belongs elsewhere; '
@@ -856,8 +864,10 @@ def upgrade_codex(repo, root, state, yes, dry_run):
 
 
 def relink_tasks(root, old, new):
-    """Point task records whose `repo:` is the moved-from path at the new one; other records are untouched."""
+    """Point task records whose `repo:` is the moved-from path at the new one; other records, also those another project
+    saved at that path before, are untouched."""
     for task in core.task_list(root):
+        if core._another_project(root, task['id'], Path(new)): continue
         path = core.task_path(root, task['id'])
         try: text = path.read_text(encoding='utf-8')
         except UnicodeDecodeError: print(f'Left {path.name} as is: it is not valid UTF-8, so its repo path was not updated.', file=sys.stderr); continue
@@ -897,7 +907,9 @@ def branch_task(root, repo, branch):
     if matches: return matches[0]
     name = branch_file(branch)
     if has_memory and core.task_path(root, name).exists():
-        name = name[:71] + '-' + core.digest_text(str(repo) + '\0' + branch)[:8]
+        base, mark = name[:71] + '-', core.digest_text(str(repo) + '\0' + branch)[:8]
+        while core.task_path(root, base + mark).exists() and core._another_project(root, base + mark, repo): mark = core.digest_text(mark + str(repo))[:8]
+        name = base + mark
         if core.task_path(root, name).exists(): raise core.WsError('Branch task name collision; resolve existing records before ws start.')
     return name
 
@@ -1866,6 +1878,8 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
             'to this repository: it has none of the commits they name. Next: for a new project, run\n  ' + _rerun(selected, new, memory_dir, no_import)
             + '\nor, if it is the same project, go on with these notes:\n  ' + _rerun(selected, root, memory_dir, no_import))
     task = branch_task(root, repo, current)
+    if not fresh and core.task_path(root, task).is_file() and (saved := core.saved_by_another(root, task, repo)):
+        raise core.WsError(_saved_by_original(repo, root, task, Path(saved[0]), selected, memory_dir, no_import))
     detected = [d['assistant'] for d in setup.detect() if d['cli_available'] or d['apps']]
     clients = ['claude', 'codex'] + [c for c in detected if c in ('cursor', 'copilot', 'gemini', 'antigravity')]
     if selected is not None: clients = selected
