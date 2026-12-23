@@ -6,7 +6,8 @@ from tests.test_published_docs import PUBLISHED_CANONICAL
 
 ROOT = Path(__file__).resolve().parents[1]
 GUIDES = ('share-memory-claude-code-codex.md', 'keep-decisions-without-background-ai.md',
-          'stop-retrying-failed-approaches.md', 'keep-the-next-step-through-compaction.md')
+          'stop-retrying-failed-approaches.md', 'keep-the-next-step-through-compaction.md',
+          'claude-code-forgot-after-compact.md')
 
 
 class DiscoverabilityTests(unittest.TestCase):

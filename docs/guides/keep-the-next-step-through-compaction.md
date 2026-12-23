@@ -1,6 +1,6 @@
-# Keep the next step when a Claude Code or Codex session compacts
+# How to keep your next step when Claude Code or Codex compacts the conversation
 
-Compaction summarizes a long session, and a restart drops it. Either way the assistant can lose the plan or retry a dead end. `ai-dev-workspace` keeps the next action, decisions and dead ends in a task record outside the chat, so a fresh brief can bring them back. It does not stop compaction, and it makes no model calls.
+Compaction replaces a long conversation with a summary, and a new session starts without it. Either way the assistant can lose the plan or retry a dead end. Ways that need no extra tool are in [Claude Code forgot what we decided after /compact](claude-code-forgot-after-compact.md); this page shows the way with `ws`. `ai-dev-workspace` keeps the next action, decisions and dead ends in a task record outside the chat, so a fresh brief can bring them back. It does not stop compaction, and it makes no model calls.
 
 ## What the hooks do
 

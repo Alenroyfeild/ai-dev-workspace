@@ -1,6 +1,6 @@
-# Ten habits for clear briefs in Claude Code and Codex
+# How to write better prompts for Claude Code and Codex: ten habits
 
-Most wasted tokens come from three things: a vague request, context the task does not need, and work done twice. `ai-dev-workspace` has no token-saving mode. What it has is a task record outside the chat, so you can write a tight brief, keep it, and check the result without a model. This guide maps ten habits to the `ws` commands that support them. It makes no savings promise; section 3 shows how to measure your own.
+A good request names the outcome, the context, the limits and how to tell that it is done. You can use these ten habits without any tool. Where `ws` (`ai-dev-workspace`) has a command for one, the guide names it: `ws` keeps a task record outside the chat, so you can write a tight brief, keep it, and check the result without a model. It has no token-saving mode, and this guide makes no savings promise; section 3 shows how to measure your own.
 
 Plan limits and model names change. Check what your plan and machine actually offer before you pick a tier.
 

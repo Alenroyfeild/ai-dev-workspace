@@ -159,6 +159,7 @@ plugin MCP paths, so use `ws start` for MCP. Clients that offer roots get the be
 - [Keep decisions without a background AI](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/guides/keep-decisions-without-background-ai.md)
 - [Stop retrying failed approaches](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/guides/stop-retrying-failed-approaches.md)
 - [Keep the next step through compaction](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/guides/keep-the-next-step-through-compaction.md)
+- [Claude Code forgot what we decided after /compact](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/guides/claude-code-forgot-after-compact.md)
 - [Ten habits for clear briefs](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/guides/get-better-results-with-fewer-tokens.md)
 
 - [README](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/README.md): install, client verification and results with limits

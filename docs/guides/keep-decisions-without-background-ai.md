@@ -1,6 +1,6 @@
-# Keep decisions across Claude Code sessions without a background AI
+# How to make Claude Code remember decisions between sessions, without a background AI
 
-Each new Claude Code session starts without the last one's decisions. Two tools solve this differently: [claude-mem](https://github.com/thedotmack/claude-mem) and `ai-dev-workspace`. Pick on how you want memory made, not on a scoreboard.
+Each Claude Code session begins with a fresh context. `CLAUDE.md` and Claude's own auto memory carry knowledge over ([Claude memory docs](https://code.claude.com/docs/en/memory)), so put a rule that always holds in `CLAUDE.md` first. For decisions that belong to one task, two tools go further, in different ways: [claude-mem](https://github.com/thedotmack/claude-mem) and `ai-dev-workspace`. Pick on how you want memory made, not on a scoreboard.
 
 ## How they differ
 

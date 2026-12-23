@@ -1,6 +1,6 @@
-# Share task memory between Claude Code and Codex
+# How to share memory between Claude Code and Codex
 
-When you switch between Claude Code and Codex on the same project, each assistant starts fresh. Decisions made in one session get lost in the other, leading to repeated questions, conflicting approaches, or discarded conventions.
+Claude Code and Codex do not share a memory. A decision made in one reaches the other only through something both read. For rules that always hold, one `AGENTS.md` is enough ([who reads what](which-assistant-reads-agents-md.md)). For the state of one task, such as what was decided, what comes next and what failed, use a notes file or `ws`.
 
 `ai-dev-workspace` connects both tools to a shared, local Markdown memory vault. Both clients can read the same saved note: the task, saved decisions, the next action and what not to retry. Loading at startup is best-effort. If a session misses the note, check the branch and run `ws brief`.
 
