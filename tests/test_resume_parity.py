@@ -85,21 +85,23 @@ class ResumeParityTests(Base):
             self.assertIn('the regex parser: it fails on quoted commas', text)
 
     def test_with_no_room_at_all_a_short_warning_stays(self):
-        rule = [('Standing rule:', 'r' * 199, 40)]
-        seen = set()
-        for rules in range(12):
-            for fresh, short in (('Last passing check: npm test at 1234567, freshness unknown (another checkout); rerun before relying on it.', 'Last passing check: rerun before relying on it.'),
-                                 ('Last passing check: echo still current. at 1234567, the files now differ from the ones it tested; rerun before relying on it.', 'Last passing check: rerun before relying on it.'),
-                                 ('Last passing check: npm test at 1234567, still current.', 'Last passing check: still current.')):
-                with mock.patch.object(core, '_user_standing_fields', return_value=rule * rules):
-                    try: text = self.full(fresh)
-                    except core.WsError: seen.add('refused'); continue
-                lines = text.splitlines()
-                self.assertLessEqual(len(text), resume.MAX_CHARS)
-                self.assertTrue(fresh in lines or short in lines, text)
-                self.assertTrue(self.line(text), text)
-                seen.add('whole' if fresh in lines else 'short')
-        self.assertEqual(seen, {'whole', 'short', 'refused'})
+        def page(fresh, short, *sizes):
+            """'whole', 'short' or 'refused' for a page with standing rules of these lengths."""
+            with mock.patch.object(core, '_user_standing_fields', return_value=[('Standing rule:', 'r' * size, 40) for size in sizes]):
+                try: text = self.full(fresh)
+                except core.WsError: return 'refused'
+            lines = text.splitlines()
+            self.assertLessEqual(len(text), resume.MAX_CHARS)
+            self.assertTrue(fresh in lines or short in lines, text)
+            self.assertTrue(self.line(text), text)
+            return 'whole' if fresh in lines else 'short'
+        for fresh, short in (('Last passing check: npm test at 1234567, freshness unknown (another checkout); rerun before relying on it.', 'Last passing check: rerun before relying on it.'),
+                             ('Last passing check: echo still current. at 1234567, the files now differ from the ones it tested; rerun before relying on it.', 'Last passing check: rerun before relying on it.'),
+                             ('Last passing check: npm test at 1234567, still current.', 'Last passing check: still current.')):
+            fit = next(n for n in range(1, 13) if page(fresh, short, *[199] * n) == 'refused') - 1
+            # The room for the short form is only a few characters wide, and where it lies depends on the length of the paths.
+            seen = {page(fresh, short, *[199] * fit)} | {page(fresh, short, *[199] * fit, size) for size in range(1, 200, 9)}
+            self.assertTrue({'short', 'refused'} <= seen, (fresh, fit, seen))
 
 
 if __name__ == '__main__': unittest.main()

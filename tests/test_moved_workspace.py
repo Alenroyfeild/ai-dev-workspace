@@ -9,7 +9,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
-from ws import cli, core, repo
+from ws import cli, core, repo, start_line
 from testutil import seeded_repo
 
 
@@ -196,7 +196,7 @@ class MovedWorkspaceTests(unittest.TestCase):
         before = self.files()
         code, out = self.reconnect()
         self.assertNotEqual(code, 0, out)
-        for text in ('This repository was moved too', f'move {self.new} back to {self.old}', '`ws start`'): self.assertIn(text, out)
+        for text in ('This repository was moved too', f'move {start_line.shown(self.new)} back to {start_line.shown(self.old)}', '`ws start`'): self.assertIn(text, out)
         self.assertEqual(self.files(), before)
         self.new.rename(self.old)  # the way it names
         self.assertEqual(self.run_ws('start', '--yes', '--no-import')[0], 0)
@@ -214,7 +214,7 @@ class MovedWorkspaceTests(unittest.TestCase):
         before = self.files()
         code, out = self.reconnect()
         self.assertNotEqual(code, 0, out)
-        self.assertIn('stopped halfway', out); self.assertIn(f'move {self.new} back to {self.old}', out)
+        self.assertIn('stopped halfway', out); self.assertIn(f'move {start_line.shown(self.new)} back to {start_line.shown(self.old)}', out)
         self.assertEqual(self.files(), before)
 
     @unittest.skipIf(os.name == 'nt', 'runs the printed line in /bin/sh')
@@ -236,7 +236,7 @@ class MovedWorkspaceTests(unittest.TestCase):
             code, out = self.run_ws(*command)
             self.assertNotEqual(code, 0, out)
             self.assertIn('ws start --workspace', out, command)
-            self.assertIn(str(self.old), out, command)
+            self.assertIn(start_line.shown(self.old), out, command)  # `~` when it lies below the home folder, as on Windows
         self.assertFalse(self.old.exists())
 
 
