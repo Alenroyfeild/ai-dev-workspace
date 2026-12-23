@@ -276,7 +276,7 @@ class DoneWhenTests(Setup):
     def test_the_information_only_wording_has_as_many_words_as_the_other(self):
         self.check(sys.executable, '-c', 'pass'); (self.repo / 'a.py').write_text('v2\n')
         path, note = core.task_path(self.root, 'CF-1'), core._check_run_file(self.root, 'CF-1')
-        note.unlink()
+        note.unlink(missing_ok=True)  # Windows writes none for a program path with backslashes
         saved = path.read_text(encoding='utf-8'); line = next(l for l in saved.splitlines() if l.startswith('- Check passed'))
         failed = '- Check failed (exit 1): fetch-and-run at 1234567 on 2026-12-23T05:00:00Z'
         for change in ({}, {line: line + '\n' + failed}, {line: re.sub(r'checkout [0-9a-f]{12}', 'checkout ' + '0' * 12, line)},
