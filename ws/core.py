@@ -3871,7 +3871,7 @@ def _captured_step(summary):
     latest = ''
     for match in re.finditer(r'\bnext (?:step|action)\s*[*_`]*(?::|\bis\b|\bwill be\b|,)\s*[*_`]*\s*(?:-\s+)?', summary, re.I):
         if re.search(r'\b(?:no|not(?:\s+(?:have|take|perform|run|execute))?|without)\s+(?:a\s+|the\s+)?$', summary[:match.start()], re.I): continue
-        prefix = ' '.join(match.group().split()).rstrip(' -')
+        prefix = re.sub(r'\s*[*_`]+', '', ' '.join(match.group().split())).rstrip(' -')
         latest = prefix + ' ' + re.split(r'(?<=[.!?])\s+|\n+', summary[match.end():])[0]
     return latest
 
@@ -4369,8 +4369,10 @@ def _brief_once(root, task_id=None, hint=False):
             captured_step = step
             action = re.search(r'\bnext (?:step|action)\s*[*_`]*(?::|\bis\b|\bwill be\b|,)\s*[*_`]*(.+)', _captured_step(step), re.I)
             def normalized(value):
-                return re.sub(r'^to\s+', '', ' '.join(value.strip(' \t\n*_`.:').split()).casefold())
-            if action and normalized(action[1]) != normalized(next_action):
+                return re.sub(r'^to\s+', '', ' '.join(re.sub(r'`|\*\*', '', value).strip(' \t\n*_.:').split()).casefold())
+            # The captured step is one sentence. The saved one may add what was decided; anything else that follows is another plan.
+            planned = re.split(r'(?:(?<=[.!?])\s+|\n\s*)(?=(?:Decided|Ruled out):)', next_action.strip())[0]
+            if action and normalized(action[1]) not in (normalized(next_action), normalized(planned)):
                 plan_warning = PLAN_WARNING
     from . import lesson_rules
     handoff_label = 'Explicit Handoff (saved task record):'
