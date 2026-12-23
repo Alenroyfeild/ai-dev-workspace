@@ -4537,6 +4537,10 @@ def _brief_once(root, task_id=None, hint=False):
     fields[at:at] = _criteria_fields(safe)  # after the decisions, so a full brief drops this line before one of them
     declared_repo = meta.get('repo', '')
     if declared_repo:
+        try:  # a moved worktree: show the one asking, by the same rule as the git facts; the record is not rewritten
+            if not repo_path(root, declared_repo).is_dir() and (used := task_checkout(root, task['id'], meta)) != repo_path(root, declared_repo).resolve():
+                declared_repo = str(used)
+        except (WsError, OSError, ValueError, RuntimeError): pass
         fields.insert(3, ('Repo:', localize_paths(declared_repo, root), 8))
     if claim:
         status_at = next(i for i, field in enumerate(fields) if field[0] == 'Status:')
