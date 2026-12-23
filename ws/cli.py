@@ -440,9 +440,11 @@ def main(argv=None):
     if stderr is not None: sys.stderr = _CleanStream(stderr)  # fd 2 closed: sys.stderr is None and print() skips it
     try: folder = os.getcwd()
     except OSError: folder = None
+    core.drop_caller_git()
     try: return _main(argv)
     finally:
         sys.stderr = stderr
+        os.environ.update(core.CALLER_GIT); core.CALLER_GIT.clear(); core.CALLER_TREE.clear()
         if folder:  # a hook may have moved to the folder its payload names
             try: os.chdir(folder)
             except OSError: pass
@@ -1111,7 +1113,7 @@ def _main(argv=None):
                 raise core.WsError('Hook input must be a JSON object; check the client hook config (ws connect).')
             cwd = payload.get('cwd')  # a client may start the hook elsewhere: answer for the folder it names
             if isinstance(cwd, str) and os.path.isabs(cwd):
-                try: os.chdir(cwd)
+                try: os.chdir(cwd); core.drop_caller_git()
                 except OSError: pass
             if a.cmd == 'nudge' and (a.pause or a.resume):
                 if a.hook and not payload.get('session_id'):

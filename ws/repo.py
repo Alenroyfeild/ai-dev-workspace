@@ -1579,6 +1579,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
         if not assistants.strip(): raise core.WsError('No assistants given; valid: ' + ', '.join(name for name in setup.assistant_names() if name != 'ollama') + '.')
         selected = setup.validate_assistants([name.strip().lower() for name in assistants.split(',')])
         if 'ollama' in selected: raise core.WsError('Ollama has no repo wiring; choose another assistant for ws start.')
+    if why := core.unclear_tree('so nothing was set up or removed'): raise core.WsError(why)
     try: result = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, encoding='utf-8', errors='replace', timeout=10)
     except (OSError, subprocess.SubprocessError) as exc: raise core.WsError('Cannot inspect this Git repo; check git and retry ws start: ' + str(exc))
     if result.returncode: raise core.WsError('Run ws start inside a git code repository.')

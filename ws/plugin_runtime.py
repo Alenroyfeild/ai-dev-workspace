@@ -55,6 +55,7 @@ def main(argv=None):
         if cwd is not None and (not isinstance(cwd, str) or not cwd): raise ValueError('Invalid cwd')
         event = payload.get('hook_event_name')
         command = EVENTS.get(event)
+        core.drop_caller_git()
         if command == 'guard' and args.client not in GUARDED: command = None
         repo = linked_repo(cwd) if command else None
         root = core.find_root(repo) if repo else None

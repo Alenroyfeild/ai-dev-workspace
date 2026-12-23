@@ -547,9 +547,13 @@ def _linked_root(candidate):
 
 
 def checkout_top(path):
-    """Nearest folder at or above path that holds `.git`; no git process. None when there is none."""
-    path = Path(path).resolve()
-    return next((p for p in (path, *path.parents) if os.path.lexists(p / '.git')), None)
+    """Nearest folder at or above path that holds `.git`; no git process. None when there is none, or when the caller
+    named a work tree below it: that folder belongs to a repository kept elsewhere (drop_caller_git)."""
+    path, tree = Path(path).resolve(), CALLER_TREE.get('kept')
+    for folder in (path, *path.parents):
+        if os.path.lexists(folder / '.git'): return folder
+        if tree and _same_folder(folder, tree): return None
+    return None
 
 
 def repository_setups(path):
@@ -1674,7 +1678,7 @@ def task_new(root, task_id, title, objective='', branch='', repo=''):
     branch = redacted_line(branch, 'Branch')
     repo = redacted_line(repo, 'Repo')
     configured_repos = config(root).get('repos', [])
-    if not repo and isinstance(configured_repos, list) and len(configured_repos) == 1 and (_unproven(root) or ('',))[0] != 'unlisted':
+    if not repo and isinstance(configured_repos, list) and len(configured_repos) == 1 and (_unproven(root) or ('',))[0] not in ('unlisted', 'unclear'):
         candidate = configured_repos[0]
         if isinstance(candidate, str):
             _refuse_private_identifiers(candidate)  # the fallback is validated too
@@ -2803,6 +2807,66 @@ def memo_git(on):
     _BRIEF_GIT.memo = {} if on else None
 
 
+CALLER_GIT = {}  # the names below, as the caller set them; the command of `ws check` gets them back
+CALLER_TREE = {}  # 'named': see _caller_tree; 'kept' or 'unclear': see drop_caller_git
+
+
+def drop_caller_git():
+    """Git names its own repository to the hooks it runs (GIT_DIR), and `git -C <folder>` then answers with that one
+    for every folder. ws tells repositories apart, so it forgets these names; the folder it is called in decides.
+    They stay in the work tree they name when no `.git` lies in it: a home folder kept as a bare repository, also one
+    inside an ordinary repository. Two things prove nothing, so no task is picked there: a relative GIT_WORK_TREE inside
+    another repository (it moves along when a hook changes the folder), and one that is not the folder of GIT_DIR."""
+    if not CALLER_GIT:
+        if not any(os.environ.get(name) for name in ('GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE')): return
+        CALLER_GIT.update({name: os.environ[name] for name in ('GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_NAMESPACE',
+                                                               'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES') if name in os.environ})
+        CALLER_TREE['named'] = _caller_tree()  # once, in the folder the names were given for
+        CALLER_TREE['names'] = {name: os.path.abspath(value) if value and name in ('GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE') else value
+                                for name, value in CALLER_GIT.items()}
+        given = CALLER_GIT.get('GIT_WORK_TREE')
+        if given and not os.path.isabs(given) and CALLER_TREE['named'][0]: CALLER_TREE['names']['GIT_WORK_TREE'] = CALLER_TREE['named'][0]
+    CALLER_TREE.pop('kept', None); CALLER_TREE.pop('unclear', None)  # called again after a move to another folder
+    tree, fixed, owner = CALLER_TREE['named']
+    try:
+        here = Path.cwd().resolve()
+        if tree and (inside := next((f for f in (here, *here.parents) if _same_folder(f, tree)), None)):
+            top = checkout_top(here)
+            if top is None or top in inside.parents: CALLER_TREE['kept' if not owner and (top is None or fixed) else 'unclear'] = inside
+    except (OSError, RuntimeError): pass
+    for name, value in CALLER_TREE['names'].items():
+        if 'kept' in CALLER_TREE: os.environ[name] = value
+        else: os.environ.pop(name, None)
+
+
+def _caller_tree():
+    """(the work tree the caller names, is that a fixed path, the folder GIT_DIR belongs to when that is another one)."""
+    def ask(*args): return subprocess.run(['git', *args], capture_output=True, encoding='utf-8', errors='replace', timeout=git_timeout()).stdout.strip()
+    try:  # not git_read: it keeps answers, and these hold only while the names are set
+        named, own = os.environ.get('GIT_WORK_TREE'), ask('config', 'core.worktree')
+        if not named and not own: return '', False, ''
+        tree, store = ask('rev-parse', '--show-toplevel'), Path(ask('rev-parse', '--absolute-git-dir'))
+        if (store / 'gitdir').is_file(): owner = Path((store / 'gitdir').read_text(encoding='utf-8').strip()).parent  # a linked worktree
+        elif own: owner = Path(os.path.normpath(store / own))
+        else: owner = store.parent if store.name == '.git' else None  # None: a bare repository has no folder of its own
+        if not owner and named and not os.path.isabs(named): tree = _set_up_tree(store) or tree
+        return tree, not named or os.path.isabs(named), str(owner) if owner and not _same_folder(owner, tree) else ''
+    except (OSError, ValueError, subprocess.SubprocessError): return '', False, ''
+
+
+def _set_up_tree(store):
+    """Git gives a hook of a bare home folder GIT_WORK_TREE=. , which names the wrong folder once the hook enters another one.
+    The nearest folder from here up with a setup is the right one, if that setup was made for this same Git folder."""
+    here = Path.cwd().resolve()
+    for folder in (here, *here.parents):
+        link = folder / '.ws-start.json'
+        if os.path.lexists(link):
+            try: return str(folder) if link.is_file() and _same_folder(Path(json.loads(link.read_text(encoding='utf-8'))['exclude']).parent.parent, store) else ''
+            except (OSError, ValueError, KeyError, TypeError, RecursionError): return ''
+        if os.path.lexists(folder / '.git'): break
+    return ''
+
+
 def git_read(path, *args):
     """stdout of a read-only `git -C path ...` ('' on failure); memoised while memo_git is on."""
     memo = getattr(_BRIEF_GIT, 'memo', None)
@@ -2946,7 +3010,7 @@ def other_repository_note(root, task_id):
     if not ID_RE.fullmatch(task_id) or not _other_repository(root, task_id): return ''
     repo = task_read(root, task_id, ['Objective'])['meta'].get('repo')
     found = _unproven(root)
-    if found and found[0] == 'detached' or not repo: return ''
+    if found and found[0] in ('detached', 'unclear') or not repo: return ''
     if found and found[0] != 'unlisted':
         return f'Note: task {task_id} is saved for {repo_path(root, repo)}; the link of {found[1]} to this workspace is {found[0]}.'
     return f'Note: task {task_id} belongs to {repo_path(root, repo)}, not to the repository you are in.'
@@ -3046,9 +3110,13 @@ def _unproven(root, at=None):
     try:
         cwd, home = Path(at or Path.cwd()).resolve(), root.resolve()
         here = checkout_top(cwd)
-        if not here or cwd == home or home in cwd.parents: return None
+        if not (here or CALLER_GIT) or cwd == home or home in cwd.parents: return None
+        if (tree := CALLER_TREE.get('unclear')) and tree in (cwd, *cwd.parents) and (not here or here in tree.parents): return 'unclear', tree
         repos = [repo_path(root, r).resolve() for r in config(root).get('repos', [])]
         if not repos: return None
+        if not here:  # files of a repository kept elsewhere; a listed repository around that folder is another one
+            tree = CALLER_TREE.get('kept')
+            return None if any((folder := _within(cwd, r)) and not (tree and folder in tree.parents and checkout_top(folder)) for r in repos) else ('unlisted', cwd)
         tops = [_top_of(r) or r for r in repos]
         notes = {os.path.normcase(p) for p in _linked_notes(home)}
         around = [folder for r in repos if (folder := _within(here, r))]
@@ -3103,6 +3171,16 @@ def _claimed_of_repository(root, folder):
     return found
 
 
+def unclear_tree(effect, more=''):
+    """Why Git's names in the environment do not say which repository this folder belongs to; '' when they do."""
+    tree = CALLER_TREE.get('unclear')
+    if not tree: return ''
+    owner, without = CALLER_TREE['named'][2], '`env -u GIT_DIR -u GIT_WORK_TREE ws ...`'
+    if owner: return f'GIT_WORK_TREE names {tree}, but GIT_DIR the repository of {owner}, {effect}. Run {without}{more}.'
+    return (f'GIT_WORK_TREE is relative and names {tree}, a folder inside the repository {checkout_top(tree)}, {effect}. '
+            f'Set it to the full path, or run {without}{more}.')
+
+
 def unlisted_hint(root, how=''):
     """What to tell someone in a folder `_unproven` refused; '' elsewhere."""
     found = _unproven(root)
@@ -3115,6 +3193,7 @@ def unlisted_hint(root, how=''):
     if kind == 'broken':
         return (f'`.ws-start.json` in {folder} cannot be used, {UNPICKED}. Restore that file, or remove it and the ws '
                 f'entries of that folder and run `ws start` there; or {named}.')
+    if kind == 'unclear': return unclear_tree(UNPICKED, f', or {named}')
     if kind == 'detached':
         ids = ', '.join(_claimed_of_repository(root, folder)[:5]) or 'none'
         return (f'HEAD is detached in {folder}, {UNPICKED}. Claimed tasks of this repository: {ids}. '
