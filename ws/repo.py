@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from . import core, setup, upgrade, memory_import, safe_delete, codex_rules
+from . import core, setup, upgrade, memory_import, safe_delete, codex_rules, start_line
 
 LINK = '.ws-start.json'
 CLAUDE_RULE = '.claude/rules/ai-dev-workspace.md'
@@ -1397,7 +1397,7 @@ def _backup(root, name, data, outside=False):
     return target
 
 
-def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None, diff=False):
+def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None, diff=False, still=None):
     """Bring ws-written files in line with this kit version, packs and Claude plugin: rewrite those still unchanged since ws wrote them, create ones now needed, restore ones no longer needed."""
     plugin = claude_plugin_enabled(repo, state.get('claude_config_dir', ''))
     basis = {}  # the exact bytes (None: no file) each merged JSON file was built from
@@ -1467,6 +1467,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
         if tracked: raise core.WsError('Start will not change tracked local files: ' + tracked.replace('\n', ', ') + (hint if off and set(WITHOUT_PLUGIN) & set(tracked.splitlines()) else ''))  # same rule as first setup
         if dry_run: return sorted({*changes, *gone})
         if not confirm(yes, dry_run): return None
+        if still: still()
         if any(before(n) != data for n, data in new.items() if n not in JSON_FILES): raise core.WsError('Local config changed during confirmation; review it before retrying.')
         if new: extend_exclude(repo, state, list(new))
         for name, data in changes.items():
@@ -1484,6 +1485,9 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
             core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
         if gone: shrink_exclude(repo, state, gone)
     if dry_run: return sorted({*changes, *gone})
+    if still and not (changes or gone):  # only the record changes: that needs the same answer
+        if not confirm(yes, dry_run): return None
+        still()
     finish_exclude(repo, state)
     listed = base64.b64decode(state['exclude_block']).decode().splitlines()
     stale = [n for n in FILES if n not in state['files'] and '/' + n in listed]  # not ws's (stopped run): the block must not hide them
@@ -1560,6 +1564,24 @@ def _lists(root, repo):
     except (OSError, ValueError, AttributeError, TypeError, RecursionError): return False
 
 
+def _one_move_at_a_time(why, found, old):
+    return (f'{why}, and only one step can be connected at a time. Nothing was changed. Next: move {start_line.shown(found)} back to {start_line.shown(old)}, '
+            'run `ws start` here, then move it again and repeat this command.')
+
+
+def _unmoved(old, found):
+    """A check for the moment after the question: it stops when the folder shown is no longer the same one, or the old one is back."""
+    def look():
+        info = os.stat(found)
+        return info.st_dev, info.st_ino, (found / 'workspace.json').read_bytes(), os.path.lexists(old)
+    shown = look()
+    def still():
+        try: same = look() == shown
+        except OSError: same = False
+        if not same: raise core.WsError(f'{start_line.shown(found)} changed while ws was asking. Nothing was changed; check that folder and retry.')
+    return still
+
+
 def own_workspace_note(repo, own):
     """Says so, with the commands to switch, when this linked worktree keeps a workspace other than the one its repository shares."""
     if not (repo / '.git').is_file(): return
@@ -1620,8 +1642,29 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
         root = Path(state['workspace'])
         try: same = workspace is None or Path(workspace).expanduser().resolve() == root.resolve()
         except (OSError, RuntimeError): same = False
+        still = None  # after the question: is it still what the user was shown?
         if not same:
-            raise core.WsError(f'This repo is linked to {root}. Retry without --workspace, or undo setup before choosing another workspace.')
+            # Only a moved folder: nothing is left at the old place, and the new one already lists this checkout.
+            if os.path.lexists(root) or core._vtuple(state.get('kit_version') or '0.0.0') > core._vtuple(core.kit_meta()['version']):
+                raise core.WsError(f'This repo is linked to {root}. Retry without --workspace, or undo setup before choosing another workspace.')
+            found = workspace_path(workspace)
+            if found == repo or repo in found.parents or not _lists(found, repo):
+                if core.is_link(found / 'workspace.json') or not (found / 'workspace.json').is_file() or Path(state['exclude']).resolve() == own_exclude(repo).resolve():
+                    raise core.WsError(f'This repo is linked to {root}, which is missing. {found} does not list this repository, so nothing was changed. Check the path and retry.')
+                raise core.WsError(_one_move_at_a_time('This repository was moved too', found, root))
+            if state.get('complete') is False or Path(state['exclude']).resolve() != own_exclude(repo).resolve():
+                raise core.WsError(_one_move_at_a_time('An earlier setup of this repository was stopped halfway', found, root))
+            if yes and not dry_run:  # a backup copy lists this repository too, so a person decides
+                raise core.WsError(f'{root} is missing, and {found} lists this repository. Connect it only if it is the moved folder, not a backup copy: '
+                                   f'run `{setup_command(["ws", "start", "--workspace", str(found)])}` in a terminal and answer the question. --yes does not answer it.')
+            print(f'The private workspace moved from {root} to {found}. Connect {repo} to it there:', file=sys.stderr)
+            print('  ' + str(repo / LINK) + ' (workspace path) and the repo files that name the old place', file=sys.stderr)
+            still = _unmoved(root, found)
+            root = found
+            state['workspace'] = str(root)  # saved with the refreshed files, after their one question
+            state['kit_version'] = '0.0.0'  # refresh() writes the real one last, so a stopped run is finished by the next start
+        elif not os.path.lexists(root):
+            raise core.WsError(start_line.gone(root))
         own_workspace_note(repo, root.resolve())
         listed = str(repo) in core.config(root).get('repos', [])
         # Listed but the record still names another exclude file: an interrupted relink; finish it (rehome only ever writes this repo's own path).
@@ -1679,6 +1722,10 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
         intact = [n for n in edited if n == '.codex/config.toml' and codex_block_current(root, path(repo, n).read_bytes())]  # customized, but ws's own entry is intact
         customized = [n for n in edited if n not in intact and not (n == '.codex/config.toml' and codex_refresh(path(repo, n).read_bytes(), state['files'][n], root) is not None)]
         partial = incomplete or bool(customized) or bool(blocked)
+        if incomplete and still and not dry_run:  # no refresh follows, so save the new place here
+            if not confirm(yes, dry_run): return None
+            still()
+            core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
         if incomplete: print('Setup is incomplete or local files changed; review them before using this recovery:\n' + reconnect_text(repo, state), file=sys.stderr)
         for n in intact: print(f'{n}: kept your customization; its ai-dev-workspace entry is current; nothing to do.', file=sys.stderr)
         for n in customized:
@@ -1693,7 +1740,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
         if additions and (incomplete or newer):  # no refresh below, so do not commit a selection we cannot install
             raise core.WsError(f"Could not add {', '.join(additions)}. Resolve the setup warning above and retry with --assistants {','.join(selected)}.")
         refresh_for = [c for c in wanted if c not in blocked] if blocked else selected  # a client whose file ws cannot read is left out of the merge
-        refreshed = refresh(repo, root, state, yes, dry_run, keep=edited, current=intact, selected=refresh_for, diff=diff) if not incomplete and not newer and (repairs or state.get('kit_version') != core.kit_meta()['version'] or state.get('hook_packs', []) != hook_packs(root) or state.get('plugin', False) != claude_plugin_enabled(repo, state.get('claude_config_dir', '')) or (claude_dir() and state.get('claude_config_dir', '') != claude_dir()) or customized or additions or set(RETIRED) & set(state['files']) or _stale_here(root, repo)) else []
+        refreshed = refresh(repo, root, state, yes, dry_run, keep=edited, current=intact, selected=refresh_for, diff=diff, still=still) if not incomplete and not newer and (still or repairs or state.get('kit_version') != core.kit_meta()['version'] or state.get('hook_packs', []) != hook_packs(root) or state.get('plugin', False) != claude_plugin_enabled(repo, state.get('claude_config_dir', '')) or (claude_dir() and state.get('claude_config_dir', '') != claude_dir()) or customized or additions or set(RETIRED) & set(state['files']) or _stale_here(root, repo)) else []
         if refreshed is None: return None
         if additions and not dry_run:
             state['assistants'] = list(dict.fromkeys(previous_clients + additions))

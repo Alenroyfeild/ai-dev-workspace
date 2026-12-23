@@ -114,6 +114,12 @@ def lost_main(folder):
             f'`{core.command_line(["git", "worktree", "repair", str(folder)])}`, then `ws start` there.')
 
 
+def gone(folder):
+    """The private folder is not where the link says: the ways out, in the order in which they are likely."""
+    return (f'the private folder {shown(folder)} is gone. Next: if you moved it, run `ws start --workspace "NEW-PLACE"` in this repository; '
+            'if its disk is not connected, connect it; otherwise restore the folder from a backup.')
+
+
 def link_trouble(repo):
     """Which end of the link between a repository and its private folder is broken, and the way out; '' when it is neither."""
     link = Path(repo) / '.ws-start.json'
@@ -126,8 +132,7 @@ def link_trouble(repo):
     file = Path(target) / 'workspace.json'
     try: value = core.json_loads(core.retry_file_access(file.read_text, encoding='utf-8'))
     except FileNotFoundError:
-        return (f'{shown(file)} is gone. Next: restore it from a backup.' if Path(target).is_dir() else
-                f'the private folder {shown(target)} is gone. Next: move it back to that place or restore it from a backup.')
+        return f'{shown(file)} is gone. Next: restore it from a backup.' if Path(target).is_dir() else gone(target)
     except OSError: return f'{shown(file)} cannot be read. Next: check the permissions of that folder.'
     except (ValueError, RecursionError): value = None
     return '' if isinstance(value, dict) else f'{shown(file)} is damaged. Next: restore it from a backup, or fix the JSON by hand.'

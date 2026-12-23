@@ -228,7 +228,7 @@ class StartLineTests(unittest.TestCase):
 
     def test_a_private_folder_that_is_gone(self):
         self.saved(); root = self.root(); root.rename(self.base / 'elsewhere')
-        self.broken('is gone. Next: move it back to that place or restore it from a backup.')
+        self.broken('is gone. Next: if you moved it, run `ws start --workspace "NEW-PLACE"` in this repository')
 
     def test_a_damaged_link(self):
         self.saved(); (self.repo / '.ws-start.json').write_text('{')
