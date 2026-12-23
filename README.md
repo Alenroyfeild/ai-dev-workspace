@@ -1,7 +1,16 @@
 # AI Dev Workspace
 **Lost a decision or your next step after compaction or a new session?** Save it once with `ws`: a new session on that Git branch can start with it, and with what not to retry. If it does not, `ws brief` shows it. Local Markdown, for Claude Code and Codex.
 
-Saving makes no background model calls. It also helps with switching assistants and usage limits. If native resume or a maintained `HANDOFF.md` already works for you, keep doing that. [Compare options](#compared-with).
+**For you if** you switch between Claude Code and Codex, or come back to unfinished branches. **Not for you if** native resume or a `HANDOFF.md` that you keep up to date already gives you what you need. [Compare options](#compared-with). Saving makes no background model calls.
+
+**Did your tests pass before or after the last edit?** Run them with `ws check -- <your test command>`. If files change later, `ws brief` says so:
+
+```text
+Next action: Write the refund test
+First: run the last check again, the code changed since: ws check -- python3 -m unittest -q
+```
+
+`ws` compares files. Only running the test again shows whether it still passes.
 
 [![PyPI version](https://img.shields.io/badge/pypi-v0.5.0-blue)](https://pypi.org/project/ai-dev-workspace/) [![CI](https://github.com/Alenroyfeild/ai-dev-workspace/actions/workflows/test.yml/badge.svg)](https://github.com/Alenroyfeild/ai-dev-workspace/actions) [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) <!-- Demo GIF -->
 
@@ -76,15 +85,7 @@ Set up ws (the PyPI package ai-dev-workspace) in this repository. It saves my de
 
 ## Example
 
-Illustration of the same exercise after verified recovery (not a live assistant recording):
-
-```text
-Session 1 — You: “Use the retry wrapper, not raw requests. Save that decision.”
-You: “Add the retry test next, then stop.”
-
-Session 2 — You: “What did we decide, and which test comes next?”
-Assistant: “The saved note says use the retry wrapper and add the retry test.”
-```
+The [tutorial](docs/TUTORIAL.md) follows one task through two sessions.
 
 - **Switch Claude Code ↔ Codex mid-task:** save a checkpoint, then continue with a bounded brief from the saved task memory; client context can differ ([guide](docs/guides/share-memory-claude-code-codex.md)).
 
@@ -104,7 +105,6 @@ Local Git branch task → saved Markdown → bounded brief, on demand or via rev
 | Built-in memory files (CLAUDE.md, AGENTS.md) | Rules that always hold; Claude Code and Codex can share one `AGENTS.md` | The state of one task on one branch |
 | A plain HANDOFF.md | Manual notes; it did well in earlier runs ([bench/README.md](bench/README.md)) | The note of this branch when a session starts, and whether your last recorded check still counts |
 | [claude-mem](https://github.com/thedotmack/claude-mem) | Records work through hooks, summarizes it with AI and makes it searchable in SQLite; it can also save a note on purpose | Markdown files you own, no background model calls for memory, next steps and dead ends per branch ([guide](docs/guides/keep-decisions-without-background-ai.md)) |
-| When to skip `ws` | A HANDOFF.md you reliably keep, or one assistant's own memory, may be enough if you switch assistants or sessions rarely | The measured gain over plain Markdown is not clear: the pass-difference interval includes 0, at 1.33x the tokens ([measurements](docs/MEASUREMENTS.md#handoff-as-written-vs-plain-markdown-2026-12-09)). `ws` earns its place when the handoff keeps getting skipped or stale |
 
 ## Known limits
 

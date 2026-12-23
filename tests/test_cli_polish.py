@@ -141,17 +141,18 @@ class CliPolishTests(unittest.TestCase):
         experimental = (ROOT / 'docs/EXPERIMENTAL.md').read_text()
         lines = readme.splitlines()
         self.assertLessEqual(len(lines), 180)
-        first_12 = '\n'.join(lines[:12])
+        first_17 = '\n'.join(lines[:17])  # who it is for and one real result, then the Quick start
         self.assertIn('**Lost a decision or your next step after compaction or a new session?** Save it once with `ws`: a new session '
-                      'on that Git branch can start with it, and with what not to retry. If it does not, `ws brief` shows it. Local Markdown, for Claude Code and Codex.', first_12)
-        self.assertIn('## Quick start', first_12)
+                      'on that Git branch can start with it, and with what not to retry. If it does not, `ws brief` shows it. Local Markdown, for Claude Code and Codex.', first_17)
+        self.assertIn('## Quick start', first_17)
+        self.assertIn('ws check -- ', first_17)
         self.assertIn('<!-- Demo GIF -->', readme)
         sections = ('## Quick start', '## Everyday commands', '## Results', '## Compatibility', '## Example', '## Features',
                     '## How it works', '## Compared with', '## Privacy & safety', '## Documentation',
                     '## Status & contributing')
         self.assertEqual(sorted(readme.index(section) for section in sections),
                          [readme.index(section) for section in sections])
-        self.assertLessEqual(readme.index('## Results'), len('\n'.join(lines[:45])))  # the first screen ends at Results
+        self.assertLessEqual(readme.index('## Results'), len('\n'.join(lines[:54])))  # Results follows the commands
         self.assertIn('docs/OVERVIEW.md', readme)
         self.assertIn('cd path/to/your/repository &&\n', readme)  # a wrong path must stop the block, not set up the current folder
         self.assertNotIn('git switch -c', readme.split('## Quick start',1)[1].split('## Everyday commands',1)[0])
