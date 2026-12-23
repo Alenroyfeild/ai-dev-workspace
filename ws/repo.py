@@ -97,18 +97,26 @@ def moved(repo, state):
 
 
 def _moved_worktree(repo, state, repos):
-    """The listed path a linked worktree had before `git worktree move`; '' when that is not clear.
+    """The listed path a linked worktree had before `git worktree move`; '' when that is not certain.
 
-    Its exclude file is the main folder's, so only the tasks tell: the missing path with a task on this branch,
-    and no other missing path without tasks, which could be this one too."""
+    Its exclude file is the main folder's, so only the path in its own record tells. Never the branch: a workspace can
+    hold several projects, and two of them can use the same branch name. A record of 0.5.0 or older has no path;
+    then a workspace that lists one folder only is certain."""
     if not (repo / '.git').is_file() or Path(state['exclude']).resolve() != own_exclude(repo).resolve(): return ''
-    branches = {r: set() for r in repos if isinstance(r, str) and not os.path.lexists(r)}
-    if not branches: return ''
-    metas = {}; core.task_list(Path(state['workspace']), metas)
-    for meta in metas.values():
-        if meta.get('repo') in branches: branches[meta['repo']].add(meta.get('branch'))
-    here = [r for r, names in branches.items() if setup.branch(repo) in names]
-    return here[0] if len(here) == 1 and all(branches.values()) else ''
+    old = state['repo'] if 'repo' in state else repos[0] if len(repos) == 1 else ''
+    return old if isinstance(old, str) and old in repos and not os.path.lexists(old) else ''
+
+
+def _belongs_elsewhere(repo, root, state):
+    """Why `ws start` does not connect this folder to the workspace in its record, and for a linked worktree the way out."""
+    first = 'Linked workspace belongs elsewhere; '
+    if not (repo / '.git').is_file(): return first + 'review .ws-start.json or undo this repo setup.'
+    fresh = f'To begin with new notes here: `ws start --undo`, then `ws start`. The old notes stay in {root}.'
+    old = state.get('repo')
+    if old and os.path.lexists(old):
+        return first + f'nothing was changed. This worktree was set up at {old}, and something else is there now. {fresh}'
+    return first + (f'nothing was changed. This worktree was set up in another place, and ws cannot tell which folder of {root} it was. '
+                    'To keep its notes, move it back with `git worktree move`, run `ws start` there, then move it again and run `ws start` here. ' + fresh)
 
 
 def own_exclude(repo):
@@ -870,7 +878,7 @@ def rehome(repo, root, state, yes, dry_run):
         cfg['repos'] = [r for r in cfg.get('repos', []) if r != old or Path(r).is_dir()] + [str(repo)] * (str(repo) not in cfg.get('repos', []))
         core.atomic_write(root / 'workspace.json', json.dumps(cfg, indent=2) + '\n')
         if old and not Path(old).is_dir(): relink_tasks(root, old, str(repo))  # a surviving copy keeps its own records
-    state['exclude'] = str(exclude)
+    state['exclude'], state['repo'] = str(exclude), str(repo)
     core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
     return True
 
@@ -1694,7 +1702,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
         listed = str(repo) in core.config(root).get('repos', [])
         # Listed but the record still names another exclude file: an interrupted relink; finish it (rehome only ever writes this repo's own path).
         if not listed or Path(state['exclude']).resolve() != own_exclude(repo).resolve():
-            if not listed and not moved(repo, state): raise core.WsError('Linked workspace belongs elsewhere; review .ws-start.json or undo this repo setup.')
+            if not listed and not moved(repo, state): raise core.WsError(_belongs_elsewhere(repo, root, state))
             if not rehome(repo, root, state, yes, dry_run): return None
             state = load(repo)
         previous_clients = state.get('assistants', ['claude', 'codex'])
@@ -1768,6 +1776,9 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
         refresh_for = [c for c in wanted if c not in blocked] if blocked else selected  # a client whose file ws cannot read is left out of the merge
         refreshed = refresh(repo, root, state, yes, dry_run, keep=edited, current=intact, selected=refresh_for, lines='' if diff else _diff_hint(selected, workspace and root, memory_dir, no_import), still=still) if not incomplete and not newer and (still or repairs or state.get('kit_version') != core.kit_meta()['version'] or state.get('hook_packs', []) != hook_packs(root) or state.get('plugin', False) != claude_plugin_enabled(repo, state.get('claude_config_dir', '')) or (claude_dir() and state.get('claude_config_dir', '') != claude_dir()) or customized or additions or set(RETIRED) & set(state['files']) or _stale_here(root, repo)) else []
         if refreshed is None: return None
+        if not dry_run and not newer and state.get('repo') != str(repo):  # a record of 0.5.0 or older: it is at its listed place now
+            state['repo'] = str(repo)
+            core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
         if additions and not dry_run:
             state['assistants'] = list(dict.fromkeys(previous_clients + additions))
             core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
@@ -1893,7 +1904,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
     owned = {n: dict(before=base64.b64encode(data).decode() if data is not None else None, sha=hashlib.sha256(data or b'').hexdigest()) for n, data in before.items()}
     directories = {p.relative_to(repo).as_posix() for n in desired for p in (repo / n).parents if repo in p.parents and not p.exists()}
     if leftover != previous_exclude: core.atomic_write(exclude, leftover); previous_exclude = leftover
-    state = dict(kit_version=core.kit_meta()['version'], hook_packs=hook_packs(root), plugin=plugin, claude_config_dir=claude_dir(), codex_status='connected' if '.codex/config.toml' in desired else 'connected via global config' if core.client_connected(root, 'codex', global_only=True) else 'manual step pending', workspace=str(root), files=owned, import_memory=not no_import, complete=False, exclude_previous='', exclude_before=base64.b64encode(previous_exclude).decode(), assistants=clients, directories=sorted(directories, key=lambda n: n.count('/'), reverse=True), exclude=str(exclude), exclude_block=base64.b64encode(block).decode())
+    state = dict(kit_version=core.kit_meta()['version'], hook_packs=hook_packs(root), plugin=plugin, claude_config_dir=claude_dir(), codex_status='connected' if '.codex/config.toml' in desired else 'connected via global config' if core.client_connected(root, 'codex', global_only=True) else 'manual step pending', workspace=str(root), files=owned, import_memory=not no_import, complete=False, exclude_previous='', exclude_before=base64.b64encode(previous_exclude).decode(), assistants=clients, repo=str(repo), directories=sorted(directories, key=lambda n: n.count('/'), reverse=True), exclude=str(exclude), exclude_block=base64.b64encode(block).decode())
     if shared:  # list this checkout, after confirmation, if the other one still vouches for it
         if (root, shared) not in core.repository_setups(repo)[0]: raise core.WsError('The other worktree setup changed during setup; review it before retrying ws start.')
         with core.lock(root):
