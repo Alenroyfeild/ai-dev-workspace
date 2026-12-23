@@ -383,7 +383,10 @@ def unrecorded_work(root, uses):
 
 
 def mcp_main():
-    """Console script `ai-dev-workspace`: the stdio MCP server, for uvx and MCP registry launchers."""
+    """Console script `ai-dev-workspace`: the stdio MCP server, for uvx and MCP registry launchers; with a command (`uvx ai-dev-workspace demo`) it is ws."""
+    if sys.argv[1:] and not sys.argv[1].startswith('-'): return main()
+    if sys.stdin is not None and sys.stdin.isatty():
+        print('This is the MCP server, and it waits for an assistant. To try the tool: uvx ai-dev-workspace demo. Stop with Ctrl-C.', file=sys.stderr, flush=True)
     import importlib.util
     spec = importlib.util.spec_from_file_location('ws_mcp_server', core.KIT / 'mcp' / 'server.py')
     server = importlib.util.module_from_spec(spec)
