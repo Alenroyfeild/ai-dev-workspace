@@ -775,7 +775,7 @@ def _main(argv=None):
                 chosen = [n for n in ('Claude', 'Codex') if n.lower() in ready]
                 opening = 'Open this repo in ' + ('Claude' if 'Claude' in chosen else 'your assistant') + ' as usual and trust local hooks/MCP when asked'
                 if 'Codex' in chosen:  # Codex loads no hook before it is approved, and does not always ask
-                    opening = (opening + '. In' if 'Claude' in chosen else 'Open this repo in') + ' Codex, type /hooks once, approve the entries, then open a new session'
+                    opening = (opening + '. In' if 'Claude' in chosen else 'Open this repo in') + ' Codex, trust the folder, type /hooks once, approve the entries, then open a new session'
                 opening += recover + '.'
                 following = 'task ' + result['task'] if result['task'] else 'no saved task'
                 following += ' (' + result['branch'] + '); work normally and save a checkpoint before stopping.'

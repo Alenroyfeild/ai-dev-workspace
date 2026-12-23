@@ -10,7 +10,7 @@ Saving makes no background model calls. It also helps with switching assistants 
 ```bash
 pipx install ai-dev-workspace
 ```
-`command not found: ws`? Run `pipx ensurepath` (uv: `uv tool update-shell`) and open a new terminal. Then put your own path into the first line below; any folder of the repository works. `ws start` lists the files it will write for Claude Code and Codex and asks; Enter declines. They stay out of your commits. The hooks also read local session transcripts, and your assistant's provider receives the brief ([privacy](#privacy--safety)). If the path is wrong or setup fails, stop.
+`command not found: ws`? Run `pipx ensurepath` (uv: `uv tool update-shell`) and open a new terminal. Then put your own path into the first line below; any folder of the repository works. `ws start` lists the files it will write for Claude Code and Codex and asks; Enter declines. They stay out of your commits. The hooks also read local session transcripts, even with `--no-import`, and your assistant's provider receives the brief ([privacy](#privacy--safety)). If the path is wrong or setup fails, stop.
 ```bash
 cd path/to/your/repository &&
 ws start
@@ -20,7 +20,7 @@ ws start
 ws remember "<your actual decision>" &&
 ws checkpoint --status in_progress --next "<your actual next step>" && ws brief
 ```
-**3. Open a fresh session** of your assistant on the same branch and ask what was decided and what comes next. **In Codex, trust the folder, type `/hooks`, approve the entries from `.codex/hooks.json` and open a new session:** until then nothing loads by itself. Trust only reviewed hooks. Answer missing? Run `ws brief`, share the relevant lines and see the [startup diagnosis](docs/TUTORIAL.md#4-session-2-what-the-next-assistant-sees). **Did your first restart bring your notes back?** [Tell us](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) in one sentence, also if it worked. The form is public: no private names, no session text.
+**3. Open a fresh session** of your assistant on the same branch and ask what was decided and what comes next. **In Codex, trust the folder, type `/hooks`, approve the entries from `.codex/hooks.json` and open a new session:** until then nothing loads by itself. Trust only reviewed hooks. Answer missing? Run `ws brief`, share only the relevant lines and see the [startup diagnosis](docs/TUTORIAL.md#4-session-2-what-the-next-assistant-sees). **Did your first restart bring your notes back?** [Tell us](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) in one sentence, also if it worked. The form is public: no private names, no session text.
 
 **Only want to look first?** On macOS or Linux, with [uv](https://docs.astral.sh/uv/getting-started/installation/), this saves an example, reads it back and removes it. No permanent install, no assistant starts. With pipx it is `pipx run --spec ai-dev-workspace ws demo`:
 ```bash

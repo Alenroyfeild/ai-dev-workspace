@@ -66,7 +66,7 @@ class SetupHonestStatusTests(unittest.TestCase):
     def test_codex_only_output_never_asks_to_open_claude(self):
         code, out, err = self.start('--yes', '--assistants', 'codex')
         self.assertEqual(code, 0, err)
-        self.assertNotIn('Claude', out); self.assertIn('Open this repo in Codex, type /hooks once, approve the entries', out)
+        self.assertNotIn('Claude', out); self.assertIn('Open this repo in Codex, trust the folder, type /hooks once, approve the entries', out)
 
     def test_doctor_json_keeps_every_existing_key_and_adds_cli_found(self):
         from ws import core
