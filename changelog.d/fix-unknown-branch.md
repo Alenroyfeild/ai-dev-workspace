@@ -1,1 +1,1 @@
-Fixed: when Git does not answer, `ws` goes by the branch checked out in your folder and no longer takes a task with a branch on a guess. After a parent folder is renamed, the neighbouring repository's task is no longer taken as yours.
+Fixed: when Git does not answer, `ws` goes by the branch checked out in your folder, no longer takes a task with a branch on a guess, and no longer shows the task of another repository in the same workspace. After a parent folder is renamed, the neighbouring repository's task is no longer taken as yours.

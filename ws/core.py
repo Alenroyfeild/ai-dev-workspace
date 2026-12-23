@@ -2992,7 +2992,12 @@ def _repository_of(path):
     may have a task, so a worktree is named from its files: Git is asked once per repository, not once per worktree."""
     top = _top_of(path)
     if top and (home := _worktree_home(top)): return os.path.normcase(_one_spelling(home))
-    return os.path.normcase((top and _common_dir(top)) or _one_spelling(str(path)))
+    try: common = top and _common_dir(top)
+    except (OSError, subprocess.SubprocessError):  # no Git here, or no answer in time: an ordinary `.git` folder is the common dir
+        git = top / '.git'
+        if git.is_symlink() or not (git / 'HEAD').is_file() or (git / 'commondir').exists(): raise
+        common = _one_spelling(str(git.resolve()))
+    return os.path.normcase(common or _one_spelling(str(path)))
 
 
 def several_repositories(root):

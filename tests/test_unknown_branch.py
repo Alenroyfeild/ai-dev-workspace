@@ -1,6 +1,7 @@
 """When neither Git nor ws can tell a task's branch, no task is chosen, and one line says what to do."""
 import json
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -204,6 +205,17 @@ class UnknownBranchTests(Case):
         alpha, _, name, text = self.two_under_one_parent()
         with self.without_git():
             self.assert_beta_untouched(alpha, name, text)
+
+    def test_without_git_another_repositorys_task_without_a_branch_is_not_shown(self):
+        alpha, _, name, text = self.two_under_one_parent()
+        path = core.vault(self.root) / 'Tasks' / name
+        text = re.sub(r'(?m)^branch:.*$', 'branch:', path.read_text(encoding='utf-8'), count=1)
+        path.write_text(text, encoding='utf-8')
+        silent = mock.patch.object(core, 'git_read', side_effect=subprocess.TimeoutExpired('git', 1))
+        for lost in (self.without_git(), silent):
+            with lost:
+                self.assertNotIn('BETA-ONLY', self.run_ws(alpha, 'brief', code=None))
+        self.assertEqual(path.read_text(encoding='utf-8'), text)
 
 
 if __name__ == '__main__':
