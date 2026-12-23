@@ -1,0 +1,1 @@
+Added: `ws demo` ends with a test that passed before the code changed, and shows what `ws brief` says then. It needs Git for that part, uses a throwaway repository, and leaves your own repositories and Git settings alone.

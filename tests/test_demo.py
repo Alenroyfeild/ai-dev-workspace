@@ -1,6 +1,7 @@
 import os
 import contextlib
 import io
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,6 +14,7 @@ from testutil import isolate_home
 
 
 ROOT = Path(__file__).resolve().parents[1]
+shutil_which = shutil.which
 
 
 class DemoTests(unittest.TestCase):
@@ -58,15 +60,16 @@ class CommandDemoTests(unittest.TestCase):
                 mock.patch('subprocess.run', wraps=subprocess.run) as child, \
                 contextlib.redirect_stdout(output):
             self.assertEqual(cli.main(['demo']), 0)
-        self.assertEqual(child.call_count, 1)
-        self.assertIn('brief', child.call_args.args[0])
+        starts = [call for call in child.call_args_list if '--hook' in call.args[0]]
+        self.assertEqual(len(starts), 1)
+        self.assertIn('brief', starts[0].args[0])
         self.assertIn('Store totals as integer cents.', output.getvalue())
         self.assertIn('Fresh process', output.getvalue())
         self.assertNotIn('PARENT-ONLY-BRIEF', output.getvalue())
         self.assertIn('removed', output.getvalue())
         after = {p.relative_to(self.home): p.read_bytes() for p in self.home.rglob('*') if p.is_file()}
         self.assertEqual(before, after)
-        self.assertFalse(Path(child.call_args.kwargs['cwd']).exists())
+        self.assertFalse(Path(starts[0].kwargs['cwd']).exists())
 
     def test_demo_shows_session_start_memory_without_internal_context(self):
         from ws import demo
@@ -79,6 +82,60 @@ class CommandDemoTests(unittest.TestCase):
         self.assertIn('docs/TUTORIAL.md#1-install-and-make-a-demo-repo', output)
         self.assertIn('ws start --dry-run --assistants codex --no-import', output)
         self.assertNotIn('your own code repo', output)
+
+    def demo(self, *tools, cwd=None, **extra):
+        """`ws demo` as a user runs it, with only these programs on the path."""
+        bin_dir = Path(tempfile.mkdtemp(dir=self.tmp.name))
+        for tool in tools:
+            if tool == 'ws': (bin_dir / 'ws').write_text(f'#!/bin/sh\nexec "{sys.executable}" -B "{ROOT / "bin/ws"}" "$@"\n', encoding='utf-8'); (bin_dir / 'ws').chmod(0o755)
+            else: (bin_dir / tool).symlink_to(shutil.which(tool))
+        env = {k: v for k, v in os.environ.items() if not k.startswith(('GIT_', 'WS_'))}
+        env.update(HOME=str(self.home), PATH=str(bin_dir), TMPDIR=self.tmp.name, **extra)
+        result = subprocess.run([sys.executable, '-B', str(ROOT / 'bin/ws'), 'demo'], cwd=cwd or self.tmp.name, env=env, capture_output=True, encoding='utf-8', stdin=subprocess.DEVNULL)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, '')
+        self.assertEqual([p.name for p in Path(self.tmp.name).iterdir() if p.name.startswith('ws-demo-')], [])
+        self.assertIn('Remembered: 1 decision · next: Write the storage tests.', result.stdout)
+        return result.stdout
+
+    @unittest.skipIf(os.name == 'nt', 'a path of links; the text is the same there')
+    def test_the_demo_ends_with_a_test_that_no_longer_counts(self):
+        shown = self.demo('ws', 'git')  # no python3 needed: it could open a window that offers to install it
+        self.assertIn('\nFirst: run the last check again, the code changed since: ws check -- python3 test_totals.py\n', shown)
+        self.assertLess(shown.index('Decision: '), shown.index('First: '))
+        self.assertLess(shown.index('First: '), shown.index('Demo workspace removed.'))
+        self.assertEqual([p.name for p in self.home.iterdir()], [])
+
+    @unittest.skipIf(os.name == 'nt', 'a path of links; the text is the same there')
+    def test_a_program_started_without_ws_on_the_path_still_shows_it(self):  # `pipx run`
+        self.assertIn('the files now differ from the ones it tested', self.demo('git'))
+
+    @unittest.skipIf(os.name == 'nt', 'a path of links; the text is the same there')
+    def test_without_git_the_demo_leaves_that_part_out(self):
+        shown = self.demo('ws')
+        self.assertNotIn('ws check', shown)
+        self.assertIn('Demo workspace removed.', shown)
+
+    @unittest.skipIf(os.name == 'nt', 'a path of links; the text is the same there')
+    def test_the_python3_on_the_path_is_never_started(self):
+        fake = Path(self.tmp.name) / 'fake'; fake.mkdir()
+        (fake / 'python3').write_text(f'#!/bin/sh\ntouch "{fake}/started"\nexit 1\n', encoding='utf-8'); (fake / 'python3').chmod(0o755)
+        with mock.patch.object(shutil, 'which', side_effect=lambda tool: str(fake / tool) if tool == 'python3' else shutil_which(tool)):
+            self.assertIn('First: run the last check again', self.demo('ws', 'git', 'python3'))
+        self.assertFalse((fake / 'started').exists())
+
+    @unittest.skipIf(os.name == 'nt', 'a path of links; the text is the same there')
+    def test_neither_git_settings_nor_a_repository_of_the_user_are_touched(self):
+        mine = Path(self.tmp.name) / 'mine'; hooks = Path(self.tmp.name) / 'hooks'; hooks.mkdir()
+        (hooks / 'pre-commit').write_text('#!/bin/sh\nexit 1\n', encoding='utf-8'); (hooks / 'pre-commit').chmod(0o755)
+        settings = Path(self.tmp.name) / 'gitconfig'
+        settings.write_text(f'[core]\n\thooksPath = {hooks}\n[commit]\n\tgpgSign = true\n[gpg]\n\tprogram = /nowhere\n', encoding='utf-8')
+        subprocess.run(['git', 'init', '-q', str(mine)], check=True)
+        before = {p: p.read_bytes() for p in mine.rglob('*') if p.is_file()}
+        shown = self.demo('ws', 'git', GIT_CONFIG_GLOBAL=str(settings), GIT_DIR=str(mine / '.git'), GIT_WORK_TREE=str(mine), GIT_INDEX_FILE=str(mine / '.git/index'))
+        self.assertIn('First: run the last check again', shown)
+        self.assertIn('First: run the last check again', self.demo('ws', 'git', cwd=mine))  # started inside it
+        self.assertEqual({p: p.read_bytes() for p in mine.rglob('*') if p.is_file()}, before)
 
     def test_failed_demo_removes_its_workspace(self):
         roots = []

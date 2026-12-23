@@ -16,7 +16,7 @@ An AI Dev Workspace is a local folder that keeps useful project context between 
 | Assist | See local improvement suggestions and decide before applying. | `ws assist` |
 | PR notes | A task's decisions, reasons, tried-and-rejected approaches and checks as a pull request description. | `ws pr-notes APP-1` |
 | Audit | A read-only scorecard of a repo's AI assistant setup with the top fixes. | `ws audit` |
-| Demo | An offline, disposable run that saves a decision and reads it back in a fresh process. | `ws demo` |
+| Demo | An offline, disposable run that saves a decision, reads it back in a fresh process and shows a test result that no longer counts. | `ws demo` |
 | Dead ends | Approaches that failed, listed in the brief as `Do not redo:` so the next session skips them. | `ws brief` |
 | Hook packs | Opt-in `guards` (deny risky commands) and `discipline` (advise after repeated failures) hooks. | `ws pack add guards` |
 | Pack | An optional set of domain-specific files and tools. | `ws packs` |

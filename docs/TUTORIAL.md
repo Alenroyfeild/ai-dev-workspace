@@ -30,7 +30,7 @@ Run the offline demo:
 ```bash
 ws demo
 ```
-Look for “Store totals as integer cents.” and “Write the storage tests.” No assistant starts.
+Look for “Store totals as integer cents.” and “Write the storage tests.” With Git installed, it also shows what `ws brief` says when the code changed after a passing test. No assistant starts.
 
 ### Make a demo repo
 
