@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 import test_project_rules_kept as rules
+from testutil import rmtree_owned
 from ws import core
 
 RULE, CONFIG = rules.RULE, '.codex/config.toml'
@@ -67,10 +68,10 @@ class StoppedUpdateTests(unittest.TestCase):
         """Run prepare() once, then yield every write number of the update, each time from the same prepared state."""
         prepare()
         base, keep = self.repo.parent, self.repo.parent.with_name(self.repo.parent.name + '-keep')
-        shutil.copytree(base, keep, symlinks=True); self.addCleanup(shutil.rmtree, keep, True)
+        shutil.copytree(base, keep, symlinks=True); self.addCleanup(rmtree_owned, keep, keep)
         def back():
             os.chdir(base.parent)
-            for child in base.iterdir(): shutil.rmtree(child)
+            for child in base.iterdir(): rmtree_owned(child, base)
             shutil.copytree(keep, base, symlinks=True, dirs_exist_ok=True)
             os.chdir(self.repo)
         total = self.update()
