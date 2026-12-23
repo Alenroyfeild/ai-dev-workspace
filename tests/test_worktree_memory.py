@@ -159,11 +159,13 @@ class SharedMemory(unittest.TestCase):
         git(new, 'switch', '-q', 'old-work')
         self.assertIn('FRONT decision', self.ok(new, 'brief'))
 
-    def test_a_worktree_whose_old_place_is_taken_is_not_connected(self):
+    def test_a_worktree_whose_old_place_is_taken_gets_its_own_notes_and_no_others(self):
         old, new = self.two_projects('pay')
-        self.move(old, new); old.mkdir()  # only the place of the other project is missing now
-        message = self.refuses_start(new)
-        self.assertIn(str(old), message)
+        theirs = self.back_task(); self.move(old, new); old.mkdir()  # only the place of the other project is missing now
+        self.ok(new, 'start', '--yes', '--no-import')
+        text = self.ok(new, 'brief'); self.assertIn('FRONT decision', text); self.assertNotIn('BACK decision', text)
+        self.assertEqual(self.back_task(), theirs)
+        self.assertIn(str(new), core.config(self.root)['repos']); self.assertNotIn(str(old), core.config(self.root)['repos'])
 
     def test_a_record_without_its_place_never_gets_the_notes_of_another_project(self):
         old, new = self.two_projects('old-work')

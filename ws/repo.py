@@ -104,8 +104,22 @@ def _moved_worktree(repo, state, repos):
     then a workspace that lists one folder only is certain."""
     if not (repo / '.git').is_file() or Path(state['exclude']).resolve() != own_exclude(repo).resolve(): return ''
     old = state['repo'] if 'repo' in state else repos[0] if len(repos) == 1 else ''
+    if not isinstance(old, str) or old not in repos: return ''
     # A link at the old place that leads here (projects moved to another disk) is this same folder.
-    return old if isinstance(old, str) and old in repos and (not os.path.lexists(old) or core._same_folder(Path(old), repo)) else ''
+    if not os.path.lexists(old) or core._same_folder(Path(old), repo): return old
+    # Something else is there now. Git itself must list this folder as a worktree, and nothing there may use the same notes: else the
+    # record here can be a copy of the one there.
+    record = Path(old) / LINK
+    free = not os.path.lexists(record) or _named_workspace(record.parent) not in (None, Path(state['workspace']).resolve())
+    return old if 'repo' in state and core._worktree_home(repo) and free else ''
+
+
+def _vacated(old, repo):
+    """Whether nothing of the repository in `repo` is left at the path it was moved from: no folder, no repository, or one that has
+    none of its first commits. Else it was copied, and what is there keeps its records."""
+    if not os.path.lexists(Path(old) / '.git'): return True
+    theirs, first = core._files_common(Path(old)), core._git_at(repo, 'rev-list', '--max-parents=0', 'HEAD')
+    return bool(theirs and first) and not core._same_folder(theirs, core._files_common(repo)) and all(core._holds(theirs, one) is False for one in first)
 
 
 def _saved_by_original(repo, root, task, common, assistants, memory_dir, no_import):
@@ -865,13 +879,22 @@ def upgrade_codex(repo, root, state, yes, dry_run):
 
 def relink_tasks(root, old, new):
     """Point task records whose `repo:` is the moved-from path at the new one; other records, also those another project
-    saved at that path before, are untouched."""
+    saved at that path, before or since, are untouched."""
+    theirs = core._files_common(Path(old))
     for task in core.task_list(root):
         if core._another_project(root, task['id'], Path(new)): continue
         path = core.task_path(root, task['id'])
         try: text = path.read_text(encoding='utf-8')
         except UnicodeDecodeError: print(f'Left {path.name} as is: it is not valid UTF-8, so its repo path was not updated.', file=sys.stderr); continue
-        if core.parse_meta(text).get('repo') == old: core.atomic_write(path, core.set_meta(text, {'repo': new}))
+        meta = core.parse_meta(text)
+        if meta.get('repo') != old or theirs and any(core._holds(theirs, c) for c in _saved_at(root, task['id'], meta)[1]): continue
+        core.atomic_write(path, core.set_meta(text, {'repo': new}))
+
+
+def _named_workspace(folder):
+    """The workspace that the setup record in this folder names; None without a record that can be read."""
+    try: return Path(load(Path(folder))['workspace']).resolve()
+    except (core.WsError, OSError, ValueError, KeyError, TypeError, RuntimeError): return None
 
 
 def rehome(repo, root, state, yes, dry_run):
@@ -885,10 +908,11 @@ def rehome(repo, root, state, yes, dry_run):
     if not confirm(yes, dry_run): return False
     with core.lock(root):
         cfg = core.config(root)
-        # Only the path this repo moved from is dropped, and only when it is gone; other entries (unmounted drives) stay.
-        cfg['repos'] = [r for r in cfg.get('repos', []) if r != old or Path(r).is_dir()] + [str(repo)] * (str(repo) not in cfg.get('repos', []))
+        left = bool(old) and _vacated(old, repo)
+        # Only the path this repo moved from is dropped, and only when nothing there uses this workspace; other entries (unmounted drives) stay.
+        cfg['repos'] = [r for r in cfg.get('repos', []) if r != old or not left or _named_workspace(r) == root.resolve()] + [str(repo)] * (str(repo) not in cfg.get('repos', []))
         core.atomic_write(root / 'workspace.json', json.dumps(cfg, indent=2) + '\n')
-        if old and not Path(old).is_dir(): relink_tasks(root, old, str(repo))  # a surviving copy keeps its own records
+        if left: relink_tasks(root, old, str(repo))  # a surviving copy keeps its own records
     state['exclude'], state['repo'] = str(exclude), str(repo)
     core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
     return True
@@ -1610,6 +1634,16 @@ def _lists(root, repo):
     except (OSError, ValueError, AttributeError, TypeError, RecursionError): return False
 
 
+def _saved_at(root, task_id, meta):
+    """(common Git folder in the claim, every commit that the claim, the checkpoint and the check lines of this task name)."""
+    try: claim = json.loads(core._local_claim_path(root, task_id).read_text(encoding='utf-8'))
+    except (OSError, ValueError): claim = {}
+    if not isinstance(claim, dict): claim = {}
+    checked = re.findall(r'(?m)^- Check (?:passed|failed) \(.* at ([0-9a-f]{7,64}) on \d{4}-', core.task_read(root, task_id, ['Evidence'])['sections']['Evidence'])
+    named = (claim.get('git_head'), meta.get('checkpoint_commit'), *checked)
+    return claim.get('common') or '', {c for c in named if isinstance(c, str) and re.fullmatch(r'[0-9a-f]{7,64}', c)}
+
+
 def _earlier_notes(root, repo):
     """(what the notes for this place are, in words; whether this repository has a commit they name) before a first setup takes them over.
 
@@ -1618,13 +1652,9 @@ def _earlier_notes(root, repo):
     metas, saved, commits = {}, [], set()
     for task in core.task_list(root, metas):
         meta = metas.get(task['id'], {})
-        try: claim = json.loads(core._local_claim_path(root, task['id']).read_text(encoding='utf-8'))
-        except (OSError, ValueError): claim = {}
-        if not isinstance(claim, dict): claim = {}
-        place = meta.get('repo')
-        if place and core.repo_path(root, place).resolve() != repo and not core._same_dir(claim.get('common') or '', core._common_dir(repo)): continue
-        checked = re.findall(r'(?m)^- Check (?:passed|failed) \(.* at ([0-9a-f]{7,64}) on \d{4}-', core.task_read(root, task['id'], ['Evidence'])['sections']['Evidence'])
-        commits |= {c for c in (claim.get('git_head'), meta.get('checkpoint_commit'), *checked) if isinstance(c, str) and re.fullmatch(r'[0-9a-f]{7,64}', c)}
+        place, (common, named) = meta.get('repo'), _saved_at(root, task['id'], meta)
+        if place and core.repo_path(root, place).resolve() != repo and not core._same_dir(common, core._common_dir(repo)): continue
+        commits |= named
         if not closed_followup.empty_branch(root, task, include_start=True): saved.append((meta.get('updated', '')[:10], task['id']))
     more = len(core.lesson_search(root, '')) + sum(p.name != 'INDEX.md' for p in (core.vault(root) / 'Knowledge').glob('*.md'))
     words = [f'{len(saved)} task{"s" * (len(saved) != 1)}, the newest {max(saved)[1]} of {max(saved)[0]}'] if saved else []

@@ -3065,7 +3065,7 @@ def _holds(common, commit):
     """Whether the repository with this common Git folder has the commit; None when Git does not say it for certain."""
     answer = ''.join(_git_at(common, 'cat-file', '--batch-check', given=commit + '\n'))
     if answer == commit + ' missing': return None if os.path.exists(os.path.join(common, 'shallow')) else False  # a shallow clone leaves commits out
-    return True if answer.startswith(commit + ' commit ') else None
+    return True if re.match(commit + '[0-9a-f]* commit ', answer) else None  # Git answers a short one with the whole
 
 
 def _one_history(theirs, mine, commit):

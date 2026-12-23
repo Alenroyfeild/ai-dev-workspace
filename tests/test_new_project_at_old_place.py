@@ -28,7 +28,7 @@ class NewProjectAtOldPlaceTests(unittest.TestCase):
 
     def ws(self, folder, *args, given=None, code=0):
         run = subprocess.run([sys.executable, str(core.KIT / 'bin/ws'), *args], cwd=folder, input=given or '', capture_output=True, encoding='utf-8')  # one process each: ws remembers what lies at a path
-        self.assertEqual(run.returncode, code, f'{args}: {run.stdout}{run.stderr}')
+        if code is not None: self.assertEqual(run.returncode, code, f'{args}: {run.stdout}{run.stderr}')
         return run.stdout + run.stderr
 
     def project(self, path, name='first', commit=True):

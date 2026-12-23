@@ -1,0 +1,1 @@
+Fixed: After you rename or move a project, `ws start` in its new place connects its notes again, also when something else lies at the old place by then: an empty folder, another project or another worktree. Before, `ws start` reported success but no longer showed the notes, or refused in a linked worktree. When you copied a project, the notes stay with the original.
