@@ -1,0 +1,1 @@
+Fixed: Decisions that you only said in a session, and that the hooks captured, stay readable in the brief after later sessions, marked `unverified`. Before, a short brief showed only those of the newest session, and a longer one showed the line `### Captured …` instead of the decision. A decision that was said twice or saved by hand stands there once.

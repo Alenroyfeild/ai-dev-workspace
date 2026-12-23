@@ -4458,6 +4458,7 @@ CAPTURED_STEP_WORDS = 40  # a captured next step is stored and shown whole up to
 BRIEF_WORDS = 240  # session-start brief, plus the truncation line
 BRIEF_TOTAL_WORDS = 280  # the hook output: brief plus the exact checkpoint commands (resume.brief_with_commands)
 CAPTURE_CONSTRAINT_PREFIX = f'Captured last session (unverified): {CAPTURE_CONSTRAINT_LABEL}'
+CAPTURE_EARLIER_PREFIX = 'Captured in earlier sessions (unverified):'
 # These fields hold the newest next step and corrections; lower-priority fields give way to them.
 PLAN_WARNING = 'Captured plan differs from saved checkpoint; verify before replacing.'
 CHECK_FRESH = 'Last passing check'  # how every line of _check_freshness starts, except the first step below
@@ -4746,7 +4747,33 @@ def _is_counted_decision_clause(clause):
 
 
 def _is_captured_decision_clause(clause):
-    return bool(re.match(r'\s*(?:decision|decided|correction)\s*:', clause, re.I))
+    return bool(re.match(r'\s*(?:decision|correction)\s*:|.*\bdecided\b', clause, re.I | re.S) or _CAPTURE_CORRECTION.match(clause))
+
+
+def _captured_clauses(block):
+    """(what the person said, oldest first; the assistant's last words, None without them) of one captured session."""
+    constraints, separator, step = block.partition('\nLast assistant summary / next step: ')
+    labelled = constraints.startswith(CAPTURE_CONSTRAINT_LABEL)
+    # Legacy blocks are stored newest-first. Reverse them for display so the final line wins.
+    constraints = constraints.removeprefix(CAPTURE_CONSTRAINT_LABEL if labelled else 'User constraints:').strip()
+    if constraints.startswith('- '): clauses = [line.removeprefix('- ') for line in constraints.splitlines() if line.strip()]
+    else: clauses = _constraint_clauses(constraints)
+    if not labelled: clauses.reverse()
+    return _split_capture_override_clauses(clauses), step if separator else None
+
+
+def _spoken_decisions(blocks, explicit):
+    """For each captured session, oldest first, the decisions that no later session said again and nobody saved by hand."""
+    def plain(text): return ' '.join(re.sub(r'(?i)^.*?\bdecided\b\s*(?::|to\b|that\b)?|^\s*(?:decision|correction)\s*:', '', text, count=1).casefold().strip(' .;\n').split())
+    seen, saved, found = set(), ' '.join(explicit.casefold().split()), []
+    for block in reversed(blocks):
+        kept = []
+        for clause in reversed(_captured_clauses(block)[0]):
+            key = plain(clause)
+            if not key or not _is_captured_decision_clause(clause) or key in seen or key in saved: continue
+            seen.add(key); kept.insert(0, clause)
+        found.insert(0, kept)
+    return found
 
 
 def _summary_line(task_id, count, next_action, saved_context=False, unverified_count=0):
@@ -4934,22 +4961,9 @@ def _brief_once(root, task_id=None, hint=False):
     explicit = explicit if explicit != placeholder else ''
     explicit = drop_replaced(explicit).strip()
     decisions = [clause for clause in _constraint_clauses(explicit) if _is_decision_clause(clause)]
-    constraint_items = []; truncated = False; captured_step = ''; plan_warning = ''; remembered = sum(1 for d in decisions if _is_counted_decision_clause(d)); unverified_count = 0
+    constraint_items = []; earlier_items = []; spoken = []; truncated = False; captured_step = ''; plan_warning = ''; remembered = sum(1 for d in decisions if _is_counted_decision_clause(d)); unverified_count = 0
     if captured:
-        memory = captured[-1]
-        constraints, separator, step = memory.partition('\nLast assistant summary / next step: ')
-        labelled = constraints.startswith(CAPTURE_CONSTRAINT_LABEL)
-        if labelled:
-            constraints = constraints.removeprefix(CAPTURE_CONSTRAINT_LABEL).strip()
-        else:
-            # Legacy blocks are stored newest-first. Reverse them for display so the final line wins.
-            constraints = constraints.removeprefix('User constraints:').strip()
-        if constraints.startswith('- '):
-            clauses = [line.removeprefix('- ') for line in constraints.splitlines() if line.strip()]
-        else:
-            clauses = _constraint_clauses(constraints)
-        if not labelled: clauses.reverse()
-        clauses = _split_capture_override_clauses(clauses)
+        clauses, step = _captured_clauses(captured[-1])
         constraints = '\n'.join(clauses)
         correction = next((clause for clause in reversed(clauses) if _CAPTURE_CORRECTION.match(clause)), '')
         history = clauses.copy()
@@ -4965,9 +4979,12 @@ def _brief_once(root, task_id=None, hint=False):
             brief_constraints = 'See the task Handoff for captured constraint details.'
         fields.append((CAPTURE_CONSTRAINT_PREFIX, brief_constraints, 95))
         truncated |= len(' '.join(history).split()) > 95
-        unverified_count = sum(1 for clause in clauses if _is_captured_decision_clause(clause))
+        spoken = _spoken_decisions(captured, explicit)
+        earlier_items = [clause for kept in spoken[:-1] for clause in kept]
+        fields.append((CAPTURE_EARLIER_PREFIX, '; '.join(earlier_items), 95))
+        unverified_count = sum(1 for clause in clauses if _is_captured_decision_clause(clause)) + len(earlier_items)
         remembered += unverified_count
-        if separator:
+        if step is not None:
             captured_step = step
             action = re.search(r'\bnext (?:step|action)\s*[*_`]*(?::|\bis\b|\bwill be\b|,)\s*[*_`]*(.+)', _captured_step(step), re.I)
             def normalized(value):
@@ -5039,7 +5056,7 @@ def _brief_once(root, task_id=None, hint=False):
         # Reserve room for the index; verified decisions and saved action come first.
         compact_fields = [field for field in fields if field[0] not in (
             handoff_label, 'Captured last session (unverified): User constraints:',
-            CAPTURE_CONSTRAINT_PREFIX, 'Captured next step (unverified):')]
+            CAPTURE_CONSTRAINT_PREFIX, CAPTURE_EARLIER_PREFIX, 'Captured next step (unverified):')]
         primary = [f for f in compact_fields if f[0].startswith('Task ') or f[0] in ('Status:', 'Claim:', CAPTURE_CORRECTION_LABEL, 'Standing rule:')]
         primary = compact_fields[:1] + [f for f in primary if f != compact_fields[0]]
         primary += [f for f in compact_fields if not f[0] and re.fullmatch(r'\+\d+ standing rules: ws lesson list', f[1])]
@@ -5054,10 +5071,14 @@ def _brief_once(root, task_id=None, hint=False):
         if latest and latest[1] not in base: latest = None
         candidates = [(i, item) for i, item in reversed(visible) if not latest or i != latest[0]]
         index, whole = [], []
+        told = list(zip(captured, spoken))  # two sessions can hold the same words: the newer one is asked first
         for number, item in candidates:
-            date = re.search(r'\b\d{4}-\d{2}-\d{2}\b', item)
-            value = re.sub(r'(?s)^.*?User constraints:\s*', '', item) if 'User constraints:' in item else item
-            value = re.sub(r'(?s)<!--.*?-->|^### Captured[^\n]*', '', value).strip(' \t\r\n-')
+            date = re.search(r'\b\d{4}-\d{2}-\d{2}\b', item); quoted = (number, item) not in explicit_items; value = item
+            if quoted:  # a captured session: its decisions, else the first other thing that the person said
+                block = next(iter(re.findall(capture_pattern, item.replace('\r\n', '\n'), re.S)), '')
+                at = next((n for n in range(len(told) - 1, -1, -1) if told[n][0] == block), None); kept = told.pop(at)[1] if at is not None else []
+                value = 'unverified: ' + ' '.join(kept) if kept else next((c for c in _captured_clauses(block)[0] if not _is_captured_decision_clause(c)), '')
+            value = value.strip(' \t\r\n-')
             clause = re.split(r'(?<=[.!?])\s+|\n', value, maxsplit=1)[0]
             words = redact(strip_private(clause)).split()
             if not words: continue
@@ -5068,16 +5089,17 @@ def _brief_once(root, task_id=None, hint=False):
             pointer = f'(+{len(items)} older items: ws task show {task["id"]} --item N)'
             tail = ('\n' + split_hint) if split_hint else ''
             if len((base + '\n' + '\n'.join(index + [line]) + '\n' + pointer + tail).split()) > 194 - reserved: break
-            index.append(line); whole.append(head + ' '.join(full) if (number, item) in explicit_items else line)  # captured text is unverified and stays short
+            index.append(line); whole.append(head + ' '.join(full) if not quoted or value.startswith('unverified: ') else line)  # other captured text stays short
         omitted = len(items) - len(index) - int(latest is not None)
         # Room that is left finishes cut items, the shortest missing part first; then the newest one still cut gets the rest.
         size = lambda lines: len('\n'.join([base, *lines, pointer if omitted else '', split_hint]).split())
         room = 194 - reserved - size(index) if index else 0
         missing = {n: len(whole[n].split()) - len(line.split()) for n, line in enumerate(index) if whole[n] != line}
-        for n in sorted(missing, key=missing.get):
+        spoken_line = lambda n: ' unverified: ' in index[n]  # what somebody saved is finished first
+        for n in sorted(missing, key=lambda n: (spoken_line(n), missing[n])):
             if missing[n] <= room: index[n] = whole[n]; room -= missing.pop(n)
         if missing and room > 0:
-            n = min(missing); index[n] = ' '.join(whole[n].split()[:len(index[n].split()) + room]) + '…'
+            n = min(missing, key=lambda n: (spoken_line(n), n)); index[n] = ' '.join(whole[n].split()[:len(index[n].split()) + room]) + '…'
         if omitted: index.append(f'(+{omitted} older items: ws task show {task["id"]} --item N)')
         return (finished(note, base, *index, split_hint),
                 _summary_line(task['id'], remembered, shown_next if saved_next or hidden_next else '', saved_context, unverified_count))
@@ -5088,7 +5110,7 @@ def _brief_once(root, task_id=None, hint=False):
                 'Do not redo:': '',
                 CAPTURE_CORRECTION_LABEL: '',
             }, budget=words - len(split_hint.split()) if split_hint else words,
-            items={CAPTURE_CONSTRAINT_PREFIX: constraint_items} if constraint_items else None)
+            items={prefix: items for prefix, items in ((CAPTURE_CONSTRAINT_PREFIX, constraint_items), (CAPTURE_EARLIER_PREFIX, earlier_items)) if items})
     return (finished(note, brief, split_hint),
             _summary_line(task['id'], remembered, shown_next if saved_next or hidden_next else '', saved_context, unverified_count))
 

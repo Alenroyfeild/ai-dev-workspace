@@ -344,7 +344,7 @@ def brief_with_commands(root, text):
         index = next((i for i in range(len(lines) - 1, -1, -1) if lines[i].startswith(('Lesson:', 'Lessons:'))), None)
         if index is not None:
             lines.pop(index); removed_context = True; continue
-        captured = next((i for i, line in enumerate(lines) if line.startswith('Captured last session (unverified):')), None)
+        captured = next((i for label in (core.CAPTURE_EARLIER_PREFIX, 'Captured last session (unverified):') for i, line in enumerate(lines) if line.startswith(label)), None)
         if captured is not None:
             lines.pop(captured); removed_context = True; continue
         # A whole optional Handoff field may be elided, never a partial line.

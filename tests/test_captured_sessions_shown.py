@@ -1,0 +1,79 @@
+"""What a person decided in an earlier session stays readable in the brief, although nobody saved it by hand."""
+import json
+import re
+from unittest import mock
+
+from test_ws import Base
+from ws import core, resume
+
+CENTS = 'We decided: amounts are stored as integer cents.'
+QUEUE = 'We decided: refunds go through the queue and are not sent inside the web request.'
+KEYS = 'Decided: idempotency keys live for 48 hours.'
+
+
+class CapturedSessionsShownTests(Base):
+    def setUp(self):
+        super().setUp(); core.claim(self.root, 'T-1', 'synthetic'); core.checkpoint(self.root, 'T-1', 'in_progress', 'Add the totals line.'); self.count = 0
+
+    def session(self, *said, answer='Changed one file.'):
+        """One session as Claude Code records it: the person speaks, the assistant uses a tool and answers."""
+        self.count += 1; path = self.root / f'session-{self.count}.jsonl'
+        entries = [{'type': 'user', 'message': {'content': text}} for text in said]
+        entries.append({'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'name': 'Edit'}, {'type': 'text', 'text': answer}]}})
+        path.write_text('\n'.join(map(json.dumps, entries)), encoding='utf-8'); self.assertTrue(core.capture_decisions(self.root, str(path), 'claude'))
+
+    def brief(self):
+        text = core.brief(self.root, 'T-1'); self.assertNotIn('### Captured', text); self.assertNotIn('unverified transcript', text); return text
+
+    def long_handoff(self): core.remember(self.root, 'The export keeps ' + ' '.join(f'column{n}' for n in range(70)) + '.', 'T-1')
+
+    def test_a_short_record_shows_the_decisions_of_every_session(self):
+        self.session(CENTS); self.assertIn(CENTS, self.brief())
+        self.session(KEYS); text = self.brief(); self.assertIn(CENTS, text); self.assertIn(KEYS, text)
+        self.assertRegex(text, r'(?m)^Captured in earlier sessions \(unverified\): .*integer cents\.$')
+        self.assertEqual(text.count(CENTS), 1)
+
+    def test_a_long_record_shows_the_decision_and_not_the_heading_of_the_block(self):
+        self.session(CENTS); self.session(QUEUE); self.long_handoff(); text = self.brief()
+        self.assertRegex(text, r'(?m)^\[\d\] \d{4}-\d\d-\d\d unverified: ' + re.escape(CENTS) + '$'); self.assertRegex(text, r'(?m)^\[\d\] \d{4}-\d\d-\d\d unverified: ' + re.escape(QUEUE) + '$')
+        self.assertLess(len(resume.brief_with_commands(self.root, text).split()), core.BRIEF_TOTAL_WORDS)
+
+    def test_after_one_saved_decision_the_spoken_ones_are_still_there(self):
+        self.session(CENTS); self.session(QUEUE); core.remember(self.root, 'Tax is rounded per line', 'T-1'); text = self.brief()
+        for part in ('Tax is rounded per line', CENTS, QUEUE): self.assertIn(part, text)
+
+    def test_the_decision_is_named_also_when_other_wishes_came_first(self):
+        self.session('You must read the readme first.', CENTS); self.long_handoff(); self.session('Only look at the tests.', KEYS); text = self.brief()
+        self.assertIn(CENTS, text); self.assertIn(KEYS, text); self.assertNotIn('read the readme', text)
+
+    def test_wishes_of_an_earlier_session_do_not_fill_the_brief(self):
+        self.session('You must read the readme first.'); self.session(KEYS); text = self.brief()
+        self.assertNotIn('read the readme', text); self.assertNotIn('Captured in earlier sessions', text)
+
+    def test_a_decision_said_again_or_saved_by_hand_stands_there_once(self):
+        self.session(CENTS); self.session(CENTS); self.assertEqual(self.brief().count('integer cents'), 1)
+        core.remember(self.root, 'amounts are stored as integer cents.', 'T-1'); self.session(KEYS); self.assertEqual(self.brief().count('integer cents'), 1)
+
+    def test_the_same_words_in_two_sessions_of_a_long_record_stand_there_once(self):
+        self.session(CENTS); self.session(CENTS); self.long_handoff(); text = self.brief(); self.assertEqual(text.count(CENTS), 1); self.assertRegex(text, r'(?m)^\[3\] .*integer cents')
+
+    def test_a_correction_of_a_later_session_is_marked_as_the_later_one(self):
+        self.session(CENTS); self.session('Correction: amounts are stored as decimal strings.'); text = self.brief()
+        self.assertRegex(text, r'(?m)^Latest user correction .*decimal strings'); self.assertRegex(text, r'(?m)^Captured in earlier sessions .*integer cents')
+        self.session(KEYS); text = self.brief(); number = lambda words: int(re.search(r'(?m)^\[(\d)\].*' + words, text)[1]); self.assertLess(number('integer cents'), number('decimal strings'))
+
+    def test_saved_decisions_are_finished_before_spoken_ones_and_the_limit_holds(self):
+        for n in range(6): self.session(f'We decided: part {n} ' + ' '.join(f's{n}x{i}' for i in range(30)) + '.')
+        for n in range(3): core.remember(self.root, f'Keep piece {n} ' + ' '.join(f'k{n}x{i}' for i in range(15)) + '.', 'T-1')
+        text = self.brief(); self.assertLess(len(resume.brief_with_commands(self.root, text).split()), core.BRIEF_TOTAL_WORDS)
+        for n in range(3): self.assertIn(f'k{n}x14.', text)
+
+    def test_without_room_for_the_commands_the_earlier_sessions_go_before_the_newest_one(self):
+        core.remember(self.root, 'Tax is rounded per line', 'T-1'); self.session(CENTS); text = self.brief(); lines = text.splitlines()
+        at = next(i for i, line in enumerate(lines) if line.startswith('Captured last session')); lines.insert(at + 1, f'{core.CAPTURE_EARLIER_PREFIX} {KEYS}'); text = '\n'.join(lines)
+        whole = resume.brief_with_commands(self.root, text); self.assertIn(KEYS, whole)
+        with mock.patch.object(core, 'BRIEF_TOTAL_WORDS', len(whole.split())): less = resume.brief_with_commands(self.root, text)
+        self.assertNotIn(KEYS, less); self.assertIn(CENTS, less); self.assertIn('Tax is rounded per line', less); self.assertIn('[truncated: see task record]', less)
+
+    def test_the_start_line_counts_the_spoken_decisions_of_all_sessions(self):
+        self.session(CENTS); self.session(KEYS); self.assertIn('2 decisions (2 unverified)', core._brief(self.root, 'T-1')[1])
