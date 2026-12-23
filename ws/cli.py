@@ -1323,11 +1323,14 @@ def _main(argv=None):
                 result = core.task_new(root, a.id, a.title, a.objective, a.branch, a.repo)
                 result['note'] = 'Created, not claimed. Use this ID when saving; no-ID commands may use an existing branch task.'
                 result['next'] = [f'ws claim {a.id}', f'ws checkpoint {a.id} --status in_progress --next "<exact next step>"']
-                out(result)
+                if human():
+                    summary = readable({key: value for key, value in result.items() if key != 'next'})
+                    out(summary + '\nnext:\n' + '\n'.join('  ' + command for command in result['next']))
+                else: out(result)
             elif a.action == 'list': out([core.shown_task(t, human()) for t in core.task_list(root)])
             elif a.action == 'next':
                 worker = a.worker or os.environ.get('USER') or os.environ.get('USERNAME')
-                if not worker: raise core.WsError('Set USER (USERNAME on Windows) or pass --worker.')
+                if not worker: raise core.WsError('No user name is set. To select the next task, run `ws task next --worker local`.')
                 out(core.claim_next(root, worker))
             elif a.action == 'find':
                 from .answers import read_result
@@ -1362,7 +1365,9 @@ def _main(argv=None):
         elif a.cmd == 'claim':
             worker = a.worker or os.environ.get('USER') or os.environ.get('USERNAME')
             if not worker:
-                raise core.WsError('Set USER (USERNAME on Windows) or pass --worker.')
+                from . import repo as repo_setup
+                command = repo_setup.setup_command(['ws', 'claim', a.id, '--worker', 'local'])
+                raise core.WsError(f'No user name is set. To select this task, run `{command}`.')
             out(core.claim(root, a.id, worker))
         elif a.cmd == 'release': out(core.release(root, a.id, a.worker, a.token))
         elif a.cmd == 'check':
