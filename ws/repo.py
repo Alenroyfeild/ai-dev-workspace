@@ -1244,6 +1244,7 @@ def wiring_diff(name, old, new, root=None):
         return re.sub(r'"(?:[^"\\]|\\.)*"', resolve, text)
     label = '  (symlink-only path resolution)\n' if old != new and canonical(old) == canonical(new) else ''
     own = _own_commands(name, root)
+    if root is not None: own.update((arg, arg) for arg in core.mcp_command(root)['args'])  # a path with a space is one argument
     return label + _mask_preview(''.join(difflib.unified_diff(_mask_lines(old, name, own), _mask_lines(new, name, own), fromfile=name, tofile=name, n=8)))
 
 
@@ -1270,10 +1271,10 @@ def _ws_token(token):
     return bool(re.fullmatch(r'(?:[A-Za-z]:)?[\w .~/\\-]*[/\\][\w .~/\\-]*', token)) and not _SECRET_KEY.search(token)
 
 
-def _owned_value(value):
+def _owned_value(value, mine=()):
     """A ws-entry command/args value: each token shows only if ws writes such tokens."""
     if isinstance(value, list):
-        return [_owned_value(v) for v in value]
+        return [v if isinstance(v, str) and v in mine else _owned_value(v) for v in value]
     if not isinstance(value, str):
         return value
     tail = ''
@@ -1303,7 +1304,7 @@ def _mask_json(value, owned=False, key='', mine=None):
     if mine and key == 'command' and isinstance(value, str) and value in mine:  # equal to the whole line ws writes, nothing added
         return mine[value]
     if isinstance(value, str) and owned and key in ('command', 'args'):
-        return _owned_value(value)
+        return value if mine and key == 'args' and value in mine else _owned_value(value)
     if isinstance(value, str) and not (owned or key in _SAFE_KEYS):
         return _R
     return value
@@ -1351,7 +1352,7 @@ def _mask_lines(text, name='x.toml', mine=None):
                 if m.group(2).lstrip().startswith('['): in_array = True  # multi-line array: hide it whole
             if parsed is None:
                 out.append(m.group(1) + '"' + _EDITED + '"' + m.group(3) + end); continue
-            shown = _owned_value(parsed) if key in ('command', 'args') else parsed if not isinstance(parsed, str) else _EDITED
+            shown = _owned_value(parsed, mine or ()) if key in ('command', 'args') else parsed if not isinstance(parsed, str) else _EDITED
             out.append(m.group(1) + json.dumps(shown) + m.group(3) + end); continue
         value = m.group(2)
         if value.startswith(('"""', "\'\'\'")) and value.count(value[:3]) == 1: in_string = True

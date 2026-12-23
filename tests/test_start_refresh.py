@@ -199,6 +199,20 @@ class PreviewRedactionTests(unittest.TestCase):
             for changed in (ours[:-1], ours + ' ', ours.replace('|| {', '||  {'), ours.replace('/k/bin/ws ]', '/other/ws ]')):
                 self.assertIn('[user-edited]', repo._owned_value(changed), changed)
 
+    def test_our_own_server_arguments_show_whole_with_a_space_in_the_path(self):
+        from ws import repo
+        with tempfile.TemporaryDirectory() as folder:
+            root = (Path(folder) / 'termin leser').resolve(); root.mkdir()
+            own = core.mcp_command(root)['args']
+            for args, hidden in ((own, False), ([*own, 'x OWN1'], True), ([own[0], '--root', str(root) + ' OWN1'], True)):
+                toml = '[mcp_servers.ai-dev-workspace]\ncommand = "python3"\nargs = ' + json.dumps(args) + '\n'
+                js = json.dumps({'mcpServers': {'ai-dev-workspace': {'command': 'python3', 'args': args}, 'other': {'command': 'x', 'args': [str(root)]}}})
+                for name, text in (('.codex/config.toml', toml), ('.mcp.json', js)):
+                    diff = repo.wiring_diff(name, b'', text.encode(), root)
+                    self.assertNotIn('OWN1', diff)
+                    self.assertEqual('[user-edited]' in diff, hidden, diff)
+                    if args == own: self.assertEqual(diff.count(json.dumps(str(root))), 1, diff)  # not in the entry of another server
+
     def test_ws_entries_show_only_tokens_ws_writes(self):
         from ws import repo
         toml = (b'[mcp_servers.ai-dev-workspace]\ncommand = "python3"\n'
