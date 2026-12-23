@@ -3,6 +3,19 @@
 The pre-1.0 tool is usable for personal session memory and consent-based team sharing.
 Compatibility claims stay limited to tested behavior; see the [client table](CLIENT-VERIFICATION.md).
 
+## 0.5.0 (in release candidate)
+
+See [the 0.5.0 changelog](../CHANGELOG.md#050-unreleased) for the full release and its limits.
+
+- [x] The README has a text to paste into Claude Code, which then sets `ws` up and asks before it writes.
+- [x] Every view names the newest `ws check` and says separately whether the last pass still matches your files; `ws needs-you` and `ws recap` name checks that are older than the code.
+- [x] A failed test is history, not a rejected approach: it no longer stands under `Do not redo`.
+- [x] `ws check` keeps a next step that you saved in another terminal while it ran, and names the step that a save replaces (`replaced_next`).
+- [x] The line at session start in Claude Code and Codex says whether the last check still counts, and `Memory NOT loaded:` when saved notes could not be read.
+- [x] When the tested code changes, the brief names your last `ws check` command as the first step.
+- [x] `ws start` shows a shorter plan before its question; `--diff` adds the changed lines.
+- [x] `uvx ai-dev-workspace demo` and `pipx run ai-dev-workspace demo` run the offline demo.
+
 ## 0.4.2 (released)
 
 See [the 0.4.2 changelog](../CHANGELOG.md#042-2026-12-23) for the full release and its limits.

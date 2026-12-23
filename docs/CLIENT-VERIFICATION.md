@@ -41,9 +41,10 @@ The VS Code rows below are about the older *Local* sessions, which VS Code remov
 | Codex hook output | SessionStart `additionalContext`; prompt guard `{"decision": "block", "reason": ...}` | SessionStart `hookSpecificOutput.additionalContext` (plain stdout also context); UserPromptSubmit `decision: "block"` or exit 2 (same page) | matches |
 | Codex memories / goals (report only) | Reads `memories_1.sqlite` `stage1_outputs` | Memories are off by default, enabled with `[features] memories = true`; files under `~/.codex/memories/`, "generated state" (https://developers.openai.com/codex/memories). Goals: `/goal`, `features.goals` (https://developers.openai.com/codex/use-cases/follow-goals/). Upstream feature table: `memories` stable and off by default, `goals` stable and on by default (openai/codex `codex-rs/features/src/lib.rs`). The docs do not describe the `memories_1.sqlite` schema we read | unclear for the sqlite reader; not changed |
 
-## 0.4.2 release coverage
+## 0.5.0 release coverage
 
-These labels describe the released integrations, not new live-session evidence. The Claude Code live check below dates from beta.7 and was not repeated for 0.4.2.
+These labels describe the released integrations, not new live-session evidence. The Claude Code live check below dates from beta.7 and was not repeated for 0.5.0.
+The repo setup (`ws start`, no plugin) was tried live on macOS with the 0.5.0 candidate on 2026-12-23: a new session named the saved decision, the ruled-out approach and the next step in 10 of 10 Claude Code sessions in a second worktree, in 10 of 10 after `/compact` (Claude Code 2.1.354), and in 10 of 10 Codex sessions (Codex CLI 0.167.0, folder and hooks trusted by hand). These were small invented projects with one model for each client.
 The Codex rules file and the Gemini CLI guard hook added in 0.4.0 are fixture-tested only; neither was run in a live session.
 All plugin paths require the CLI and `ws start` in the target repo.
 

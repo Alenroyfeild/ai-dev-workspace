@@ -1,1 +1,0 @@
-Fixed: the hints of `ws start` for the changed lines and the full list of files keep your `--assistants`, `--workspace`, `--memory-dir` and `--no-import`. Copied without them, they showed the plan of another setup.

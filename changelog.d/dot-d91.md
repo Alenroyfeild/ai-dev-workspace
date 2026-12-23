@@ -1,1 +1,0 @@
-Fixed: The captured summary also uses an explicit next step from Claude's last message when the transcript does not hold it yet; it stays marked as unverified. An empty or private next step no longer replaces an earlier one.

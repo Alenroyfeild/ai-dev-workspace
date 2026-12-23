@@ -3,7 +3,7 @@
   "name": "io.github.Alenroyfeild/ai-dev-workspace",
   "title": "ai-dev-workspace",
   "description": "Local stdio MCP for Git task notes: saved decisions, next steps, and dead ends.",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "websiteUrl": "https://github.com/Alenroyfeild/ai-dev-workspace",
   "repository": {
     "url": "https://github.com/Alenroyfeild/ai-dev-workspace",
@@ -15,7 +15,7 @@
       "registryType": "pypi",
       "registryBaseUrl": "https://pypi.org",
       "identifier": "ai-dev-workspace",
-      "version": "0.4.2",
+      "version": "0.5.0",
       "runtimeHint": "uvx",
       "transport": {"type": "stdio"}
     }

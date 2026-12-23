@@ -32,6 +32,20 @@ Commands beyond the core list are Experimental and may change or be removed. Exp
 - Codex plugin and Cursor plugin (Preview), MCP plugin roots discovery (Preview), Codex SessionStart catch-up (Preview).
 - Cursor, Copilot (older Local sessions in VS Code), Gemini CLI (company licenses and paid API keys) and Antigravity: fixture-tested (CI); [live reports welcome](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml).
 
+## Released in 0.5.0
+
+Labels in the release sections below are as published in that release; the current split between the 1.0 promise and Experimental is in the sections above.
+
+- The README has a text to paste into Claude Code, which then sets `ws` up and asks before it writes.
+- Every view names the newest `ws check` and says separately whether the last pass still matches your files; `ws needs-you` and `ws recap` name checks that are older than the code.
+- A failed test is history, not a rejected approach: it no longer stands under `Do not redo`.
+- `ws check` keeps a next step that you saved in another terminal while it ran, and names the step that a save replaces (`replaced_next`).
+- The line at session start in Claude Code and Codex says whether the last check still counts, and `Memory NOT loaded:` when saved notes could not be read.
+- When the tested code changes, the brief names your last `ws check` command as the first step.
+- `ws start` shows a shorter plan before its question; `--diff` adds the changed lines.
+- `uvx ai-dev-workspace demo` and `pipx run ai-dev-workspace demo` run the offline demo.
+- Full list: [CHANGELOG](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/CHANGELOG.md).
+
 ## Released in 0.4.2
 
 Labels in the release sections below are as published in that release; the current split between the 1.0 promise and Experimental is in the sections above.

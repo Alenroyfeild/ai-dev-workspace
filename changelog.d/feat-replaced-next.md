@@ -1,1 +1,0 @@
-Added: `ws checkpoint` and `ws check` name the next step that a save replaces or clears (`replaced_next`). When that text held more than one sentence, for example a decision, the reply also says how to save it again. Before, it left the record without a word.

@@ -1,1 +1,0 @@
-Fixed: The links to the pipx installation page work again. The quick start now also names the way with Python alone, says how to set up only one assistant, and the upgrade page says how to go back to 0.4.0 or 0.4.1.
