@@ -408,7 +408,7 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         note_values['Evidence'] = '\n'.join(i for n, i in enumerate(lines) if n not in drop).strip('\n')
         if code == 0:
             status = 'done' if after['meta'].get('status') == 'done' else 'review'
-        core.checkpoint(root, task_id, status, next_action, sha, worker, token, note_values)
+        saved = core.checkpoint(root, task_id, status, next_action, sha, worker, token, note_values)
         if code == 0:
             try: core.save_check_run(root, task_id, line, command)
             except (core.WsError, OSError, RuntimeError): pass  # no home folder or a read-only one: the check is saved, the brief then only reports it
@@ -416,6 +416,7 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
             try: core.save_check_reason(root, task_id, line, why[0])
             except OSError: pass  # the check is saved; freshness then just names no reason
         print(f'ws check: checkpoint saved with status {status}.', file=sys.stderr)
+        if 'replaced_next' in saved: print(f'ws check: replaced the next step: {core.printable(saved["replaced_next"])}', file=sys.stderr)
     except (core.WsError, OSError) as exc:
         print(f'ws check: checkpoint not saved: {core.redact(str(exc))}', file=sys.stderr)
         if code == 0:

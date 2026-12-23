@@ -2216,6 +2216,18 @@ def refuse_placeholder_next(next_action):
         raise WsError('Pass the real next step: the next action cannot be only the hint placeholder.')
 
 
+def _replaced_next(before, after):
+    """What a save takes out of the record with the old next step: for its reply, so that nothing goes without a word."""
+    flat = lambda text: ' '.join(redact(_drop_captured(strip_private(text))).split())
+    old, count = flat(section(before, 'Next action')), parse_meta(before).get('checkpoint_count')
+    if not old or old in flat(after) or old == BRANCH_NEXT or not count and old == flat(section((KIT / 'template/vault/Templates/Task.md').read_text(encoding='utf-8'), 'Next action')): return {}
+    named = {'replaced_next': old if len(old) <= 600 else old[:599] + '…'}
+    if re.search(r'[.;!?]\s+\S', old):  # more than a step: often a decision or a dead end stands in it
+        named['replaced_hint'] = ('That text is no longer in the record. Save again what still holds: `ws remember "<decision>"`, '
+                                  'or `--note "Do not redo=<what failed and why>"` with `ws checkpoint`.')
+    return named
+
+
 def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=None, token=None, notes=None):
     status = status_aliases(root).get(status.strip().lower(), status.strip().lower())
     if status not in STATUSES:
@@ -2233,7 +2245,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
         task_id = claimed_task_id(root, task_id, 'pass the ID: `ws checkpoint <id> --status ... --next ...`')
         worker, token = _claim_defaults(root, task_id, worker, token)
         path = existing_task_path(root, task_id)
-        text = read_exact(path)
+        text = before = read_exact(path)
         if conflicted(text): raise WsError(conflict_hint(task_id))
         meta = parse_meta(text)
         if meta.get('claimed_by') and (worker != meta['claimed_by'] or token != meta.get('claim_token')):
@@ -2276,7 +2288,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
         from . import closed_followup
         closed_followup.checkpointed(root, task_id, parse_meta(text))
         refresh_native(root, locked=True)
-    result = {'task': task_id, 'status': status, 'sha': digest_text(text)}
+    result = {'task': task_id, 'status': status, 'sha': digest_text(text), **_replaced_next(before, text)}
     if nonce: result['closing_nonce'] = nonce
     if status == 'done' and (warning := ' '.join(w for w in (_unmet_criteria_warning(task_id, text), _stale_check_warning(root, task_id, text)) if w)): result['warning'] = warning
     from . import team_auto
