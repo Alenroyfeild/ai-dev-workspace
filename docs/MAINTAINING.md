@@ -134,6 +134,7 @@ Look at the receipts first: "release" and "Publish to PyPI" each write one in th
 | The GitHub release is public, the registry is not | Start "Publish to the MCP registry" again. A duplicate version there means that it is published. |
 
 A tag is never moved and a file name on PyPI is never used twice.
+Two builds of one tag have the same bytes: 0.4.2, built again on a Mac with another Python, matched both files on PyPI. Only other file permissions (`umask`) changed them. So "other content" is a real difference, not chance.
 
 ### Release watch
 
