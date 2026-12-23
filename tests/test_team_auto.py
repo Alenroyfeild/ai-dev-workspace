@@ -115,12 +115,21 @@ class TeamAutoTests(unittest.TestCase):
             limits[cmd[cmd.index('-C')+2]]=kwargs['timeout'];locks.add(kwargs['env'].get('GIT_OPTIONAL_LOCKS'));return real(cmd,*args,**kwargs)
         from ws import team_sync
         finish,waits=team_sync._finish,{}
+        # Simulate earlier Git steps consuming part of the deadline without sleeping or
+        # depending on the host's speed. Sample the clock used by the Git wrapper only.
+        remaining = 16.77
+        def sample_clock():
+            return team_sync.AUTO_DEADLINE.get() - remaining
         def wait_for(cmd,env,wait):
             waits[cmd[cmd.index('-C')+2]]=wait;locks.add(env.get('GIT_OPTIONAL_LOCKS'));return finish(cmd,env,wait)
-        with self.deadline_in(20),mock.patch('ws.team_sync.subprocess.run',side_effect=run),mock.patch('ws.team_sync._finish',side_effect=wait_for):
+        with self.deadline_in(60),mock.patch('ws.team_sync.time',mock.Mock(monotonic=sample_clock)),mock.patch('ws.team_sync.subprocess.run',side_effect=run),mock.patch('ws.team_sync._finish',side_effect=wait_for):
             result=team_auto.pull(self.root,automatic=True)
         self.assertTrue(result['updated']);self.assertEqual(locks,{'0'});self.assertNotIn('merge',limits)  # no time limit can kill it
-        self.assertTrue(19<waits['merge']<=21,waits);self.assertTrue(limits);self.assertLessEqual(max(limits.values()),20)
+        self.assertAlmostEqual(waits['merge'], remaining + 1, places=6)
+        self.assertTrue(limits)
+        for operation, timeout in limits.items():
+            with self.subTest(operation=operation):
+                self.assertAlmostEqual(timeout, remaining, places=6)
 
     def test_no_time_left_for_the_merge_changes_nothing_and_the_next_pull_works(self):
         from ws import team_auto,team_sync
