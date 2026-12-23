@@ -10,7 +10,7 @@ pipx install ai-dev-workspace
 
 Already installed? Skip reinstalling.
 
-*No pipx?* Follow [pipx installation instructions](https://pipx.pypa.io/stable/installation/) for your OS, or use the private Python environment below. If `python3 -m venv` fails, use pipx, or install the venv package of your system. The command stops without changing anything if `~/.ws` already exists. Add `~/.ws/bin` to your `PATH` after the command succeeds.
+*No pipx?* Follow [pipx installation instructions](https://pipx.pypa.io/stable/how-to/install-pipx.html) for your OS, or use the private Python environment below. If `python3 -m venv` fails, use pipx, or install the venv package of your system. The command stops without changing anything if `~/.ws` already exists. After the command succeeds, type `~/.ws/bin/ws` instead of `ws`, or add this line to `~/.zshrc` (bash: `~/.bashrc`) and open a new terminal: `export PATH="$HOME/.ws/bin:$PATH"`. For your own repository, go on with `ws start` in the [README](../README.md#quick-start); the rest of this page uses a demo.
 
 ```sh
 if [ -e ~/.ws ] || [ -L ~/.ws ]; then echo "Stop: ~/.ws already exists, so nothing was changed." >&2; false
