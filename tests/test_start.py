@@ -4,6 +4,7 @@ import base64
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -99,9 +100,10 @@ class StartTests(unittest.TestCase):
     def test_default_preview_matches_explicit_detected_clients(self):
         default = self.start('--dry-run')
         explicit = self.start('--dry-run', '--assistants', 'claude,codex')
-        def plan(result): return result[0], result[1], [line.replace(' --assistants claude,codex', '') for line in result[2].splitlines() if not line.startswith('Assistant files: ')]
+        chosen = repo_module.setup_command(['ws', 'start', '--assistants', 'claude,codex'])[len(repo_module.setup_command(['ws', 'start'])):]
+        def plan(result): return result[0], result[1], [line.replace(chosen, '') for line in result[2].splitlines() if not line.startswith('Assistant files: ')]
         self.assertEqual(plan(default), plan(explicit))  # all but how the assistants were chosen: its own line, and the option in the printed commands
-        self.assertIn('ws start --dry-run --diff --assistants claude,codex', explicit[2])
+        self.assertIn(repo_module.setup_command(['ws', 'start', '--dry-run', '--diff', '--assistants', 'claude,codex']), explicit[2])
         self.start_ok('--yes')
         state = json.loads((self.repo / '.ws-start.json').read_text())
         files = {name: (self.repo / name).read_bytes() for name in state['files']}
@@ -223,7 +225,7 @@ class StartTests(unittest.TestCase):
         code, _, plan = self.start('--dry-run', '--no-import')
         self.assertEqual(code, 0, plan)
         self.assertIn('.claude/settings.local.json: +', plan)  # one summary line for each file
-        self.assertIn('ws start --dry-run --diff', plan)  # how to see the lines without setting anything up
+        self.assertIn(repo_module.setup_command(['ws', 'start', '--dry-run', '--diff', '--no-import']), plan)  # how to see the lines without setting anything up
         self.assertNotRegex(plan, r'(?m)^(@@ |\+\+\+ |\+\s*")')
         code, _, full = self.start('--dry-run', '--diff', '--no-import')
         self.assertEqual(code, 0, full)
@@ -239,7 +241,7 @@ class StartTests(unittest.TestCase):
         self.assertEqual(code, 0)
         for text in (plan, preview):
             self.assertNotIn('Task.md', text)
-            self.assertRegex(text, r'plus \d+ private workspace files \(ws start --dry-run --diff lists them\)')
+            self.assertRegex(text, r'plus \d+ private workspace files \(' + re.escape(repo_module.setup_command(['ws', 'start', '--dry-run', '--diff'])) + r' lists them\)')
             self.assertIn(f'Preview: files in {self.repo.resolve().as_posix()} ', text)  # a wrong folder must be seen before the answer
             for name in ('.ws-start.json', '.mcp.json', '.claude/settings.local.json'):
                 self.assertEqual(sum(name in row for row in text.splitlines()), 1, name)
