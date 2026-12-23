@@ -99,8 +99,9 @@ class StartTests(unittest.TestCase):
     def test_default_preview_matches_explicit_detected_clients(self):
         default = self.start('--dry-run')
         explicit = self.start('--dry-run', '--assistants', 'claude,codex')
-        def plan(result): return result[0], result[1], [line for line in result[2].splitlines() if not line.startswith('Assistant files: ')]
-        self.assertEqual(plan(default), plan(explicit))  # all but the line that says how the assistants were chosen
+        def plan(result): return result[0], result[1], [line.replace(' --assistants claude,codex', '') for line in result[2].splitlines() if not line.startswith('Assistant files: ')]
+        self.assertEqual(plan(default), plan(explicit))  # all but how the assistants were chosen: its own line, and the option in the printed commands
+        self.assertIn('ws start --dry-run --diff --assistants claude,codex', explicit[2])
         self.start_ok('--yes')
         state = json.loads((self.repo / '.ws-start.json').read_text())
         files = {name: (self.repo / name).read_bytes() for name in state['files']}

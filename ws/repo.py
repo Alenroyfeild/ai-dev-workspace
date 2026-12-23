@@ -398,7 +398,7 @@ def _undo_and_delete_memory(repo, state, yes):
     return result
 
 
-def repair_plan(repo, root, state, clients, quiet):
+def repair_plan(repo, root, state, clients, hint):
     """Show, reading only, what redoing an interrupted setup would write: the files it would undo, then set up afresh."""
     def current(name):
         target = path(repo, name)
@@ -422,9 +422,9 @@ def repair_plan(repo, root, state, clients, quiet):
         old, new = current(name), desired.get(name, restored(name))
         note = ' (new)' if old is None and new is not None else ' (removed)' if new is None else ' (unchanged)' if new == old else ''
         print('  ' + str(repo / name) + note, file=sys.stderr)
-        if name in desired and new != old: show_wiring(name, old or b'', new, quiet, root=root)
+        if name in desired and new != old: show_wiring(name, old or b'', new, bool(hint), root=root)
     if stops: print('Edited since ws wrote them, so the repair stops and keeps them: ' + ', '.join(stops), file=sys.stderr)
-    if quiet: print(QUIET_HINT, file=sys.stderr)
+    if hint: print(hint, file=sys.stderr)
 
 
 def _answer(outcome):
@@ -1212,7 +1212,6 @@ def wiring_summary(name, old, new):
     return f'  {name}: +{added} -{removed}'
 
 
-QUIET_HINT = 'Changed lines: ws start --diff (asks before applying), or ws start --dry-run --diff (no writes).'
 
 
 def show_wiring(name, old, new, quiet, replaced=(), root=None):
@@ -1397,7 +1396,7 @@ def _backup(root, name, data, outside=False):
     return target
 
 
-def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None, diff=False, still=None):
+def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None, lines='', still=None):
     """Bring ws-written files in line with this kit version, packs and Claude plugin: rewrite those still unchanged since ws wrote them, create ones now needed, restore ones no longer needed."""
     plugin = claude_plugin_enabled(repo, state.get('claude_config_dir', ''))
     basis = {}  # the exact bytes (None: no file) each merged JSON file was built from
@@ -1438,7 +1437,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
         if name not in current: print('Kept your edits, not refreshed: ' + str(repo / name), file=sys.stderr)
         if name in RETIRED and path(repo, name).is_file():
             print(f'{name} stops {RETIRED[name].title()} from reading your AGENTS.md, and ws no longer needs it: move your own lines elsewhere, delete the file, then run ws start again.', file=sys.stderr)
-    quiet = not diff
+    quiet = bool(lines)
     if changes or gone:
         print('Refresh repo setup for this ai-dev-workspace version (saved memory is kept):', file=sys.stderr)
         for name, data in changes.items():
@@ -1462,7 +1461,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
             show_wiring(name, old, data, quiet, replaced_edits(name, entry, old, data), root)
             if name == 'CLAUDE.local.md' and b'@AGENTS.md' in old and _claude_skips_agents(repo, original):
                 print('Claude got AGENTS.md through this file, and your own CLAUDE.md or CLAUDE.local.md makes it skip AGENTS.md. To keep those rules, add the line @AGENTS.md to that file.', file=sys.stderr)
-        if quiet: print(QUIET_HINT, file=sys.stderr)
+        if lines: print(lines, file=sys.stderr)
         tracked = subprocess.run(['git', '-C', str(repo), 'ls-files', '--', LINK, *changes, *gone], capture_output=True, encoding='utf-8', errors='replace', check=True).stdout.strip()
         if tracked: raise core.WsError('Start will not change tracked local files: ' + tracked.replace('\n', ', ') + (hint if off and set(WITHOUT_PLUGIN) & set(tracked.splitlines()) else ''))  # same rule as first setup
         if dry_run: return sorted({*changes, *gone})
@@ -1507,11 +1506,16 @@ def _option(name, value):
     return [] if not value else [f'{name}={value}'] if str(value).startswith('-') else [name, str(value)]
 
 
-def _rerun(assistants, workspace, memory_dir, no_import):
+def _rerun(assistants, workspace, memory_dir, no_import, *flags):
     """A ready `ws start` command that keeps the options of this run."""
     options = (['--assistants', ','.join(assistants)] if assistants else []) + _option('--workspace', workspace)
     options += _option('--memory-dir', memory_dir) + (['--no-import'] if no_import else [])
-    return setup_command(['ws', 'start', *options])
+    return setup_command(['ws', 'start', *flags, *options])
+
+
+def _diff_hint(*options):
+    """How to see the changed lines of exactly this setup."""
+    return f"Changed lines: {_rerun(*options, '--diff')} (asks before applying), or {_rerun(*options, '--dry-run', '--diff')} (no writes)."
 
 
 def _free_workspace(root, repo):
@@ -1682,7 +1686,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
             # An interrupted setup is redone from the start: undo returns ws's files, then a clean first run finishes it (saved memory is kept).
             print('Setup was interrupted; ws redoes it from the start (your own file content and saved memory are kept).', file=sys.stderr)
             clients = list(dict.fromkeys(previous_clients + (selected or [])))
-            repair_plan(repo, root, state, clients, quiet=not diff)
+            repair_plan(repo, root, state, clients, '' if diff else _diff_hint(selected, workspace and root, memory_dir, no_import))
             # A repair imports only what this run asks for: --memory-dir, or a yes to its own question.
             importing = bool(memory_dir) and not no_import
             ours = [repo / n for n in state['files']]  # ws's own files leave with the undo: never an import source
@@ -1746,7 +1750,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
         if additions and (incomplete or newer):  # no refresh below, so do not commit a selection we cannot install
             raise core.WsError(f"Could not add {', '.join(additions)}. Resolve the setup warning above and retry with --assistants {','.join(selected)}.")
         refresh_for = [c for c in wanted if c not in blocked] if blocked else selected  # a client whose file ws cannot read is left out of the merge
-        refreshed = refresh(repo, root, state, yes, dry_run, keep=edited, current=intact, selected=refresh_for, diff=diff, still=still) if not incomplete and not newer and (still or repairs or state.get('kit_version') != core.kit_meta()['version'] or state.get('hook_packs', []) != hook_packs(root) or state.get('plugin', False) != claude_plugin_enabled(repo, state.get('claude_config_dir', '')) or (claude_dir() and state.get('claude_config_dir', '') != claude_dir()) or customized or additions or set(RETIRED) & set(state['files']) or _stale_here(root, repo)) else []
+        refreshed = refresh(repo, root, state, yes, dry_run, keep=edited, current=intact, selected=refresh_for, lines='' if diff else _diff_hint(selected, workspace and root, memory_dir, no_import), still=still) if not incomplete and not newer and (still or repairs or state.get('kit_version') != core.kit_meta()['version'] or state.get('hook_packs', []) != hook_packs(root) or state.get('plugin', False) != claude_plugin_enabled(repo, state.get('claude_config_dir', '')) or (claude_dir() and state.get('claude_config_dir', '') != claude_dir()) or customized or additions or set(RETIRED) & set(state['files']) or _stale_here(root, repo)) else []
         if refreshed is None: return None
         if additions and not dry_run:
             state['assistants'] = list(dict.fromkeys(previous_clients + additions))
@@ -1835,7 +1839,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
     if 'claude' in clients and CLAUDE_RULE not in desired: report_skipped(repo, CLAUDE_RULE, off_limits(repo, CLAUDE_RULE), root)
     for name, data in desired.items():
         show_wiring(name, before[name] or b'', data, quiet, root=root)
-    if quiet: print(QUIET_HINT, file=sys.stderr)
+    if quiet: print(_diff_hint(selected, workspace and root, memory_dir, no_import), file=sys.stderr)
     print('  ' + str(exclude) + ' (local exclusions)', file=sys.stderr)
     yours = [n for n, data in before.items() if data is not None]  # existing untracked files join the exclude block
     if yours: print('Hidden from git status until ws start --undo (already yours): ' + ', '.join(yours), file=sys.stderr)
@@ -1844,7 +1848,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
     if dry_run and diff:
         for name in sorted(outside): print('  ' + str(root / name), file=sys.stderr)
     else:  # the private files are ws's own; --dry-run --diff lists each one
-        print(f'  plus {len(outside)} private workspace files (ws start --dry-run --diff lists them)', file=sys.stderr)
+        print(f'  plus {len(outside)} private workspace files ({_rerun(selected, workspace and root, memory_dir, no_import, "--dry-run", "--diff")} lists them)', file=sys.stderr)
     # A repair hands on the rows its user approved; apply() writes their stored text and never reads the sources again.
     imports = approved if approved is not None else [] if no_import else memory_import.preview(repo, memory_dir, dry_run=dry_run)
     unset = 'nothing was set up' + (f'. To set up without importing, run `{_rerun(selected, workspace and root, None, True)}`' if imports else '')
