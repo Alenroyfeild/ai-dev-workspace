@@ -801,7 +801,7 @@ def _main(argv=None):
                 else:
                     out(f"{connection['client']}: {connection.get('note', 'already connected')}")
             out(f"Workspace '{cfg['name']}' created in {Path(a.dir).resolve()} (packs: {', '.join(cfg['packs']) or 'none'}).\n"
-                f"Next: cd {core.command_line([str(Path(a.dir).expanduser())])} && ws connect claude   (or codex, cursor, vscode, gemini)\n"
+                f"Next: cd {core.command_line([str(Path(a.dir).resolve())])} && ws connect claude   (or codex, cursor, vscode, gemini)\n"
                 f"Then: ws task new <ID> \"<title>\" && ws claim <ID>   — guide: docs/SETUP.md")
             return 0
         if a.cmd == 'packs':
