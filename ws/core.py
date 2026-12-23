@@ -39,6 +39,17 @@ def python_command():
     return sys.executable if PACKAGED or WINDOWS else 'python3'
 
 
+def program(name):
+    """The file that hooks and configs start: `ws`, or `ai-dev-workspace` for the tool server. An installation has both next to its
+    Python, in a path without a Python version; its site-packages move with the next Python, and every line that names them dies."""
+    kit = str(KIT / ('bin/ws' if name == 'ws' else 'mcp/server.py'))
+    if not PACKAGED or WINDOWS: return kit
+    script = Path(sys.executable).with_name(name)
+    try:
+        with open(script, encoding='utf-8') as file: return str(script) if 'from ws.cli import ' in file.read(4096) else kit
+    except (OSError, UnicodeError): return kit
+
+
 def command_line(arguments):
     if WINDOWS:
         # Paths are always quoted, including those containing shell metacharacters without spaces.
@@ -1009,10 +1020,16 @@ def codebase_map(root, repo=None, allow_external=False):
     return {'repo': str(repo), 'path': path.relative_to(root).as_posix(), 'words': len(rendered.split())}
 
 
-MISSING_WS_GUARD = re.compile(r' \|\| \{ r=\$\?; \[ -f .+ \] \|\| exit 1; exit \$r; \}$')
+NOT_STARTED = """ || echo '{"systemMessage":"ws did not start, so your notes were not loaded. Reinstall ws, then run `ws start` in this project."}'"""
+MISSING_WS_GUARD = re.compile(r' \|\| \{ r=\$\?; \[ -f .+ \] \|\| exit 1; exit \$r; \}$| \|\| exit 1$|' + re.escape(NOT_STARTED) + '$')
 
 
 _PLAIN_PROGRAM = re.compile(r'(?!~)[A-Za-z0-9_.:/\\~-]+')  # Git Bash and PowerShell both run it unquoted
+
+
+def with_python(parts):
+    """The words of a hook line with the interpreter in front, also when the line starts the script itself."""
+    return [python_command(), *parts] if parts and re.split(r'[\\/]', parts[0])[-2:] == ['bin', 'ws'] else parts
 
 
 def hook_command(arguments, suffix, client):
@@ -1023,12 +1040,21 @@ def hook_command(arguments, suffix, client):
     if client == 'claude' and WINDOWS:  # other clients keep their bytes: a changed hook asks for trust again
         if not _PLAIN_PROGRAM.fullmatch(arguments[0]): return encoded_hook_command(arguments + suffix)
         return ' '.join([arguments[0].replace('\\', '/'), command_line(arguments[1:]), *suffix])  # Git Bash eats bare backslashes
+    # Python exits 2 for a file that is gone. In Codex 2 stops the prompt or keeps the turn going, and ws itself answers these clients
+    # with JSON, never with 2. So a notes hook starts the script itself: a shell that finds no program says 127, which stops nothing.
+    # A guard (no suffix) must not become silent and keeps its 2. Codex runs hooks in the user's own shell, so the tail is only what
+    # sh, zsh and fish all know.
+    if client != 'claude' and not WINDOWS and suffix:
+        script = os.access(arguments[1], os.X_OK)
+        known = os.path.basename(os.environ.get('SHELL') or 'sh') in ('sh', 'bash', 'zsh', 'fish', 'dash', 'ksh')
+        tail = NOT_STARTED if client == 'codex' and suffix[0] == 'brief' else '' if script else ' || exit 1'
+        return ' '.join([command_line(arguments[1:] if script else arguments), *suffix]) + (tail if known else '')
     command = ' '.join([command_line(arguments), *suffix])  # suffix stays unquoted; arguments are quoted, as 0.4.1 did
     return command + ' || { r=$?; [ -f ' + command_line(arguments[1:2]) + ' ] || exit 1; exit $r; }' if client == 'claude' and not WINDOWS else command
 
 
 def memory_hooks(root, client='claude'):
-    arguments = [python_command(), str(KIT / 'bin/ws'), '--workspace-root', str(root)]
+    arguments = [python_command(), program('ws'), '--workspace-root', str(root)]
     events = ('SessionStart',) if client == 'antigravity' else ('sessionStart', 'preCompact', 'stop', 'sessionEnd') if client == 'cursor' else ('SessionStart', 'PreCompress', 'AfterAgent', 'SessionEnd') if client == 'gemini' else ('SessionStart', 'PreCompact', 'Stop')
     prompt_event = {'claude': 'UserPromptSubmit', 'codex': 'UserPromptSubmit', 'cursor': 'beforeSubmitPrompt', 'gemini': 'BeforeAgent'}.get(client)
     result = {'hooks': {}}
@@ -1054,7 +1080,7 @@ def pack_hooks(root, client):
     if client not in ('claude', 'codex', 'antigravity', 'gemini') or not (Path(root) / 'workspace.json').is_file(): return {}
     packs = config(root).get('packs', [])
     def hook(name):
-        arguments = [python_command(), str(KIT / 'bin/ws'), '--workspace-root', str(root)]
+        arguments = [python_command(), program('ws'), '--workspace-root', str(root)]
         # Pack hooks pass everything as arguments: on Windows 0.4.1 quoted them, and a changed hook asks for trust again.
         return {'type': 'command', 'timeout': 10000 if client == 'gemini' else 10, 'command': hook_command([*arguments, name, '--hook', '--client', client], [], client)}
     result = {}
@@ -1078,7 +1104,7 @@ def upgrade_workspace(root, dry_run=False, expected=None):
 
 
 def mcp_command(root):
-    return {'command': python_command(), 'args': [str(KIT / 'mcp/server.py'), '--root', str(Path(root).resolve())]}
+    return {'command': python_command(), 'args': [program('ai-dev-workspace'), '--root', str(Path(root).resolve())]}
 
 
 def codex_mcp_config(root):

@@ -1134,6 +1134,9 @@ def _main(argv=None):
                 out('\n'.join(lines))
             else: out(res)
             return 0
+        if a.cmd in ('status', 'brief') and not getattr(a, 'hook', False):
+            from . import repo as wiring
+            if gone := wiring.hooks_without_program(root): print(gone, file=sys.stderr)
         if a.cmd == 'status':
             result = core.status(root)
             out(text_status(result) if not a.json and (a.text or human()) else result)

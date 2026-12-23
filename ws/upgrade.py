@@ -47,6 +47,7 @@ def managed_command(command):
         parts = shlex.split(core.MISSING_WS_GUARD.sub('', command), posix=not core.WINDOWS)  # posix splitting eats the backslashes of Windows paths
         if core.WINDOWS: parts = [p[1:-1] if len(p) > 1 and p[0] == p[-1] == '"' else p for p in parts]
         if parts[:1] == ['powershell.exe']: parts = core.encoded_hook_args(parts)
+        parts = core.with_python(parts)
     except ValueError: return False
     path = PureWindowsPath if core.WINDOWS else PurePath  # Path() on a posix host would not split Windows separators
     if len(parts) >= 2 and parts[0] == 'env' and parts[1].startswith('WS_ROOT='):

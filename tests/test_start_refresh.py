@@ -180,7 +180,7 @@ class PreviewRedactionTests(unittest.TestCase):
                         endings += bare != command
                         shown, before = repo._owned_value(command), repo._owned_value(bare)
                         self.assertTrue(shown.startswith(before), shown)
-                        hidden_path = kit == '/my-token/k' and bare != command  # hidden in the command, so in its ending too
+                        hidden_path = kit == '/my-token/k' and '[ -f ' in command  # hidden in the command, so in its ending too
                         self.assertEqual(shown.count('[user-edited]'), before.count('[user-edited]') + hidden_path, shown)
         self.assertGreater(endings, 10)
 
@@ -198,6 +198,16 @@ class PreviewRedactionTests(unittest.TestCase):
                 self.assertIn('[user-edited]', diff, changed)
             for changed in (ours[:-1], ours + ' ', ours.replace('|| {', '||  {'), ours.replace('/k/bin/ws ]', '/other/ws ]')):
                 self.assertIn('[user-edited]', repo._owned_value(changed), changed)
+
+    def test_only_the_exact_ending_of_the_other_clients_shows(self):
+        from ws import repo
+        with unittest.mock.patch.object(core, 'WINDOWS', False), unittest.mock.patch.dict('os.environ', SHELL='/bin/zsh'):
+            for client, sub in (('codex', 'brief'), ('codex', 'nudge'), ('gemini', 'paste')):
+                ours = core.hook_command(['/k/python3', '/k/bin/ws', '--workspace-root', '/r'], [sub, '--hook'], client)
+                self.assertIn(' || ', ours); self.assertEqual(repo._owned_value(ours), ours)
+                for changed in (ours + ' OWN1', ours + '; OWN1', ours + '\nOWN1', ours.replace(' || ', ' || OWN1 || '), ours.replace(sub, sub + ' -u me:OWN1'), ours.replace(' || e', ' || OWN1; e')):
+                    diff = repo.wiring_diff('h.json', json.dumps({'hooks': {'S': [{'hooks': [{'type': 'command', 'command': changed}]}]}}).encode(), b'{}')
+                    self.assertNotIn('OWN1', diff, changed); self.assertIn('[user-edited]', diff, changed)
 
     def test_our_own_server_arguments_show_whole_with_a_space_in_the_path(self):
         from ws import repo

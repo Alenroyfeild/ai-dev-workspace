@@ -15,6 +15,14 @@ from test_ws import Base
 from ws import core, guards, repo as repo_setup, upgrade
 
 
+NOT_LOADED = """ || echo '{"systemMessage":"ws did not start, so your notes were not loaded. Reinstall ws, then run `ws start` in this project."}'"""
+
+
+def tail(client, sub):
+    """What follows a notes hook of an assistant other than Claude Code on macOS and Linux: there exit 2 would stop the prompt or the turn."""
+    return '' if sub in ('guard', 'discipline', 'digest-hint') else NOT_LOADED if (client, sub) == ('codex', 'brief') else ' || exit 1'
+
+
 def commands(data):
     return [h['command'] for groups in data['hooks'].values() for g in groups for h in g.get('hooks', [g])]
 
@@ -44,8 +52,8 @@ class HookLauncherTests(unittest.TestCase):
                 result = run(command)
                 self.assertEqual((result.returncode, result.stdout), (code, 'payload\n'), command)
 
-    def test_only_claude_commands_change(self):
-        with mock.patch.object(core, 'WINDOWS', False), mock.patch.object(core, 'python_command', return_value='python3'), \
+    def test_other_clients_get_their_own_ending_and_guards_none(self):
+        with mock.patch.dict(os.environ, SHELL='/bin/zsh'), mock.patch.object(core, 'WINDOWS', False), mock.patch.object(core, 'python_command', return_value='python3'), \
                 mock.patch.object(core, 'KIT', Path('/kit')):
             root = core.command_line([str(self.root)])
             for client in ('codex', 'cursor'):
@@ -54,10 +62,10 @@ class HookLauncherTests(unittest.TestCase):
                 if client == 'codex': subs += ['guard --hook', 'discipline --hook', 'digest-hint --hook']
                 # Byte for byte: Codex asks the user to trust a hook again when its definition changes.
                 base = core.command_line([str(Path('/kit/bin/ws'))])  # backslashes on real Windows, so quoted there
-                self.assertEqual(hooks, [f'python3 {base} --workspace-root {root} {sub} --client {client}' for sub in subs])
+                self.assertEqual(hooks, [f'python3 {base} --workspace-root {root} {sub} --client {client}{tail(client, sub.split()[0])}' for sub in subs])
 
-    def test_every_client_but_claude_keeps_the_exact_0_4_1_commands(self):
-        # A changed byte asks Codex users to trust their hooks again. `*name` marks a pack hook.
+    def test_every_client_but_claude_gets_exactly_these_commands(self):
+        # A changed byte asks Codex users to trust their hooks again. `*name` marks a pack hook. On Windows, and for pack hooks, as in 0.4.1.
         wanted = {'codex': {'SessionStart': ['brief'], 'PreCompact': ['nudge'], 'Stop': ['nudge'], 'UserPromptSubmit': ['paste'],
                             'PreToolUse': ['*guard'], 'PostToolUse': ['*discipline', '*digest-hint']},
                   'cursor': {'sessionStart': ['brief'], 'preCompact': ['nudge'], 'stop': ['nudge'], 'sessionEnd': ['nudge'], 'beforeSubmitPrompt': ['paste']},
@@ -68,7 +76,7 @@ class HookLauncherTests(unittest.TestCase):
         root = str(self.root)
         for windows in (True, False):
             python, kit = (r'C:\py\python.exe', PureWindowsPath(r'C:\kit')) if windows else ('python3', PurePosixPath('/kit'))
-            with mock.patch.object(core, 'WINDOWS', windows), mock.patch.object(core, 'python_command', return_value=python), mock.patch.object(core, 'KIT', kit):
+            with mock.patch.dict(os.environ, SHELL='/bin/zsh'), mock.patch.object(core, 'WINDOWS', windows), mock.patch.object(core, 'python_command', return_value=python), mock.patch.object(core, 'KIT', kit):
                 for client, events in wanted.items():
                     data = core.memory_hooks(self.root, client)['hooks']
                     data.update(core.pack_hooks(self.root, client))
@@ -78,7 +86,7 @@ class HookLauncherTests(unittest.TestCase):
                         expected[event] = []
                         for name in names:
                             sub, pack = name.lstrip('*'), name.startswith('*')
-                            if not windows: text = f'python3 /kit/bin/ws --workspace-root {shlex.quote(root)} {sub} --hook --client {client}'
+                            if not windows: text = f'python3 /kit/bin/ws --workspace-root {shlex.quote(root)} {sub} --hook --client {client}{tail(client, sub)}'
                             else:
                                 text = f'"C:\\py\\python.exe" "C:\\kit\\bin\\ws" --workspace-root "{root}" '
                                 text += f'"{sub}" --hook --client "{client}"' if pack else f'{sub} --hook --client {client}'
@@ -123,23 +131,25 @@ class OldHookRefreshTests(Base):
                 repo_setup.start(yes=True)
         finally: os.chdir(cwd)
 
-    def test_ws_start_rewrites_an_old_claude_hook_and_leaves_codex_bytes(self):
+    def test_ws_start_rewrites_old_hooks_once(self):
         repo = self.root.parent / 'app'; repo.mkdir()
         subprocess.run(['git', '-C', str(repo), 'init', '-q'], check=True)
         with mock.patch.object(core, 'hook_command', lambda arguments, suffix, client: ' '.join([core.command_line(arguments), *suffix])):
             self.start(repo)  # what 0.4.1 wrote (pack hooks arrive whole, so quoted on Windows), same kit version
         claude, codex = repo / '.claude/settings.local.json', repo / '.codex/hooks.json'
         self.assertNotIn('exit 1', claude.read_text())
-        before = codex.read_bytes()
+        self.assertEqual({c.split()[0] for c in commands(json.loads(codex.read_text()))}, {core.command_line([core.python_command()])})
         self.start(repo)
         for command in commands(json.loads(claude.read_text())):
             if core.WINDOWS: self.assertFalse(command.startswith('"') or '||' in command, command)
             else: self.assertRegex(command, core.MISSING_WS_GUARD)
         self.assertEqual(len(commands(json.loads(claude.read_text()))), 4)  # replaced, not added beside the old ones
-        self.assertEqual(codex.read_bytes(), before)
-        after = claude.read_bytes()
+        # A changed line asks Codex users for their trust again, so it changes once: python in front exits 2 for a file that is gone.
+        new = commands(json.loads(codex.read_text())); self.assertEqual(len(new), 4)
+        if not core.WINDOWS: self.assertEqual({c.split()[0] for c in new}, {core.command_line([str(core.KIT / 'bin/ws')])})
+        after = claude.read_bytes(), codex.read_bytes()
         self.start(repo)
-        self.assertEqual(claude.read_bytes(), after)
+        self.assertEqual((claude.read_bytes(), codex.read_bytes()), after)
 
 
 class WindowsHookTextTests(unittest.TestCase):

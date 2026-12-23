@@ -48,6 +48,10 @@ ws stats
 
 For older wiring, migration output and status print `Repo wiring for <repo>: <old> -> run: cd <repo> && ws start`. From each code repo, run `ws start --dry-run`, inspect its preview, then run `ws start` and confirm. A workspace upgrade alone does not refresh repo hooks.
 
+**A new Python under ws:** with pipx, `uv tool` or a private environment, the hooks and the tool server that this version sets up keep working when the environment is rebuilt with another Python at the same place. Lines from an earlier version name a folder with the Python version in it and stop working then: run `ws start` once in each repo. The lines of any other installation still name that folder, for example after `pip install --user`, which puts `ws` in another folder than Python: run `ws start` once in each repo after each change of Python. When the hooks of a repo name a program that is gone, `ws brief` and `ws status` say so there; your notes stay as they are.
+
+**Codex asks once more:** the first `ws start` with this version changes the hook lines for Codex. Review and approve them with `/hooks`; until then Codex skips them and loads no notes by itself.
+
 If a message names an edited file, compare it with the backup before confirming. For `.codex/config.toml`, `ws connect codex` prints the expected ai-dev-workspace block; repair that block by hand while preserving other servers and settings, then preview again. Missing or edited files can keep setup pending.
 
 ### Verify custom hooks in a fresh session

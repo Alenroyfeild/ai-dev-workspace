@@ -661,6 +661,7 @@ def _ws_hook_parts(command, *, diagnose=False):
         parts = shlex.split(command, posix=not core.WINDOWS)  # posix splitting eats the backslashes of Windows paths
         if core.WINDOWS: parts = [p[1:-1] if len(p) > 1 and p[0] == p[-1] == '"' else p for p in parts]
         if parts[:1] == [core._HOOK_PREFIX[0]]: parts = core.encoded_hook_args(parts)
+        parts = core.with_python(parts)
         if '--workspace-root' not in parts: return None
         idx = parts.index('--workspace-root')
         if not diagnose and idx + 1 >= len(parts): return None
@@ -795,10 +796,11 @@ def _stale_here(root, repo):
 
 def _outdated_here(repo):
     """This repo's ws-written hooks run another installed copy (for example pipx, then uv tool), or are a Claude hook
-    as an older ws wrote it (no missing-ws guard; on Windows a quoted program, which PowerShell cannot start): ws start rewrites them."""
+    as an older ws wrote it (no missing-ws guard; on Windows a quoted program, which PowerShell cannot start), or a notes hook of
+    another client that starts Python instead of the script: ws start rewrites them."""
     try: names = [n for n in load(repo)['files'] if n in HOOK_FILES]
     except (OSError, ValueError, core.WsError): return False
-    mine = (core.KIT / 'bin/ws').resolve()
+    mine = Path(core.program('ws')).resolve()
     for name in names:
         try: data = core.json_loads(core.retry_file_access((repo / name).read_text, encoding='utf-8-sig'))
         except (OSError, ValueError, RecursionError): continue
@@ -807,6 +809,8 @@ def _outdated_here(repo):
             if parts and Path(parts[1]).name == 'ws' and Path(parts[1]).exists() and Path(parts[1]).resolve() != mine: return True
             old = command.startswith('"') if core.WINDOWS else command.endswith(('--hook', '--client claude', '--client "claude"'))
             if parts and name == '.claude/settings.local.json' and old: return True
+            by_python = name != '.claude/settings.local.json' and not core.WINDOWS and os.access(mine, os.X_OK) and parts and Path(shlex.split(command)[0]).name != 'ws'
+            if by_python and {'brief', 'nudge', 'paste'} & set(parts): return True
     return False
 
 
@@ -823,6 +827,16 @@ def stale_hooks(root):
             missing = next(filter(None, (_missing_in_hook(c, root) for c in _strings(data.get('hooks') if isinstance(data, dict) else None))), '')
             if missing: found.append({'repo': str(repo), 'file': name, 'missing': missing})
     return found
+
+
+def hooks_without_program(root):
+    """One line when the hooks of the repository one stands in name a program that is gone, as after a new Python version; else ''."""
+    try:
+        here = core.checkout_top(Path.cwd())
+        gone = [i['missing'] for i in stale_hooks(root) if here and core._same_folder(here, Path(i['repo'])) and re.search(r'(?:^|[\\/])(?:bin[\\/]ws|python[^\\/]*)$', i['missing'])]
+    except (core.WsError, OSError, ValueError): return ''
+    return (f'The hooks of this project name a program that is gone ({start_line.shown(gone[0])}), for example after an update of Python, so no notes are loaded at the '
+            'start of a session. Run `ws start` here to repair them; your notes stay as they are.') if gone else ''
 
 
 def unwired_hooks(root):
@@ -968,7 +982,7 @@ def memory_instructions(where, command, at_start=True):
 
 def repo_instructions(root, at_start=True):
     """memory_instructions with this kit's own launch command."""
-    return memory_instructions(root, core.command_line([core.python_command(), str(core.KIT / 'bin/ws'), '--workspace-root', str(root)]), at_start)
+    return memory_instructions(root, core.command_line([core.python_command(), core.program('ws'), '--workspace-root', str(root)]), at_start)
 
 
 def rules_owners(path, root):
@@ -1345,6 +1359,7 @@ def _owned_value(value, mine=()):
     tail = ''
     try:
         if guard := core.MISSING_WS_GUARD.search(value):  # shown only as core.hook_command writes it: whole, last, with the ws path of this command
+            if guard.group() in (core.NOT_STARTED, ' || exit 1'): value, tail = value[:guard.start()], guard.group()
             path, ending = shlex.split(value[:guard.start()])[1:2], ' || { r=$?; [ -f %s ] || exit 1; exit $r; }'
             if path and guard.group() == ending % core.command_line(path):
                 value, tail = value[:guard.start()], ending % (path[0] if _ws_token(path[0]) else _EDITED)

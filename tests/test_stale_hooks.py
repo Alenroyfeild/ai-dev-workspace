@@ -53,7 +53,8 @@ class StaleHookTests(Base):
 
     def test_missing_interpreter_and_other_workspace_are_reported(self):
         repo, root = self.started()
-        file = repo / '.codex/hooks.json'; self.swap(file, core.python_command(), repo.parent / 'no-python')
+        file, kit, gone = repo / '.codex/hooks.json', core.KIT / 'bin/ws', repo.parent / 'no-python'  # a line with the interpreter in front, as earlier versions wrote it
+        self.swap(file, *((core.python_command(), gone) if core.WINDOWS else (kit, core.command_line([str(gone), str(kit)]))))
         self.swap(repo / '.claude/settings.local.json', root, repo.parent / 'other-ws')
         found = {i['file']: i['missing'] for i in repo_setup.stale_hooks(root)}
         self.assertEqual(found['.codex/hooks.json'], str(repo.parent / 'no-python'))
