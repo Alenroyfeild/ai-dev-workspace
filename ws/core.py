@@ -3246,7 +3246,10 @@ def _unproven(root, at=None):
         around = [folder for r in repos if (folder := _within(here, r))]
         if around:  # usual case: file reads only, no Git call
             top = max(around, key=lambda p: len(p.parts))
+            own = here != top and _repository_of(here) != _repository_of(top)  # a repository or submodule inside the listed one
+            if own and os.path.lexists(top / '.git'): return 'unlisted', here
             if kind := _link_problem(home, top, notes): return kind, top
+            if own: return None  # a listed folder that only holds repositories stands for all of them
         else:
             if _moved_here(home, here): return None
             try:
@@ -3259,10 +3262,7 @@ def _unproven(root, at=None):
             if own or not os.path.lexists(here / '.ws-start.json'):  # a worktree stands on a listed checkout
                 problems = [(_link_problem(home, top, notes), top) for top in same]
                 if all(kind for kind, _ in problems): return problems[0]
-        if not _headless(here): return None
-        if around and here != top and _repository_of(here) != _repository_of(top):  # a submodule is normally detached
-            return ('detached', top) if _headless(top) else None
-        return 'detached', here
+        return ('detached', here) if _headless(here) else None
     except (WsError, OSError, ValueError, TypeError, AttributeError, RuntimeError, subprocess.SubprocessError):
         return None
 
@@ -3281,6 +3281,26 @@ UNLISTED = ('This Git repository is not in the workspace {root}, so no task was 
 
 
 UNPICKED = 'so no task was picked and nothing was read or saved'
+
+
+def _listed_around(root, folder):
+    """The nearest listed checkout that the repository in this folder lies in; None when it lies in none."""
+    try: listed = [repo_path(root, r).resolve() for r in config(root).get('repos', [])]
+    except (WsError, OSError, ValueError, TypeError, AttributeError, RuntimeError): return None
+    return max((r for r in listed if r in Path(folder).resolve().parents), key=lambda r: len(r.parts), default=None)
+
+
+def session_folder(root, cwd, wired):
+    """The folder a hook answers for, when it is not `cwd`; else ''. A command goes by the folder it is called in, a hook by the
+    session it belongs to: after `cd` into a repository that this workspace does not know, that is the folder where the session
+    began. Claude Code names it. Without that name a hook line written by `ws start` (`wired`: it names the workspace) stands in
+    the files of the listed checkout around it. A hook that tells nothing at all is treated like a command."""
+    here = cwd or os.getcwd()
+    if (_unproven(root, here) or ('',))[0] != 'unlisted': return ''
+    began, around = os.environ.get('CLAUDE_PROJECT_DIR') or '', _listed_around(root, here)
+    if os.path.isabs(began) and os.path.isdir(began): return began
+    if wired and around: return str(around)
+    return here if around and not cwd else ''
 
 
 def _claimed_of_repository(root, folder):
@@ -3332,6 +3352,9 @@ def unlisted_hint(root, how=''):
     if not _git_accepts(folder):
         return f'Git does not accept the `.git` in {folder} as a repository, {UNPICKED}. `git -C {shlex.quote(str(folder))} status` says why; or {named}.'
     start = '`unset WS_ROOT`, then `ws start`' if os.environ.get('WS_ROOT') else '`ws start`'
+    if outer := _listed_around(root, folder):
+        return (f'This folder belongs to a Git repository of its own inside {outer}, {UNPICKED}. To work here, run {start}. '
+                f'To use a task of {outer}, name it{how and f" ({how})"}.')
     return UNLISTED.format(root=root, start=start, how=how and f' ({how})')
 
 

@@ -86,7 +86,7 @@ All worktrees of one repository share one private workspace; each branch has one
 - A passing `ws check` from one checkout is not shown as current in another.
 - A removed worktree that had run `ws start` stays in `repos` in `workspace.json`; `ws start --undo --delete-memory` names it, and you delete that entry first.
 
-Git decides membership: the other checkout's own `git worktree list` must name this exact folder, and both must have the same Git common directory. A hand-made `.git` file, a copied folder, a submodule outside the set-up folder or another repository gets no access. While `GIT_DIR`, `GIT_COMMON_DIR` or `GIT_WORK_TREE` is set, a worktree without its own setup finds no workspace this way. The plugins run only in folders that ran `ws start`.
+Git decides membership: the other checkout's own `git worktree list` must name this exact folder, and both must have the same Git common directory. A hand-made `.git` file, a copied folder, a submodule or another repository gets no access, also when it lies inside the set-up folder: run `ws start` there to give it notes of its own. A session that began in the set-up folder keeps its notes when the assistant changes into one of these. While `GIT_DIR`, `GIT_COMMON_DIR` or `GIT_WORK_TREE` is set, a worktree without its own setup finds no workspace this way. The plugins run only in folders that ran `ws start`.
 
 ## Routing
 

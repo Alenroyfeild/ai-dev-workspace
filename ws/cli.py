@@ -1159,8 +1159,10 @@ def _main(argv=None):
             if not isinstance(payload, dict):
                 raise core.WsError('Hook input must be a JSON object; check the client hook config (ws connect).')
             cwd = payload.get('cwd')  # a client may start the hook elsewhere: answer for the folder it names
-            if isinstance(cwd, str) and os.path.isabs(cwd):
-                try: os.chdir(cwd); core.drop_caller_git()
+            if isinstance(cwd, str) and os.path.isabs(cwd) or a.hook and cwd is None:
+                try:
+                    if cwd: os.chdir(cwd); core.drop_caller_git()
+                    if folder := core.session_folder(root, cwd, bool(a.workspace_root)): os.chdir(folder); core.drop_caller_git(); payload['cwd'] = folder
                 except OSError: pass
             if a.cmd == 'nudge' and (a.pause or a.resume):
                 if a.hook and not payload.get('session_id'):
