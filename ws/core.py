@@ -4019,21 +4019,28 @@ def save_check_run(root, task_id, line, command):
     for old in sorted(file.parent.glob('*.json'), key=lambda note: note.stat().st_mtime, reverse=True)[CHECK_RUNS_KEPT:]: old.unlink(missing_ok=True)
 
 
+def _check_step(root, task_id, command):
+    """The first step for an out-of-date check: its command through `ws check`, which records the new result. Run directly, a
+    test may pass and this warning stays. '' when that call would not work: no `ws` to call, or no saved next step."""
+    if not shutil.which('ws') or not task_read(root, task_id, ['Next action'])['sections']['Next action'].strip(): return ''
+    named = '' if _saving_claim(root) == task_id else f'--task {shlex.quote(task_id)} '  # the ID only where a save would not find the task
+    return f'{CHECK_AGAIN}ws check {named}-- {command}'
+
+
 def _check_again(root, task_id, record, line, later_fail=False):
     """The brief's line for an out-of-date check. Saved memory can come from someone else, so its command is offered
     as a step only when `ws check` ran that exact line for this user on this computer, and only at the top of the
     checkout, where it ran; otherwise it is named as information. `ws check` notes only lines that name the tested files.
     After a later failed check the line names that one, so nothing is offered."""
     command = record['cmd']
-    first = CHECK_AGAIN + command
     try:
         file = _check_run_file(root, task_id)
         ran_here = (record['format'] == 'files-v1' and _same_folder(Path.cwd(), checkout_top(Path.cwd())) and not file.is_symlink()
                     and file.stat().st_size <= 1024 and json.loads(read_text(file))['line'] == digest_text(record.string))
     except (WsError, OSError, RuntimeError, ValueError, TypeError, KeyError):  # RuntimeError: no home folder, or nested too deeply
         ran_here = False
-    if ran_here and not later_fail and command.isprintable() and redact(strip_private(command)) == command and len(first.split()) <= 30:
-        return first
+    if ran_here and not later_fail and command.isprintable() and redact(strip_private(command)) == command and len(command.split()) <= 20:
+        return _check_step(root, task_id, command) or line
     return line
 
 
