@@ -211,6 +211,10 @@ class WsError(ValueError):
     """A user-facing error; the message says what to do."""
 
 
+class MemoryTrouble(WsError):
+    """The branch's own saved record is damaged or gone: the user must read it, nothing may cover it up."""
+
+
 def load_json(text, name, fix='restore it from a backup or fix the JSON by hand'):
     """json.loads that names the damaged file and the recovery instead of a bare decoder message."""
     try:
@@ -521,6 +525,7 @@ def find_root(start=None):
 
 def _linked_root(candidate):
     """The private workspace named by the setup record in candidate, after checking both ends of the link."""
+    from . import start_line
     from .repo import load
     link = candidate / '.ws-start.json'
     if link.is_symlink() or not link.is_file():
@@ -529,7 +534,7 @@ def _linked_root(candidate):
         lookup = subprocess.run(['git', '-C', str(candidate), 'rev-parse', '--show-toplevel'],
                                 capture_output=True, text=True, encoding='utf-8', timeout=10)
         if lookup.returncode or Path(lookup.stdout.strip()).resolve() != candidate:
-            raise WsError('Repo memory link must be at the Git checkout root; review .ws-start.json.')
+            raise WsError(start_line.lost_main(candidate) or 'Repo memory link must be at the Git checkout root; review .ws-start.json.')
         target = load(candidate).get('workspace')
         if not isinstance(target, str) or not Path(target).is_absolute(): raise ValueError('Invalid workspace path')
         root = Path(target).resolve()
@@ -542,7 +547,7 @@ def _linked_root(candidate):
     except WsError:
         raise
     except (OSError, ValueError, TypeError, subprocess.SubprocessError):
-        raise WsError('Cannot verify repo memory link; check Git and restore .ws-start.json or run ws start --undo.') from None
+        raise WsError(start_line.link_trouble(candidate) or 'Cannot verify repo memory link; check Git and restore .ws-start.json or run ws start --undo.') from None
     return root
 
 
@@ -2305,6 +2310,7 @@ def claimed_task_id(root, task_id=None, how='pass --task <id>'):
     if not task_id:
         if hint := unlisted_hint(root, how): raise WsError(hint)
         several = _local_claims_here(root)
+        if not several and (hint := unread_hint(root, how)): raise WsError(hint)
         if len(several) > 1:
             raise WsError(f'No single claimed task: this branch has {len(several)} claimed tasks ({", ".join(several[:5])}); choose one ({how}).')
         raise WsError(f'No single claimed task. Run {NEW_TASK_STEP}, then `ws claim <id>` (or {how}).')
@@ -2321,6 +2327,9 @@ def _adopt_branch_task(root):
         raise WsError(_done_branch_task_text(guess, name))
     renamed = not existed and _rename_candidate(root, here, name)  # session_task reports a followed rename itself
     try: task = session_task(root, str(Path.cwd()))
+    except MemoryTrouble as exc:
+        print(exc, file=sys.stderr)
+        existed, task = False, session_task(root, str(Path.cwd()), anew=True)
     except WsError: return ''
     if task and not renamed:
         print(f'{"Claimed" if existed else "Created and claimed"} task {task} for branch {name}.', file=sys.stderr)
@@ -2988,10 +2997,16 @@ def _worktree_home(path):
 
 def _repository_of(path):
     """What names the repository holding path: its Git common dir, else the folder itself. Every worktree is listed and
-    may have a task, so a worktree is named from its files: Git is asked once per repository, not once per worktree."""
+    may have a task, so a worktree is named from its files: Git is asked once per repository, not once per worktree.
+    Never an error: one repository nobody can name would otherwise switch off the difference between all others."""
     top = _top_of(path)
     if top and (home := _worktree_home(top)): return os.path.normcase(_one_spelling(home))
-    return os.path.normcase((top and _common_dir(top)) or _one_spelling(str(path)))
+    try: common = top and _common_dir(top)
+    except (OSError, subprocess.SubprocessError):  # no Git here, or no answer in time: an ordinary `.git` folder is the common dir
+        git = top / '.git'
+        usual = not git.is_symlink() and (git / 'HEAD').is_file() and not (git / 'commondir').exists()
+        common = _one_spelling(str(git.resolve() if usual else top))
+    return os.path.normcase(common or _one_spelling(str(path)))
 
 
 def several_repositories(root):
@@ -3061,6 +3076,15 @@ def _moved_here(root, here):
         if any(_same_folder(checkout_top(r) or r, here) for r in repos if r.is_dir()): return False  # listed itself, so not the moved one
         return Path(json.loads(retry_file_access(link.read_text, encoding='utf-8-sig'))['workspace']).resolve() == root.resolve()
     except (WsError, OSError, ValueError, KeyError, TypeError, RuntimeError, RecursionError): return False
+
+
+def _was_here(here, theirs, declared):
+    """Proof that a gone folder was this moved repository: its own link still names the old place. As text, both may be gone."""
+    try:
+        exclude = Path(json.loads(retry_file_access((here / '.ws-start.json').read_text, encoding='utf-8-sig'))['exclude'])
+        if (exclude.parent.name, exclude.name) != ('info', 'exclude'): return False
+        return os.path.normcase(str(exclude.parent.parent)) in (os.path.normcase(theirs), os.path.normcase(str(declared / '.git')))
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError, RecursionError): return False
 
 
 def _link_problem(root, checkout, notes):
@@ -3199,6 +3223,7 @@ def unlisted_hint(root, how=''):
         ids = ', '.join(_claimed_of_repository(root, folder)[:5]) or 'none'
         return (f'HEAD is detached in {folder}, {UNPICKED}. Claimed tasks of this repository: {ids}. '
                 f'Create a branch here (`git switch -c <name>`) and run `ws start`, or {named}: `ws resume <ID>`.')
+    if hint := unread_hint(root, how): return hint  # a task is saved for this very folder: `ws start` here is not the way out
     start = '`unset WS_ROOT`, then `ws start`' if os.environ.get('WS_ROOT') else '`ws start`'
     return UNLISTED.format(root=root, start=start, how=how and f' ({how})')
 
@@ -3232,7 +3257,7 @@ def require_task_checkout(root, task_id, declared):
             if not theirs or _within(here, declared): return
         common = _task_common(root, task_id, declared)
         if common and _same_folder(common, _common_dir(here)): return
-        if not declared.is_dir() and _moved_here(home, here): return
+        if not declared.is_dir() and _moved_here(home, here) and _was_here(here, common, declared): return
     why = unlisted_hint(root).split(', so no task')[0] + '. ' if found and found[0] in ('missing', 'broken') else ''
     raise WsError(f'{why}`ws check` did not run the command: task {task_id} belongs to {declared}. '
                   'Run it there or in one of its worktrees.')
@@ -3245,7 +3270,7 @@ class _Elsewhere:
     repository, and in the only listed one."""
 
     def __init__(self, root):
-        self.root, self.here, self.seen, self.repos = root, None, {}, []
+        self.root, self.here, self.seen, self.repos, self.moved = root, None, {}, [], None
         foreign = unlisted_repository(root)
         if foreign:
             self.here = foreign
@@ -3258,8 +3283,9 @@ class _Elsewhere:
             here = _repository_of(checkout_top(cwd) or cwd)
             if here not in names:
                 around = [r for r in self.repos if r == cwd or r in cwd.parents]
-                if not around: return
-                here = _repository_of(max(around, key=lambda r: len(r.parts)))
+                if around: here = _repository_of(max(around, key=lambda r: len(r.parts)))
+                elif (top := checkout_top(cwd)) and _moved_here(root.resolve(), top): self.moved = top
+                else: return
             self.here = here
         except (OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError):
             return
@@ -3274,9 +3300,13 @@ class _Elsewhere:
             if repo in self.seen: return self.seen[repo]
             declared = repo_path(self.root, repo).resolve()
             if declared.is_dir():
-                self.seen[repo] = _repository_of(declared) != self.here
+                name = _repository_of(declared)
+                # From a moved repository, its own worktrees cannot be placed until they are repaired: not proven to be another one.
+                lost = self.moved and _top_of(declared) and not os.path.isfile(os.path.join(name, 'HEAD'))
+                self.seen[repo] = name != self.here and not lost
                 return self.seen[repo]
             theirs = _task_common(self.root, task_id, declared)  # a removed worktree, known per task
+            if self.moved and not os.path.isdir(theirs): return not _was_here(self.moved, theirs, declared)  # gone: ours only if it was this one's old place
             if theirs: return not _same_folder(theirs, self.here)
             return not any(_repository_of(r) == self.here for r in self.repos if r in declared.parents)
         except (WsError, OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError):
@@ -3288,22 +3318,120 @@ def _other_repository(root, task_id):
     return _Elsewhere(root)(task_id)
 
 
-def _on_current_branch(root, task, elsewhere=None, meta=None):
+def _branch_instead(root):
+    """The branch to compare with when a task's own folder is gone: the one here, in the workspace's own repository
+    (moved, or at another path on this computer); '' when that is not known."""
+    here = _branch_here(root)
+    if here is None or not here.is_dir():
+        top = checkout_top(Path.cwd())
+        here = top if top and _moved_here(root.resolve(), top) else None
+    return (current_branch(here) or _read_head(here)) if here else ''
+
+
+def _read_head(folder):
+    """What the checkout's own HEAD file says when Git cannot be asked (not installed, too slow, refuses the folder): the
+    branch, a commit when detached, '' when unreadable or kept in another format."""
+    top = checkout_top(folder)
+    head = _git_file(top, 'HEAD').removeprefix('ref: refs/heads/') if top else ''
+    return '' if head == '.invalid' else head
+
+
+def _without_git(folder):
+    """A folder that is there, can be read and lies in no Git checkout: it has no branch to compare with."""
+    return folder.is_dir() and os.access(folder, os.R_OK | os.X_OK) and checkout_top(folder) is None
+
+
+def _files_common(top):
+    """The common Git folder of a checkout, read from its files only; '' when they do not prove it."""
+    return str(top / '.git') if (top / '.git').is_dir() else _worktree_home(top)
+
+
+def _checkout_here(root, task, meta, unsure):
+    """The checkout one stands in decides: its HEAD file counts when it holds the task's folder, or when the files prove
+    that both are one repository. None: the task's folder decides."""
+    folder = None
+    try:
+        cwd, home = Path.cwd().resolve(), root.resolve()
+        top = checkout_top(cwd)
+        repo = (meta if meta is not None else task_read(root, task['id'], ['Objective'])['meta']).get('repo')
+        if not top or not repo or cwd == home or home in cwd.parents: return None
+        folder = repo_path(root, repo).resolve()
+        own = _top_of(folder) or folder
+        # One stands in the task's own folder: a matching HEAD needs no proof, also when the workspace does not list it.
+        if _same_folder(top, own): return True if (_recorded_branch(top) or _read_head(top)) == task['branch'] else None
+        # A submodule or clone inside the task's folder goes with that folder; a linked worktree there has a `commondir`.
+        if _within(top, folder) and not _git_file(top, 'commondir'): return None
+        mine = _files_common(top)
+        theirs = _files_common(own) if folder.is_dir() else _task_common(root, task['id'], folder)
+        if mine and theirs and _same_folder(mine, theirs):
+            name = _recorded_branch(top) or _read_head(top)
+            if name: return name == task['branch']
+        elif not folder.is_dir(): return None  # `_branch_instead` knows a moved repository
+        elif mine and theirs: return False if config(root).get('repos') else None  # another repository; without a list the task's folder decides
+    except (WsError, OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError): pass
+    if unsure is not None: unsure.append((task['id'], folder))
+    return False
+
+
+def _on_current_branch(root, task, elsewhere=None, meta=None, unsure=None):
+    """Whether a task belongs to the branch checked out here. When nobody can tell, the answer is no, never yes;
+    the list `unsure` then gets the task's ID and folder, for `unread_hint`."""
     if (elsewhere or _Elsewhere(root))(task['id'], meta): return False
     if not task['branch']: return True
     try:  # cwd in another worktree of the task's repo: that checkout's branch is the one that counts
         repo = (meta if meta is not None else task_read(root, task['id'], ['Objective'])['meta']).get('repo')
         theirs = _task_common(root, task['id'], repo_path(root, repo)) if repo else ''
         if theirs and _same_dir(theirs, _common_dir(Path.cwd())):
-            return current_branch(Path.cwd()) == task['branch']
+            name = current_branch(Path.cwd()) or _read_head(Path.cwd())
+            if not name and unsure is not None: unsure.append((task['id'], repo_path(root, repo)))
+            return name == task['branch']
     except (WsError, OSError, ValueError, subprocess.SubprocessError): pass
+    if (decided := _checkout_here(root, task, meta, unsure)) is not None: return decided
     current = _task_git(root, task['id'], 'symbolic-ref', '--quiet', '--short', 'HEAD', meta=meta).strip()
     if not current:
         try:
             repo = (meta if meta is not None else task_read(root, task['id'], ['Objective'])['meta']).get('repo')
             current = _recorded_branch(repo_path(root, repo)) if repo else ''
         except (WsError, OSError, ValueError): current = ''
-    return current == task['branch'] if current else not _task_git(root, task['id'], 'rev-parse', '--is-inside-work-tree', meta=meta).strip()
+    if current: return current == task['branch']
+    if _task_git(root, task['id'], 'rev-parse', '--is-inside-work-tree', meta=meta).strip(): return False  # a detached HEAD
+    folder = None
+    try:
+        repo = (meta if meta is not None else task_read(root, task['id'], ['Objective'])['meta']).get('repo')
+        if not repo: return True  # saved for no repository
+        folder = repo_path(root, repo)
+        if _without_git(folder): return True
+        name = _read_head(inside(folder, read_roots(root))) if folder.exists() else _branch_instead(root)
+        if name: return name == task['branch']
+    except (WsError, OSError, ValueError, RuntimeError): pass
+    if unsure is not None: unsure.append((task['id'], folder))
+    return False
+
+
+def unread_hint(root, how=''):
+    """Why an unfinished task was left out although it may be this folder's: neither Git nor ws could tell its branch.
+    '' when there is none, or when the branch here is known and a save goes to its own task."""
+    if _branch_task_target(root): return ''
+    unsure, metas, elsewhere = [], {}, _Elsewhere(root)
+    for task in task_list(root, metas):
+        if task['branch'] and task['status'] not in ('done', 'conflicted'): _on_current_branch(root, task, elsewhere, metas.get(task['id']), unsure)
+    folder = next((folder for _, folder in unsure if folder), None)
+    if not folder: return ''
+    ids = ', '.join(task for task, at in unsure if at == folder)
+    named = f'name a task by its ID{how and f" ({how})"}'
+    start = f'Task {ids} is saved for {folder}, but '
+    if not folder.exists():
+        return f'{start}that folder is gone, {UNPICKED}. If you moved it, run `ws start` in its new place, or {named}.'
+    try:
+        main = Path(_common_dir(folder))
+        new = main.name == '.git' and not any(_same_folder(main.parent, repo_path(root, repo)) for repo in config(root).get('repos', []))
+    except (WsError, OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError): new = False
+    if new: return f'{start}the main folder {main.parent} is not in the workspace, {UNPICKED}. Run `ws start` in {main.parent}, or {named}.'
+    git = folder / '.git'
+    if git.is_file() and not _git_file(folder, 'HEAD'):
+        return (f'{start}Git no longer finds its main folder, {UNPICKED}. If you moved the main folder, run there '
+                f'`git worktree repair {shlex.quote(str(folder))}`, then `ws start`; or {named}.')
+    return f'{start}Git could not read it, {UNPICKED}. `git -C {shlex.quote(str(folder))} status` says why; or {named}.'
 
 
 BRANCH_NEXT = 'Follow the current request; save the next action before stopping.'
@@ -3399,8 +3527,8 @@ def branch_matches(root, repo, branch, tasks):
     return here or moved
 
 
-def session_task(root, cwd=None, *, session_id=None, client=None):
-    """Create/claim local branch memory only; never start assistant work."""
+def session_task(root, cwd=None, *, session_id=None, client=None, anew=False):
+    """Create/claim local branch memory only; never start assistant work. anew=True: the user was told that the old record is lost."""
     if not (root / 'workspace.json').is_file() or config(root).get('capture') is False: return None
     if cwd is not None and (not isinstance(cwd, str) or not Path(cwd).is_absolute()):
         raise WsError('Hook cwd must be an absolute directory path; check the hook payload sent by the client.')
@@ -3414,6 +3542,8 @@ def session_task(root, cwd=None, *, session_id=None, client=None):
     repo = inside(Path(result.stdout.strip()), read_roots(root))
     current = current_branch(repo)  # not setup.branch: importing setup is slow on the hook path
     if not current or unlisted_repository(root, repo) or _several_claims(root): return None
+    place = digest_text(str(repo) + '\0' + current)
+    _BRIEF_GIT.place = place[:16]
     from . import closed_followup
     closed_followup.catchup(root, repo)
     if current_task(root)[0] is None and session_id:
@@ -3459,7 +3589,13 @@ def session_task(root, cwd=None, *, session_id=None, client=None):
             print(f'Task {renamed[1]} follows the renamed branch {renamed[0]} -> {current}.', file=sys.stderr)
             return renamed[1]
     created = not matches
-    task = matches[0]['id'] if matches else 'BR-' + digest_text(str(repo) + '\0' + current)[:10]
+    task = matches[0]['id'] if matches else 'BR-' + place[:10]
+    if created and anew:
+        while os.path.lexists(task_path(root, task)): task = 'BR-' + digest_text(task + place)[:10]  # the damaged record stays as it is
+    elif created:
+        from . import start_line
+        from .repo import branch_file
+        start_line.refuse_second(root, place[:16], (task, branch_file(current)))
     if created:
         try: task_new(root, task, current, branch=current, repo=str(repo))
         except WsError:
@@ -3628,6 +3764,15 @@ FINGERPRINT_REASONS = ('git error', 'unmerged file', 'nested repo or submodule',
                        'changed while reading', 'too large', 'unsupported file type', 'file I/O error')
 
 
+def own_names(root, top):
+    """The workspace's own files inside the checkout at top, as Git names; they are not code that a check tested."""
+    names = []
+    for path in [vault(root), *(Path(root) / n for n in NATIVE_FILES)]:
+        try: names.append(os.fsencode(Path(os.path.realpath(path)).relative_to(os.path.realpath(top)).as_posix()))
+        except ValueError: pass
+    return names
+
+
 def tree_fingerprint(root, repo, budget=4, why=None):
     """Versioned snapshot of raw visible file bytes; never stage files or write Git objects.
 
@@ -3644,10 +3789,7 @@ def tree_fingerprint(root, repo, budget=4, why=None):
             top = Path(_git_out(repo, 'rev-parse', '--show-toplevel', env=env))
         except OSError:
             return unknown('git error')
-        skip = []
-        for path in [vault(root), *(Path(root) / n for n in NATIVE_FILES)]:
-            try: skip.append(os.fsencode(Path(os.path.realpath(path)).relative_to(os.path.realpath(top)).as_posix()))
-            except ValueError: pass
+        skip = own_names(root, top)
         def inventory(*args):
             left = deadline - time.monotonic()
             if left <= 0:
@@ -3856,7 +3998,17 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False, suggest=Fa
         comparable = bool(recorded and now and recorded[1] == now[1] and recorded[0] != 'changed')
         def stale(line):  # the tested code changed
             return _check_again(root, task_id, last, line, bool(later_fail)) if suggest else line
+        if comparable:
+            meta = task_read(root, task_id, ['Objective'])['meta']
+            if meta.get('branch') and meta['branch'] == current_branch(repo): _BRIEF_GIT.checked = (task_id, last.string, recorded[0] == now[0])
         if comparable and recorded[0] == now[0]:
+            if meta.get('branch') and meta['branch'] != current_branch(repo):  # these files are not the task's: answer as `ws needs-you` does
+                from .check_age import CheckAge
+                # A done task's deleted branch leaves nothing to compare: the files here are the tested ones.
+                gone = meta.get('status') == 'done' and not git_read(repo, 'rev-parse', '--verify', '--quiet', 'refs/heads/' + meta['branch']).strip()
+                said = '' if gone else CheckAge(root)(task_id, last.string, meta['branch'])
+                if said.startswith('The last check is older'): return f"{lead} {label} at {short}, the task's branch has changed since; {advice}{tail}"
+                if said: return unknown("the task's branch could not be compared")
             return f'{CHECK_FRESH}: {label} at {short}, still current{tail}'
         files = set()
         if int(count) and (not recorded or comparable):
@@ -4002,7 +4154,8 @@ def _captured_step(summary):
     for match in re.finditer(r'\bnext (?:step|action)\s*[*_`]*(?::|\bis\b|\bwill be\b|,)\s*[*_`]*\s*(?:-\s+)?', summary, re.I):
         if re.search(r'\b(?:no|not(?:\s+(?:have|take|perform|run|execute))?|without)\s+(?:a\s+|the\s+)?$', summary[:match.start()], re.I): continue
         prefix = re.sub(r'\s*[*_`]+', '', ' '.join(match.group().split())).rstrip(' -')
-        latest = prefix + ' ' + re.split(r'(?<=[.!?])\s+|\n+', summary[match.end():])[0]
+        words = re.split(r'(?<=[.!?])\s+|\n+', summary[match.end():])[0]
+        if words.strip(): latest = prefix + ' ' + words  # a step whose text was private is no step
     return latest
 
 
@@ -4075,6 +4228,16 @@ def _place_done_when(text, fields, room):
     return '\n'.join(line if l == DONE_WHEN_HERE else l for l in text.split('\n') if line or l != DONE_WHEN_HERE)
 
 
+def _quote_imitations(value):
+    """Saved text of several lines, for example a pasted brief: a line in it that starts like ours about the last check or about
+    memory that was not loaded is quoted, also behind a list sign, a number or bold and in lower case, so that no saved text speaks in our name."""
+    from . import start_line
+    lines = value.splitlines(True)
+    if len(lines) < 2: return value  # it stands behind its label
+    ours = tuple(text.casefold() for text in (CHECK_FRESH, CHECK_AGAIN.split(',')[0], start_line.NOT_LOADED.strip(), start_line.PARTLY.strip()))
+    return ''.join('> ' + line if re.sub(r'^(?:\d+[.)] |[^\w>])+', '', ' '.join(line.split())).casefold().startswith(ours) else line for line in lines)
+
+
 def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, items=None):
     verbatim, items = verbatim or {}, items or {}
     bounded, remaining = [], budget
@@ -4090,6 +4253,7 @@ def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, i
         if prefix == 'Done when:': bounded.append(DONE_WHEN_HERE); continue  # outside the budget: see _place_done_when
         pending.pop(index, None); late.pop(index, None)
         value = plain_text(value) if prefix in verbatim else redact(strip_private(value))
+        if prefix: value = _quote_imitations(value)
         held = sum(pending.values())  # later priority fields keep their words, even from earlier ones
         if not (prefix.startswith('Task ') or prefix in ('Status:', 'Claim:', CAPTURE_CORRECTION_LABEL) or not prefix and index < 3):
             # Rules, the next action and blockers stay whole; they leave "Do not redo" at least the words that name it.
@@ -4217,19 +4381,19 @@ def start_here(root, task_id):
     return '\n'.join(out) + '\n'
 
 
-def _dead_ends(sections, template):
-    """Approaches already tried and rejected, so the next session (any assistant) does not retry them."""
+def _dead_ends(sections, template, room=24):
+    """Approaches already tried and rejected, so the next session (any assistant) does not retry them, in at most `room` words."""
     bodies, lines = [], []
     for name in ('Do not redo', 'Failures'):
         body = _drop_captured(sections[name]).strip()
         if body and body != section(template, name).strip():
             bodies.append(body)
             lines += [l.strip().lstrip('-* ').strip() for l in body.splitlines() if l.strip()]
-    if sum(len(body.split()) for body in bodies) <= 24:
+    if sum(len(body.split()) for body in bodies) <= room:
         return _shown_dead_ends('\n\n'.join(bodies))
     kept, words = [], 0
     for line in lines:  # whole items only, so a dead end is never cut mid-sentence; one too long for the budget is counted
-        if words + len(line.split()) <= 24: kept.append(line); words += len(line.split())
+        if words + len(line.split()) <= room: kept.append(line); words += len(line.split())
     if not kept and lines: return f"{len(lines)} saved; read the task's Do not redo/Failures before retrying"
     more = len(lines) - len(kept)
     return '; '.join(kept) + (f' (+{more} more in the task\'s Do not redo/Failures)' if more else '')
@@ -4237,6 +4401,11 @@ def _dead_ends(sections, template):
 
 def brief(root, task_id=None):
     return _brief(root, task_id)[0]
+
+
+def session_place():
+    """Digest of the checkout and branch the last session task was looked up for on this thread; '' when there was none."""
+    return getattr(_BRIEF_GIT, 'place', '')
 
 
 def brief_task():
@@ -4396,7 +4565,7 @@ def _branch_hint(root):
 
 def _brief(root, task_id=None, hint=False):
     from .answers import text_limit
-    _BRIEF_GIT.task = ''
+    _BRIEF_GIT.task, _BRIEF_GIT.checked = '', None
     def answer():
         text, summary = _brief_once(root, task_id, hint)
         cut = text_limit(text, 'ws task show <ID> --section "Next action"')
@@ -4437,7 +4606,7 @@ def _brief_once(root, task_id=None, hint=False):
         return closed_followup.render(closed, '\n'.join(filter(None, (note, _bounded_brief(rules, budget=120)))), next_hint=bool(placeholder) and not task['id'].startswith('BR-')), ''
     if not task:
         from . import knowledge
-        fields = [('', guard or unlisted_hint(root) or open_hint or several_claims_hint(root) or ('No in-progress task. ' + (_branch_hint(root) or f'Find or create the task before working: {NEW_TASK_STEP}.')), 194)]
+        fields = [('', guard or unlisted_hint(root) or open_hint or several_claims_hint(root) or unread_hint(root) or ('No in-progress task. ' + (_branch_hint(root) or f'Find or create the task before working: {NEW_TASK_STEP}.')), 194)]
         fields += _user_standing_fields(root, include_repo=False)
         fields += [('', line, 18) for line in others_line()]
         return _bounded_brief(fields + knowledge.onboarding_fields(root)), ''
@@ -4713,12 +4882,13 @@ def capture_notice(root, reason, session):
     return message
 
 
-def capture_decisions(root, transcript_path, client='claude', task_id=None, session_id=None, *, _source=None, _reasons=None):
+def capture_decisions(root, transcript_path, client='claude', task_id=None, session_id=None, *, _source=None, _reasons=None, last_assistant_message=None):
     """Capture bounded, unverified transcript memory to a locally owned task."""
     with lock(root):
         options = {'_source': _source} if _source is not None else {}
         warning = []
-        reason = _capture_decisions(root, transcript_path, client, task_id, session_id, _warnings=warning, **options)
+        reason = _capture_decisions(root, transcript_path, client, task_id, session_id, _warnings=warning,
+                                    last_assistant_message=last_assistant_message, **options)
         if _reasons is not None: _reasons.append(reason)
         outcome = reason if reason in ('captured', 'unchanged') else 'skipped'
         health = {'date': now(), 'client': client if client in ('claude', 'codex', 'cursor', 'gemini', 'vscode') else 'unsupported',
@@ -4730,7 +4900,7 @@ def capture_decisions(root, transcript_path, client='claude', task_id=None, sess
     return reason == 'captured'
 
 
-def _capture_decisions(root, transcript_path, client, task_id=None, session_id=None, *, _source=None, _warnings=None):
+def _capture_decisions(root, transcript_path, client, task_id=None, session_id=None, *, _source=None, _warnings=None, last_assistant_message=None):
     if not isinstance(transcript_path, str) or not transcript_path:
         return 'missing_transcript_path'
     try:
@@ -4809,6 +4979,15 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
                                      for item in re.split(r';?\s+(?=\(\d+\)\s)', sentence))
         # Newest assistant message that still has text once private spans are cut.
         summary = next(filter(str.strip, (localize_paths(redact(strip_private(text)), root) for text in reversed(summaries))), '')
+        # Claude Stop can include its latest message before the transcript is fully updated.
+        # Only a bounded explicit next step in the already verified session is considered;
+        # it remains an unverified summary, never a user constraint or completed check.
+        if (client == 'claude' and source is not None and not closed and recognized
+                and isinstance(last_assistant_message, str) and len(last_assistant_message) <= 16384
+                and not re.search(r'#private\b', last_assistant_message, re.I)
+                and not last_assistant_message.lstrip().lower().startswith('/private')):
+            candidate = _captured_step(localize_paths(redact(strip_private(last_assistant_message)), root))
+            if candidate: summary = candidate
     except WsError:
         return 'unreadable_transcript'
     except (OSError, UnicodeError, ValueError, TypeError, AttributeError, KeyError, RecursionError):
@@ -5431,7 +5610,7 @@ def validate(root):
         meta = parse_meta(text)
         kb = len(text.encode('utf-8')) / 1024
         if kb > budget_kb:
-            warnings.append(f'{path.name}: task record is {kb:.0f} KB, over the {budget_kb:g} KB budget (workspace.json task_record_max_kb); agents re-read it every session. Run `ws task split-log {path.stem} --dry-run` to preview, then `ws task split-log {path.stem}`.')
+            warnings.append(f'{path.name}: task record is {kb:.0f} KB, over the {budget_kb:g} KB budget (workspace.json task_record_max_kb); agents re-read it every session. Run `ws task split-log {shlex.quote(path.stem)} --dry-run` to preview, then `ws task split-log {path.stem}`.')
         if meta.get('id') != path.stem:
             errors.append(f'{path.name}: id must equal the file name')
         raw_status = meta.get('status', '')
@@ -5923,6 +6102,7 @@ def doctor(root=None, mcp=False):
         selftests = root / '.ws/delegate-selftests.json'
         report['delegate_selftests'] = shown_tree(json.loads(retry_file_access(selftests.read_text, encoding='utf-8'))) if selftests.exists() else {}
         report['valid'] = validate(root)['valid']
+        report['notes_in_git'] = notes_in_git(root)
         report['upgrade_due'] = upgrade_due(root)
         report['half_migrated'] = bool(cfg.get('upgrade_pending') or any(p.is_file() for p in root.rglob('*.ws-new*')))
         report['conflicted'] = [conflict_hint(t['id']) for t in task_list(root) if t['status'] == 'conflicted']
@@ -6040,6 +6220,57 @@ def check_update(force=False):
     cache.parent.mkdir(parents=True, exist_ok=True)
     cache.write_text(json.dumps({'checked': time.time(), 'result': result}), encoding='utf-8')
     return result
+
+
+def notes_in_git(folder):
+    """The Git repository around this private folder whose `git add -A` would take the notes along, or None.
+
+    A home folder kept in Git is the usual case. A repository of the notes' own is fine, and so is any ignore rule that covers them."""
+    folder = start = Path(folder)
+    while not start.is_dir() and start != start.parent: start = start.parent
+    try:
+        found = _git(start, 'rev-parse', '--show-toplevel', '--show-prefix')
+        lines = found.stdout.split('\n')
+        if found.returncode or len(lines) != 3 or not lines[0]: return None
+        top, inside = lines[0], (lines[1] + folder.relative_to(start).as_posix()).rstrip('/')
+        inside = inside.removesuffix('/.')
+        if inside in ('', '.'): return None  # the notes have a repository of their own
+        tracked = bool(_git(top, '--literal-pathspecs', 'ls-files', '--', inside).stdout)
+        ignored = _git(top, 'check-ignore', '--', inside + '/workspace.json', inside + '/note.md')  # a rule for *.json alone does not cover the notes
+        if not tracked and (ignored.returncode not in (0, 1) or len(ignored.stdout.splitlines()) == 2): return None
+        exclude = _git(top, 'rev-parse', '--git-path', 'info/exclude').stdout.rstrip('\n')
+    except (OSError, subprocess.SubprocessError):
+        return None
+    parts = inside.split('/')
+    if '.ai-dev-workspace' in parts: parts = parts[:parts.index('.ai-dev-workspace') + 1]  # one line for all repos
+    line, exclude = '/' + re.sub(r'([\\*?\[])', r'\\\1', '/'.join(parts)) + '/', Path(top) / exclude
+    try: overruled = line in exclude.read_text(encoding='utf-8', errors='replace').splitlines()  # it stands there, a .gitignore takes the notes in again
+    except OSError: overruled = False
+    return dict(repository=str(Path(top)), exclude=str(Path(top) / '.gitignore' if overruled and not tracked else exclude), line=line, folder=inside, tracked=tracked)
+
+
+def notes_in_git_text(found):
+    """What it means and the one line that helps; ws itself changes nothing in that repository."""
+    line = f"add this line to {found['exclude']} (ws changes nothing there):\n  {found['line']}"
+    if found['tracked']:
+        return (f"The Git repository {found['repository']} already tracks files of this private workspace. If that is not on purpose, "
+                f"run `git {command_line(['-C', found['repository'], '--literal-pathspecs', 'rm', '-r', '--cached', '--', found['folder']])}` (the files stay on disk, older commits keep their copy) and {line}")
+    return f"The private workspace lies inside another Git repository: {found['repository']}. Its next `git add -A` would take your notes along. To keep them out, {line}"
+
+
+def one_time_copy(prefix=None):
+    """True for a copy made by `uvx` or `pipx run`: it lies in their cache and is deleted later. An installed one has its own folder."""
+    prefix, code = Path(prefix or sys.prefix), KIT.resolve()
+    cached = lambda folder: re.fullmatch(r'(archive|environments|builds)-v\d+', folder.parent.name)  # uv's cache
+    if prefix not in Path(os.path.abspath(__file__)).parents and prefix.resolve() not in code.parents:  # only the interpreter is there, not this code
+        return any(map(cached, code.parents))
+    if cached(prefix): return True  # an installed copy may consist of links into the cache: its own folder decides
+    if (prefix / 'pipx_metadata.json').is_file(): return prefix.parent.name != 'venvs'
+    return prefix.parent.name == 'pipx' and prefix.parent.parent.name in ('.cache', 'Caches')
+
+
+ONE_TIME = ('This ws is a one-time copy from uvx or pipx run. It lies in a cache that is cleared later, and then the hooks would point to nothing. '
+            'Install it first: `uv tool install ai-dev-workspace` or `pipx install ai-dev-workspace`. Then run the same command again.')
 
 
 def package_upgrade_command(prefix=None):
@@ -6212,9 +6443,10 @@ def recap(root, since='7d'):
             raise WsError('Use --since 7d (days) or a valid YYYY-MM-DD date.') from None
     else:
         raise WsError('Use --since 7d (days) or --since YYYY-MM-DD.')
-    tasks = []
+    from .check_age import CheckAge, fold
+    tasks, check_age = [], CheckAge(root)
     for item in task_list(root):
-        record = task_read(root, item['id'], ['Handoff', 'Failures', 'Do not redo'])
+        record = task_read(root, item['id'], ['Handoff', 'Failures', 'Do not redo', 'Evidence'])
         updated = str(record.get('meta', {}).get('updated', ''))[:10]
         if updated < cutoff: continue
         # Captured blocks (also unterminated ones) are unverified guesses; placeholders and bullets are dropped as in pr_notes.
@@ -6226,6 +6458,7 @@ def recap(root, since='7d'):
                       'decisions': [l.strip()[9:].strip() for l in handoff.splitlines() if l.strip().startswith('Decision:')],
                       'rejected': rejected[:3], 'rejected_more': max(0, len(rejected) - 3),  # a summary: the task holds the rest
                       'next': '' if item['status'] == 'done' else (item['next'].splitlines() or [''])[0],  # first line, before cleaning joins lines
+                      'check': check_age(item['id'], record['sections']['Evidence'], item['branch'], item['status'] == 'done'),
                       **({'format_warning': item['format_warning']} if 'format_warning' in item else {})})
     rank = {s: i for i, s in enumerate(RECAP_ORDER)}
     tasks.sort(key=lambda t: t['updated'], reverse=True)  # newest first within each status group
@@ -6255,13 +6488,16 @@ def recap(root, since='7d'):
     tasks, team, status = map(clean, (tasks, team, status))
     lines = [f'### Recap since {cutoff}']
     lines += [f"- Note: {t['format_warning']}" for t in tasks if t.get('format_warning')][:1]  # one warning, not one per task
+    folded, unsure = fold(tasks)
     for t in tasks:
         ident = '' if t['title'] == t['id'] else f"{t['id']}, "
         lines.append(f"- **{t['title']}** ({ident}{t['status'].replace('_', ' ')}, {t['updated']})")
         lines += [f'  - Decision: {d}' for d in t['decisions']]
         lines += [f'  - Rejected: {r}' for r in t['rejected']]
         if t['rejected_more']: lines.append(f"  - (+{t['rejected_more']} more)")
+        if t['check'] and t['id'] not in folded: lines.append(f"  - {t['check']}")
         if t['next']: lines.append(f"  - Next: {t['next']}")
+    if unsure: lines.append(f'- {unsure}')
     if not tasks: lines.append('- No task changes in this period.')
     if team or status:
         import html

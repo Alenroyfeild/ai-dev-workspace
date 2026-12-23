@@ -1,0 +1,1 @@
+Fixed: the commands `ws` prints for you to paste quote file and folder names, so a strange name, for example from a teammate, cannot run as a command: `ws sync` when a pull is blocked or `team.json` is damaged, `ws stage-hunk` for a whole file, `ws init` for the new folder.

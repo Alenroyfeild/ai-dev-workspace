@@ -1,0 +1,1 @@
+Fixed: after its private folder was moved, a repo can be connected again with `ws start --workspace NEW-PLACE`; before, only undo and a new setup helped. It asks first, stops when that folder changes while it asks, and the message about the missing folder names the command.

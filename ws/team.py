@@ -19,7 +19,7 @@ def parse_manifest(path, read):
     try: return json.loads(read())
     except (ValueError, OSError) as exc:
         raise ManifestError(f'Team manifest {path} is missing or not valid JSON ({exc}). If you did not edit it, run '
-                            f'`git -C {Path(path).parent} checkout -- team.json`, or `ws sync --pull-only` once a teammate has fixed it.') from None
+                            f'`git {core.command_line(["-C", str(Path(path).parent), "checkout", "--", "team.json"])}`, or `ws sync --pull-only` once a teammate has fixed it.') from None
 
 
 def remote_parts(remote):

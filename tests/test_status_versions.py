@@ -164,7 +164,8 @@ class StatusVersionsTests(TestCase):
         self.assertIn('backup', unreadable['reason'])
         implicit = self.versions()['workspace']
         self.assertEqual(implicit['state'], 'unreadable')
-        self.assertIn('restore .ws-start.json', implicit['reason'])
+        self.assertIn('workspace.json is damaged. Next: restore it from a backup', implicit['reason'])
+        self.assertNotIn('.ws-start.json', implicit['reason'])  # that file is intact
 
     def test_observation_is_repeatable_offline_and_plain_status_is_unchanged(self):
         root = self.setup_repo()

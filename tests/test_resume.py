@@ -59,6 +59,21 @@ class ResumeTests(Base):
         self.assertNotIn('HIDDEN_HANDOFF', result.stdout)
         self.assertNotIn('HIDDEN_CANARY', json.dumps(self.mcp(id='T-1')))
 
+    def test_explicit_dead_end_survives_each_recovery_path(self):
+        core.checkpoint(self.root, 'T-1', 'in_progress', 'Add a totals test.',
+                        notes={'Handoff': 'Decision: keep the totals row fixed.',
+                               'Do not redo': 'Recalculating totals caused duplicate report rows.'})
+        outputs = {
+            'brief': core.brief(self.root, 'T-1'),
+            'resume': resume.build(self.root, 'T-1', notices=[]),
+            'mcp': self.mcp(id='T-1')['result']['content'][0]['text'],
+        }
+        for mode, output in outputs.items():
+            with self.subTest(mode=mode):
+                self.assertIn('keep the totals row fixed', output)
+                self.assertIn('Add a totals test.', output)
+                self.assertIn('duplicate report rows', output)
+
     def test_old_commands_still_work_and_brief_has_checkpoint_line(self):
         for args in (('task', 'show', 'T-1'), ('brief',), ('notices',)):
             result = run_ws('--workspace-root', self.root, *args)

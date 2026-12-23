@@ -75,20 +75,24 @@ os.execv({shutil.which('git')!r}, [{shutil.which('git')!r}, *args])
                        GIT_COMMITTER_NAME='Synthetic', GIT_COMMITTER_EMAIL='synthetic@example.invalid')
             subprocess.run([shutil.which('git'), 'init', '-q', '-b', 'synthetic'], cwd=home / 'code/myapp', env=env, check=True)
             commands = (
-                (KIT / 'README.md', '**Save a decision.**', base),
+                (KIT / 'docs/TUTORIAL.md', '## 2. Connect the repo', base),
                 (KIT / 'docs/SETUP.md', '## 1. Install the kit', base),
                 (KIT / 'docs/SETUP.md', '## 2. Create a workspace', base),
             )
             for document, heading, cwd in commands:
                 block = code_block(document, heading)
-                if document.name == 'README.md':  # the real install needs the network; ws is already on PATH here
-                    block = code_block(KIT / 'docs/TUTORIAL.md', 'Now make a fresh demo repo') + block
+                if document.name == 'TUTORIAL.md':  # the real install needs the network; ws is already on PATH here
+                    block = (code_block(document, 'Run the offline demo:') + code_block(document, 'Now make a fresh demo repo') + block
+                             + code_block(document, '## 3. Session 1: save a decision and a next step')
+                             + code_block(document, 'Before you stop, save where you are')
+                             + code_block(document, '## 4. Session 2: what the next assistant sees'))
                 result = subprocess.run(['/bin/bash', '-e', '-c', block], cwd=cwd,
                                         env=env, input='y\n', text=True, capture_output=True, timeout=30)
                 self.assertEqual(result.returncode, 0, f'{document.name} {heading}: {result.stderr}')
-                if document.name == 'README.md':  # the new session's brief shows what the first session saved
+                if document.name == 'TUTORIAL.md':  # the new session's brief shows what the first session saved
                     self.assertIn('retry wrapper', result.stdout)
                     self.assertIn('retry test', result.stdout)
+                    self.assertIn('Raw requests were tried; they duplicate writes', result.stdout)
             workspace = base / 'my-workspace'
             core.init(workspace, 'team-smoke')
             core.task_new(workspace, 'T-1', 'Synthetic task')
@@ -104,8 +108,48 @@ os.execv({shutil.which('git')!r}, [{shutil.which('git')!r}, *args])
                                     text=True, capture_output=True, timeout=15)
             self.assertEqual(result.returncode, 0, f'TEAM.md claim: {result.stderr}')
 
+    def test_the_block_for_your_own_repository(self):
+        """Setup and saving are separate; the second block is run only after confirmed setup."""
+        quick = (KIT / 'README.md').read_text(encoding='utf-8').split('## Quick start', 1)[1].split('\n## ', 1)[0]
+        for block in re.findall(r'```bash\n(.*?)```', quick, re.S):
+            self.assertNotIn('#', block)  # an interactive zsh passes "# text" on as words, it is no comment there
+        block = code_block(KIT / 'README.md', '`command not found: ws`')
+        self.assertLessEqual(len(block.strip().splitlines()), 5)
+        self.assertNotIn('ws remember', block)
+        self.assertNotIn('ws brief', block)
+        save = code_block(KIT / 'README.md', 'Only after setup confirms')
+        self.assertIn('<your actual decision>', save)
+        self.assertIn('ws brief', save)
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp).resolve()
+            fakebin = base / 'bin'; fakebin.mkdir(); (fakebin / 'ws').symlink_to(KIT / 'bin/ws')
+            for shell in [name for name in ('sh', 'bash', 'zsh') if shutil.which(name)]:
+                for branch, answer, path in (('main', 'y\n', None), ('fix', 'y\n', None), ('fix', '\n', None), ('fix', 'y\n', 'path/to/your/repository')):
+                    with self.subTest(shell=shell, branch=branch, answer=answer, path=path):
+                        place = Path(tempfile.mkdtemp(dir=base)); home = place / 'home'; home.mkdir()
+                        repo = place / 'my orders'; repo.mkdir()
+                        env = dict(os.environ, HOME=str(home), PATH=str(fakebin) + os.pathsep + os.environ['PATH'], WS_OFFLINE='1',
+                                   GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=str(base / 'gitconfig'))
+                        subprocess.run(['git', 'init', '-q', '-b', branch], cwd=repo, env=env, check=True)
+                        typed = block if path else block.replace('path/to/your/repository', '"' + str(repo) + '"')
+                        result = subprocess.run([shell, '-c', typed], cwd=repo, env=env, input=answer, text=True, capture_output=True, timeout=60)
+                        if path or answer == '\n':
+                            if path:
+                                self.assertNotEqual(result.returncode, 0, result.stdout)
+                            self.assertFalse((home / '.ai-dev-workspace').exists())
+                            self.assertFalse((repo / '.ws-start.json').exists())
+                        else:
+                            self.assertEqual(result.returncode, 0, result.stderr)
+                            self.assertIn('Set up:', result.stdout)
+                            self.assertTrue((repo / '.ws-start.json').exists())
+                            real_save = save.replace('<your actual decision>', 'Keep the totals row fixed')
+                            saved = subprocess.run([shell, '-c', real_save], cwd=repo, env=env,
+                                                   text=True, capture_output=True, timeout=60)
+                            self.assertEqual(saved.returncode, 0, saved.stderr)
+                            self.assertIn('Decision: Keep the totals row fixed', saved.stdout)
+                            self.assertIn('Task ' + branch, saved.stdout)
+
     def test_demo_blocks_require_step_one_marker(self):
-        readme = code_block(KIT / 'README.md', '**Save a decision.**')
         tutorial = code_block(KIT / 'docs/TUTORIAL.md', '## 2. Connect the repo')
         step_one = code_block(KIT / 'docs/TUTORIAL.md', 'Now make a fresh demo repo')
         shells = [name for name in ('sh', 'bash', 'dash', 'zsh') if shutil.which(name)]
@@ -123,7 +167,7 @@ os.execv({shutil.which('git')!r}, [{shutil.which('git')!r}, *args])
                    'PATH': str(fakebin) + os.pathsep + os.environ['PATH'], 'GIT_CONFIG_NOSYSTEM': '1'}
             subprocess.run(['git', 'init', '-q', '-b', 'my-first-task'], cwd=sentinel, env=env, check=True)
             for shell in shells:
-                for label, block in (('README', readme), ('tutorial', tutorial)):
+                for label, block in (('tutorial', tutorial),):
                     for demo_dir in (None, str(sentinel)):
                         with self.subTest(shell=shell, block=label, demo_dir=demo_dir):
                             calls.unlink(missing_ok=True)
@@ -145,6 +189,32 @@ os.execv({shutil.which('git')!r}, [{shutil.which('git')!r}, *args])
                                     if line.startswith('Demo ready: '))
                         self.assertTrue((Path(demo) / '.git/ws-tutorial-ready').is_file())
 
+    def test_save_blocks_stop_when_setup_not_completed(self):
+        tutorial = KIT / 'docs/TUTORIAL.md'
+        blocks = [code_block(tutorial, '## 3. Session 1: save a decision and a next step'),
+                  code_block(tutorial, 'Before you stop, save where you are')]
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp).resolve()
+            (base / '.git').mkdir()
+            (base / '.git/ws-tutorial-ready').touch()
+            calls = base / 'calls'
+            ws = base / 'ws'
+            ws.write_text('#!/bin/sh\nprintf "called" >> "$WS_TEST_CALLS"\n')
+            ws.chmod(0o755)
+            env = dict(os.environ, demo_dir=str(base), WS_TEST_CALLS=str(calls),
+                       PATH=str(base) + os.pathsep + os.environ['PATH'])
+            for block in blocks:
+                denied = subprocess.run(['/bin/bash', '-e', '-c', block], env=env,
+                                        cwd=base, text=True, capture_output=True)
+                self.assertNotEqual(denied.returncode, 0)
+                self.assertFalse(calls.exists())
+            (base / '.ws-start.json').write_text('{}')
+            for block in blocks:
+                approved = subprocess.run(['/bin/bash', '-e', '-c', block], env=env,
+                                          cwd=base, text=True, capture_output=True)
+                self.assertEqual(approved.returncode, 0, approved.stderr)
+            self.assertEqual(calls.read_text(), 'calledcalled')
+
     def test_checkpoint_help_and_errors_list_valid_note_sections(self):
         expected = ', '.join(core.REQUIRED + ('Findings', 'Failures', 'Risks', 'Do not redo'))
         help_result = subprocess.run([sys.executable, str(KIT / 'bin/ws'), 'checkpoint', '--help'],
@@ -159,17 +229,16 @@ os.execv({shutil.which('git')!r}, [{shutil.which('git')!r}, *args])
             self.assertIn('Valid note sections: ' + expected, bad.stderr)
 
 
-    def test_first_exercise_agrees_across_readme_tutorial_and_video_links(self):
+    def test_first_exercise_stands_in_the_tutorial_and_video_links(self):
         readme = (KIT / 'README.md').read_text(encoding='utf-8')
         tutorial = (KIT / 'docs/TUTORIAL.md').read_text(encoding='utf-8')
         for phrase in ('Use the retry wrapper, not raw requests',
                        'Add the retry test in tests/test_api.py',
                        'Raw requests were tried; they duplicate writes',
                        '--assistants codex --no-import'):
-            self.assertIn(phrase, readme)
             self.assertIn(phrase, tutorial)
         self.assertIn('git switch -q -c my-first-task', tutorial)
-        self.assertIn('cd "${demo_dir:?', readme)
+        self.assertIn('docs/TUTORIAL.md#1-install-and-make-a-demo-repo', readme)
         self.assertIn('cd "${demo_dir:?', tutorial)
         self.assertNotIn('<!-- videos:start -->', readme)
         self.assertIn('docs/video/README.md#watch-published-videos', readme)

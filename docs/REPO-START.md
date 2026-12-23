@@ -9,6 +9,11 @@ and stores memory in ~/.ai-dev-workspace/<repo-name>. Use
 The current branch names the automatically claimed task. Run it again for status.
 `ws start` names the task for the current branch after it: characters such as `/` become `-`, long names are cut at 80 characters, and a hash suffix is added only if that name is already taken (`fix/login-bug` gets `fix-login-bug`). A branch you switch to after setup gets its task later, when an assistant session starts there or your first `ws remember` or `ws checkpoint` creates it; that ID is `BR-` plus a 10-character hash, and running `ws start` again does not create it. Existing branch tasks keep their IDs and saved text. Next action stays empty until you save a real checkpoint; setup does not count as remembered work.
 
+If your home folder is kept in Git (or the folder you chose lies inside another repository), a
+`git add -A` there would take your notes along. `ws start` says so before it writes and
+names the line for that repository's `info/exclude`; `ws doctor` says it for a setup that
+exists. ws changes nothing in that repository.
+
 Claude gets .claude/rules/ai-dev-workspace.md, settings.local.json and a project
 .mcp.json; Codex gets project hooks. Git's local info/exclude keeps all repo
 additions private. Setup stops if a target file is tracked or is a symlink. Only the

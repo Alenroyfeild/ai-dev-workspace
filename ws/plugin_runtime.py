@@ -65,6 +65,9 @@ def main(argv=None):
     except (core.WsError, OSError, ValueError, TypeError, KeyError, RecursionError) as exc:
         print(f'ws: hook skipped ({type(exc).__name__}: {str(exc)[:200]})', file=sys.stderr)  # fail open, like the other hooks
         root = None
+        if EVENTS.get(event) == 'brief':
+            from . import start_line
+            print(json.dumps(start_line.failed(args.client, exc))); return 0
     if root is None:
         # Cursor treats unreadable or empty preToolUse output as a block, so a skipped guard still has to say allow.
         print(json.dumps({'permission': 'allow'} if args.client == 'cursor' and event in (None, 'preToolUse') else {})); return 0

@@ -1,6 +1,6 @@
 # Your first handoff in 5 minutes
 
-Try the offline demo first from the [README](../README.md). Then save one decision, next step and dead end in a throwaway repo, and verify a fresh assistant session recovers them. If automatic recovery does not happen, use the manual fallback. No real project is needed.
+Already installed and finished the offline demo? Continue at [Make a demo repo](#make-a-demo-repo). Otherwise install and run the offline demo first. Then save one decision, next step and dead end in a throwaway repo, and verify a fresh assistant session recovers them. If automatic recovery does not happen, use the manual fallback. No real project is needed.
 
 ## 1. Install and make a demo repo
 
@@ -8,7 +8,7 @@ Try the offline demo first from the [README](../README.md). Then save one decisi
 pipx install ai-dev-workspace
 ```
 
-Already installed? Run `ws demo` and skip reinstalling.
+Already installed? Skip reinstalling.
 
 *No pipx?* Follow [pipx installation instructions](https://pipx.pypa.io/stable/installation/) for your OS, or create a private environment in `~/.ws`. If `python3 -m venv` cannot create an environment, check your OS’s Python venv/ensurepip prerequisites or choose pipx. This stops without changing anything if `~/.ws` already exists. Add `~/.ws/bin` to your `PATH` after the command succeeds.
 
@@ -25,6 +25,14 @@ fi
 ```
 
 If you made `~/.ws` with this command before, upgrade it with `~/.ws/bin/pip install --upgrade ai-dev-workspace`; if it is something else, use another folder name in the command.
+
+Run the offline demo:
+```bash
+ws demo
+```
+Look for “Store totals as integer cents.” and “Write the storage tests.” No assistant starts.
+
+### Make a demo repo
 
 Now make a fresh demo repo in a new, unique folder (it never reuses or touches an existing one). The first line clears every inherited `GIT_` variable and `WS_ROOT`, in this terminal only; open a new terminal afterwards to get them back. The demo repo is created without your Git template, and the check after `git init` stops if the demo is not its own Git repo. The folder is made under your temp directory (`$TMPDIR`, else `/tmp`); if that directory is inside another Git checkout, the demo appears there as an untracked folder, so run this from a terminal whose temp directory is outside your projects:
 
@@ -50,7 +58,7 @@ The branch name becomes the task name. The marker in the demo's local Git metada
 
 ## 2. Connect the repo
 
-Choose **one** assistant for the first exercise (Codex below; substitute `claude` for Claude Code). Use the same shell and new repo from step 1. No existing memory is imported. `--no-import` is only about memory files: the hooks can still read local session transcripts ([how to turn that off](../README.md#privacy--safety)).
+Choose **one** assistant for the first exercise (Codex below; substitute `claude` for Claude Code). Use the same shell and new repo from step 1. No existing memory is imported. `--no-import` is only about memory files: the hooks can still read local session transcripts, and the brief becomes part of your assistant session, so its provider receives it ([privacy and how to turn capture off](../README.md#privacy--safety)).
 
 ```bash
 cd "${demo_dir:?do step 1 in this terminal first}" &&
@@ -58,7 +66,7 @@ cd "${demo_dir:?do step 1 in this terminal first}" &&
 ws start --assistants codex --no-import
 ```
 
-It previews local setup and asks once (`Apply this setup? [y/N]`). Read the preview; use `ws start --diff --assistants codex --no-import` for full masked changes, or `ws start --dry-run --assistants codex --no-import` for a read-only preview. Trust only reviewed hooks in the assistant. The `Set up:` line names your actual private workspace and selected assistant. A configured client is not proof that a new session receives the brief. Paths, file counts and wording may vary with your settings and version.
+It previews local setup and asks once (`Apply this setup? [y/N]`). Enter declines. Stop unless the setup confirms the intended throwaway repo. Read the preview; use `ws start --diff --assistants codex --no-import` for full masked changes, or `ws start --dry-run --assistants codex --no-import` for a read-only preview. Trust only reviewed hooks in the assistant. The `Set up:` line names your actual private workspace and selected assistant. A configured client is not proof that a new session receives the brief. Paths, file counts and wording may vary with your settings and version.
 
 If setup reports `configured (CLI not found)` for an assistant, its repo files are in place but its executable was not found on PATH, so continue with the manual `ws` commands below.
 
@@ -80,6 +88,8 @@ Empty output. Your repo is still clean.
 In a real session, tell the assistant "use the retry wrapper, not raw requests" and ask it to save the decision. Then check that it appears in the next brief (`ws brief`). Hooks may also capture decisions from the chat, but that is best-effort; if it is missing, run `ws remember "..."`. The manual equivalent:
 
 ```bash
+cd "${demo_dir:?do step 1 in this terminal first}" &&
+{ [ -f .git/ws-tutorial-ready ] && [ -f .ws-start.json ] || { printf 'Stop: finish tutorial step 2 in this terminal first.\n' >&2; false; }; } &&
 ws remember "Use the retry wrapper, not raw requests"
 ```
 
@@ -93,6 +103,8 @@ ws remember "Use the retry wrapper, not raw requests"
 Before you stop, save where you are, plus a dead end. The JSON below is an illustrative shape; the SHA in your run will differ:
 
 ```bash
+cd "${demo_dir:?do step 1 in this terminal first}" &&
+{ [ -f .git/ws-tutorial-ready ] && [ -f .ws-start.json ] || { printf 'Stop: finish tutorial step 2 in this terminal first.\n' >&2; false; }; } &&
 ws checkpoint my-first-task --status in_progress \
   --next "Add the retry test in tests/test_api.py" \
   --note "Do not redo=Raw requests were tried; they duplicate writes"
@@ -123,7 +135,7 @@ The "Do not redo" section is saved in the task, and the session-start brief belo
 
 ## 4. Session 2: what the next assistant sees
 
-Quit the assistant and open the same repo and branch in a fresh session. Ask what decision was saved, what was ruled out and which step comes next; check its first answer against the three facts above. Startup delivery is best-effort. If it misses them, use `ws doctor` to diagnose configuration and run the manual fallback below. A successful manual brief alone is not proof the startup hook ran.
+Quit the assistant and open the same repo and branch in a fresh session. Ask what decision was saved, what was ruled out and which step comes next; check its first answer against the three facts above and expect the task name `my-first-task`. Startup delivery is best-effort. If it misses them, use `ws doctor` to diagnose configuration and run the manual fallback below, sharing only the relevant lines. A successful manual brief alone is not proof the startup hook ran.
 
 ```bash
 ws brief
@@ -231,7 +243,7 @@ A version in a video title is the release it was recorded with; titles without o
 
 On macOS or Linux, run `sh scripts/stranger-check.sh .` from the product checkout.
 The [pilot script](../scripts/stranger-check.sh) needs Python 3.9+ with venv, Git,
-and access to PyPI and GitHub. It checks the README handoff in a disposable home
+and access to PyPI and GitHub. It checks the tutorial handoff in a disposable home
 and public sample repo without an API key. Choose one client with `--client claude`
 or `--client codex` (default). It verifies that declining setup leaves the clone
 and memory unchanged, then checks task ID, repo, branch, decision, next step and

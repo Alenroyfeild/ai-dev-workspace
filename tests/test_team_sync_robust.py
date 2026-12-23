@@ -59,7 +59,7 @@ class TeamSyncRobustTests(unittest.TestCase):
         (self.ca / 'notice.md').write_text('two\n')
         team._git(self.ca, *IDENT, 'commit', '-qam', 'n2'); team._git(self.ca, 'push', '-q', 'origin', 'HEAD')
         with self.assertRaises(core.WsError) as caught: team_sync.preview(self.b)
-        self.assertIn('notice.md', str(caught.exception)); self.assertIn('git -C', str(caught.exception))
+        self.assertIn('notice.md', str(caught.exception)); self.assertIn('git ' + core.command_line(['-C']), str(caught.exception))
         self.assertEqual('bob edit\n', (self.cb / 'notice.md').read_text())
 
     def corrupt(self, root=None):
