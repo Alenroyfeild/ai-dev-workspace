@@ -3808,8 +3808,8 @@ def _check_again(root, task_id, record, stale, later_fail=False):
         ran_here = False
     if ran_here and not later_fail and command.isprintable() and redact(strip_private(command)) == command and len(first.split()) <= 30:
         return first
-    # As many words as without the label, so it never takes the place of a decision in a full brief.
-    return '; rerun it first'.join(stale.replace(f'{CHECK_FRESH}:', CHECK_INFO, 1).rsplit('; rerun before relying on it', 1))
+    # No request to run it: the command may be someone else's. As many words as without the label, so a full brief loses no decision.
+    return '; not verified now'.join(stale.replace(f'{CHECK_FRESH}:', CHECK_INFO, 1).rsplit('; rerun before relying on it', 1))
 
 
 def _check_freshness(root, task_id, evidence, ignore_workspace=False, suggest=False):
