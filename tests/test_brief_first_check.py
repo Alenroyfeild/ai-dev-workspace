@@ -103,11 +103,14 @@ class FirstCheckTests(Setup):
         self.check(*self.command); self.edit()
         with mock.patch.object(core.shutil, 'which', return_value=None): self.assert_information_only()
 
-    def test_without_a_saved_next_step_the_check_is_information_only(self):
-        self.check(*self.command); self.edit()  # `ws check` refuses to run without one
+    def test_without_a_saved_next_step_the_command_is_named_too(self):
+        self.check(*self.command); self.edit()  # `ws check` records the result without one
         path = core.task_path(self.root, 'CF-1')
         path.write_text(core.set_section(path.read_text(encoding='utf-8'), 'Next action', ''), encoding='utf-8')
-        self.assert_information_only()
+        step, run = self.follow()
+        self.assertEqual((step, run.returncode), (STEP, 0), run.stderr)
+        self.assertIn('Next step: not saved.', run.stderr)
+        text = self.brief(); self.assertIn('Next action: Not saved yet.', text); self.assertIn('still current.', text); self.assertNotIn(AGAIN, text)
 
     def test_a_command_as_long_as_before_is_still_offered(self):
         self.command = ('git', 'diff', '--stat', '--', *(f'f{n}' for n in range(16)))  # 20 words: the most that was offered before

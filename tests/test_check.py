@@ -154,14 +154,16 @@ class CheckFuseTests(Base):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(core.task_read(self.root, 'T-1', ['Next action'])['meta']['status'], 'done')
 
-    def test_refuses_without_saved_or_given_next_action(self):
+    def test_runs_and_records_without_saved_or_given_next_action(self):  # it refused until 0.5.0; more in test_check_without_next.py
         core.checkpoint(self.root, 'T-1', 'done')
         marker = self.root / 'ran.txt'
         code = f'open({str(marker)!r}, "w").write("x")'
         result = self._check('--', sys.executable, '-c', code)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('No saved next action', result.stderr + result.stdout)
-        self.assertFalse(marker.exists())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(marker.exists())
+        saved = core.task_read(self.root, 'T-1', ['Next action', 'Evidence'])
+        self.assertEqual((saved['meta']['status'], saved['sections']['Next action']), ('done', ''))
+        self.assertIn('- Check passed (exit 0): ', saved['sections']['Evidence'])
 
     def test_output_cap_cuts_on_utf8_boundary(self):
         result = self._check('--', sys.executable, '-c',

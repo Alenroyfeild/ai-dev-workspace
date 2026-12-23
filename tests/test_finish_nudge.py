@@ -228,7 +228,7 @@ class FinishNudgeTests(Base):
                 self.assertEqual(cli.unrecorded_work(self.root, uses), '')
 
     def test_only_executed_ws_check_or_checkpoint_suppresses_reminder(self):
-        core.claim(self.root, 'T-1', 'synthetic')
+        core.claim(self.root, 'T-1', 'synthetic'); core.checkpoint(self.root, 'T-1', 'in_progress', 'Go on')  # without a step a check is not enough
         for command in ('ws check -- x', 'ws check --next "y" -- x',
                         'ws --workspace-root /tmp/memory check -- x', 'ws --workspace-root=/tmp/memory check -- x',
                         'ws check -- pytest --help', 'ws checkpoint T-1 --status done',

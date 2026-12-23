@@ -110,7 +110,7 @@ class StartLineTests(unittest.TestCase):
         for line, want in (('Remembered: saved context', 'Remembered: saved context · last recorded check still counts'),
                            ('Remembered: next: go', 'Remembered: last recorded check still counts · next: go'),
                            ('Remembered: 1 decision', 'Remembered: 1 decision · last recorded check still counts'),
-                           ('', ''), ('No saved memory yet for feat · next: x', 'No saved memory yet for feat · next: x')):
+                           ('', ''), ('No saved memory yet for feat · next: x', 'No decision or next step saved yet for feat · last recorded check still counts · next: x')):
             self.assertEqual(start_line.with_check(root, 'feat', line), want)
         self.assertTrue(record.is_file())
 

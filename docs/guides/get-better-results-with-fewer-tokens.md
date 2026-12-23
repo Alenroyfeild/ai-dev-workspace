@@ -14,7 +14,7 @@ Plan limits and model names change. Check what your plan and machine actually of
 
 **d. Avoid duplicate exploration.** Record dead ends: `--note "Do not redo=<what failed and why>"`. Before re-investigating, run `ws search "<words>"` (saved memory), `ws sessions search "<words>"` (local transcripts) and read the lessons. `ws lesson suggest` is read-only and lists dead ends repeated across tasks. See [Stop retrying failed approaches](stop-retrying-failed-approaches.md).
 
-**e. Use deterministic checks before model judgement.** `ws check -- <test command>` runs it, saves the result as evidence, and says when that evidence has gone stale. It needs a claimed task (pass `--task ID` if several are claimed) with a saved next action (or `--next`); a passing check moves the task to review, a failing one leaves it in progress. `ws digest FILE` summarises a big log without a model; the costs page makes the same point about trimming test output before the model reads it. A passing test is the best done-when.
+**e. Use deterministic checks before model judgement.** `ws check -- <test command>` runs it, saves the result as evidence, and says when that evidence has gone stale. Pass `--task ID` if several tasks are claimed. When a next action is saved (or given with `--next`), a passing check moves the task to review and a failing one leaves it in progress; without one only the result is saved. `ws digest FILE` summarises a big log without a model; the costs page makes the same point about trimming test output before the model reads it. A passing test is the best done-when.
 
 **f. Choose the model by availability and difficulty.** `ws doctor --text` has a Routes line showing which CLIs are on your PATH; `routing.json` maps roles (lead, worker, reviewer and others) to providers ([Advanced](../ADVANCED.md)). Use token-free tools first (they use no model tokens): tests, grep, `ws digest`, `ws search`. The costs page suggests Sonnet for well-scoped tasks and a lower `/effort` for simple ones; the Codex [best-practices guide](https://learn.chatgpt.com/guides/best-practices) likewise matches reasoning effort to the task. A local model counts only if `ws doctor` shows it available. Do not assume any tier is free: check your plan.
 
@@ -67,7 +67,7 @@ End-of-session checklist:
 ```text
 [ ] ws checkpoint ID --status in_progress --next "<exact next step>"
 [ ] Dead ends saved: --note "Do not redo=<approach and why it failed>"
-[ ] Evidence saved: ws check -- <test command>   (needs a claimed task (pass `--task ID` if several are claimed) and a saved next action; a pass moves it to review; or ws task criteria ID pass N --evidence "...")
+[ ] Evidence saved: ws check -- <test command>   (pass `--task ID` if several are claimed; with a saved next action a pass moves the task to review; or ws task criteria ID pass N --evidence "...")
 [ ] Next action names a file or command, not "continue"
 ```
 

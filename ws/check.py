@@ -365,18 +365,26 @@ def _changed_note(first, last):
     return f'ws check: files changed while this command ran: {shown}. So ws cannot say later whether the result still counts. {advice}'
 
 
+def _saved_step(record):
+    return core.saved_next_action(record['sections']['Next action'], record['meta'])
+
+
 def run(root, task_id, command, next_action=None, expected_sha=None, worker=None, token=None, notes=None, tail=None):
-    """Run the command, then checkpoint its result without guessing a next action."""
+    """Run the command, then save its result: with the next action as a checkpoint; without one only the result, and no step is invented."""
+    given = next_action is not None
+    if given:  # before a task is made or anything runs
+        if not next_action.strip(): raise core.WsError('`--next` is empty. Give the exact next action, or leave `--next` out.')
+        core.refuse_placeholder_next(core.plain_text(next_action))
+    if not task_id and not core._saving_claim(root):  # the first save on a new branch makes its task, as `ws remember` does
+        core._adopt_branch_task(root, lambda record: core.refuse_private_notes(next_action or '', notes, record))
     task_id = core.claimed_task_id(
         root, task_id, 'pass the ID: `ws check --task <id> --next "<exact next action>" -- <command>`')
     snapshot = core.task_read(root, task_id, ['Next action'])
     if snapshot.get('conflicted'):
         raise core.WsError(core.conflict_hint(task_id))
-    given = next_action is not None
-    if not given: next_action = snapshot['sections']['Next action']  # only to refuse early; what is saved is read again after the run
-    if not next_action:
-        raise core.WsError('No saved next action. Give one before the command: `ws check --next "<exact next action>" -- <command>`.')
-    core.refuse_placeholder_next(core.plain_text(next_action))  # before anything runs
+    if not given:  # only to refuse early; what is saved is read again after the run
+        next_action = _saved_step(snapshot)
+        core.refuse_placeholder_next(core.plain_text(next_action))
     core.refuse_private_notes(next_action, notes, core.read_exact(core.existing_task_path(root, task_id)))
 
     log_ref = None
@@ -405,7 +413,7 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         hint = ' Pass the words unquoted after --.' if len(command) == 1 and any(c.isspace() for c in command[0]) else ''
         print(f'ws check: command did not start: {detail}; nothing ran and nothing was saved; the last recorded check stays as it was.{hint}', file=sys.stderr)
         return 127
-    note_values, own_lines = dict(notes or {}), ''
+    note_values, own_lines, result_only = dict(notes or {}), '', not next_action
     if code:
         detail = ' '.join(core.command_text(command).splitlines())[:160]  # one line: a second one would be an entry of its own
         failure = f'{core.CHECK_FAILURE}{code}: {detail}'
@@ -429,14 +437,16 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
             after = core.task_read(root, task_id, ['Next action', 'Evidence'])  # the check may have run long: use the task as it is now
             if after.get('conflicted'):
                 raise core.WsError(core.conflict_hint(task_id))
-            if not given: next_action = after['sections']['Next action']  # also one saved in another terminal while the check ran
+            if not given: next_action = _saved_step(after)  # also one saved in another terminal while the check ran
+            result_only = not next_action
             note_values['Evidence'] = _with_line(after['sections']['Evidence'], line)
             finished = after['meta'].get('status') == 'done'
-            if code == 0: status = 'done' if finished else 'review'
-            else: status = 'done' if finished and not next_action else 'in_progress'  # finished meanwhile, with no step to go on with
+            if result_only: status = after['meta'].get('status') or ''  # no checkpoint: a pass finishes nothing, and a finished task stays finished
+            elif code == 0: status = 'done' if finished else 'review'
+            else: status = 'in_progress'
             try:
                 saved = core.checkpoint(root, task_id, status, next_action, after['sha'] if expected_sha is None else expected_sha, worker, token,
-                                        note_values, own_lines=f"{own_lines}\n{note_values['Evidence']}\n{next_action}")
+                                        note_values, own_lines=f"{own_lines}\n{note_values['Evidence']}\n{next_action}", notes_only=result_only)
                 break
             except core.TaskChanged:  # another save came between this reading and this save: read again, so that neither is lost
                 if expected_sha is not None or time.monotonic() >= end: raise
@@ -448,12 +458,15 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         if why and line.endswith(' [files-v1 unrecorded]'):
             try: core.save_check_reason(root, task_id, line, why[0])
             except OSError: pass  # the check is saved; freshness then just names no reason
-        print(f'ws check: checkpoint saved with status {status}.', file=sys.stderr)
+        if result_only:
+            step = '' if finished else f' Next step: not saved. Save it with: ws checkpoint {task_id} --status in_progress --next "<exact next step>"'
+            print(f'ws check: {f"failed (exit {code})" if code else "passed"} and recorded.{step}', file=sys.stderr)
+        else: print(f'ws check: checkpoint saved with status {status}.', file=sys.stderr)
         if code == 0 and tag.startswith(' [files-v1 changed '):
             print(_changed_note(*seen), file=sys.stderr)
         if 'replaced_next' in saved: print(f'ws check: replaced the next step: {core.printable(saved["replaced_next"])}', file=sys.stderr)
     except (core.WsError, OSError) as exc:
-        print(f'ws check: checkpoint not saved: {core.redact(str(exc))}', file=sys.stderr)
+        print(f'ws check: {"result" if result_only else "checkpoint"} not saved: {core.redact(str(exc))}', file=sys.stderr)
         if code == 0:
             print('ws check: the check passed but nothing was saved; exiting 3.', file=sys.stderr)
             return 3

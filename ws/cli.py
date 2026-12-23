@@ -359,16 +359,19 @@ def claude_tool_uses(transcript_path):
 
 
 def unrecorded_work(root, uses):
-    """Ask once for a checkpoint when this session edited files but never updated its task."""
-    def recorded(use):
+    """Ask once for a checkpoint when this session edited files but never updated its task. A `ws check` updates it only
+    when the task has a next step; without one the result is saved, and the next step is still missing."""
+    def recorded(use):  # 'checkpoint', 'check' or ''
         name, data = str(use.get('name', '')), use.get('input') if isinstance(use.get('input'), dict) else {}
-        if name.endswith('__checkpoint') or name == 'Skill' and data.get('skill') == 'handoff': return True
-        if name != 'Bash': return False
+        if name.endswith('__checkpoint') or name == 'Skill' and data.get('skill') == 'handoff': return 'checkpoint'
+        if name != 'Bash': return ''
         from . import trace_checks
         command = data.get('command', '')
-        if any(kind in ('both', 'checkpoint') for kind, _, _ in trace_checks._shell(command)): return True
+        kinds = {kind for kind, _, _ in trace_checks._shell(command)}
+        if 'checkpoint' in kinds: return 'checkpoint'
+        found = 'check' if 'both' in kinds else ''
         tokens = trace_checks._lex(command)
-        if tokens is None: return False
+        if tokens is None: return found
         for words, _, dangling, _ in trace_checks._segments(tokens):
             name, args, unproven = trace_checks._unwrap(words)
             if name != 'ws' or dangling or unproven: continue
@@ -376,11 +379,20 @@ def unrecorded_work(root, uses):
             elif args and args[0].startswith('--workspace-root='): args = args[1:]
             if not args or args[0] not in ('check', 'checkpoint'): continue
             options = args[1:args.index('--')] if '--' in args else args[1:]
-            if not {'--help', '-h', '--dry-run'} & set(options): return True
-        return False
-    if not any(use.get('name') in ('Edit', 'Write', 'MultiEdit', 'NotebookEdit') for use in uses) or any(map(recorded, uses)):
-        return ''
+            if {'--help', '-h', '--dry-run'} & set(options): continue
+            if args[0] == 'checkpoint': return 'checkpoint'
+            found = 'check'
+        return found
+    if not any(use.get('name') in ('Edit', 'Write', 'MultiEdit', 'NotebookEdit') for use in uses): return ''
+    saved = {recorded(use) for use in uses}
+    if 'checkpoint' in saved: return ''
     task = core.sole_local_claim(root)
+    if 'check' in saved:
+        if not task: return ''
+        record = core.task_read(root, task, ['Next action'])
+        if record['meta'].get('status') == 'done' or core.saved_next_action(record['sections']['Next action'], record['meta']): return ''
+        return (f'The check is recorded, but {task} has no next step. Unfinished: `ws checkpoint {task} --status in_progress --next "..."`. '
+                f'If objective met: `ws checkpoint {task} --status done`.')
     return (f'Files changed this session but {task} was not updated. Unfinished: '
             f'`ws check [--next "..."] -- <test>` or `ws checkpoint {task} --status in_progress --next "..."`. '
             f'If objective met: `[<test> &&] ws checkpoint {task} --status done`. '
@@ -619,12 +631,12 @@ def _main(argv=None):
     s = sub.add_parser('release', help='release a task claim'); s.add_argument('id')
     s.add_argument('--worker', help='default: the worker that claimed it here'); s.add_argument('--token', help='default: the token saved by ws claim')
     valid_notes = ', '.join(core.NOTE_SECTIONS)
-    check = sub.add_parser('check', help='run a check and save its result with one checkpoint',
-                           description='Run a command, stream at most 64 KiB of output, then checkpoint its result. '
-                                       'Pass an exact --next when no next action is already saved. '
+    check = sub.add_parser('check', help='run a check and save its result',
+                           description='Run a command, stream at most 64 KiB of output, then save its result. '
+                                       'With a next action, saved or given with --next, that is a checkpoint; without one only the result is saved. '
                                        'Without a command, use the plain checkpoint options.')
     check.add_argument('--task', dest='id', help='task ID (default: your only claimed task)')
-    check.add_argument('--next', default=None, help='exact next action; defaults to the saved next action')
+    check.add_argument('--next', default=None, help='exact next action; defaults to the saved one, and without one only the result is saved')
     check.add_argument('--status', choices=core.STATUSES, help='required when no command is supplied')
     check.add_argument('--expected-sha'); check.add_argument('--worker'); check.add_argument('--token')
     check.add_argument('--tail', type=int, default=None, metavar='N', help='print only the last N lines; the full output goes to Tasks/logs/<ID>.check-<stamp>.txt')

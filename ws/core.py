@@ -2254,6 +2254,16 @@ def refuse_placeholder_next(next_action):
         raise WsError('Pass the real next step: the next action cannot be only the hint placeholder.')
 
 
+def saved_next_action(action, meta):
+    """The Next action when a person or an assistant saved it; '' when it is empty or a sentence that ws put there itself,
+    for a new branch or a new task."""
+    try: count = int(meta.get('checkpoint_count', 0))
+    except (TypeError, ValueError): count = 0
+    if action == BRANCH_NEXT and count <= 1: return ''
+    if count == 0 and action == section((KIT / 'template/vault/Templates/Task.md').read_text(encoding='utf-8'), 'Next action'): return ''
+    return action
+
+
 def _replaced_next(before, after):
     """What a save takes out of the record with the old next step: for its reply, so that nothing goes without a word."""
     kept = lambda text: _drop_captured(strip_private(text))  # the whole record first: a private part can begin above the heading
@@ -2267,13 +2277,15 @@ def _replaced_next(before, after):
     return named
 
 
-def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=None, token=None, notes=None, *, own_lines=''):
+def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=None, token=None, notes=None, *, own_lines='', notes_only=False):
+    """Save status, next action and notes. `notes_only` is `ws check` without a saved next step: the same checks and the same
+    lock, but only the notes change. It is no checkpoint, so status, next action and the checkpoint fields stay as they are."""
     status = status_aliases(root).get(status.strip().lower(), status.strip().lower())
-    if status not in STATUSES:
+    if status not in STATUSES and not notes_only:
         raise WsError(f'Status must be one of: {", ".join(STATUSES)}; pass one as the status (CLI: --status).')
     next_action = plain_text(next_action)
     refuse_placeholder_next(next_action)
-    if status != 'done' and not next_action.strip():
+    if status != 'done' and not next_action.strip() and not notes_only:
         raise WsError('Next action is required: pass next (CLI: --next) with exactly what the next person or AI should do (optional for done).')
     if not task_id and not _saving_claim(root):  # before the lock: it takes the lock itself
         _adopt_branch_task(root, lambda record: refuse_private_notes(next_action, notes, record))
@@ -2296,14 +2308,14 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
         if expected_sha and expected_sha != digest_text(text.removeprefix('\ufeff')):  # same text as `ws task sha` shows
             raise TaskChanged(f'Task changed since you read it; get the current sha with `ws task sha {task_id}` (and re-read what changed) before checkpointing.')
         values = {'status': status, 'updated': now(), 'checkpoint_at': now(), 'checkpoint_count': int(meta.get('checkpoint_count', 0)) + 1}
-        nonce = uuid.uuid4().hex if status == 'done' else ''
+        nonce = uuid.uuid4().hex if status == 'done' and not notes_only else ''
         if nonce: values['closing_nonce'] = nonce
         head = _task_git(root, task_id, 'rev-parse', 'HEAD').strip()
         if re.fullmatch(r'[0-9a-f]{40,64}', head): values['checkpoint_commit'] = head  # lets brief spot stale memory
         if 'checkpoint_commit' in values:  # uncommitted edits at checkpoint, so brief can tell when they vanish
             values['checkpoint_dirty'] = json.dumps([n for n in _task_git(root, task_id, 'diff', '--name-only', '-z', 'HEAD', '--').split('\0') if n][:20])
-        text = set_meta(text, values)
-        text = set_section(text, 'Next action', next_action)
+        text = set_meta(text, {'updated': values['updated']} if notes_only else values)
+        if not notes_only: text = set_section(text, 'Next action', next_action)
         for name, body in (notes or {}).items():
             if name not in NOTE_SECTIONS:
                 raise WsError(f'Unknown section {name}; use one of the valid note sections as a key in notes (CLI: --note "<section>=text"). Valid note sections: {", ".join(NOTE_SECTIONS)}.')
@@ -2326,8 +2338,9 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
                 body = '\n'.join(kept + [body.strip()]) if kept else body
             text = set_section(text, name, plain_text(body, keep_capture=True))
         atomic_write(path, text)
-        from . import closed_followup
-        closed_followup.checkpointed(root, task_id, parse_meta(text))
+        if not notes_only:
+            from . import closed_followup
+            closed_followup.checkpointed(root, task_id, parse_meta(text))
         refresh_native(root, locked=True)
     result = {'task': task_id, 'status': status, 'sha': digest_text(text), **_replaced_next(before, text)}
     if nonce: result['closing_nonce'] = nonce
@@ -4041,8 +4054,8 @@ def save_check_run(root, task_id, line, command):
 
 def _check_step(root, task_id, command):
     """The first step for an out-of-date check: its command through `ws check`, which records the new result. Run directly, a
-    test may pass and this warning stays. '' when that call would not work: no `ws` to call, or no saved next step."""
-    if not shutil.which('ws') or not task_read(root, task_id, ['Next action'])['sections']['Next action'].strip(): return ''
+    test may pass and this warning stays. '' when that call would not work: no `ws` to call."""
+    if not shutil.which('ws'): return ''
     named = '' if _saving_claim(root) == task_id else f'--task {shlex.quote(task_id)} '  # the ID only where a save would not find the task
     return f'{CHECK_AGAIN}ws check {named}-- {command}'
 
@@ -4752,16 +4765,11 @@ def _brief_once(root, task_id=None, hint=False):
         checkpoint_count = int(meta.get('checkpoint_count', 0))
     except (TypeError, ValueError):
         checkpoint_count = 0
-    template_action = section(template, 'Next action')
     template_blockers = section(template, 'Blockers')
-    def is_saved_action(action):
-        # A hook-created branch task holds a placeholder.
-        return (bool(action) and not (action == BRANCH_NEXT and checkpoint_count <= 1)
-                and (checkpoint_count > 0 or action != template_action))
-    saved_next = is_saved_action(next_action)
+    saved_next = bool(saved_next_action(next_action, meta))
     # Read only the existence of the raw action. Text after a private opener
     # may still be private even when it appears under a separate heading.
-    hidden_next = not next_action and is_saved_action(section(raw, 'Next action'))
+    hidden_next = not next_action and bool(saved_next_action(section(raw, 'Next action'), meta))
     shown_next = next_action if saved_next else 'Not saved yet. Choose the next step before continuing.'
     if hidden_next:
         shown_next = 'Saved text hidden by private markers.'
