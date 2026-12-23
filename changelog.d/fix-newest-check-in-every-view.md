@@ -1,0 +1,1 @@
+Fixed: a test that failed once is no longer shown under `Do not redo`; the failed run stays in the task as history. The brief, `ws resume`, `ws recap` and the line at session start all name the newest recorded check and say separately whether the last pass still matches your files, also after a check that was killed. `ws needs-you` says what it looked for when its list is empty.

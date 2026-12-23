@@ -122,7 +122,7 @@ class CheckFreshTruthTests(Base):
         self.check(*self.reads('old'))
         self.check(*self.reads('missing'), code=1)
         line = self.one()
-        self.assertIn('a later check failed', line)
+        self.assertIn('the last recorded check failed', line)
         self.assertIn('Rerun it', line)
 
     def test_pass_after_failure_is_not_flagged(self):

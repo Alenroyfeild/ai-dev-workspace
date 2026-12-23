@@ -239,6 +239,13 @@ def build(root, task_id=None, *, notices=None, mcp=False):
     def handoff_line(room):
         shown = _latest(handoff, room)
         return f'Handoff: {"[includes unverified capture] " if "<!-- ws:captured:" in handoff else ""}{shown or "None"}{_left_out(handoff, shown, where)}'
+    def evidence_line(room):
+        """The newest entries, and where the others are. The fingerprint of the tested files tells a reader nothing."""
+        said = re.sub(r' \[files-v1 [^\]\n]*\]', '', evidence)
+        newest = next((l for l in reversed(said.splitlines()) if l.strip()), '')
+        shown = _latest(said, room) if len(_clean(newest, 10 ** 6)) <= room - 2 else _clean(newest, room)  # a long one from its start: there it says passed or failed
+        if len(shown.removeprefix('… ')) >= len(_clean(said, 10 ** 6)): return f'Evidence: {shown or "None"}'
+        return f'Evidence: {shown}' + (' (all: read_task tool, section Evidence)' if mcp else f' (all: ws task show {task["id"]} --section Evidence)')
     from . import closed_followup
     closed = closed_followup.recent(root, ignore_task=task['id']) if closed_followup.empty_branch(root, task, include_start=True) else None
     closed_lines = closed_followup.render(closed).splitlines()[1:] if closed else []  # drop its repeated safety line
@@ -249,7 +256,7 @@ def build(root, task_id=None, *, notices=None, mcp=False):
              *([f'Do not redo: {rejected}'] if rejected else []),
              f'Last checkpoint: {checkpoint} (count {count})',
              handoff_line(400),
-             f'Evidence: {_clean(evidence, 200) or "None"}',
+             evidence_line(200),
              *([fresh] if fresh else []),
              'Matching lessons: ' + ('; '.join(_clean(lesson, 120) for lesson in lessons) or 'None'),
              f'Team context: {team}',
@@ -276,7 +283,7 @@ def build(root, task_id=None, *, notices=None, mcp=False):
                     value = line[len(prefix):]
                     suffix = refresh if prefix == 'Notices: ' else ''
                     if suffix and value.endswith(suffix): value = value[:-len(suffix)]
-                    lines[i] = handoff_line(160) if prefix == 'Handoff: ' else prefix + _clean(value, 80) + suffix
+                    lines[i] = handoff_line(160) if prefix == 'Handoff: ' else evidence_line(80) if prefix == 'Evidence: ' else prefix + _clean(value, 80) + suffix
                     break
             output = '\n'.join(lines)
             if len(output) <= MAX_CHARS: break
@@ -289,8 +296,8 @@ def build(root, task_id=None, *, notices=None, mcp=False):
             output = '\n'.join(lines)
             if len(output) <= MAX_CHARS: break
     # What must not be repeated or trusted never goes without a word: first the pointer, then the short warning.
-    short = 'Last passing check: still current.' if fresh.endswith('still current.') else 'Last passing check: rerun before relying on it.'
-    for long, less in ((f'Do not redo: {rejected}', f'Do not redo: {rejected_short}'), (fresh, short)):
+    short = f'{core.CHECK_FAILED}: rerun it.' if core.CHECK_FAILED.lower() in fresh.lower() else 'Last passing check: still current.' if fresh.endswith('still current.') else 'Last passing check: rerun before relying on it.'
+    for long, less in ((f'Do not redo: {rejected}', f'Do not redo: {rejected_short}'), (fresh, short), (evidence_line(80), evidence_line(80).partition(' (all: ')[0])):
         if len(output) > MAX_CHARS and long in lines and len(less) < len(long):
             lines[lines.index(long)] = less
             output = '\n'.join(lines)

@@ -1,0 +1,1 @@
+Fixed: `ws check` no longer brings back an older next step. Without `--next` it keeps the step that is in the task when it saves, also one that you saved in another terminal while the check ran, and two checks that end at the same moment are both recorded.

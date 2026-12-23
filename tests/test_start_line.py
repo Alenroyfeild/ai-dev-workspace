@@ -74,11 +74,11 @@ class StartLineTests(unittest.TestCase):
         self.saved()
         self.ws(self.repo, 'check', '--', 'git', '--version')
         for client in ('claude', 'codex'):
-            self.assertEqual(self.start(client=client)[0], 'Remembered: 3 decisions · last check still counts · next: go on with the form')
+            self.assertEqual(self.start(client=client)[0], 'Remembered: 3 decisions · last recorded check still counts · next: go on with the form')
         (self.repo / 'a.py').write_bytes(b'a = 2\n')
-        self.assertEqual(self.start()[0], 'Remembered: 3 decisions · last check older than the code · next: go on with the form')
+        self.assertEqual(self.start()[0], 'Remembered: 3 decisions · last recorded check older than the code · next: go on with the form')
         self.ws(self.repo, 'check', '--', 'git', 'no-such-command', code=1)
-        self.assertEqual(self.start()[0], 'Remembered: 3 decisions · last check failed · next: go on with the form')
+        self.assertEqual(self.start()[0], 'Remembered: 3 decisions · last recorded check failed, the last pass is older than the code · next: go on with the form')
 
     def test_the_line_and_the_brief_judge_once_and_alike(self):
         root = self.root(); self.saved(); os.chdir(self.repo)
@@ -105,9 +105,9 @@ class StartLineTests(unittest.TestCase):
                            ('No saved memory yet for feat · next: x', 'No saved memory yet for feat · next: x')):
             self.assertEqual(start_line.with_check(root, 'feat', line), want)  # no check yet: unchanged
         self.ws(self.repo, 'check', '--', 'git', '--version')
-        for line, want in (('Remembered: saved context', 'Remembered: saved context · last check still counts'),
-                           ('Remembered: next: go', 'Remembered: last check still counts · next: go'),
-                           ('Remembered: 1 decision', 'Remembered: 1 decision · last check still counts'),
+        for line, want in (('Remembered: saved context', 'Remembered: saved context · last recorded check still counts'),
+                           ('Remembered: next: go', 'Remembered: last recorded check still counts · next: go'),
+                           ('Remembered: 1 decision', 'Remembered: 1 decision · last recorded check still counts'),
                            ('', ''), ('No saved memory yet for feat · next: x', 'No saved memory yet for feat · next: x')):
             self.assertEqual(start_line.with_check(root, 'feat', line), want)
         self.assertTrue(record.is_file())

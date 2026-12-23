@@ -211,6 +211,10 @@ class WsError(ValueError):
     """A user-facing error; the message says what to do."""
 
 
+class TaskChanged(WsError):
+    """The record is not the one the caller read; nothing was saved."""
+
+
 class MemoryTrouble(WsError):
     """The branch's own saved record is damaged or gone: the user must read it, nothing may cover it up."""
 
@@ -2286,7 +2290,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
         if expected_sha is not None and not str(expected_sha).strip():
             raise WsError(f'expected_sha is empty, so the stale-write check cannot run. Pass the current value from `ws task sha {task_id}`, or omit it to save without the check.')
         if expected_sha and expected_sha != digest_text(text.removeprefix('\ufeff')):  # same text as `ws task sha` shows
-            raise WsError(f'Task changed since you read it; get the current sha with `ws task sha {task_id}` (and re-read what changed) before checkpointing.')
+            raise TaskChanged(f'Task changed since you read it; get the current sha with `ws task sha {task_id}` (and re-read what changed) before checkpointing.')
         values = {'status': status, 'updated': now(), 'checkpoint_at': now(), 'checkpoint_count': int(meta.get('checkpoint_count', 0)) + 1}
         nonce = uuid.uuid4().hex if status == 'done' else ''
         if nonce: values['closing_nonce'] = nonce
@@ -2343,7 +2347,7 @@ def _unmet_criteria_warning(task_id, text):
 def _stale_check_warning(root, task_id, text):
     """Warning (never a refusal) when done is saved and the newest passing check no longer matches the tree; '' when current or unknown."""
     line = _check_freshness(root, task_id, section(text, 'Evidence'), ignore_workspace=True)
-    return '' if not line or line.endswith('still current.') else line
+    return '' if not line or line.endswith('still current.') or line.startswith(CHECK_FAILED) else line
 
 
 NEW_TASK_STEP = '`ws task list` to see task IDs, or `ws task new <id> "<title>"` to create one'
@@ -2517,6 +2521,20 @@ def _list_items(text):
     return items
 
 
+CHECK_FAILURE = 'Check failed with exit code '  # how `ws check` starts its own entry under Failures
+
+
+def rejected_only(text, name='Failures'):
+    """Failures without the runs that `ws check` noted: those are history. A test that failed must run again after the
+    repair, so no view may list it among the approaches not to repeat. What a person wrote stays, and all of Do not redo."""
+    if name != 'Failures': return text
+    kept, ours = [], False
+    for line in text.splitlines():
+        if line.strip() and line[:1] not in ' \t': ours = re.match(r'(?:[-*]\s+)?' + CHECK_FAILURE + r'-?\d+: ', line) is not None
+        if not ours: kept.append(line)
+    return '\n'.join(kept)
+
+
 def _dead_end_bullets(text):
     """Normalize explicit list entries without rewriting unverified captured blocks."""
     parts = re.split(r'(?s)(<!-- ws:captured:.*?(?:<!-- /ws:captured -->|\Z))', strip_private(text))
@@ -2571,7 +2589,7 @@ def pr_notes(root, task_id=None, link=True):
         elif line.startswith('Reason:') and decisions: decisions.append('  - Why: ' + line[7:].strip())
         elif line and decisions and raw[:1] in ' \t':  # an indented line continues the previous Decision/Reason
             decisions[-1] += ' ' + line
-    rejected = [f'- {item}' for n in ('Failures', 'Do not redo') for item in _list_items(body(n))]
+    rejected = [f'- {item}' for n in ('Failures', 'Do not redo') for item in _list_items(rejected_only(body(n), n))]
     if len(rejected) > 8: rejected[8:] = [f'(+{len(rejected) - 8} more in the task)']  # keep the PR body short
     title = (re.search(r'^# (.+)$', text, re.M) or [None, task_id])[1].strip()
     parts = [f'### {title}' + ('' if title == task_id else f' ({task_id})')]
@@ -3801,7 +3819,7 @@ def _memory_check(root, task_id, meta, next_action, handoff=''):
 
 
 _CHECK_EVIDENCE_RE = re.compile(
-    r'^- Check (?P<kind>passed|failed) \(exit (?P<code>\d+)\): (?P<cmd>.+) at (?P<sha>no repo|no-git|[0-9a-f]{7,64}) on \S+'
+    r'^- Check (?P<kind>passed|failed) \(exit (?P<code>-?\d+)\): (?P<cmd>.+) at (?P<sha>no repo|no-git|[0-9a-f]{7,64}) on \S+'
     r'(?: \[(?:(?P<format>tree|files-v1) (?P<tree>changed|[0-9a-f]{40,64}) checkout (?P<co>[0-9a-f]{12})|(?P<unrec>files-v1 unrecorded))\])?(?: \(full output: [^()]+\))?$')
 
 
@@ -4024,18 +4042,18 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False, suggest=Fa
     asks nobody to run anything else: that command may be someone else's. Both wordings have the same number of words."""
     try:
         records = [m for m in map(_CHECK_EVIDENCE_RE.match, (l.strip() for l in evidence.splitlines())) if m]
-        passes = [n for n, m in enumerate(records) if m['kind'] == 'passed']
-        if not passes: return ''
-        last = records[passes[-1]]
-        later_fail = next((m for m in records[passes[-1] + 1:] if m['kind'] == 'failed'), None)
+        if not records: return ''
+        failed = records[-1] if records[-1]['kind'] == 'failed' else None  # the newest run, whatever ran before it
+        last = next((m for m in reversed(records) if m['kind'] == 'passed'), None)
+        if not last: return f"{CHECK_FAILED}: {_clean_command(failed['cmd'])}; no passing check is recorded."
         repo = _task_repo(root, task_id)
         command, sha = last['cmd'], last['sha']
         label = _clean_command(command)
         lead, advice = (CHECK_INFO, 'not verified now') if suggest else (f'{CHECK_FRESH}:', 'rerun before relying on it')
-        tail = f"; a later check failed: {_clean_command(later_fail['cmd'])}.{'' if suggest else ' Rerun it.'}" if later_fail else '.'
+        tail = f"; the {CHECK_FAILED.lower()}: {_clean_command(failed['cmd'])}.{'' if suggest else ' Rerun it.'}" if failed else '.'
         unknown = lambda why: f'{lead} {label}, freshness unknown ({why}); {advice}{tail}'
-        if repo is None:
-            return ''
+        if repo is None:  # no files to compare with the last pass
+            return f"{CHECK_FAILED}: {_clean_command(failed['cmd'])}." if failed else ''
         try:
             if not ignore_workspace and os.path.normcase(os.path.realpath(_git_out(Path.cwd(), 'rev-parse', '--show-toplevel'))) != os.path.normcase(os.path.realpath(_git_out(repo, 'rev-parse', '--show-toplevel'))):
                 return unknown('another checkout')
@@ -4045,7 +4063,7 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False, suggest=Fa
         if not head:
             return unknown('git could not compare')
         known = sha not in ('no repo', 'no-git') and git_read(repo, 'rev-parse', '--verify', '--quiet', sha + '^{commit}').strip()
-        if not known: return f"{CHECK_FRESH}'s commit is not in this repo; {'not verified' if suggest else 'rerun it'}."
+        if not known: return f"{CHECK_FRESH}'s commit is not in this repo; {'not verified' if suggest else 'rerun it'}{tail}"
         short = git_read(repo, 'rev-parse', '--short', known).strip() or sha[:7]
         count = git_read(repo, 'rev-list', '--count', f'{known}..{head}').strip()
         if not count.isdigit(): return unknown('git could not compare')
@@ -4059,7 +4077,7 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False, suggest=Fa
                                f'; {advice}{tail}')
         comparable = bool(recorded and now and recorded[1] == now[1] and recorded[0] != 'changed')
         def stale(line):  # the tested code changed
-            return _check_again(root, task_id, last, line, bool(later_fail)) if suggest else line
+            return _check_again(root, task_id, last, line, bool(failed)) if suggest else line
         if comparable:
             meta = task_read(root, task_id, ['Objective'])['meta']
             if meta.get('branch') and meta['branch'] == current_branch(repo): _BRIEF_GIT.checked = (task_id, last.string, recorded[0] == now[0])
@@ -4069,7 +4087,7 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False, suggest=Fa
                 # A done task's deleted branch leaves nothing to compare: the files here are the tested ones.
                 gone = meta.get('status') == 'done' and not git_read(repo, 'rev-parse', '--verify', '--quiet', 'refs/heads/' + meta['branch']).strip()
                 said = '' if gone else CheckAge(root)(task_id, last.string, meta['branch'])
-                if said.startswith('The last check is older'): return f"{lead} {label} at {short}, the task's branch has changed since; {advice}{tail}"
+                if said.startswith('The last recorded check is older'): return f"{lead} {label} at {short}, the task's branch has changed since; {advice}{tail}"
                 if said: return unknown("the task's branch could not be compared")
             return f'{CHECK_FRESH}: {label} at {short}, still current{tail}'
         files = set()
@@ -4256,6 +4274,7 @@ CAPTURE_CONSTRAINT_PREFIX = f'Captured last session (unverified): {CAPTURE_CONST
 # These fields hold the newest next step and corrections; lower-priority fields give way to them.
 PLAN_WARNING = 'Captured plan differs from saved checkpoint; verify before replacing.'
 CHECK_FRESH = 'Last passing check'  # how every line of _check_freshness starts, except the first step below
+CHECK_FAILED = 'Last recorded check failed'  # and this one, when no pass is there to compare
 CHECK_AGAIN = 'First: run the last check again, the code changed since: '
 CHECK_INFO = f'{CHECK_FRESH} (information only):'
 CHECK_COMMAND_CHARS = 160  # `ws check` keeps this much of a command in Evidence
@@ -4304,7 +4323,7 @@ def _quote_imitations(value):
         said = words(line)
         return any(len(said) >= len(own) and all(''.join(a) == ''.join(b) for a, b in zip(said, own[:-1]))
                    and ''.join(own[-1]) in (''.join(said[len(own) - 1]), said[len(own) - 1][0]) for own in starts)
-    starts = [words(text) for text in (CHECK_FRESH, CHECK_AGAIN.split(',')[0], start_line.NOT_LOADED, start_line.PARTLY)]
+    starts = [words(text) for text in (CHECK_FRESH, CHECK_FAILED, CHECK_AGAIN.split(',')[0], start_line.NOT_LOADED, start_line.PARTLY)]
     return ''.join('> ' + line if ours(line) and not line.lstrip().startswith('>') else line for line in lines)
 
 
@@ -4316,7 +4335,7 @@ def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, i
     for index, (prefix, value, limit) in enumerate(fields):
         if value and (prefix in _BRIEF_PRIORITY or value == PLAN_WARNING):
             pending[index] = len(prefix.split()) + min(limit, len(value.split()))
-        elif not prefix and value.startswith((CHECK_FRESH, CHECK_AGAIN)) or prefix == 'Blockers:' and 0 < len(value.split()) <= 40 or prefix == 'Do not redo:' and value:
+        elif not prefix and value.startswith((CHECK_FRESH, CHECK_AGAIN, CHECK_FAILED)) or prefix == 'Blockers:' and 0 < len(value.split()) <= 40 or prefix == 'Do not redo:' and value:
             late[index] = len(prefix.split()) + min(limit, len(value.split()))
     for index, (prefix, value, limit) in enumerate(fields):
         if not value: continue
@@ -4456,7 +4475,7 @@ def _dead_ends(sections, template, room=24):
     """Approaches already tried and rejected, so the next session (any assistant) does not retry them, in at most `room` words."""
     bodies, lines = [], []
     for name in ('Do not redo', 'Failures'):
-        body = _drop_captured(sections[name]).strip()
+        body = rejected_only(_drop_captured(sections[name]), name).strip()
         if body and body != section(template, name).strip():
             bodies.append(body)
             lines += [l.strip().lstrip('-* ').strip() for l in body.splitlines() if l.strip()]
@@ -6525,7 +6544,7 @@ def recap(root, since='7d'):
         # Captured blocks (also unterminated ones) are unverified guesses; placeholders and bullets are dropped as in pr_notes.
         explicit = lambda name: re.sub(r'<!-- ws:captured:.*\Z', '', re.sub(r'<!-- ws:captured:.*?<!-- /ws:captured -->', '', record['sections'][name], flags=re.S), flags=re.S)
         handoff = strip_private(explicit('Handoff'), '')  # before splitting lines: a multi-line <private> span stays hidden
-        rejected = [item for n in ('Failures', 'Do not redo') for item in _list_items(explicit(n))]
+        rejected = [item for n in ('Failures', 'Do not redo') for item in _list_items(rejected_only(explicit(n), n))]
         rejected = [r for r in rejected if r and r.lower().rstrip('.') not in ('none', 'none yet')]
         tasks.append({'id': item['id'], 'title': item['title'], 'status': item['status'], 'updated': updated,
                       'decisions': [l.strip()[9:].strip() for l in handoff.splitlines() if l.strip().startswith('Decision:')],

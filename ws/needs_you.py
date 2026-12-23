@@ -85,7 +85,7 @@ def items(root):
 
 def text(report):
     finished = ['Finished and waiting for nothing: ' + ', '.join(f"{t['id']} {t['title']}" for t in report['finished'])] if report.get('finished') else []
-    if not report['items']: return '\n'.join(['Nothing needs you.', *finished])
+    if not report['items']: return '\n'.join(['No pending reviews, blockers or worker requests.', *finished])
     labels = {'conflict': 'Conflict', 'review': 'Review', 'blocked': 'Blocked', 'worker': 'Worker review'}
     worker_labels = {'discard': 'Worker blocked', 'accept': 'Worker approved'}
     lines = [f"Needs you: {report['count']}"]

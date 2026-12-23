@@ -252,7 +252,7 @@ class FirstCheckTests(Setup):
         self.check('git', 'rev-parse', '--verify', 'nothing')
         text = self.brief()
         self.assertNotIn('First: ', text)
-        self.assertIn('a later check failed', text)
+        self.assertIn('the last recorded check failed', text)
 
     def test_a_character_cut_never_leaves_half_a_command(self):
         self.check(*self.command); self.edit()

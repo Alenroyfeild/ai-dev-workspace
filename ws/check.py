@@ -18,6 +18,7 @@ _CHUNK = 8192
 CHECK_LINE = '- Check passed (exit 0): '
 FAIL_LINE = '- Check failed (exit '
 MAX_CHECK_LINES = 10
+SAVE_TRIES = 10  # when others save the same task at the same moment
 KEEP_CHECK_LOGS = 5
 
 
@@ -341,6 +342,17 @@ def _stream_tail(root, task_id, command, tail):
     return code, relative
 
 
+def _with_line(evidence, line):
+    """Evidence plus this line, without the oldest of `ws check`'s own lines beyond MAX_CHECK_LINES. The newest pass always
+    stays: after many failures in a row it is still what the files are compared with. Every other line stays as written."""
+    lines = [*evidence.splitlines(), line]
+    ours = [n for n, i in enumerate(lines) if i.startswith((CHECK_LINE, FAIL_LINE))]
+    passed = [n for n in ours if lines[n].startswith(CHECK_LINE)][-1:]
+    old = [n for n in ours if n not in passed]
+    drop = set(old[:max(0, len(ours) - MAX_CHECK_LINES)])
+    return '\n'.join(i for n, i in enumerate(lines) if n not in drop).strip('\n')
+
+
 def run(root, task_id, command, next_action=None, expected_sha=None, worker=None, token=None, notes=None, tail=None):
     """Run the command, then checkpoint its result without guessing a next action."""
     task_id = core.claimed_task_id(
@@ -348,7 +360,8 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
     snapshot = core.task_read(root, task_id, ['Next action'])
     if snapshot.get('conflicted'):
         raise core.WsError(core.conflict_hint(task_id))
-    next_action = next_action if next_action is not None else snapshot['sections']['Next action']
+    given = next_action is not None
+    if not given: next_action = snapshot['sections']['Next action']  # only to refuse early; what is saved is read again after the run
     if not next_action:
         raise core.WsError('No saved next action; pass `--next "<exact next action>"` before running the check.')
     core.refuse_placeholder_next(core.plain_text(next_action))  # before anything runs
@@ -378,22 +391,17 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         else:
             detail = core.redact(str(cause))
         hint = ' Pass the words unquoted after --.' if len(command) == 1 and any(c.isspace() for c in command[0]) else ''
-        print(f'ws check: command did not start: {detail}; nothing ran and nothing was saved.{hint}', file=sys.stderr)
+        print(f'ws check: command did not start: {detail}; nothing ran and nothing was saved; the last recorded check stays as it was.{hint}', file=sys.stderr)
         return 127
     note_values, own_lines = dict(notes or {}), ''
     if code:
-        detail = core.command_text(command)[:160]
-        failure = f'Check failed with exit code {code}: {detail}'
+        detail = ' '.join(core.command_text(command).splitlines())[:160]  # one line: a second one would be an entry of its own
+        failure = f'{core.CHECK_FAILURE}{code}: {detail}'
         own = note_values.get('Failures', '').strip()  # the caller's own note stays, above the automatic entry
         if own.lower().rstrip('.') in ('none', 'none yet'): own = ''
         note_values['Failures'] = f'{own}\n{failure}' if own else failure
         own_lines = failure  # a command may hold the word; its result is saved all the same
-    status = 'in_progress'
     try:
-        after = core.task_read(root, task_id, ['Next action', 'Evidence'])  # the check may have run long: use the task as it is now
-        if after.get('conflicted'):
-            raise core.WsError(core.conflict_hint(task_id))
-        sha = expected_sha if expected_sha is not None else after['sha']
         detail = " ".join(core.command_text(command).splitlines())[:core.CHECK_COMMAND_CHARS]
         head = core._task_git(root, task_id, 'rev-parse', 'HEAD').strip()
         stamp = core.now().replace('+00:00', 'Z')
@@ -404,13 +412,21 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         else:
             line = f'{FAIL_LINE}{code}): {detail} at {head[:7] or "no-git"} on {stamp}'
         if log_ref: line += f' (full output: {log_ref})'
-        lines = [*after['sections']['Evidence'].splitlines(), line]
-        ours = [n for n, i in enumerate(lines) if i.startswith((CHECK_LINE, FAIL_LINE))]
-        drop = set(ours[:-MAX_CHECK_LINES])  # only ws check's own oldest lines; every other line stays as written
-        note_values['Evidence'] = '\n'.join(i for n, i in enumerate(lines) if n not in drop).strip('\n')
-        if code == 0:
-            status = 'done' if after['meta'].get('status') == 'done' else 'review'
-        saved = core.checkpoint(root, task_id, status, next_action, sha, worker, token, note_values, own_lines=f"{own_lines}\n{note_values['Evidence']}\n{next_action}")
+        for left in reversed(range(SAVE_TRIES)):
+            after = core.task_read(root, task_id, ['Next action', 'Evidence'])  # the check may have run long: use the task as it is now
+            if after.get('conflicted'):
+                raise core.WsError(core.conflict_hint(task_id))
+            if not given: next_action = after['sections']['Next action']  # also one saved in another terminal while the check ran
+            note_values['Evidence'] = _with_line(after['sections']['Evidence'], line)
+            finished = after['meta'].get('status') == 'done'
+            if code == 0: status = 'done' if finished else 'review'
+            else: status = 'done' if finished and not next_action else 'in_progress'  # finished meanwhile, with no step to go on with
+            try:
+                saved = core.checkpoint(root, task_id, status, next_action, after['sha'] if expected_sha is None else expected_sha, worker, token,
+                                        note_values, own_lines=f"{own_lines}\n{note_values['Evidence']}\n{next_action}")
+                break
+            except core.TaskChanged:  # another save came between this reading and this save: read again, so that neither is lost
+                if expected_sha is not None or not left: raise
         if code == 0:
             try: core.save_check_run(root, task_id, line, command)
             except (core.WsError, OSError, RuntimeError): pass  # no home folder or a read-only one: the check is saved, the brief then only reports it

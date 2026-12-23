@@ -1,18 +1,18 @@
-"""What the user reads at session start: whether the last check still counts, and a loud line when saved notes were not loaded."""
+"""What the user reads at session start: whether the last recorded check still counts, and a loud line when saved notes were not loaded."""
 import json
 import re
 from pathlib import Path
 
 from . import core
-from .check_age import CheckAge
+from .check_age import PASS_WORDS, CheckAge
 
 NOT_LOADED = 'Memory NOT loaded: '
 PARTLY = 'Memory only partly loaded: '
 NEW_TASK = 'until then the next save starts a new task.'
 UNREADABLE = 'cannot be read'
 PARTS = ('Evidence', 'Blockers', 'Next action', 'Handoff', 'Do not redo')  # what the brief reads; ws itself never removes one
-CHECK_WORDS = (('The last check is older', 'last check older than the code'), ('The last check failed', 'last check failed'),
-               ('Cannot tell', 'cannot tell whether the last check still counts'))
+CHECK_WORDS = (('The last recorded check is older', 'last recorded check older than the code'), ('The last recorded check failed', 'last recorded check failed'),
+               ('Cannot tell', 'cannot tell whether the last recorded check still counts'))
 
 
 def shown(path):
@@ -80,9 +80,10 @@ def with_check(root, task, summary):
         if not newest: return summary
         checked = getattr(core._BRIEF_GIT, 'checked', None)  # the brief just compared these files: one answer, and not twice the time
         said = (('' if checked[2] else CHECK_WORDS[0][0]) if checked and checked[:2] == (task, newest) else
-                CheckAge(root)(task, evidence, record['meta'].get('branch', '')))
+                CheckAge(root)(task, evidence, record['meta'].get('branch', ''), known=checked[1:] if checked and checked[0] == task else None))
     except (core.WsError, OSError, ValueError): return summary
-    words = next((short for start, short in CHECK_WORDS if said.startswith(start)), 'last check still counts')
+    words = next((short for start, short in CHECK_WORDS if said.startswith(start)), 'last recorded check still counts')
+    words += next((f', {passed}' for passed in PASS_WORDS.values() if f'; {passed}: ' in said), '')
     before, found, after = summary.partition('next: ')
     return f'{before if before.endswith(("· ", "Remembered: ")) else before + " · "}{words}' + (f' · {found}{after}' if found else '')
 
