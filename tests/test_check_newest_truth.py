@@ -4,6 +4,7 @@ import io
 import os
 import subprocess
 import sys
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -113,6 +114,27 @@ class NewestTruth(Base):
         self.assertEqual(code, 0, said)
         self.assertEqual(self.section('Next action'), STEP_B + ' 0')
         self.assertEqual(self.section('Evidence').count('- Check passed'), 1)
+
+    def busy_for(self, seconds):
+        """Another update holds the workspace for this long, longer than one save waits for it."""
+        held, free = threading.Event(), threading.Event()
+        def hold():
+            with core.lock(self.root): held.set(); free.wait(seconds)
+        other = threading.Thread(target=hold); other.start()
+        self.addCleanup(other.join); self.addCleanup(free.set)
+        self.assertTrue(held.wait(30))
+
+    def test_a_check_waits_for_a_busy_workspace_and_is_saved_once(self):
+        self.busy_for(1.5)
+        with mock.patch.object(core, 'LOCK_WAIT', .1): code, said = self.inline('--', sys.executable, '-c', '')
+        self.assertEqual(code, 0, said)
+        self.assertEqual(self.section('Evidence').count('- Check passed'), 1)
+
+    def test_the_wait_for_a_busy_workspace_has_an_end(self):
+        self.busy_for(60)
+        with mock.patch.object(core, 'LOCK_WAIT', .1), mock.patch.object(check, 'SAVE_SECONDS', .5): code, said = self.inline('--', sys.executable, '-c', '')
+        self.assertEqual(code, 3, said)
+        self.assertIn('Another workspace update is running', said)
 
     def test_a_caller_with_its_own_sha_is_still_refused(self):
         sha = core.task_read(self.root, 'N-1')['sha']

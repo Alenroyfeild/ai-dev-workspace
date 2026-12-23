@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from . import core
@@ -18,7 +19,7 @@ _CHUNK = 8192
 CHECK_LINE = '- Check passed (exit 0): '
 FAIL_LINE = '- Check failed (exit '
 MAX_CHECK_LINES = 10
-SAVE_TRIES = 10  # when others save the same task at the same moment
+SAVE_SECONDS = 60  # how long a finished check goes on trying to save while others save too
 KEEP_CHECK_LOGS = 5
 
 
@@ -412,7 +413,8 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         else:
             line = f'{FAIL_LINE}{code}): {detail} at {head[:7] or "no-git"} on {stamp}'
         if log_ref: line += f' (full output: {log_ref})'
-        for left in reversed(range(SAVE_TRIES)):
+        end = time.monotonic() + SAVE_SECONDS
+        while True:
             after = core.task_read(root, task_id, ['Next action', 'Evidence'])  # the check may have run long: use the task as it is now
             if after.get('conflicted'):
                 raise core.WsError(core.conflict_hint(task_id))
@@ -426,7 +428,9 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
                                         note_values, own_lines=f"{own_lines}\n{note_values['Evidence']}\n{next_action}")
                 break
             except core.TaskChanged:  # another save came between this reading and this save: read again, so that neither is lost
-                if expected_sha is not None or not left: raise
+                if expected_sha is not None or time.monotonic() >= end: raise
+            except core.WorkspaceBusy:  # it has waited for the lock already; a test run is worth more patience than that
+                if time.monotonic() >= end: raise
         if code == 0:
             try: core.save_check_run(root, task_id, line, command)
             except (core.WsError, OSError, RuntimeError): pass  # no home folder or a read-only one: the check is saved, the brief then only reports it

@@ -215,6 +215,10 @@ class TaskChanged(WsError):
     """The record is not the one the caller read; nothing was saved."""
 
 
+class WorkspaceBusy(WsError):
+    """Another update held the lock for the whole wait; nothing was saved."""
+
+
 class MemoryTrouble(WsError):
     """The branch's own saved record is damaged or gone: the user must read it, nothing may cover it up."""
 
@@ -1535,7 +1539,7 @@ def _hold(lock_path):
             except OSError as exc:
                 if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK): raise
                 if time.monotonic() >= deadline:
-                    raise WsError('Another workspace update is running; retry in a moment.')
+                    raise WorkspaceBusy('Another workspace update is running; retry in a moment.')
                 time.sleep(0.05)
         try: yield
         finally: file_lock(stream, release=True)
