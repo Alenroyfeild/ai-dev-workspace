@@ -72,7 +72,7 @@ The old copy comes from `tests/fixtures/template-0.1.0-beta.1`. Add only synthet
 - Applying the upgrade stages two ambiguous user-owned files for review (`AGENTS.md` and `.claude/settings.json`) and backs up the old `workspace.json`.
 - A second upgrade reports no changes.
 
-For the current copy, run `ws init` in another throwaway directory. Its dry-run also leaves every file unchanged, and applying the upgrade reports no changes, conflicts or backups.
+For the current copy, run `ws init` in a fresh, separate folder outside every connected repository. Its dry-run also leaves every file unchanged, and applying the upgrade reports no changes, conflicts or backups.
 
 The two proposals on the old copy are expected: the synthetic user edits are outside managed markers, so the upgrader preserves them and writes `.ws-new` proposals instead of overwriting them.
 

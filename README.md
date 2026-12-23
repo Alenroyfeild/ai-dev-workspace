@@ -6,7 +6,7 @@ Saving makes no background model calls. It also helps with switching assistants 
 [![PyPI version](https://img.shields.io/badge/pypi-v0.5.0-blue)](https://pypi.org/project/ai-dev-workspace/) [![CI](https://github.com/Alenroyfeild/ai-dev-workspace/actions/workflows/test.yml/badge.svg)](https://github.com/Alenroyfeild/ai-dev-workspace/actions) [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) <!-- Demo GIF -->
 
 ## Quick start
-**1. Set it up in your own repository.** You need Python 3.9+ and Git. Install it once, with [pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html), `uv tool install ai-dev-workspace` or [Python alone](docs/TUTORIAL.md#1-install-and-make-a-demo-repo):
+**1. Set it up in your own repository.** You need Python 3.9+ and Git. Install it once, in one of these ways: [pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html), `uv tool install ai-dev-workspace` or [Python alone](docs/TUTORIAL.md#1-install-and-make-a-demo-repo):
 ```bash
 pipx install ai-dev-workspace
 ```
