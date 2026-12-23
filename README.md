@@ -6,7 +6,7 @@ Saving makes no background model calls. It also helps with switching assistants 
 [![PyPI version](https://img.shields.io/badge/pypi-v0.4.2-blue)](https://pypi.org/project/ai-dev-workspace/) [![CI](https://github.com/Alenroyfeild/ai-dev-workspace/actions/workflows/test.yml/badge.svg)](https://github.com/Alenroyfeild/ai-dev-workspace/actions) [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) <!-- Demo GIF -->
 
 ## Quick start
-**1. Look first, install nothing.** On macOS or Linux, with Python 3.9+, Git and [uv](https://docs.astral.sh/uv/getting-started/installation/):
+**1. Look first, without a permanent install.** On macOS or Linux, with Python 3.9+, Git and [uv](https://docs.astral.sh/uv/getting-started/installation/):
 ```bash
 uvx --from ai-dev-workspace ws demo
 ```
