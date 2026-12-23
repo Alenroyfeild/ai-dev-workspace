@@ -31,13 +31,14 @@ uvx --from ai-dev-workspace ws demo
 `ws start --dry-run` only shows the plan, `--no-import` leaves your existing memory files alone, `WS_OFFLINE=1` stops the network checks.
 More: [Tutorial](docs/TUTORIAL.md) · [CLI commands](docs/COMMANDS.md) · [Advanced usage](docs/ADVANCED.md).
 
-## The 5 commands
+## Everyday commands
 
 | Command | What it does |
 |---|---|
 | `ws start` | Connect this repo to private memory outside the checkout; previews first |
 | `ws remember "<decision>"` | Save one decision or correction in your claimed task |
 | `ws checkpoint --status in_progress --next "<exact next step>"` | Save status and the exact next step |
+| `ws check -- <your test command>` | Run a test and save its result; if files change later, `ws brief` says so. Needs a saved next step |
 | `ws brief` | Print the saved decisions, next action, blockers and `Do not redo:` on demand |
 | `ws start --undo` | Remove the repo wiring again; private memory is kept |
 
@@ -109,7 +110,7 @@ Local Git branch task → saved Markdown → bounded brief, on demand or via rev
 
 - **Capture is best-effort:** Explicit CLI commands (`ws remember`, `ws checkpoint`) are deterministic; automatic capture looks for cue words, misses most everyday-worded decisions and is unverified.
 - **Which folder may use a task:** without a task ID, `ws` picks none in a Git repository the workspace does not list, in a new clone or with a broken link where `ws start` ran, on a detached HEAD, or with several claims on the branch. This prevents mix-ups; it is not access control. A repository listed by hand and never connected with `ws start` is recognised by its path alone.
-- **Removed worktrees:** after `ws release`, `ws start` in a new folder does not mention the old task. Find it with `ws task list` and read it with `ws task show <ID>`.
+- **Removed worktrees:** once a task is released, `ws start` in a new folder does not mention it. Find it with `ws task list` and read it with `ws task show <ID>`.
 - **Guards are a safety net:** Pattern matching blocks common risky commands and secrets in commands or written files, but is not an unbypassable security boundary.
 
 ## Privacy & safety

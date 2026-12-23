@@ -146,7 +146,7 @@ class CliPolishTests(unittest.TestCase):
                       'on that Git branch can start with it, and with what not to retry. If it does not, `ws brief` shows it. Local Markdown, for Claude Code and Codex.', first_12)
         self.assertIn('## Quick start', first_12)
         self.assertIn('<!-- Demo GIF -->', readme)
-        sections = ('## Quick start', '## The 5 commands', '## Results', '## Compatibility', '## Example', '## Features',
+        sections = ('## Quick start', '## Everyday commands', '## Results', '## Compatibility', '## Example', '## Features',
                     '## How it works', '## Compared with', '## Privacy & safety', '## Documentation',
                     '## Status & contributing')
         self.assertEqual(sorted(readme.index(section) for section in sections),
@@ -154,7 +154,7 @@ class CliPolishTests(unittest.TestCase):
         self.assertLessEqual(readme.index('## Results'), len('\n'.join(lines[:45])))  # the first screen ends at Results
         self.assertIn('docs/OVERVIEW.md', readme)
         self.assertIn('cd path/to/your/repository &&\n', readme)  # a wrong path must stop the block, not set up the current folder
-        self.assertNotIn('git switch -c', readme.split('## Quick start',1)[1].split('## The 5 commands',1)[0])
+        self.assertNotIn('git switch -c', readme.split('## Quick start',1)[1].split('## Everyday commands',1)[0])
         self.assertIn('docs/TUTORIAL.md#1-install-and-make-a-demo-repo', readme)
         self.assertIn('The branch name becomes the task name.', (ROOT / 'docs/TUTORIAL.md').read_text())
         compatibility = readme.split('## Compatibility', 1)[1].split('\n## ', 1)[0]
