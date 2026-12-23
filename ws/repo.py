@@ -34,7 +34,38 @@ def load(repo):
     data = json.loads(core.retry_file_access(path(repo, LINK).read_text, encoding='utf-8'))
     if not isinstance(data, dict) or not isinstance(data.get('files'), dict) or any(n not in FILES for n in data['files']):
         raise core.WsError('Invalid start record; restore .ws-start.json before ws start --undo.')
+    _settle(repo, data)
     return data
+
+
+CHECKSUMS = ('sha', 'owned', 'block_sha')
+
+
+def _settle(repo, state):
+    """A stop can leave the record ahead of a file: while the file still has its earlier content, the earlier checksums apply."""
+    for name, entry in list(state['files'].items()):
+        was = entry.get('was') if isinstance(entry, dict) else None
+        if was is None: continue
+        old = base64.b64decode(entry['before']) if entry.get('before') is not None else None
+        try:
+            target = path(repo, name)
+            current = target.read_bytes() if target.is_file() else None
+        except OSError: continue
+        except core.WsError:  # a link, which ws never writes
+            if not was and old is None: del state['files'][name]
+            continue
+        # A new entry ({}) was never written when the file is as before, or changed and holds nothing of ws.
+        if not was and (current == old or current is not None and hashlib.sha256(current).hexdigest() != entry.get('sha') and not _ws_left(repo, name)):
+            del state['files'][name]
+            continue
+        if current is None: continue
+        sha = hashlib.sha256(current).hexdigest()
+        if sha != entry.get('sha'):
+            ours = (sha == was.get('sha') or name in JSON_FILES and 'owned' in was and _owned_digest(name, current) == was['owned']
+                    or name == '.codex/config.toml' and 'block_sha' in was and codex_refresh(current, {**entry, **was}, None, remove=True) is not None)
+            if not ours: continue  # edited: keep both
+            entry.update(was)
+        del entry['was']
 
 
 def record_file(repo, state, name, data):
@@ -46,10 +77,12 @@ def record_file(repo, state, name, data):
     if entry is None:
         entry = dict(before=base64.b64encode(previous).decode() if previous is not None else None)
         state['files'][name] = entry
+    entry.setdefault('was', {k: entry[k] for k in CHECKSUMS if k in entry})  # the record is written first; see _settle
     entry['sha'] = hashlib.sha256(data).hexdigest()
     if name in JSON_FILES: entry['owned'] = _owned_digest(name, data)
     core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
     core.atomic_write(target, data)
+    del entry['was']
 
 
 def moved(repo, state):
@@ -79,6 +112,9 @@ def exclusions(repo, state):
         exclude = expected  # moved or copied repo: only this repo's own exclude file is used
     if exclude.is_symlink(): raise core.WsError('Local Git exclude changed to a symlink; restore it before undo.')
     block = base64.b64decode(state['exclude_block'])
+    if 'exclude_was' in state and exclude.is_file():  # stopped between the record and the exclude file
+        data = exclude.read_bytes()
+        if block not in data and block.replace(b'\n', b'\r\n') not in data: block = base64.b64decode(state['exclude_was'])
     if state.get('complete') is False and 'exclude_before' in state:
         current = exclude.read_bytes() if exclude.is_file() else b''
         before = base64.b64decode(state['exclude_before'])
@@ -1079,11 +1115,21 @@ def _without_stale_block(data, digest, exclude):
     return cleaned
 
 
-def _save_record_after_exclude(repo, state, exclude, previous):
-    """Record an exclude change; if the record cannot be written, put the old exclude back so the two still agree."""
-    try: core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
-    except BaseException:
-        core.atomic_write(exclude, previous); raise
+def _write_exclude(repo, state, exclude, block, updated):
+    """Record first, then the exclude file: after a stop in between, the record still knows the block on disk."""
+    state.update(exclude_was=base64.b64encode(block).decode(), exclude_block=base64.b64encode(updated).decode())
+    core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
+    core.atomic_write(exclude, exclude.read_bytes().replace(block, updated, 1))
+    del state['exclude_was']
+
+
+def finish_exclude(repo, state):
+    """Write the recorded exclude block when an earlier run stopped before it reached the file."""
+    if 'exclude_was' not in state: return
+    exclude, block = exclusions(repo, state)
+    if block.replace(b'\r\n', b'\n') == base64.b64decode(state['exclude_was']).replace(b'\r\n', b'\n'):
+        core.atomic_write(exclude, exclude.read_bytes().replace(block, base64.b64decode(state['exclude_block']), 1))
+    del state['exclude_was']
 
 
 def extend_exclude(repo, state, names):
@@ -1094,12 +1140,9 @@ def extend_exclude(repo, state, names):
     lines = block.decode().splitlines()
     extra = b''.join(('/' + n).encode() + nl for n in names if '/' + n not in lines)
     grown = block[:-len(end)] + extra + end
-    previous = exclude.read_bytes()
-    core.atomic_write(exclude, previous.replace(block, grown, 1))
-    state['exclude_block'] = base64.b64encode(grown).decode()
     new_dirs = {p.relative_to(repo).as_posix() for n in names for p in (repo / n).parents if repo in p.parents and not p.exists()}
     state['directories'] = sorted(set(state.get('directories', [])) | new_dirs, key=lambda n: n.count('/'), reverse=True)
-    _save_record_after_exclude(repo, state, exclude, previous)
+    _write_exclude(repo, state, exclude, block, grown)
 
 
 def shrink_exclude(repo, state, names):
@@ -1107,10 +1150,7 @@ def shrink_exclude(repo, state, names):
     exclude, block = exclusions(repo, state)
     drop = {'/' + n for n in names}
     shrunk = b''.join(line for line in block.splitlines(keepends=True) if line.rstrip(b'\r\n').decode() not in drop)
-    previous = exclude.read_bytes()
-    core.atomic_write(exclude, previous.replace(block, shrunk, 1))
-    state['exclude_block'] = base64.b64encode(shrunk).decode()
-    _save_record_after_exclude(repo, state, exclude, previous)
+    _write_exclude(repo, state, exclude, block, shrunk)
 
 
 WITHOUT_PLUGIN = ('.claude/settings.local.json', '.mcp.json')  # Claude files the plugin replaces; render() stops producing them in plugin mode
@@ -1403,6 +1443,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
                 raw = path(repo, name).read_bytes()
                 if codex_refresh(raw, codex, root) != data: raise core.WsError('Local config changed during confirmation; rerun ws start.')
                 user = codex_refresh(raw, codex, root, remove=True)
+                state['files'][name]['was'] = dict(sha=hashlib.sha256(raw).hexdigest(), block_sha=codex.get('block_sha', codex['sha']))
                 state['files'][name]['before'] = base64.b64encode(user).decode() if user.strip() else None
                 state['files'][name]['block_sha'] = hashlib.sha256(core.codex_mcp_config(root).encode()).hexdigest()
                 state['files'][name]['sha'] = hashlib.sha256(raw).hexdigest()
@@ -1412,6 +1453,10 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
             core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
         if gone: shrink_exclude(repo, state, gone)
     if dry_run: return sorted({*changes, *gone})
+    finish_exclude(repo, state)
+    listed = base64.b64decode(state['exclude_block']).decode().splitlines()
+    stale = [n for n in FILES if n not in state['files'] and '/' + n in listed]  # not ws's (stopped run): the block must not hide them
+    if stale: shrink_exclude(repo, state, stale)
     # Kept (user-edited) files stay pending unless customized-but-current: the version moves only once every recorded file is current. Packs and plugin describe the hook/MCP files only,
     # so they move as soon as none of those is kept; otherwise a stale value would hide a later flip back (the rest was already rewritten).
     if selected is None and not set(keep) - set(current): state['kit_version'] = core.kit_meta()['version']
@@ -1594,7 +1639,8 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
         aside = set(repairs) | set(blocked.values()) | set(skipped)  # ws does not look through a symlink, nor judge a file it left alone
         incomplete = any(not path(repo, n).is_file() for n in state['files'] if n not in aside and n not in RETIRED)
         edited = [n for n, e in state['files'].items() if n not in aside and path(repo, n).is_file() and hashlib.sha256(path(repo, n).read_bytes()).hexdigest() != e['sha']
-                  and not (n in JSON_FILES and stripped(n, path(repo, n).read_bytes()) is not None)]  # valid JSON is merged, not kept
+                  and not (n in JSON_FILES and stripped(n, path(repo, n).read_bytes()) is not None)  # valid JSON is merged, not kept
+                  and not (n in RETIRED and e.get('before') is not None and path(repo, n).read_bytes() == base64.b64decode(e['before']))]  # already given back
         intact = [n for n in edited if n == '.codex/config.toml' and codex_block_current(root, path(repo, n).read_bytes())]  # customized, but ws's own entry is intact
         customized = [n for n in edited if n not in intact and not (n == '.codex/config.toml' and codex_refresh(path(repo, n).read_bytes(), state['files'][n], root) is not None)]
         partial = incomplete or bool(customized) or bool(blocked)
