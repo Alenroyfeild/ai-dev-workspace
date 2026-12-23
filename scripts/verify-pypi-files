@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""Compare the wheel and the source archive of this build with the files that PyPI holds for the version.
+
+PyPI shows a version as soon as its first file is there, so a visible version can be half an upload.
+  verify-pypi-files TAG DIST --missing FOLDER   before the approval: copy the files that PyPI lacks to FOLDER
+  verify-pypi-files TAG DIST --published        after the upload: wait until PyPI holds both files, then write the receipt
+Anything else than "ours" or "not there" stops with exit code 1; no answer from PyPI is never taken for an empty version."""
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import sys
+import time
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+PACKAGE = 'ai-dev-workspace'
+TAG = re.compile(r'v(\d+\.\d+\.\d+)(?:-beta\.(\d+))?')
+TRIES, PAUSE = 40, 15  # ten minutes: PyPI answers from a cache for a while
+
+
+class NoAnswer(ValueError):
+    """PyPI could not be read; asking again can help."""
+
+
+def fetch(url):
+    with urlopen(Request(url, headers={'User-Agent': 'ai-dev-workspace-release-verify/1', 'Cache-Control': 'no-cache'}), timeout=30) as response:
+        return json.loads(response.read().decode('utf-8'))
+
+
+def canonical(tag):
+    """The version as PyPI spells it: v0.1.0-beta.7 is 0.1.0b7."""
+    match = TAG.fullmatch(tag)
+    if not match: raise ValueError('tag must be vX.Y.Z or vX.Y.Z-beta.N')
+    return match[1] + (f'b{match[2]}' if match[2] else '')
+
+
+def built(tag, dist):
+    """{file name: SHA-256} of the two files of this build."""
+    stem = f'{PACKAGE.replace("-", "_")}-{canonical(tag)}'
+    wanted = [stem + '-py3-none-any.whl', stem + '.tar.gz']
+    found = sorted(path.name for path in Path(dist).iterdir())
+    if found != sorted(wanted): raise ValueError(f'the build must hold exactly {" and ".join(wanted)}, it holds: {", ".join(found) or "nothing"}')
+    return {name: hashlib.sha256((Path(dist) / name).read_bytes()).hexdigest() for name in wanted}
+
+
+def missing(tag, dist, fetch=fetch):
+    """Names of our files that PyPI does not hold yet."""
+    ours = built(tag, dist)
+    try:
+        there = {entry['filename']: entry['digests']['sha256'] for entry in fetch(f'https://pypi.org/pypi/{PACKAGE}/{canonical(tag)}/json')['urls']}
+    except HTTPError as exc:
+        if exc.code != 404: raise NoAnswer(f'PyPI answered {exc.code}; try again') from exc
+        there = {}
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise NoAnswer('cannot read the files on PyPI; try again') from exc
+    foreign = sorted(there.keys() - ours.keys())
+    if foreign: raise ValueError(f'PyPI holds a file that is not from this build: {", ".join(foreign)}. Stop, and ask the owner.')
+    changed = sorted(name for name in there if there[name] != ours[name])
+    if changed: raise ValueError(f'PyPI holds other content under the name {", ".join(changed)}. Stop: a file name can never be used twice.')
+    return [name for name in ours if name not in there]
+
+
+def receipt(tag, state, ours, env):
+    lines = [f'### PyPI: {tag}, {state}', '', '| | |', '|---|---|', f'| Commit | `{env.get("RELEASE_COMMIT", "unknown")}` |',
+             f'| Run | {env.get("GITHUB_SERVER_URL", "")}/{env.get("GITHUB_REPOSITORY", "")}/actions/runs/{env.get("GITHUB_RUN_ID", "")} |',
+             *(f'| `{name}` | SHA-256 `{digest}` |' for name, digest in ours.items())]
+    text = '\n'.join(lines) + '\n'
+    print(text)
+    if env.get('GITHUB_STEP_SUMMARY'):
+        with open(env['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as summary: summary.write(text)
+
+
+def main(argv=None, fetch=fetch, sleep=time.sleep, env=os.environ):
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('tag')
+    parser.add_argument('dist', type=Path, help='folder with the two built files')
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument('--missing', type=Path, metavar='FOLDER')
+    mode.add_argument('--published', action='store_true')
+    args = parser.parse_args(argv)
+    try:
+        if args.missing:
+            left = missing(args.tag, args.dist, fetch)
+            ours = built(args.tag, args.dist)
+            args.missing.mkdir(parents=True)
+            for name in left: shutil.copyfile(args.dist / name, args.missing / name)
+            count = f'{len(left)} file{"" if len(left) == 1 else "s"}'
+            state = (f'waits for approval: upload of {count}' + ('' if len(left) == len(ours) else f' ({", ".join(left)}); the other one is there already')
+                     if left else 'both files are there already, nothing to upload')
+            receipt(args.tag, state, ours, env)
+            if env.get('GITHUB_OUTPUT'):
+                with open(env['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output: output.write(f'missing={len(left)}\n')
+            return 0
+        for attempt in range(TRIES):
+            if attempt: sleep(PAUSE)
+            try: left, trouble = missing(args.tag, args.dist, fetch), ''
+            except NoAnswer as exc: left, trouble = list(built(args.tag, args.dist)), str(exc)
+            if not left: break
+        else:
+            raise ValueError((trouble or f'PyPI still lacks {", ".join(left)}') + '. Keep the GitHub release a draft. Press "Run workflow" again with the same tag: it uploads only what is missing.')
+        receipt(args.tag, 'complete: PyPI holds both files of this build', built(args.tag, args.dist), env)
+        return 0
+    except (ValueError, OSError) as exc:
+        print(f'Refusing: {exc}', file=sys.stderr)
+        return 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

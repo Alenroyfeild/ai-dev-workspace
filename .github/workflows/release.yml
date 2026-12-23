@@ -12,6 +12,9 @@ env:
   RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 permissions:
   contents: write
+concurrency:  # one preparation per version, started by hand or by a tag; the next one waits, nothing is cancelled
+  group: release-${{ inputs.tag || github.ref_name }}
+  queue: max  # without it a third start would cancel the one that waits
 jobs:
   release:
     if: github.event_name == 'push' || github.ref == 'refs/heads/main'
@@ -41,4 +44,7 @@ jobs:
       # The maintainer publishes the draft only after verifying the PyPI artifact hashes.
       - name: Prepare draft release idempotently
         run: scripts/publish-release "$RELEASE_TAG" notes.md
+        env: {GH_TOKEN: "${{ github.token }}"}
+      - name: Compare commit, tag and draft, and write the receipt
+        run: scripts/release-receipt "$RELEASE_TAG" "$(git rev-parse HEAD)"
         env: {GH_TOKEN: "${{ github.token }}"}

@@ -160,7 +160,7 @@ class StartedByHandTests(unittest.TestCase):
         self.assertIn('RELEASE_TAG: ${{ inputs.tag || github.ref_name }}', workflow)
         self.assertNotIn('GITHUB_REF_NAME', workflow)  # on a start by hand it is "main", not the tag
         for line in workflow.splitlines():
-            if 'inputs.' in line: self.assertRegex(line, r'^  RELEASE_TAG: ')  # the typed text reaches the shell only as a variable
+            if 'inputs.' in line: self.assertRegex(line, r'^  (RELEASE_TAG|group): ')  # the typed text reaches the shell only as a variable; the group is a name for GitHub
 
     def test_the_tag_is_set_after_the_tests_and_before_the_draft_only_on_a_start_by_hand(self):
         workflow = (ROOT / '.github/workflows/release.yml').read_text(encoding='utf-8')
