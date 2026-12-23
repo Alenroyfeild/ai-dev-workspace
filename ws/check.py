@@ -364,7 +364,7 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
     given = next_action is not None
     if not given: next_action = snapshot['sections']['Next action']  # only to refuse early; what is saved is read again after the run
     if not next_action:
-        raise core.WsError('No saved next action; pass `--next "<exact next action>"` before running the check.')
+        raise core.WsError('No saved next action. Give one before the command: `ws check --next "<exact next action>" -- <command>`.')
     core.refuse_placeholder_next(core.plain_text(next_action))  # before anything runs
     core.refuse_private_notes(next_action, notes, core.read_exact(core.existing_task_path(root, task_id)))
 

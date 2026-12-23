@@ -1,0 +1,1 @@
+Changed: A mistyped or half-typed command now gets one line with the right one to copy: `ws save`, `ws note`, `ws done`, `ws` alone, `ws remember` without a text or without quotes, `ws checkpoint` without `--status`, `ws task new`, `ws claim`, and `ws check` without a next step.

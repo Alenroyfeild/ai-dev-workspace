@@ -405,7 +405,18 @@ def ask(prompt=''):
     except EOFError: raise core.WsError('No confirmation; use --yes or --dry-run.')
 
 
-UNDO_GUESSES = ('undo', 'uninstall', 'remove')  # not commands; `ws start --undo` is the way back
+_DECISION, _NEXT_STEP = '`ws remember "<your decision>"`', '`ws checkpoint --status in_progress --next "<exact next step>"`'
+GUESSES = {  # not commands, but what people type first -> the command that does it
+    **dict.fromkeys(('undo', 'uninstall', 'remove'), 'To remove ws from a repo run `ws start --undo`.'),
+    **dict.fromkeys(('save', 'note', 'decide'), f'To save a decision: {_DECISION}. To save where you stop: {_NEXT_STEP}.'),
+    **dict.fromkeys(('done', 'finish', 'complete'), 'To finish a task: `ws checkpoint --status done`.')}
+MISSING = {  # the command without its arguments -> an example to copy
+    'ws': 'New here? `ws demo` shows an example, `ws help` lists the daily commands.',
+    'ws remember': f'Example: {_DECISION}.',
+    'ws checkpoint': f'Example: {_NEXT_STEP}. For a decision: {_DECISION}.',
+    'ws task new': 'Example: `ws task new T-1 "<title>"`, then `ws claim T-1`. The first save on a branch makes its task by itself.',
+    'ws claim': 'Find the ID with `ws task list`, then `ws claim <ID>`.'}
+UNQUOTED = {'remember': _DECISION, 'checkpoint': _NEXT_STEP}
 
 
 class WsParser(argparse.ArgumentParser):
@@ -417,13 +428,22 @@ class WsParser(argparse.ArgumentParser):
             if page is not None: return page
         return super().format_help()
 
+    def parse_args(self, args=None, namespace=None):
+        found, extra = self.parse_known_args(args, namespace)
+        if extra:
+            example = UNQUOTED.get(getattr(found, 'cmd', None)) if not any(word.startswith('-') for word in extra) else None
+            self.error('unrecognized arguments: ' + ' '.join(extra) + (f'\nPut the whole text in quotes: {example}.' if example else ''))
+        return found
+
     def error(self, message):
         # Python 3.15 argparse inserts ", maybe you meant 'x'?" before the choices list.
         bad = re.search(r"invalid choice: '(.*?)'(?:, maybe you meant '.*?'\?)? \(choose from (.*)\)$", message)
-        if not bad: return super().error(message)
-        if self.prog == 'ws' and bad[1] in UNDO_GUESSES:
+        if not bad:
+            hint = MISSING.get(self.prog) if 'arguments are required' in message else None
+            return super().error(f'{message}\n{hint}' if hint else message)
+        if self.prog == 'ws' and bad[1] in GUESSES:
             self.print_usage(sys.stderr)
-            self.exit(2, f"ws: unknown command '{bad[1]}'. To remove ws from a repo run `ws start --undo`. Run ws --help\n")
+            self.exit(2, f"ws: unknown command '{bad[1]}'. {GUESSES[bad[1]]} Run ws --help\n")
         choices = [c.strip("'") for c in bad[2].split(', ')]
         import difflib  # lazy: only for mistyped commands
         near = difflib.get_close_matches(bad[1], choices, n=3)
@@ -1334,7 +1354,7 @@ def _main(argv=None):
                 from . import check as check_command
                 if a.tail is not None and a.tail < 0: raise core.WsError('--tail needs a number of lines, 0 or more.')
                 return check_command.run(root, a.id, command, a.next, a.expected_sha, a.worker, a.token, notes, a.tail)
-            if a.status is None: raise core.WsError('Without a command, pass `--status` as with `ws checkpoint`.')
+            if a.status is None: raise core.WsError('Without a command, pass `--status`. To run a test: `ws check --next "<exact next action>" -- <command>`.')
             out(core.checkpoint(root, a.id, a.status, a.next or '', a.expected_sha, a.worker, a.token, notes))
         elif a.cmd == 'checkpoint':
             if (bad := [n for n in a.note if '=' not in n]):
