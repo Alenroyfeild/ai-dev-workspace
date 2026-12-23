@@ -54,7 +54,7 @@ class CliPolishTests(unittest.TestCase):
         self.assertLess(tutorial.index('## 7. Clean up'), tutorial.index('<!-- videos:start -->'))
         self.assertNotIn('remove the earlier demo workspace', tutorial)  # never steer readers to delete an older workspace
         self.assertIn('Leave any earlier demo workspace alone', tutorial)
-        self.assertIn('private memory kept at` line names for this run', tutorial)
+        self.assertIn('The line `private memory kept at` tells you where', tutorial)
 
     def test_tutorial_explains_setup_without_an_assistant_cli(self):
         tutorial = (ROOT / 'docs/TUTORIAL.md').read_text()
