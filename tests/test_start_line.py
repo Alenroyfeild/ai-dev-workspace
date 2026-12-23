@@ -193,6 +193,18 @@ class StartLineTests(unittest.TestCase):
         moved.write_text(core.set_meta(moved.read_text(), {'branch': 'later'}))
         self.assertTrue(self.start()[0].startswith('No saved memory yet for BR-'))
 
+    def test_two_starts_in_the_same_second_are_told_apart(self):
+        """Seen on Linux: both receipts had the same whole second, and the folder's order decided which start was the last one."""
+        self.saved(); root = self.root(); parts = {'place': 'here', 'parts': []}
+        for turn, task in enumerate(('A-1', 'B-1', 'C-1', 'A-1', 'C-1', 'B-1', 'A-1')):
+            with unittest.mock.patch.object(handover.time, 'time', return_value=2000000000 + turn / 10): handover.record(root, 'claude', task, parts)
+            self.assertEqual(handover.last(root, place='here')['task'], task)
+        for damaged in ('"x"', 'NaN', '1e400', '9999999999.5', 'null', '[]'):  # only the finer time is lost, never the answer
+            for path in (root / '.ws/handover').glob('*.json'):
+                row = json.loads(path.read_text())
+                if row.get('place') == 'here': path.write_text(json.dumps({**row, 'exact': 0}).replace('"exact": 0', '"exact": ' + damaged))
+            self.assertIn(handover.last(root, place='here')['task'], ('A-1', 'B-1', 'C-1'))
+
     def test_the_same_branch_name_in_two_repositories(self):
         """One damaged record speaks for its own repository only, also when both share a workspace."""
         other = self.base / 'store'; other.mkdir()

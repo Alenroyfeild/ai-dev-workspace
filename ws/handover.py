@@ -24,7 +24,8 @@ def record(root, client, task, more=None):
         if folder is None or client not in LABELS: return
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / f'{client}-{core.digest_text(task)[:16]}.json'
-        row = {**(more or {}), 'client': client, 'task': task, 'at': int(time.time()), 'ws': core.kit_meta()['version']}
+        now = time.time()
+        row = {**(more or {}), 'client': client, 'task': task, 'at': int(now), 'exact': now, 'ws': core.kit_meta()['version']}
         handle, temporary = tempfile.mkstemp(suffix='.tmp', dir=folder)
         try:
             with os.fdopen(handle, 'w', encoding='utf-8') as stream: json.dump(row, stream)
@@ -59,7 +60,9 @@ def _entries(root):
             task, at, version = row['task'], row['at'], row['ws']
             if (row['client'] != client or type(at) is not int or not 0 < at < 10 ** 11 or not isinstance(version, str)
                     or not isinstance(task, str) or task and not core.ID_RE.fullmatch(task)): raise ValueError('Invalid record')
-            rows.append({**{k: row[k] for k in ('place', 'parts', 'seen') if k in row}, 'client': client, 'task': task, 'at': at, 'ws': version})
+            exact = row.get('exact')  # two starts can share a second
+            rows.append({**{k: row[k] for k in ('place', 'parts', 'seen') if k in row}, 'client': client, 'task': task, 'at': at, 'ws': version,
+                         'exact': exact if type(exact) is float and at <= exact < at + 1 else at})
         except (OSError, ValueError, KeyError, TypeError, RecursionError):
             damaged.add(client)
     return rows, damaged, False
@@ -68,7 +71,7 @@ def _entries(root):
 def last(root, **match):
     """The newest record with these values that a start compares with; {} when there is none."""
     rows = [r for r in _entries(root)[0] if 'parts' in r and all(r.get(k) == v for k, v in match.items())]
-    return max(rows, key=lambda r: r['at'], default={})
+    return max(rows, key=lambda r: r['exact'], default={})
 
 
 def _connected(root):
@@ -97,7 +100,7 @@ def report(root):
     rows, damaged, unreadable = _entries(root)
     soon = time.time() + 60
     # An entry dated ahead of this clock (it was set back since) ranks after every real one.
-    rows.sort(key=lambda r: (r['at'] <= soon, r['at']), reverse=True)
+    rows.sort(key=lambda r: (r['at'] <= soon, r['exact']), reverse=True)
     connected = _connected(root) | {r['client'] for r in rows} | damaged
     result = {}
     for client in LABELS:

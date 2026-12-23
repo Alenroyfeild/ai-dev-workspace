@@ -58,7 +58,7 @@ class LoadReceiptTests(Base):
         before = int(time.time())
         self.assertIn('T-1', self.hook('codex'))
         row, = self.rows()
-        self.assertEqual(sorted(row), ['at', 'client', 'parts', 'place', 'task', 'ws'])
+        self.assertEqual(sorted(row), ['at', 'client', 'exact', 'parts', 'place', 'task', 'ws'])
         self.assertEqual(row['parts'], ['Evidence', 'Blockers', 'Next action', 'Handoff', 'Do not redo'])  # headings only
         self.assertRegex(row['place'], r'^([0-9a-f]{16})?$')  # a digest, no path and no branch name
         self.assertEqual((row['client'], row['task'], row['ws']), ('codex', 'T-1', core.kit_meta()['version']))
