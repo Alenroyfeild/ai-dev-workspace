@@ -46,13 +46,13 @@ class BriefCheckFreshTests(Base):
         repo = self.setup_task()
         short = self.git(repo, 'rev-parse', '--short=7', 'HEAD')
         self.commit(repo, 'b.py', 'v1\n'); self.commit(repo, 'a.py', 'v2\n')
-        self.assertEqual(self.lines(), [f'Last passing check: python -m unittest at {short}, 2 commits and 2 files changed since; rerun before relying on it.'])
+        self.assertEqual(self.lines(), [f'Last passing check (information only): python -m unittest at {short}, 2 commits and 2 files changed since; rerun before relying on it.'])
 
     def test_one_commit_one_file_is_singular(self):
         repo = self.setup_task()
         short = self.git(repo, 'rev-parse', '--short', 'HEAD')
         self.commit(repo, 'a.py', 'v2\n')
-        self.assertEqual(self.lines(), [f'Last passing check: python -m unittest at {short}, 1 commit and 1 file changed since; rerun before relying on it.'])
+        self.assertEqual(self.lines(), [f'Last passing check (information only): python -m unittest at {short}, 1 commit and 1 file changed since; rerun before relying on it.'])
 
     def test_dirty_tree_is_not_current(self):
         repo = self.setup_task()
@@ -211,7 +211,7 @@ class BriefCheckFreshTests(Base):
         for line in (self.RERUN, 'use the persisted outbox instead of direct retries', 'Next action: ' + ' '.join(['Write'] * next_words),
                      'Blockers: Wait for the fixture migration before testing.', core.PLAN_WARNING):
             self.assertIn(line, text)
-        self.assertLessEqual(len(text.split()), 194, text)
+        self.assertLessEqual(len(text.split()), 196, text)  # 194 and the two-word information-only label
         return text
 
     def test_full_long_form_keeps_what_not_to_repeat_and_the_rules_whole(self):

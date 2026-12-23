@@ -59,7 +59,8 @@ class CheckFreshTruthTests(Base):
 
     def lines(self):
         """The freshness line as brief, resume and the hook-style brief each show it: all must agree."""
-        brief = [l for l in core.brief(self.root).splitlines() if l.startswith((FAKE, "Last passing check's"))]
+        with mock.patch.object(core, '_check_again', lambda root, task_id, record, stale, later_fail=False: stale):  # the brief's own wording: test_brief_first_check
+            brief = [l for l in core.brief(self.root).splitlines() if l.startswith((FAKE, "Last passing check's"))]
         full = [l for l in resume.build(self.root).splitlines() if l.startswith((FAKE, "Last passing check's"))]
         self.assertEqual(brief, full)
         return brief

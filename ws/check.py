@@ -392,7 +392,7 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         if after.get('conflicted'):
             raise core.WsError(core.conflict_hint(task_id))
         sha = expected_sha if expected_sha is not None else after['sha']
-        detail = " ".join(core.command_text(command).splitlines())[:160]
+        detail = " ".join(core.command_text(command).splitlines())[:core.CHECK_COMMAND_CHARS]
         head = core._task_git(root, task_id, 'rev-parse', 'HEAD').strip()
         stamp = core.now().replace('+00:00', 'Z')
         if code == 0:
@@ -409,6 +409,9 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         if code == 0:
             status = 'done' if after['meta'].get('status') == 'done' else 'review'
         core.checkpoint(root, task_id, status, next_action, sha, worker, token, note_values)
+        if code == 0:
+            try: core.save_check_run(root, task_id, line, command)
+            except (core.WsError, OSError, RuntimeError): pass  # no home folder or a read-only one: the check is saved, the brief then only reports it
         if why and line.endswith(' [files-v1 unrecorded]'):
             try: core.save_check_reason(root, task_id, line, why[0])
             except OSError: pass  # the check is saved; freshness then just names no reason

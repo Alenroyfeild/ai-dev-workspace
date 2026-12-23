@@ -9,6 +9,8 @@ def compact(parser, daily):
         actions = next(a._choices_actions for a in parser._actions if isinstance(a, argparse._SubParsersAction))
         descriptions = {a.dest: a.help for a in actions}
         rows = ''.join(f'    {name:<12}{descriptions[name]}\n' for name in daily if name in choices)
+        rows += ('    needs-you   what is waiting on you\n'
+                 '    task criteria  "done when" points\n')
         return ('Examples:\n'
                 '  ws start --dry-run\n'
                 '  ws resume\n'
