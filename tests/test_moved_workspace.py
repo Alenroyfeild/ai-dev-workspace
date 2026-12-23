@@ -73,6 +73,25 @@ class MovedWorkspaceTests(unittest.TestCase):
         self.assertEqual(self.reconnect()[0], 0)
         self.assertEqual(self.record()['workspace'], str(self.new))
 
+    def test_the_question_warns_of_a_backup_copy(self):
+        self.old.rename(self.new); seen = io.StringIO(); asked = []
+        def answer(*_): asked.append(seen.getvalue()); return 'n'
+        with contextlib.redirect_stdout(seen), contextlib.redirect_stderr(seen), mock.patch('builtins.input', answer):
+            cli.main(['start', '--no-import', '--workspace', str(self.new)])
+        self.assertIn('not a backup copy', asked[0])
+        self.assertEqual(self.record()['workspace'], str(self.old))
+
+    def test_a_missing_setup_file_is_said_and_the_printed_recovery_works(self):
+        self.old.rename(self.new); (self.repo / '.mcp.json').unlink()
+        out = self.reconnect()[1]
+        self.assertIn(f'.ws-start.json now names {self.new}; the other files of the setup still name the old place', out)
+        self.assertIn('ws start --undo', out)
+        self.assertEqual(self.run_ws('start', '--undo', '--yes')[0], 0)
+        code, out = self.run_ws('start', '--yes', '--no-import', '--workspace', str(self.new))
+        self.assertEqual(code, 0, out)
+        for path in self.repo.rglob('*'):
+            if path.is_file() and '.git' not in path.parts: self.assertNotIn(str(self.old).encode() + b'"', path.read_bytes(), path.name)
+
     def test_a_stopped_reconnect_is_finished_by_the_next_start(self):
         # Without a mark of unfinished work the next start said "Already set up" while two files named the old place.
         self.old.rename(self.new); write = core.atomic_write

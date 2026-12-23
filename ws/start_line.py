@@ -95,6 +95,9 @@ def reply(client, line):
     return {'systemMessage': line, **context} if client in ('claude', 'codex') else context
 
 
+LONGEST = 600  # characters of a failure; `lost_main` keeps its command well below it
+
+
 def failed(client, exc):
     """Hook output when the brief itself failed: the session goes on, but nobody takes silence for an empty memory."""
     text = str(exc)
@@ -102,7 +105,7 @@ def failed(client, exc):
     if isinstance(exc, OSError): text = f'{shown(exc.filename or "a file")}: {exc.strerror or exc}. Next: check that path, then run `ws brief`.'
     elif not isinstance(exc, core.WsError): text = f'{type(exc).__name__}: {text}. Next: run `ws doctor`.'
     text = ' '.join(core.redact(core.printable(text)).split())
-    return reply(client, NOT_LOADED + (text if len(text) <= 400 else text[:399] + '…'))
+    return reply(client, NOT_LOADED + (text if len(text) <= LONGEST else text[:LONGEST - 1] + '…'))
 
 
 def lost_main(folder):
@@ -110,8 +113,11 @@ def lost_main(folder):
     try: main = core.read_text(Path(folder) / '.git').strip().removeprefix('gitdir: ')
     except (core.WsError, OSError): return ''
     if not main or Path(folder, main).exists(): return ''
-    return (f'Git no longer finds the main folder of this worktree. Next: in that folder\'s new place run '
-            f'`{core.command_line(["git", "worktree", "repair", str(folder)])}`, then `ws start` there.')
+    command = core.command_line(['git', 'worktree', 'repair', str(folder)])
+    # `failed` joins spaces and hides controls: a command that would not survive that names another folder, so it is not printed.
+    exact = command.isprintable() and len(command) <= 300 and ' '.join(core.redact(core.printable(command)).split()) == command
+    step = f'`{command}`' if exact else '`git worktree repair` followed by the path of this worktree in quotes'
+    return f'Git no longer finds the main folder of this worktree. Next: in that folder\'s new place run {step}, then `ws start` there.'
 
 
 def gone(folder):

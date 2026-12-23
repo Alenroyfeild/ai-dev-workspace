@@ -265,5 +265,20 @@ class StartLineTests(unittest.TestCase):
                 self.assertNotIn(LOST, self.start(side)[0])
 
 
+class ExactCommandTests(unittest.TestCase):
+    def test_a_command_that_cannot_be_shown_exactly_is_not_printed(self):
+        # The line joins spaces and has a limit: `git worktree repair '/x/my project'` for "my  project" would name another folder.
+        for name, exact in (('my project', True), ("it's $(touch PWNED) w*", True), ('my  project', False), ('a\tb', False), ('a\u202eb', False), ('v' * 120 + '/' + 'w' * 200, False)):
+            if os.name == 'nt' and (set(name) & set('*\t') or len(name) > 200): continue  # no such folder there
+            with self.subTest(name=name), tempfile.TemporaryDirectory() as temp:
+                folder = Path(temp).resolve() / name; folder.mkdir(parents=True)
+                (folder / '.git').write_text('gitdir: ' + str(Path(temp).resolve() / 'main/.git/worktrees/x') + '\n', encoding='utf-8')
+                said = json.dumps(start_line.failed('claude', core.WsError(start_line.lost_main(folder))), ensure_ascii=False)
+                command = json.dumps('`' + core.command_line(['git', 'worktree', 'repair', str(folder)]) + '`', ensure_ascii=False)[1:-1]
+                self.assertEqual(command in said, exact, said)
+                self.assertIn('then `ws start` there.', said)
+                if not exact: self.assertIn('`git worktree repair` followed by the path of this worktree in quotes', said)
+
+
 if __name__ == '__main__':
     unittest.main()

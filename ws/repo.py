@@ -1657,7 +1657,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
             if yes and not dry_run:  # a backup copy lists this repository too, so a person decides
                 raise core.WsError(f'{root} is missing, and {found} lists this repository. Connect it only if it is the moved folder, not a backup copy: '
                                    f'run `{setup_command(["ws", "start", "--workspace", str(found)])}` in a terminal and answer the question. --yes does not answer it.')
-            print(f'The private workspace moved from {root} to {found}. Connect {repo} to it there:', file=sys.stderr)
+            print(f'The private workspace moved from {root} to {found}. Connect {repo} to it there. Answer yes only if it is the moved folder itself, not a backup copy:', file=sys.stderr)
             print('  ' + str(repo / LINK) + ' (workspace path) and the repo files that name the old place', file=sys.stderr)
             still = _unmoved(root, found)
             root = found
@@ -1726,6 +1726,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
             if not confirm(yes, dry_run): return None
             still()
             core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
+            print(f'{LINK} now names {root}; the other files of the setup still name the old place until the recovery below is done.', file=sys.stderr)
         if incomplete: print('Setup is incomplete or local files changed; review them before using this recovery:\n' + reconnect_text(repo, state), file=sys.stderr)
         for n in intact: print(f'{n}: kept your customization; its ai-dev-workspace entry is current; nothing to do.', file=sys.stderr)
         for n in customized:
