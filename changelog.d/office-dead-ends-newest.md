@@ -1,1 +1,1 @@
-Fixed: When not all rejected approaches fit, the brief, `ws resume` and the text at session start show the newest ones first and count the rest. Before, they showed the oldest, so the approach that failed last could be missing.
+Fixed: When not all rejected approaches fit, the brief, `ws resume` and the text at session start show the newest ones of each section ("Do not redo", "Failures") first and count the rest. Before, they showed the oldest ones, so the approach that failed last could be missing.
