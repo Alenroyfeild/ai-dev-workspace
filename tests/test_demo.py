@@ -61,7 +61,7 @@ class CommandDemoTests(unittest.TestCase):
                 contextlib.redirect_stdout(output):
             self.assertEqual(cli.main(['demo']), 0)
         starts = [call for call in child.call_args_list if '--hook' in call.args[0]]
-        self.assertEqual(len(starts), 1)
+        self.assertEqual(len(starts), 2)  # the saved decision, then the test that no longer counts
         self.assertIn('brief', starts[0].args[0])
         self.assertIn('Store totals as integer cents.', output.getvalue())
         self.assertIn('Fresh process', output.getvalue())
@@ -83,18 +83,18 @@ class CommandDemoTests(unittest.TestCase):
         self.assertIn('ws start --dry-run --assistants codex --no-import', output)
         self.assertNotIn('your own code repo', output)
 
-    def demo(self, *tools, cwd=None, **extra):
+    def demo(self, *tools, cwd=None, temp=None, **extra):
         """`ws demo` as a user runs it, with only these programs on the path."""
         bin_dir = Path(tempfile.mkdtemp(dir=self.tmp.name))
         for tool in tools:
             if tool == 'ws': (bin_dir / 'ws').write_text(f'#!/bin/sh\nexec "{sys.executable}" -B "{ROOT / "bin/ws"}" "$@"\n', encoding='utf-8'); (bin_dir / 'ws').chmod(0o755)
             else: (bin_dir / tool).symlink_to(shutil.which(tool))
         env = {k: v for k, v in os.environ.items() if not k.startswith(('GIT_', 'WS_'))}
-        env.update(HOME=str(self.home), PATH=str(bin_dir), TMPDIR=self.tmp.name, **extra)
+        env.update(HOME=str(self.home), PATH=str(bin_dir), TMPDIR=str(temp or self.tmp.name), **extra)
         result = subprocess.run([sys.executable, '-B', str(ROOT / 'bin/ws'), 'demo'], cwd=cwd or self.tmp.name, env=env, capture_output=True, encoding='utf-8', stdin=subprocess.DEVNULL)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, '')
-        self.assertEqual([p.name for p in Path(self.tmp.name).iterdir() if p.name.startswith('ws-demo-')], [])
+        self.assertEqual([p.name for p in Path(temp or self.tmp.name).iterdir() if p.name.startswith('ws-demo-')], [])
         self.assertIn('Remembered: 1 decision · next: Write the storage tests.', result.stdout)
         return result.stdout
 
@@ -103,7 +103,7 @@ class CommandDemoTests(unittest.TestCase):
         shown = self.demo('ws', 'git')  # no python3 needed: it could open a window that offers to install it
         self.assertIn('\nFirst: run the last check again, the code changed since: ws check -- python3 test_totals.py\n', shown)
         self.assertLess(shown.index('Decision: '), shown.index('First: '))
-        self.assertLess(shown.index('First: '), shown.index('Demo workspace removed.'))
+        self.assertLess(shown.index('First: '), shown.index('its project is removed.'))
         self.assertEqual([p.name for p in self.home.iterdir()], [])
 
     @unittest.skipIf(os.name == 'nt', 'a path of links; the text is the same there')
@@ -114,7 +114,23 @@ class CommandDemoTests(unittest.TestCase):
     def test_without_git_the_demo_leaves_that_part_out(self):
         shown = self.demo('ws')
         self.assertNotIn('ws check', shown)
-        self.assertIn('Demo workspace removed.', shown)
+        self.assertIn('its project is removed.', shown)
+
+    @unittest.skipIf(os.name == 'nt', 'a path of links; the text is the same there')
+    def test_a_temporary_folder_below_a_git_folder_does_not_stop_the_demo(self):
+        for label in ('a repository', 'an empty .git that Git does not accept'):
+            above = Path(tempfile.mkdtemp(dir=self.tmp.name)); temp = above / 'tmp'; temp.mkdir()
+            if label == 'a repository': subprocess.run(['git', 'init', '-q', str(above)], check=True)
+            else: (above / '.git').mkdir()
+            for tools, line in ((('ws', 'git'), 'First: run the last check again'), (('ws',), 'Decision: Store totals')):  # without Git too
+                with self.subTest(above=label, tools=tools):
+                    self.assertIn(line, self.demo(*tools, temp=temp))
+
+    @unittest.skipIf(os.name == 'nt', 'a path of links; the text is the same there')
+    def test_the_last_words_say_that_the_shown_command_belongs_to_the_example(self):
+        shown = self.demo('ws', 'git')
+        self.assertIn('Then one line of the code changed, so that result no longer counts. A new session is told:\nFirst: ', shown)
+        self.assertIn('\n\nThis was only an example; its project is removed. No assistant was started.\n', shown)
 
     @unittest.skipIf(os.name == 'nt', 'a path of links; the text is the same there')
     def test_the_python3_on_the_path_is_never_started(self):

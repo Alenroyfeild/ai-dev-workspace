@@ -71,7 +71,7 @@ The [README](../README.md#quick-start) sets `ws` up in your own repository and s
 - `ws pr-notes` prints a task's decisions, reasons, tried-and-rejected approaches and checks as a PR description; `ws recap` lists the week's tasks and decisions.
 
 **Try and check**
-- `ws demo` saves a sample decision in a disposable workspace and reads it back in a fresh process, offline, without starting an assistant. It ends with a test that passed before the code changed, and what `ws brief` says then.
+- `ws demo` saves a sample decision in a disposable workspace and reads it back in a fresh process, offline, without starting an assistant. It ends with a test that passed before the code changed, and what a new session is told then.
 - `ws audit` scores a repo's AI setup (instructions and their size, broken file references, memory, hooks, MCP server count, stale tasks) and lists up to 3 fixes. Read-only and offline.
 
 **Trust**

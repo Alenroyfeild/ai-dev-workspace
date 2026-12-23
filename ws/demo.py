@@ -50,15 +50,25 @@ def _repository(folder):
     return folder
 
 
+def _ws(root, *args):
+    return [sys.executable, '-B', str(core.KIT / 'bin/ws'), '--workspace-root', str(root), *args]
+
+
+def _session_start(root, folder):
+    """The fresh process that an assistant's session start runs in this folder. Its folder counts: ws looks for a Git repository
+    there and above, and the temporary folder of a computer can lie below one."""
+    return subprocess.run(_ws(root, 'brief', '--hook', '--client', 'codex'), input=json.dumps({'hook_event_name': 'SessionStart'}),
+                          cwd=folder, env=dict(os.environ), capture_output=True, encoding='utf-8', errors='replace', timeout=20)
+
+
 def _outdated_check(root, repo):
-    """What the brief says after a test passed and the code changed; '' when this computer cannot show it."""
-    ws = [sys.executable, '-B', str(core.KIT / 'bin/ws'), '--workspace-root', str(root)]
+    """What a new session is told after a test passed and the code changed; '' when this computer cannot show it."""
     try:
-        passed = subprocess.run([*ws, 'check', '--', PYTHON, 'test_totals.py'], cwd=repo, capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
+        passed = subprocess.run(_ws(root, 'check', '--', PYTHON, 'test_totals.py'), cwd=repo, capture_output=True, stdin=subprocess.DEVNULL, timeout=60)
         if passed.returncode: return ''
         (repo / 'totals.py').write_text('def total():\n    return int((1.20 - 1.10) * 100)\n', encoding='utf-8')
-        brief = subprocess.run([*ws, 'brief'], cwd=repo, capture_output=True, encoding='utf-8', errors='replace', stdin=subprocess.DEVNULL, timeout=20).stdout
-    except (OSError, subprocess.TimeoutExpired): return ''
+        brief = json.loads(_session_start(root, repo).stdout)['hookSpecificOutput']['additionalContext']
+    except (OSError, subprocess.TimeoutExpired, ValueError, KeyError, TypeError): return ''
     return next((line for line in brief.splitlines() if line.startswith((core.CHECK_AGAIN, core.CHECK_INFO))), '')
 
 
@@ -82,10 +92,7 @@ def run():
             core.checkpoint(root, 'DEMO', 'in_progress', 'Write the storage tests.')
             core.remember(root, decision, 'DEMO')  # by name: the caller may stand in a repository of their own
             try:
-                result = subprocess.run([sys.executable, '-B', str(core.KIT / 'bin/ws'),
-                                         '--workspace-root', str(root), 'brief', '--hook', '--client', 'codex'],
-                                        input=json.dumps({'hook_event_name': 'SessionStart'}),
-                                        cwd=base, env=dict(os.environ), capture_output=True, encoding='utf-8', errors='replace', timeout=20)
+                result = _session_start(root, repo or base)
             except (OSError, subprocess.TimeoutExpired) as exc:
                 raise core.WsError('Demo brief process could not finish; retry ws demo.') from exc
             try:
@@ -98,8 +105,8 @@ def run():
                 raise core.WsError('Demo could not read the saved decision in a fresh process.') from None
             outdated = _outdated_check(root, repo) if repo else ''
     return (f'Saved with ws remember: "{decision}"\n\nFresh process — session start:\n{summary}\nDecision: {decision}\n\n'
-            + (f'A test passed through ws check. Then one line of the code changed. ws brief now says:\n{outdated}\n\n' if outdated else '') +
-            'Demo workspace removed. No assistant was started.\n'
+            + (f'A test passed through ws check. Then one line of the code changed, so that result no longer counts. A new session is told:\n{outdated}\n\n' if outdated else '') +
+            'This was only an example; its project is removed. No assistant was started.\n'
             'Want a real restart? Create a throwaway repo using tutorial step 1:\n'
             'https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/TUTORIAL.md#1-install-and-make-a-demo-repo\n'
             'In that throwaway repo, review: ws start --dry-run --assistants codex --no-import\n'
