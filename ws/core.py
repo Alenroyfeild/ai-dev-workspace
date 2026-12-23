@@ -4124,7 +4124,7 @@ def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, i
         truncated |= len(value.split()) > allowance
         if not clipped: continue
         separator = '\n' if prefix in verbatim and '\n' in clipped else ' '
-        line = (prefix + separator + clipped).strip()
+        line = (prefix + separator + clipped).strip().replace(DONE_WHEN_HERE, ' ')  # saved text never makes the mark
         char_limits = {'Repo:': 200, 'Next action:': 400, 'Blockers:': 200,
                        'Do not redo:': 300, 'Last evidence (saved):': 350,
                        'Explicit Handoff (saved task record):': 650}

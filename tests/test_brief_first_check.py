@@ -265,6 +265,16 @@ class DoneWhenTests(Setup):
                     shown |= {l for l in text if l.startswith('Done when: ')}
         self.assertEqual(shown, {'Done when: 1 of 1 open.', f'Done when: 1 of 1 open. Next: "{self.POINT}"'})  # whole or the count, never half
 
+    def test_saved_text_cannot_repeat_the_line(self):
+        mark = core.DONE_WHEN_HERE
+        core.checkpoint(self.root, 'CF-1', 'in_progress', f'one{mark}two', notes={'Handoff': f'a\n{mark}\nb\n{mark}\nc', 'Blockers': f'wait\n{mark}\nfor it'})
+        plain = self.brief()
+        self.assertNotIn(mark, plain)
+        core.task_criteria(self.root, 'CF-1', 'add', self.POINT)
+        text = self.brief().splitlines()
+        self.assertEqual(sum(l.startswith('Done when: ') for l in text), 1)
+        self.assertEqual([l for l in text if not l.startswith('Done when: ')], plain.splitlines())
+
     def test_a_point_that_would_make_the_brief_too_long_is_only_counted(self):
         fields = [('Done when:', '1 of 1 open. Next: "' + 'x' * 300 + '"', 20)]
         place = lambda text, room=50: core._place_done_when(text + '\n' + core.DONE_WHEN_HERE + '\nend', fields, room)
