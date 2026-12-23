@@ -71,7 +71,36 @@ class NotesInGitTests(unittest.TestCase):
         text = self.doctor('--text')
         self.assertEqual(text.splitlines()[0], first)
         self.assertIn('already tracks', text)
-        self.assertIn('rm -r --cached -- ".ai-dev-workspace/repo"', text)
+        self.assertIn('rm -r --cached -- ' + core.command_line(['.ai-dev-workspace/repo']), text)
+
+    @unittest.skipIf(core.os.name == 'nt', 'these folder names and this shell do not exist on Windows')
+    def test_the_command_for_tracked_notes_is_safe_to_paste(self):
+        self.home_in_git()
+        for name in ('$(touch PWNED)', 'w*', 'a"b', "it's `touch PWNED`", ':(top)x'):
+            with self.subTest(name=name):
+                folder, other = self.home / name, self.home / 'w-other'
+                for where in (folder, other): where.mkdir(exist_ok=True); (where / 'workspace.json').write_text('{}', encoding='utf-8')
+                self.git('--literal-pathspecs', 'add', '-A', '--', name, 'w-other')
+                text = core.notes_in_git_text(core.notes_in_git(folder))
+                command = text.split(', run `', 1)[1].rsplit('` (the files stay', 1)[0]
+                run = subprocess.run(['/bin/sh', '-c', command], cwd=self.home, capture_output=True, text=True)
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(self.git('ls-files').split(), ['w-other/workspace.json'])  # only the notes left Git
+                self.assertTrue((folder / 'workspace.json').is_file())
+                self.assertFalse((self.home / 'PWNED').exists())
+
+    def test_a_gitignore_that_takes_the_notes_in_again_is_named(self):
+        self.home_in_git()
+        folder = self.home / '.ai-dev-workspace/repo'
+        (self.home / '.gitignore').write_text('!.*\n!.*/\n', encoding='utf-8')
+        found = core.notes_in_git(folder)
+        self.assertEqual(Path(found['exclude']).name, 'exclude')
+        self.exclude.parent.mkdir(exist_ok=True)
+        with self.exclude.open('a', encoding='utf-8') as f: f.write(found['line'] + '\n')
+        found = core.notes_in_git(folder)  # the line stands there and does nothing
+        self.assertEqual(Path(found['exclude']).name, '.gitignore')
+        with (self.home / '.gitignore').open('a', encoding='utf-8') as f: f.write(found['line'] + '\n')
+        self.assertIsNone(core.notes_in_git(folder))
 
     def test_only_a_rule_that_covers_the_notes_counts(self):
         self.home_in_git()

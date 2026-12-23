@@ -6184,7 +6184,10 @@ def notes_in_git(folder):
         return None
     parts = inside.split('/')
     if '.ai-dev-workspace' in parts: parts = parts[:parts.index('.ai-dev-workspace') + 1]  # one line for all repos
-    return dict(repository=str(Path(top)), exclude=str(Path(top) / exclude), line='/' + re.sub(r'([\\*?\[])', r'\\\1', '/'.join(parts)) + '/', folder=inside, tracked=tracked)
+    line, exclude = '/' + re.sub(r'([\\*?\[])', r'\\\1', '/'.join(parts)) + '/', Path(top) / exclude
+    try: overruled = line in exclude.read_text(encoding='utf-8', errors='replace').splitlines()  # it stands there, a .gitignore takes the notes in again
+    except OSError: overruled = False
+    return dict(repository=str(Path(top)), exclude=str(Path(top) / '.gitignore' if overruled and not tracked else exclude), line=line, folder=inside, tracked=tracked)
 
 
 def notes_in_git_text(found):
@@ -6192,7 +6195,7 @@ def notes_in_git_text(found):
     line = f"add this line to {found['exclude']} (ws changes nothing there):\n  {found['line']}"
     if found['tracked']:
         return (f"The Git repository {found['repository']} already tracks files of this private workspace. If that is not on purpose, "
-                f"run `git -C \"{found['repository']}\" rm -r --cached -- \"{found['folder']}\"` (the files stay on disk, older commits keep their copy) and {line}")
+                f"run `git {command_line(['-C', found['repository'], '--literal-pathspecs', 'rm', '-r', '--cached', '--', found['folder']])}` (the files stay on disk, older commits keep their copy) and {line}")
     return f"The private workspace lies inside another Git repository: {found['repository']}. Its next `git add -A` would take your notes along. To keep them out, {line}"
 
 
