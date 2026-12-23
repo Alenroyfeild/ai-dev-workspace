@@ -768,6 +768,13 @@ class StartTests(unittest.TestCase):
         self.assertEqual(sentinel.read_bytes(), b'Existing data!')
         self.assertEqual(sorted(p.name for p in old.iterdir()), ['keep.txt'])
 
+    def test_powershell_command_doubles_every_quotation_mark_that_powershell_reads(self):
+        with mock.patch.object(core, 'WINDOWS', True):
+            for mark in "'\u2018\u2019\u201a\u201b":
+                with self.subTest(mark=ascii(mark)):
+                    self.assertEqual(repo_module.setup_command(['ws', 'start', '--workspace', f'x{mark}; calc; {mark}']),
+                                     f"ws start --workspace 'x{mark * 2}; calc; {mark * 2}'")
+
     def test_workspace_override_and_undo_preserves_modified_local_file(self):
         workspace = self.home / 'private memory'
         self.assertEqual(self.start('--yes', '--workspace', str(workspace))[0], 0)

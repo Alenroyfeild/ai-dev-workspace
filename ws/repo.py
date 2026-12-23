@@ -179,10 +179,10 @@ def restore_file(repo, state, name, outside=False, tracked=False, redo=False):
 
 
 def setup_command(arguments):
-    """Shell-copyable recovery commands; Windows examples are for PowerShell."""
+    """Shell-copyable recovery commands; Windows examples are for PowerShell, which also reads curly single quotes as quotes."""
     if not core.WINDOWS:
         return core.command_line(arguments)
-    return ' '.join(arg if i == 0 or (i == 1 and arguments[0] == 'ws') or re.fullmatch('--[a-z-]+', arg) else "'" + arg.replace("'", "''") + "'"
+    return ' '.join(arg if i == 0 or (i == 1 and arguments[0] == 'ws') or re.fullmatch('--[a-z-]+', arg) else "'" + re.sub("(['\u2018\u2019\u201a\u201b])", r'\1\1', arg) + "'"
                     for i, arg in enumerate(arguments))
 
 
@@ -1212,7 +1212,7 @@ def wiring_summary(name, old, new):
     return f'  {name}: +{added} -{removed}'
 
 
-QUIET_HINT = 'Every changed line: ws start --diff (asks before applying), or ws start --dry-run --diff (no writes).'
+QUIET_HINT = 'Changed lines: ws start --diff (asks before applying), or ws start --dry-run --diff (no writes).'
 
 
 def show_wiring(name, old, new, quiet, replaced=(), root=None):
