@@ -21,13 +21,18 @@ def fold(tasks):
 
 
 class CheckAge:
-    """One list of tasks: call it with a task; '' means the check still counts or there is none."""
+    """One list of tasks: call it with a task; '' means the check still counts or there is none.
+
+    With `core.autocrlf` and an untracked file, a checkout that rewrites only line endings can still read "older"."""
 
     def __init__(self, root):
         self.root, self.deadline, self.left, self.blobs, self.seen = root, time.monotonic() + SECONDS, MEGABYTES << 20, {}, {}
 
     def __call__(self, task_id, evidence, branch='', done=False):
-        records = [m for m in map(core._CHECK_EVIDENCE_RE.match, (l.strip() for l in evidence.splitlines())) if m]
+        lines = [l.strip() for l in evidence.splitlines()]
+        newest = next((l for l in reversed(lines) if l.startswith(('- Check passed', '- Check failed'))), '')
+        if newest and not core._CHECK_EVIDENCE_RE.match(newest): return UNSURE  # cut off or damaged
+        records = [m for m in map(core._CHECK_EVIDENCE_RE.match, lines) if m]
         if not records: return ''
         last, repo = records[-1], core._task_repo(self.root, task_id)
         label = core._clean_command(last['cmd'])
@@ -73,8 +78,11 @@ class CheckAge:
         if not now: return None
         if now[0] == last['tree']: return False
         same = now[1] == last['co']
+        if self._once(('filtered', str(folder)), lambda: self._converts(folder, ('filter',))) is not False:
+            return True if commits() else None  # asking Git what changed could run the filter
         if not self._once(('clean', str(folder)), lambda: self._clean(folder)): return True if same else searched()
         # Git has nothing to commit here, so line endings or a filter may be all that differs from the tested bytes.
+        if self._once(('hidden', str(folder)), lambda: self._hidden(folder)) is not False: return True if commits() else None
         proven = commits()
         if proven is not None or not same: return proven
         return None if self._once(('converts', str(folder)), lambda: self._converts(folder)) is not False else True
@@ -85,11 +93,14 @@ class CheckAge:
         return not any(self._git(folder, *quiet, *args) for args in
                        (('diff-files', '--name-only'), ('diff-index', '--cached', '--name-only', 'HEAD'), ('ls-files', '--others', '--exclude-standard')))
 
-    def _converts(self, folder):
-        """Git writes other bytes than it keeps, for some file here."""
-        if self._say(folder, 'config', '--get', 'core.autocrlf').lower() in ('true', 'input'): return True
-        said = self._git(folder, 'check-attr', '-z', '--stdin', 'filter', 'text', 'eol', 'crlf', 'ident', 'working-tree-encoding',
-                         data=self._git(folder, 'ls-files', '-z'))
+    def _hidden(self, folder):
+        """Some file is marked assume-unchanged or skip-worktree, so Git does not look for edits in it."""
+        return any(entry[:1].islower() or entry[:1] == b'S' for entry in self._git(folder, 'ls-files', '-v', '-z').split(bytes(1)))
+
+    def _converts(self, folder, names=('filter', 'text', 'eol', 'crlf', 'ident', 'working-tree-encoding')):
+        """Git writes other bytes than it keeps, for some file here; with other names, only what those attributes say."""
+        if 'text' in names and self._say(folder, 'config', '--get', 'core.autocrlf').lower() in ('true', 'input'): return True
+        said = self._git(folder, 'check-attr', '-z', '--stdin', *names, data=self._git(folder, 'ls-files', '-z'))
         return any(value not in (b'unspecified', b'unset') for value in said.split(bytes(1))[2::3])
 
     def _folder(self, repo, name):

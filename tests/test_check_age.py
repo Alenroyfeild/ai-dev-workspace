@@ -1,5 +1,6 @@
 import os
 import subprocess
+import time
 import unittest
 from unittest import mock
 
@@ -287,6 +288,45 @@ class CheckAgeTests(Base):
         path = core.task_path(self.root, 'B-0')
         path.write_text(path.read_text(encoding='utf-8').replace(' at ' + self.evidence('B-0').split(' at ')[1].split()[0], ' at 1234567'), encoding='utf-8')
         self.assertEqual(self.said('B-0'), UNSURE)
+
+    def resumed(self, task_id):
+        return core._check_freshness(self.root, task_id, self.evidence(task_id), ignore_workspace=True)
+
+    def test_resume_of_a_done_task_looks_at_its_branch(self):
+        self.task('A-1', 'main', status='done', next_step='Nothing left.')
+        self.git('switch', '-qc', 'other'); self.git('switch', '-q', 'main'); self.commit('a.py', 'v2\n'); self.git('switch', '-q', 'other')
+        self.assertIn("the task's branch has changed since", self.resumed('A-1'))
+        self.git('branch', '-qD', 'main')
+        self.assertIn('still current', self.resumed('A-1'))
+
+    def test_many_empty_quote_or_comment_lines_are_read_quickly(self):
+        for line in ('', '>', '<!--'):
+            start = time.monotonic()
+            needs_you._open('## Failures\n' + (line + '\n') * 20000)
+            self.assertLess(time.monotonic() - start, 1, line)
+
+    def test_a_cut_off_check_line_is_unproven_and_stays_listed(self):
+        self.task('A-1', 'feature/a', next_step='Finished')
+        path = core.task_path(self.root, 'A-1'); line = self.evidence('A-1').strip()
+        path.write_text(path.read_text(encoding='utf-8').replace(line, line + '\n- Check passed (exit 0): make te'), encoding='utf-8')
+        self.assertEqual([i.get('check') for i in needs_you.items(self.root)['items']], [UNSURE.split(':')[0]])
+
+    def test_an_edit_git_was_told_not_to_look_for_is_unproven(self):
+        self.task('A-1', 'feature/a')
+        for mark in ('assume-unchanged', 'skip-worktree'):
+            self.git('update-index', '--' + mark, 'a.py'); self.write('a.py', 'hidden edit\n')
+            self.assertEqual(self.said('A-1'), UNSURE, mark)
+            self.git('update-index', '--no-' + mark, 'a.py'); self.write('a.py', 'v1\n')
+
+    def test_no_filter_of_the_repository_is_run(self):
+        self.task('A-1', 'feature/a'); mark = self.root / 'ran'
+        self.write('.git/info/attributes', '*.py filter=mark\n')
+        self.git('config', 'filter.mark.clean', f'touch "{mark.as_posix()}"; cat')
+        later = time.time() + 60  # a time stamp as new as the index makes Git read the file again
+        os.utime(self.repo / 'a.py', (later, later)); self.git('add', 'a.py')
+        mark.unlink(missing_ok=True); self.write('loose.txt', 'untracked\n')
+        self.assertEqual(self.said('A-1'), UNSURE)
+        self.assertFalse(mark.exists())
 
 
 if __name__ == '__main__':

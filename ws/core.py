@@ -3986,7 +3986,9 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False, suggest=Fa
             meta = task_read(root, task_id, ['Objective'])['meta']
             if meta.get('branch') and meta['branch'] != current_branch(repo):  # these files are not the task's: answer as `ws needs-you` does
                 from .check_age import CheckAge
-                said = CheckAge(root)(task_id, last.string, meta['branch'], meta.get('status') == 'done')
+                # A done task's deleted branch leaves nothing to compare: the files here are the tested ones.
+                gone = meta.get('status') == 'done' and not git_read(repo, 'rev-parse', '--verify', '--quiet', 'refs/heads/' + meta['branch']).strip()
+                said = '' if gone else CheckAge(root)(task_id, last.string, meta['branch'])
                 if said.startswith('The last check is older'): return f"{lead} {label} at {short}, the task's branch has changed since; {advice}{tail}"
                 if said: return unknown("the task's branch could not be compared")
             return f'{CHECK_FRESH}: {label} at {short}, still current{tail}'

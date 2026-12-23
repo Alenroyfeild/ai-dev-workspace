@@ -7,7 +7,7 @@ from . import core, workers
 from .check_age import CheckAge, fold
 
 LIMIT = 200  # characters of saved text per item, so the list stays short
-OPEN_BOX = re.compile(r'^\s*(?:>\s*)*(?:[-*+]|\d+[.)])\s+\[\s?\]', re.M)  # every Markdown form of an unchecked box
+OPEN_BOX = re.compile(r'^[ \t]*(?:>[ \t]*)*(?:[-*+]|\d+[.)])[ \t]+\[[ \t]?\]', re.M)  # every Markdown form of an unchecked box
 FINISHED = ('done', 'finished', 'complete', 'completed', 'nothing', 'nothing left', 'nothing left to do', 'none')  # the whole next step
 
 
@@ -23,7 +23,7 @@ def _blockers(text):
 
 def _open(record):
     """Something in the record is not settled: an unchecked box anywhere, or text under Failures or Risks."""
-    kept = [re.sub(r'<!--.*?-->', '', core.section(record, name), flags=re.S).strip() for name in ('Failures', 'Risks')]
+    kept = [re.sub(r'<!--(?:(?!<!--).)*?-->', '', core.section(record, name), flags=re.S).strip() for name in ('Failures', 'Risks')]
     return bool(OPEN_BOX.search(record)) or any(_blockers(text) for text in kept)
 
 
