@@ -1,1 +1,1 @@
-Fixed: `ws start --undo` takes only its own table out of `.codex/config.toml` when you added lines around it, instead of keeping the whole file and stopping halfway. A table you changed is still kept and named.
+Fixed: `ws start --undo` takes only its own table out of `.codex/config.toml` when your own lines stand above it or in tables after it, instead of keeping the whole file and stopping halfway. A table you changed, or a key or comment right after it, still keeps the file, and undo names it.
