@@ -1,0 +1,76 @@
+import re
+
+from test_ws import Base
+from ws import core
+
+
+class OlderDecisionsTests(Base):
+    """The index of older decisions: complete while there is room, never over the limit of the brief."""
+
+    def setUp(self):
+        super().setUp()
+        core.claim(self.root, 'T-1', 'synthetic')
+        core.checkpoint(self.root, 'T-1', 'in_progress', 'Add the totals line.')
+
+    def brief(self, *decisions):
+        for text in decisions: core.remember(self.root, text, 'T-1')
+        return core.brief(self.root, 'T-1')
+
+    def test_older_decisions_are_complete_while_there_is_room(self):
+        brief = self.brief('The date column of the export uses the dotted day.month.year form that finance calls style K7, not ISO.',
+                           'Leave the old sync file alone even if it looks unused. The nightly job RX-58 still imports it.',
+                           'Do not lower the retry delay in the mailer. The mail provider blocks us when it goes under 90 seconds.',
+                           'An empty region variable falls back to the value in the file because the hosts in pool ZK7 leave it empty.',
+                           'The missing file warning starts with the code CFG-62.')
+        for mark in ('style K7, not ISO.', 'RX-58 still imports it.', 'under 90 seconds.', 'pool ZK7 leave it empty.', 'CFG-62.'):
+            self.assertIn(mark, brief)
+        self.assertNotIn('…', brief)
+        self.assertLessEqual(len(brief.split()), 194)
+
+    def long_ones(self, count):
+        return self.brief(*(f'D{n} ' + ' '.join(f'w{n}x{i}' for i in range(40)) + '.' for n in range(count)))
+
+    def test_without_room_for_all_the_newest_cut_one_gets_the_rest(self):
+        brief = self.long_ones(9)
+        self.assertLessEqual(len(brief.split()), 194)
+        index = re.findall(r'(?m)^\[\d+\] .*$', brief)
+        self.assertEqual(len(index), 8)
+        self.assertGreater(len(index[0].split()), len(index[1].split()))
+        self.assertTrue(all(line.endswith('…') for line in index), index)
+
+    def test_many_long_ones_keep_the_limit_and_the_count_of_the_rest(self):
+        brief = self.long_ones(20)
+        self.assertLessEqual(len(brief.split()), 194)
+        shown = len(re.findall(r'(?m)^\[\d+\] ', brief))
+        self.assertGreater(shown, 5)
+        self.assertIn(f'(+{19 - shown} older items: ws task show T-1 --item N)', brief)
+
+    def test_a_short_first_sentence_says_that_more_follows(self):
+        brief = self.brief(*(f'Keep part {n}. ' + ' '.join(f'w{n}x{i}' for i in range(40)) + '.' for n in range(12)))
+        self.assertRegex(brief, r'(?m)^\[1?\d\] undated Decision: Keep part \d\.…$')
+
+    def test_an_item_with_private_text_stays_out(self):
+        token = 'ghp_' + 'c' * 36
+        self.brief(*(f'Keep number {n} as it is in the list of the export and tell nobody about it.' for n in range(6)))
+        path = core.task_path(self.root, 'T-1')
+        text = path.read_text(encoding='utf-8')
+        for n, hidden in ((0, f'use {token} there.'), (1, 'ask first. <private>secret plan</private> Done.')):
+            before = f'Keep number {n} as it is in the list of the export and '
+            self.assertIn(before + 'tell nobody about it.', text)
+            text = text.replace(before + 'tell nobody about it.', before + hidden)
+        path.write_text(text, encoding='utf-8')
+        brief = core.brief(self.root, 'T-1')
+        self.assertIn('Keep number 2 as it is in the list of the export and tell nobody about it.', brief)
+        self.assertNotIn(token, brief); self.assertNotIn('secret plan', brief)
+
+    def test_unverified_captured_text_stays_short(self):
+        self.brief(*(f'Keep number {n} as it is in the list of the export and tell nobody about it.' for n in range(6)))
+        path = core.task_path(self.root, 'T-1')
+        text = path.read_text(encoding='utf-8')
+        first = next(line for line in text.splitlines() if 'Keep number 0' in line)
+        block = ('<!-- ws:captured:abc -->\n### Captured 2026-12-17 (unverified transcript)\nUser constraints:\n'
+                 '- always run the slow tests twice before the long report is written down\n<!-- /ws:captured -->\n')
+        path.write_text(text.replace(first, block + first, 1), encoding='utf-8')
+        brief = core.brief(self.root, 'T-1')
+        self.assertIn('[2] undated Decision: Keep number 0 as it is in the list of the export and tell nobody about it.', brief)
+        self.assertRegex(brief, r'(?m)^\[1\] 2026-12-17 always run the slow tests twice before the…$')

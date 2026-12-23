@@ -4500,7 +4500,7 @@ def _brief_once(root, task_id=None, hint=False):
             budget=min(181 - len(split_hint.split()), 155 + len(f'{dead_ends} {plan_warning} {fresh}'.split())) - reserved + extra)  # the index below gives way to these
         if latest and latest[1] not in base: latest = None
         candidates = [(i, item) for i, item in reversed(visible) if not latest or i != latest[0]]
-        index = []
+        index, whole = [], []
         for number, item in candidates:
             date = re.search(r'\b\d{4}-\d{2}-\d{2}\b', item)
             value = re.sub(r'(?s)^.*?User constraints:\s*', '', item) if 'User constraints:' in item else item
@@ -4508,14 +4508,23 @@ def _brief_once(root, task_id=None, hint=False):
             clause = re.split(r'(?<=[.!?])\s+|\n', value, maxsplit=1)[0]
             words = redact(strip_private(clause)).split()
             if not words: continue
-            excerpt = ' '.join(words[:8]) + ('…' if len(words) > 8 else '')
-            line = f'[{number}] {date.group() if date else "undated"} {excerpt}'
+            full = redact(strip_private(value)).split()
+            head = f'[{number}] {date.group() if date else "undated"} '
+            line = head + ' '.join(words[:8]) + ('…' if len(full) > len(words[:8]) else '')
             # Account for the final omitted-count pointer before accepting a line.
             pointer = f'(+{len(items)} older items: ws task show {task["id"]} --item N)'
             tail = ('\n' + split_hint) if split_hint else ''
             if len((base + '\n' + '\n'.join(index + [line]) + '\n' + pointer + tail).split()) > 194 - reserved + extra: break
-            index.append(line)
+            index.append(line); whole.append(head + ' '.join(full) if (number, item) in explicit_items else line)  # captured text is unverified and stays short
         omitted = len(items) - len(index) - int(latest is not None)
+        # Room that is left finishes cut items, the shortest missing part first; then the newest one still cut gets the rest.
+        size = lambda lines: len('\n'.join([base, *lines, pointer if omitted else '', split_hint]).split())
+        room = 194 - reserved + extra - size(index) if index else 0
+        missing = {n: len(whole[n].split()) - len(line.split()) for n, line in enumerate(index) if whole[n] != line}
+        for n in sorted(missing, key=missing.get):
+            if missing[n] <= room: index[n] = whole[n]; room -= missing.pop(n)
+        if missing and room > 0:
+            n = min(missing); index[n] = ' '.join(whole[n].split()[:len(index[n].split()) + room]) + '…'
         if omitted: index.append(f'(+{omitted} older items: ws task show {task["id"]} --item N)')
         return ('\n'.join(filter(None, (note, base, *index, split_hint))),
                 _summary_line(task['id'], remembered, shown_next if saved_next or hidden_next else '', saved_context, unverified_count))
