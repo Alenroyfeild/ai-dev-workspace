@@ -33,6 +33,11 @@ class CapturedSessionsShownTests(Base):
         self.assertRegex(text, r'(?m)^Captured in earlier sessions \(unverified\): .*integer cents\.$')
         self.assertEqual(text.count(CENTS), 1)
 
+    def test_a_decision_that_is_written_as_ws_writes_it_is_kept(self):
+        for said, name in (('Decision: the queue is called {}.', 'billing'), ('decision : the queue is called {}.', 'ledger'), ('Please add the totals line.\nDecision: the queue is called {}.', 'invoices')):
+            with self.subTest(said): self.session(said.format(name)); self.assertIn(f'the queue is called {name}.', self.brief())
+        self.session('The decision about the queue is still open.'); self.assertNotIn('still open', self.brief())
+
     def test_a_long_record_shows_the_decision_and_not_the_heading_of_the_block(self):
         self.session(CENTS); self.session(QUEUE); self.long_handoff(); text = self.brief()
         self.assertRegex(text, r'(?m)^\[\d\] \d{4}-\d\d-\d\d unverified: ' + re.escape(CENTS) + '$'); self.assertRegex(text, r'(?m)^\[\d\] \d{4}-\d\d-\d\d unverified: ' + re.escape(QUEUE) + '$')

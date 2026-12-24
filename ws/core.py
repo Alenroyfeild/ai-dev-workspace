@@ -4335,10 +4335,12 @@ def failed_earlier(evidence):
 
 _OTHER_TARGET = {'make', 'gmake', 'just', 'ninja', 'rake', 'gradle', 'gradlew', 'mvn', 'mvnw', 'ant', 'task', 'go'}  # one word more is another target there, not a part
 _INSTALLS = {'npm', 'pnpm', 'yarn', 'bun'}  # what these do without a word more
+_ONLY_LESS = re.compile(r'-[ktxs]|-vv+|--|--lf|--last-failed|--ff|--tb=.*')  # any other option may ask for more: `mypy --strict`
 
 
 def _covers(wide, narrow):
-    """Does a pass of `wide` answer for `narrow`? Yes when the words of `wide` begin `narrow`: `pytest` runs what `pytest tests/test_a.py` runs."""
+    """Does a pass of `wide` answer for `narrow`? Yes when the words of `wide` begin `narrow`: `pytest` runs what `pytest tests/test_a.py` runs.
+    Not when `narrow` has an option more that may be stricter."""
     def words(command):
         try: parts = shlex.split(command)
         except ValueError: parts = command.split()
@@ -4346,6 +4348,7 @@ def _covers(wide, narrow):
     wide, narrow = words(wide), words(narrow)
     if not wide or narrow[:len(wide)] != wide: return False
     if narrow == wide: return True
+    if any(part.startswith('-') and not _ONLY_LESS.fullmatch(part) for part in narrow[len(wide):]): return False
     called = [part for part in wide if not re.match(r'\w+=', part)]
     program = re.split(r'[/\\]', called[0])[-1].lower().rsplit('.', 1)[0] if called else ''
     return bool(program) and program not in _OTHER_TARGET and not (len(called) == 1 and program in _INSTALLS)
@@ -5424,7 +5427,7 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
                     # Session mechanics ("in this session only investigate") are not product decisions;
                     # numbered decisions in one sentence become separate items so none is clipped away.
                     decisions.extend(item for sentence in _split_capture_override_clauses(_constraint_clauses(text))
-                                     if (re.search(r'\b(must|do not|decided|only|always|never)\b', sentence, re.I)
+                                     if (re.search(r'\b(must|do not|decided|only|always|never)\b|^\s*decision\s*:', sentence, re.I)
                                          or _CAPTURE_CORRECTION.match(sentence)
                                          or followup and re.search(r'^(?:Correction|Actually|Next (?:step|action))\b|\binstead\b', sentence, re.I))
                                      and not re.search(r'\bsession\b', sentence, re.I)

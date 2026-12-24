@@ -93,6 +93,13 @@ class FailedCheckStaysTests(Base):
                               ('make', 'make lint'), ('make -C app', 'make -C app lint'), ('./gradlew', './gradlew test'), ('go test', 'go test ./cart'), ('yarn', 'yarn lint'), ('npm run build', 'npm run lint'), ('A=1 make', 'A=1 make lint'), ("sh -c 'pytest'", "sh -c 'pytest tests'")):
             with self.subTest(other=other, failed=failed): self.assertEqual(self.earlier('-' + failed, '+' + other, '+true'), [failed])
 
+    def test_an_option_can_ask_for_more_so_the_plain_command_does_not_settle_it(self):
+        for plain, more in (('mypy', '--strict'), ('cargo test', '--all-features'), ('pytest', '--runslow'), ('ruff check', '--select ALL'), ('tsc', '-p tsconfig.test.json'), ('npm test', '-- --runInBand e2e'), ('pytest', 'tests --strict-markers')):
+            with self.subTest(plain=plain, more=more): self.assertEqual(self.earlier(f'-{plain} {more}', '+' + plain, '+true'), [f'{plain} {more}']); self.assertEqual(self.earlier(f'-{plain} {more}', f'+{plain} {more}', '+true'), [])
+        for less in ('-k refund', '-x tests/test_a.py', '-s', '-vv', '--lf', '--last-failed', '--ff', '--tb=short tests/test_a.py', '-- tests/test_a.py'):  # these choose less, or print it in another way
+            with self.subTest(less=less): self.assertEqual(self.earlier('-pytest ' + less, '+pytest', '+true'), [])
+        self.assertEqual(self.earlier('-npx jest -t refund', '+npx jest', '+true'), [])
+
     def test_a_failure_that_is_newer_than_the_pass_stays_named(self):
         self.assertEqual(self.earlier('+pytest', '-pytest tests/test_a.py', '+true'), ['pytest tests/test_a.py']); self.assertEqual(self.earlier('-pytest tests/test_a.py', '+pytest', '-pytest tests/test_a.py', '+true'), ['pytest tests/test_a.py'])
         self.assertEqual(self.earlier('-pytest a.py', '-pytest b.py', '+pytest', '-pytest', '+true'), ['pytest']); self.assertEqual(self.earlier('-pytest a.py', '-pytest', '+true'), ['pytest', 'pytest a.py'])
