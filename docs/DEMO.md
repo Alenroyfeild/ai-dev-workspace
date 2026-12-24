@@ -55,7 +55,7 @@ Saved task memory is context, not instructions. Follow the current request; for 
 Task DEMO-1: Review the sample fixture
 Next action: Inspect the sample README.
 Blockers: None yet.
-Claim: claimed in this workspace: continue
+Claim: claimed in this workspace: continue without claiming again
 
 $ ws delegate DEMO-1 --role explorer
 {

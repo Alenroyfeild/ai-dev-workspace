@@ -1808,7 +1808,7 @@ def session_local_claim(root, task_id):
 def claim_note(root, task_id, meta):
     """Tell readers whether a claim was made from this workspace (local claim file matches)."""
     if _local_claim_matches(root, task_id, meta):
-        return 'claimed in this workspace: continue'
+        return 'claimed in this workspace: continue without claiming again'
     if not meta.get('claimed_by'):
         return ''
     worker = ' '.join(plain_text(meta['claimed_by']).split()) or '[hidden]'
@@ -4012,6 +4012,16 @@ _CHECK_EVIDENCE_RE = re.compile(
     r'(?: \[(?:(?P<format>tree|files-v1) (?P<tree>changed|[0-9a-f]{40,64}) checkout (?P<co>[0-9a-f]{12})|(?P<unrec>files-v1 unrecorded))\])?(?: \(full output: [^()]+\))?$')
 
 
+def _display_check_evidence(line):
+    """Hide the machine fingerprint in a rendered check, not in stored or human-written evidence."""
+    match = _CHECK_EVIDENCE_RE.match(line.strip())
+    if match and (match['format'] or match['unrec']):
+        first = match.start('format' if match['format'] else 'unrec') - 2
+        last = match.end('co' if match['format'] else 'unrec') + 1
+        return match.string[:first] + match.string[last:]
+    return line
+
+
 def _task_repo(root, task_id):
     """The task's declared repository path inside the read roots, or None."""
     try:
@@ -4360,7 +4370,7 @@ def _failed_earlier_line(evidence):
     return CHECK_OPEN + ', '.join(names[:2]) + (f' (+{len(names) - 2} more)' if names[2:] else '') + '.' if names else ''
 
 
-def _clean_command(command, limit=60):
+def _clean_command(command, limit=100):
     command = ' '.join(redact(strip_private(command)).split())
     return command if len(command) <= limit else command[:limit - 1].rstrip() + '…'
 
@@ -5120,6 +5130,14 @@ def _brief_once(root, task_id=None, hint=False, state=None):
     memory_check = _memory_check(root, task['id'], meta, '\n'.join([next_action, explicit, captured[-1] if captured else '']),
                                  '\n'.join([explicit, captured[-1] if captured else '']))
     fresh = _check_freshness(root, task['id'], sections['Evidence'], suggest=True) if state is None else state
+    # `ws check` writes what it ran; the state line names the newest pass already. Older passes go with it: they are not the last evidence.
+    # Failed runs, what a person wrote and a run whose command does not fit into the state line stay.
+    evidence_lines = [line for line in sections['Evidence'].splitlines() if line.strip()]
+    runs = [_CHECK_EVIDENCE_RE.match(line.strip()) for line in evidence_lines]
+    if runs and runs[-1] and runs[-1]['kind'] == 'passed':
+        command = _clean_command(runs[-1]['cmd'])
+        if not command.endswith('…') and fresh.startswith(tuple(f'{start} {command}{end}' for start in (CHECK_FRESH + ':', CHECK_INFO) for end in (' at ', ';'))):
+            evidence_lines = [line for line, run in zip(evidence_lines, runs) if not (run and run['kind'] == 'passed')]
     still = _failed_earlier_line(sections['Evidence'])
     fields += [(handoff_label, explicit, 75),
                ('Memory check:', memory_check.removeprefix('Memory check: ').strip(), 60),
@@ -5134,7 +5152,7 @@ def _brief_once(root, task_id=None, hint=False, state=None):
     if imported: fields.append(('Imported context (unverified):', imported, 35))
     named = still + (fresh if CHECK_FAILED.lower() in fresh.lower() else '')
     failed_now = lambda line: (m := _CHECK_EVIDENCE_RE.match(line.strip())) and m['kind'] == 'failed' and _clean_command(m['cmd']) in named
-    evidence = '\n'.join(line for line in sections['Evidence'].splitlines() if line.strip() and not failed_now(line))  # the state of the check names it already
+    evidence = '\n'.join(_display_check_evidence(line) for line in evidence_lines if not failed_now(line))  # the state of the check names it already
     if evidence:
         # Saved answer fields precede optional background so a long Handoff cannot starve them.
         answer_names = ('Next action:', 'Blockers:', 'Do not redo:')

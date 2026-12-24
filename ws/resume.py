@@ -254,7 +254,7 @@ def build(root, task_id=None, *, notices=None, mcp=False, state=None):
     blockers_line = lambda room: f'Blockers: {_clean(core.section(safe, "Blockers"), room) or "None"}'
     def evidence_line(room):
         """The newest entries, and where the others are. The fingerprint of the tested files tells a reader nothing."""
-        said = re.sub(r' \[files-v1 [^\]\n]*\]', '', evidence)
+        said = '\n'.join(core._display_check_evidence(line) for line in evidence.splitlines())
         newest = next((l for l in reversed(said.splitlines()) if l.strip()), '')
         shown = _latest(said, room) if len(_clean(newest, 10 ** 6)) <= room - 2 else _clean(newest, room)  # a long one from its start: there it says passed or failed
         if len(shown.removeprefix('… ')) >= len(_clean(said, 10 ** 6)): return f'Evidence: {shown or "None"}'

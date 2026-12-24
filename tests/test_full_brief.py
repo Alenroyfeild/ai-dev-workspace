@@ -170,10 +170,57 @@ class FullBriefTests(Base):
                 self.assertIn(state, text); self.assertIn('not run again since: ' + core._clean_command(bad + ' src/mail') + ', ' + core._clean_command(bad + ' src/api') + '.', text)
                 self.assertLess(len(text.split()), core.BRIEF_TOTAL_WORDS); self.assertIn('Next action:', text)
 
+    def test_newest_passing_check_is_named_once_with_whole_command(self):
+        command = 'python3 -m unittest discover -s tests -p test_invoice_totals.py'
+        evidence = f'- Check passed (exit 0): {command} at 1234567 on 2026-12-23T20:31:17Z'
+        state = f'Last passing check: {core._clean_command(command)} at 1234567, still current.'
+        with mock.patch.object(core, '_check_freshness', return_value=state):
+            text = self.save(Evidence='- The bank answers in two seconds\n' + evidence)
+        self.assertEqual(text.count(command), 1, text)
+        self.assertIn(f'Last passing check: {command} at 1234567, still current.', text)
+        self.assertNotIn('Check passed (exit 0)', text)
+        self.assertIn('The bank answers in two seconds', text)
+
+    def test_newer_person_written_evidence_is_not_removed(self):
+        evidence = '- Check passed (exit 0): python3 -m unittest at 1234567 on 2026-12-23T20:31:17Z'
+        with mock.patch.object(core, '_check_freshness', return_value='Last passing check: python3 -m unittest at 1234567, still current.'):
+            text = self.save(Evidence=evidence + '\n- The bank answers in two seconds')
+        self.assertIn('The bank answers in two seconds', text)
+        self.assertIn('Check passed (exit 0)', text)
+
+    def test_unnamed_or_overlong_pass_keeps_the_evidence_line(self):
+        command = 'python3 -m unittest ' + 'x' * 330
+        evidence = f'- Check passed (exit 0): {command} at 1234567 on 2026-12-23T20:31:17Z'
+        for state in ('', f'Last passing check: {core._clean_command(command)} at 1234567, still current.'):
+            with self.subTest(state=state), mock.patch.object(core, '_check_freshness', return_value=state):
+                self.tearDown(); self.setUp()
+                text = self.save(Evidence=evidence)
+                self.assertIn('Last evidence (saved): - Check passed', text)
+                self.assertIn(state, text)
+
+    def test_newest_pass_does_not_promote_an_older_pass_to_last_evidence(self):
+        older = '- Check passed (exit 0): ls tests at 1234567 on 2026-12-23T20:30:00Z'
+        latest = '- Check passed (exit 0): python3 -m unittest at 1234567 on 2026-12-23T20:31:17Z'
+        with mock.patch.object(core, '_check_freshness', return_value='Last passing check: python3 -m unittest at 1234567, still current.'):
+            text = self.save(Evidence=older + '\n- The bank answers in two seconds\n' + latest)
+        self.assertNotIn('ls tests', text)
+        self.assertIn('The bank answers in two seconds', text)
+        self.assertIn('Last passing check: python3 -m unittest', text)
+
+    def test_fingerprint_is_not_in_evidence_display_but_is_kept_in_record(self):
+        tag = f"[files-v1 {'a' * 40} checkout {'b' * 12}]"
+        record = '- Check passed (exit 0): python3 -m unittest at 1234567 on 2026-12-23T20:31:17Z ' + tag
+        with mock.patch.object(core, '_check_freshness', return_value=''):
+            text = self.save(Evidence=record)
+        self.assertIn('Last evidence (saved): - Check passed (exit 0): python3 -m unittest', text)
+        self.assertNotIn(tag, text)
+        self.assertNotIn('[files-v1', resume.build(self.root, 'T-1'))
+        self.assertIn(tag, core.task_read(self.root, 'T-1')['text'])
+
     def test_details_of_the_check_go_before_a_decision_does(self):
         passed = '- Check passed (exit 0): python3 -m pytest tests/test_totals.py at 0000000 on 2026-12-23T20:31:17Z'
         state = 'Last passing check (information only): python3 -m pytest tests/test_totals.py at 0000000, 1 commit and 1 file changed since; not verified now.'
-        for decisions, size, line, shown in ((2, 20, state, True), (9, 20, state, False), (9, 20, '', True), (1, 70, state, True)):
+        for decisions, size, line, shown in ((2, 20, state, False), (9, 20, state, False), (9, 20, '', True), (1, 70, state, False)):
             with self.subTest(decisions=decisions, state=bool(line)), mock.patch.object(core, '_check_freshness', return_value=line):
                 self.tearDown(); self.setUp()
                 text = self.save(decisions=decisions, size=size, Evidence=passed, step=words(20, 'step'))
