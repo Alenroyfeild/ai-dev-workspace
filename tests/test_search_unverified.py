@@ -3,7 +3,7 @@ import json
 import re
 
 from test_ws import Base
-from ws import core
+from ws import core, memory_import
 
 SAID = 'We decided: amounts are stored as integer cents.'
 SAVED = 'Amounts are shown with two decimals.'
@@ -53,6 +53,13 @@ class SearchUnverifiedTests(Base):
         self.change('## Handoff\n', '## Handoff\n\n### Imported 2026-12-24 (unverified, from claude)\n- The tax table is monthly.\n<!-- /ws:imported -->\n')
         line, = [line for line in self.lines('monthly') if 'monthly' in line]
         self.assertRegex(line, r'^\d+: Imported \(unverified\): - The tax table is monthly\.$')
+
+    def test_memory_that_was_taken_over_at_the_start_says_so_too(self):
+        text = '# Shop\n\nThe tax table is monthly.\n\n## Dates\n\nInvoices close monthly on day 3.\n'
+        memory_import.apply(self.root, self.root, 'T-1', [{'label': 'MEMORY.md', 'sha': 'a' * 64, 'text': text}])
+        lines = [line for line in self.lines('monthly') if 'monthly' in line]; self.assertGreaterEqual(len(lines), 3, lines)  # the note, and its first words in the task
+        for line in lines: self.assertRegex(line, r'^\d+: Imported \(unverified\): ')
+        saved = self.lines('Print amounts'); self.assertTrue(saved); self.assertFalse([line for line in saved if 'unverified' in line])
 
     def test_the_heading_that_already_says_it_is_not_marked_twice(self):
         self.session(SAID)

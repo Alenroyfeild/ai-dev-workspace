@@ -2969,6 +2969,7 @@ MAX_QUERY_WORDS = 20
 
 
 _CHAT_BLOCK = re.compile(r'^### (Captured|Imported) \d{4}-\d\d-\d\d \(unverified[^\n]*\n(.*?)(?=^<!-- /?ws:(?:captured|imported)|^## |\Z)', re.M | re.S)
+_TAKEN_OVER = re.compile(r'^Imported context \(unverified;[^\n]*\n(.*)|^## Imported memory\n(.*?)(?=^## |\Z)', re.M | re.S)  # as `ws start` writes it: a whole note, and its first words in the task
 
 
 def _chat_lines(text):
@@ -2977,6 +2978,8 @@ def _chat_lines(text):
     for block in _CHAT_BLOCK.finditer(text):
         first = line + text.count('\n', at, block.start(2)); at, line = block.end(2), first + block[2].count('\n')
         lines.update(dict.fromkeys(range(first, line), 'From chat (unverified): ' if block[1] == 'Captured' else 'Imported (unverified): '))
+    for part in _TAKEN_OVER.finditer(text):
+        first = text.count('\n', 0, part.start(part.lastindex)) + 1; lines.update(dict.fromkeys(range(first, first + part[part.lastindex].count('\n') + 1), 'Imported (unverified): '))
     return lines
 
 
