@@ -152,7 +152,7 @@ def own_exclude(repo):
     return expected
 
 
-def exclusions(repo, state):
+def exclusions(repo, state, gone_ok=False):
     exclude = Path(state['exclude'])
     expected = own_exclude(repo)
     if exclude.resolve() != expected.resolve():
@@ -175,8 +175,37 @@ def exclusions(repo, state):
         if not previous and (not exclude.exists() or block.splitlines()[1] not in exclude.read_bytes()): return exclude, b''
         block = previous
     if exclude.is_file() and exclude.read_bytes().count(block) != 1 and exclude.read_bytes().count(block.replace(b'\n', b'\r\n')) == 1: block = block.replace(b'\n', b'\r\n')  # a Windows editor rewrote the line endings
+    if gone_ok and _block_gone(repo, state): return exclude, b''
     if not exclude.is_file() or exclude.read_bytes().count(block) != 1: raise core.WsError('Git exclude block changed; restore the recorded block before ws start --undo.')
     return exclude, block
+
+
+def _block_gone(repo, state=None):
+    """Whether not even the first line is left of the block that hides the setup files from Git: `.git` was deleted or replaced."""
+    try:
+        exclude, record = own_exclude(repo), state or load(repo)
+        if not state and exclude.resolve() != Path(record['exclude']).resolve(): return False  # ws start does not repair that
+        first = base64.b64decode(record['exclude_block']).split()[1]
+        return first not in (exclude.read_bytes().split() if exclude.is_file() else [])
+    except (OSError, ValueError, TypeError, LookupError, core.WsError, subprocess.SubprocessError): return False  # reported where the block is needed
+
+
+def open_to_git(root):
+    """Started repos where the next `git add -A` would take the setup files."""
+    return [str(p) for p in core.read_roots(root)[1:] if (p / LINK).is_file() and core._git_at(p, 'rev-parse', '--show-prefix') == [''] and _block_gone(p)]  # [''] = the top of a repository
+
+
+def hide_again(repo, state, yes, dry_run):
+    """Put the block back when `.git` was replaced; one that somebody changed stays as it is. False: the answer was no."""
+    if state.get('complete') is False or not _block_gone(repo, state): return True
+    exclude = own_exclude(repo)
+    print(f'Git no longer hides the setup files of ws here, as after a new `git init`. Their lines go back into {exclude}.', file=sys.stderr)
+    if not confirm(yes, dry_run): return dry_run
+    core.atomic_write(exclude, (exclude.read_bytes() if exclude.is_file() else b'') + base64.b64decode(state['exclude_block']))
+    tracked = subprocess.check_output(['git', '-C', str(repo), 'ls-files', '-z', '--', LINK, *state['files']], encoding='utf-8', errors='replace').split('\0')[:-1]
+    if tracked: print('Git tracks some of them already. This takes them out of the next commit; commits that have them keep them:\n  '
+                      + setup_command(['git', 'rm', '--cached', '--', *tracked]), file=sys.stderr)
+    return True
 
 
 def restore_file(repo, state, name, outside=False, tracked=False, redo=False):
@@ -267,7 +296,7 @@ def undo(repo, state, outside=False, redo=False):
     gone = not os.path.exists(state['workspace'])  # before any backup below recreates the folder
     for name in state['files']:  # a file too deeply nested to read stops the undo before anything is removed
         if name in JSON_FILES and path(repo, name).is_file(): stripped(name, path(repo, name).read_bytes())
-    exclude, block = exclusions(repo, state)
+    exclude, block = exclusions(repo, state, gone_ok=True)  # with a new `.git` there is nothing to take out
     listed = subprocess.check_output(['git', '-C', str(repo), 'ls-files', '-z', '--', LINK, *state['files']], encoding='utf-8', errors='replace')
     tracked = set(listed.split('\0'))
     if LINK in tracked: raise core.WsError(f'Git tracks {LINK}, so ws removed nothing; run `git rm --cached {LINK}`, then ws start --undo again.')
@@ -1826,6 +1855,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
             if not listed and not moved(repo, state): raise core.WsError(_belongs_elsewhere(repo, root, state))
             if not rehome(repo, root, state, yes, dry_run): return None
             state = load(repo)
+        if not hide_again(repo, state, yes, dry_run): return None
         previous_clients = state.get('assistants', ['claude', 'codex'])
         if state.get('complete') is False and not core._vtuple(state.get('kit_version') or '0.0.0') > core._vtuple(core.kit_meta()['version']):
             # An interrupted setup is redone from the start: undo returns ws's files, then a clean first run finishes it (saved memory is kept).

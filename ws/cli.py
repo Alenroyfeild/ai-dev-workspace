@@ -209,6 +209,7 @@ def doctor_verdict(report):
     if report.get('unwired_hooks'): return 'Needs attention: a repo hook file is not wired (' + report['unwired_hooks'][0]['file'] + '). Next: inspect the local hook file; see the repo guidance below.'
     around = report.get('notes_in_git')
     if around and not around['tracked']: return f"Needs attention: your private notes lie inside another Git repository ({around['repository']}), and its next `git add -A` would take them along. Next: add the line {around['line']} to {around['exclude']}."
+    if found := report.get('open_to_git'): return f"Needs attention: Git no longer hides the setup files of ws in {', '.join(found)}. Next: run `ws start` there before the next `git add`."
     if not connected and (older := report.get('other_version')):
         return f"Needs attention: the setup in {older[0]} is from another version of ws. Next: run `ws start` there once{f', and in {len(older) - 1} more (`ws status --text` names them)' if older[1:] else ''}."
     if not connected: return 'Needs attention: no assistant connected. Next: run ws start in your repo, or ws connect claude.'

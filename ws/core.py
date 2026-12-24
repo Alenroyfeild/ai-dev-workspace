@@ -6649,6 +6649,7 @@ def doctor(root=None, mcp=False):
         report['unwired_hooks'] = repo.unwired_hooks(root)
         report['repo_instruction_files'] = instruction_file_report(root)
         report['repo_hook_files'] = repo.hook_file_report(root)  # per started repo and client: ok, missing, unreadable or unwired
+        report['open_to_git'] = repo.open_to_git(root)
         report['claude_selected'] = repo.claude_selected(root)
         report['cli_found'] = cli_found()
         report['configured_clients'] = {client: client_connected(root, client)
