@@ -49,9 +49,9 @@ More: [Tutorial](docs/TUTORIAL.md) · [CLI commands](docs/COMMANDS.md) · [Advan
 |---|---|
 | `ws start` | Set `ws` up in this repository; shows the plan and asks first |
 | `ws remember "<decision>"` | Save one decision or correction for this branch |
-| `ws checkpoint --status in_progress --next "<exact next step>"` | Save status and the exact next step |
+| `ws checkpoint --status in_progress --next "<exact next step>"` | Save status and the exact next step. Add `--note "Do not redo=<what failed, and why>"` to save what not to retry |
 | `ws check -- <your test command>` | Run a test and save its result; if files change later, `ws brief` says so. `--next "<exact next step>"` before the `--` saves your next step with it |
-| `ws brief` | Compact saved decisions, next action, blockers and rejected approaches; see `ws task show` for full notes |
+| `ws brief` | Compact saved decisions, next action, blockers and rejected approaches; see `ws task show <ID>` for full notes (the brief names the ID) |
 | `ws start --undo` | Remove the setup again; your notes are kept |
 
 ## Results

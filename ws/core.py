@@ -4947,7 +4947,7 @@ def _captured_clauses(block):
     # Legacy blocks are stored newest-first. Reverse them for display so the final line wins.
     constraints = constraints.removeprefix(CAPTURE_CONSTRAINT_LABEL if labelled else 'User constraints:').strip()
     if constraints.startswith('- '): clauses = [line.removeprefix('- ') for line in constraints.splitlines() if line.strip()]
-    else: clauses = _constraint_clauses(constraints)
+    else: clauses = [clause for clause in _constraint_clauses(constraints) if clause.strip()]  # nothing said is no clause
     if not labelled: clauses.reverse()
     return _split_capture_override_clauses(clauses), _without_said_results(step) if separator else None
 
