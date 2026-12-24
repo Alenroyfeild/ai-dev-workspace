@@ -9,19 +9,40 @@ from pathlib import Path
 
 CLI = Path(__file__).resolve().parents[1] / 'bin/ws'
 FILL = {'<your decision>': 'Totals are integer cents', '<exact next step>': 'Write the refund test', '<exact next action>': 'Write the refund test',
-        '<title>': 'Refund totals', '<ID>': 'T-1', '<command>': f'"{sys.executable}" -c pass'}
+        '<title>': 'Refund totals', '<ID>': 'T-1', '<word>': 'refund', '<words of the old one>': 'Prices', '<command>': f'"{sys.executable}" -c pass'}
 WRONG = {  # what a person types -> the commands that the answer names
     'save Cents': ('ws remember "<your decision>"', 'ws checkpoint --status in_progress --next "<exact next step>"'),
     'note Cents': ('ws remember "<your decision>"', 'ws checkpoint --status in_progress --next "<exact next step>"'),
+    'add Cents': ('ws remember "<your decision>"', 'ws checkpoint --status in_progress --next "<exact next step>"'),
+    **dict.fromkeys(('list', 'ls', 'tasks'), ('ws task list', 'ws resume')),
+    **dict.fromkeys(('show', 'notes', 'log', 'history', 'load', 'continue'), ('ws resume', 'ws search <word>')),
+    'summary': ('ws resume', 'ws search <word>'),
+    'find refund': ('ws search <word>',),
+    **dict.fromkeys(('init', 'connect'), ('ws start',)),
+    **dict.fromkeys(('disconnect', 'start --disconnect', 'start --remove'), ('ws start --undo',)),
+    'stop': ('ws checkpoint --status in_progress --next "<exact next step>"', 'ws checkpoint --status done', 'ws start --undo'),
+    'diagnose': ('ws doctor',),
+    **dict.fromkeys(('example', 'tour'), ('ws demo',)),
+    'pull': ('ws update', 'ws sync'),
+    **dict.fromkeys(('checkpoint --status in_progress --next write tests', 'checkpoint --status in_progress --next=write tests'),
+                    ('ws checkpoint --status in_progress --next "<exact next step>"', 'ws task list')),
+    **dict.fromkeys(('forget Cents', 'delete'), ('ws remember "<your decision>" --replaces "<words of the old one>"', 'ws start --undo')),
+    **dict.fromkeys(('install', 'hooks', 'update-hooks'), ('ws start',)),
+    **dict.fromkeys(('test', 'run pytest'), ('ws check -- <command>',)),
+    'remember -m Cents': ('ws remember "<your decision>"',),
+    'checkpoint --status in_progress -m Tests': ('ws checkpoint --status in_progress --next "<exact next step>"',),
+    'start --claude': ('ws start --assistants claude',),
+    'start --assistants claude codex': ('ws start --assistants claude,codex',),
     'done': ('ws checkpoint --status done',),
     'finish': ('ws checkpoint --status done',),
     'undo': ('ws start --undo',),
     '': ('ws demo', 'ws help'),
     'remember': ('ws remember "<your decision>"',),
     'remember Use integer cents': ('ws remember "<your decision>"',),
-    'checkpoint': ('ws checkpoint --status in_progress --next "<exact next step>"', 'ws remember "<your decision>"'),
-    'checkpoint --next Tests': ('ws checkpoint --status in_progress --next "<exact next step>"', 'ws remember "<your decision>"'),
+    'checkpoint': ('ws checkpoint --status in_progress --next "<exact next step>"', 'ws checkpoint --status done', 'ws remember "<your decision>"'),
+    'checkpoint --next Tests': ('ws checkpoint --status in_progress --next "<exact next step>"', 'ws checkpoint --status done', 'ws remember "<your decision>"'),
     'checkpoint --status in_progress --next Write the refund test': ('ws checkpoint --status in_progress --next "<exact next step>"',),
+    'checkpoint done': ('ws checkpoint --status in_progress --next "<exact next step>"', 'ws checkpoint --status done', 'ws remember "<your decision>"'),
     'task new': ('ws task new T-1 "<title>"', 'ws claim T-1'),
     'claim': ('ws task list', 'ws claim <ID>'),
     'check': ('ws check --next "<exact next action>" -- <command>',),
@@ -65,11 +86,13 @@ class NewcomerCommandTests(unittest.TestCase):
     def test_every_named_command_works_as_it_stands(self):
         self.project()
         self.assertEqual(self.ws('task new T-1 "Refund totals"').returncode, 0)
-        for command in dict.fromkeys(c for commands in WRONG.values() for c in commands if c not in ('ws start --undo', 'ws task new T-1 "<title>"', 'ws demo')):
+        self.assertEqual(self.ws('remember "Prices are cents"').returncode, 0)
+        named = dict.fromkeys(c for commands in WRONG.values() for c in commands if c not in ('ws start --undo', 'ws task new T-1 "<title>"', 'ws demo', 'ws sync'))  # sync needs a team
+        for command in sorted(named, key=lambda c: c.endswith('done')):  # finishing the task comes last
             with self.subTest(command=command):
                 line = command.removeprefix('ws ')
                 for name, value in FILL.items(): line = line.replace(name, value.replace('\\', '/'))
-                run = self.ws(line)
+                run = self.ws(line + ' --yes' * line.startswith('start'))  # nobody answers its question here
                 self.assertEqual(run.returncode, 0, run.stderr)
 
     def test_other_mistakes_read_as_before(self):
@@ -77,6 +100,9 @@ class NewcomerCommandTests(unittest.TestCase):
         self.assertIn("ws: unknown command 'breif'; did you mean: brief? Run ws --help", self.ws('breif').stderr)
         self.assertIn('ws: error: unrecognized arguments: --frob', self.ws('remember "Use cents" --frob').stderr)
         self.assertNotIn('quotes', self.ws('remember "Use cents" --frob').stderr)
+        self.assertIn('`ws start --help`', self.ws('start --force').stderr)
+        self.assertIn('Its options: `ws remember --help`.', self.ws('remember --colour Cents').stderr)
+        self.assertIn('unknown choice', self.ws('run pytest').stderr)
         self.assertIn('ws task show: error: the following arguments are required: id', self.ws('task show').stderr)
 
 

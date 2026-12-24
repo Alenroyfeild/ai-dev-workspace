@@ -429,17 +429,43 @@ def ask(prompt=''):
 
 
 _DECISION, _NEXT_STEP = '`ws remember "<your decision>"`', '`ws checkpoint --status in_progress --next "<exact next step>"`'
+_RUN_TEST = 'To run a test and keep its result: `ws check -- <command>`.'
 GUESSES = {  # not commands, but what people type first -> the command that does it
-    **dict.fromkeys(('undo', 'uninstall', 'remove'), 'To remove ws from a repo run `ws start --undo`.'),
-    **dict.fromkeys(('save', 'note', 'decide'), f'To save a decision: {_DECISION}. To save where you stop: {_NEXT_STEP}.'),
+    **dict.fromkeys(('undo', 'uninstall', 'remove', 'disconnect', 'off', 'disable'), 'To remove ws from a repo run `ws start --undo`.'),
+    **dict.fromkeys(('install', 'hooks', 'update-hooks', 'refresh'), 'To connect a repo, or to renew its setup: `ws start`.'),
+    **dict.fromkeys(('list', 'ls', 'tasks'), 'To list the tasks: `ws task list`. To see where you stopped: `ws resume`.'),
+    **dict.fromkeys(('show', 'read', 'notes', 'log', 'history', 'load', 'continue', 'restore', 'summary'), 'To read what is saved: `ws resume`. To search it: `ws search <word>`.'),
+    **dict.fromkeys(('find', 'grep'), 'To search what is saved: `ws search <word>`.'),
+    **dict.fromkeys(('forget', 'delete', 'rm'), 'To replace a saved decision: `ws remember "<your decision>" --replaces "<words of the old one>"`. To remove ws from a repo: `ws start --undo`.'),
+    **dict.fromkeys(('test', 'verify'), _RUN_TEST),
+    **dict.fromkeys(('stop', 'end', 'pause'), f'To save where you stop: {_NEXT_STEP}. To finish a task: `ws checkpoint --status done`. To remove ws from a repo: `ws start --undo`.'),
+    **dict.fromkeys(('diagnose', 'health'), 'To see whether the setup works: `ws doctor`.'),
+    **dict.fromkeys(('example', 'tour', 'tutorial'), 'To see an example that touches nothing of yours: `ws demo`.'),
+    **dict.fromkeys(('pull', 'fetch'), 'To get a newer ws: `ws update`. To get the notes of your team: `ws sync`.'),
+    **dict.fromkeys(('save', 'note', 'decide', 'add'), f'To save a decision: {_DECISION}. To save where you stop: {_NEXT_STEP}.'),
     **dict.fromkeys(('done', 'finish', 'complete'), 'To finish a task: `ws checkpoint --status done`.')}
 MISSING = {  # the command without its arguments -> an example to copy
     'ws': 'New here? `ws demo` shows an example, `ws help` lists the daily commands.',
     'ws remember': f'Example: {_DECISION}.',
-    'ws checkpoint': f'Example: {_NEXT_STEP}. For a decision: {_DECISION}.',
+    'ws checkpoint': f'Example: {_NEXT_STEP}. When the task is finished: `ws checkpoint --status done`. For a decision: {_DECISION}.',
+    'ws init': 'To connect the repo you are in: `ws start`.', 'ws connect': 'To connect the repo you are in: `ws start`.',
     'ws task new': 'Example: `ws task new T-1 "<title>"`, then `ws claim T-1`. The first save on a branch makes its task by itself.',
     'ws claim': 'Find the ID with `ws task list`, then `ws claim <ID>`.'}
 UNQUOTED = {'remember': _DECISION, 'checkpoint': _NEXT_STEP}
+
+
+def _extra_hint(found, extra):
+    """What to type instead of words or options that the command does not know; '' when nothing is known about it."""
+    command = getattr(found, 'cmd', None); example = UNQUOTED.get(command)
+    if not any(word.startswith('-') for word in extra): plain = f'Put the whole text in quotes: {example}.' if example else ''
+    else: plain = f'Without {extra[0]}: {example}.' if example and extra[0] in ('-m', '--message', '-t', '--text') else f'Its options: `ws {command} --help`.' if command else ''
+    if command == 'start' and extra[0] in ('--disconnect', '--remove', '--uninstall', '--stop'): return 'To remove ws from this repo: `ws start --undo`.'
+    if command == 'start':
+        from . import setup  # lazy: only for a mistyped command
+        names = [word.lstrip('-').strip(',') for word in extra]
+        if set(names) <= set(setup.assistant_names()):
+            return f'Example: `ws start --assistants {",".join(dict.fromkeys(filter(None, (found.assistants or "").split(",") + names)))}`.'
+    return plain
 
 
 class WsParser(argparse.ArgumentParser):
@@ -454,8 +480,8 @@ class WsParser(argparse.ArgumentParser):
     def parse_args(self, args=None, namespace=None):
         found, extra = self.parse_known_args(args, namespace)
         if extra:
-            example = UNQUOTED.get(getattr(found, 'cmd', None)) if not any(word.startswith('-') for word in extra) else None
-            self.error('unrecognized arguments: ' + ' '.join(extra) + (f'\nPut the whole text in quotes: {example}.' if example else ''))
+            hint = _extra_hint(found, extra)
+            self.error('unrecognized arguments: ' + ' '.join(extra) + (f'\n{hint}' if hint else ''))
         return found
 
     def error(self, message):
@@ -473,7 +499,7 @@ class WsParser(argparse.ArgumentParser):
         top = self.prog == 'ws'
         hint = f'; did you mean: {", ".join(near)}?' if near else ('. Run ws --help' if top else f'. Choose from: {", ".join(choices)}')
         self.print_usage(sys.stderr)
-        self.exit(2, f"{self.prog}: unknown {'command' if top else 'choice'} '{bad[1]}'{hint}" + (' Run ws --help' if top and near else '') + '\n')
+        self.exit(2, f"{self.prog}: unknown {'command' if top else 'choice'} '{bad[1]}'{hint}" + (' Run ws --help' if top and near else '') + (f'. {_RUN_TEST}' if self.prog == 'ws run' else '') + '\n')
 
 
 RELOAD_NOTE = 'Note: running assistant sessions and MCP servers keep the old code until you start a new session or reload MCP connections.'
@@ -1408,6 +1434,9 @@ def _main(argv=None):
             if (bad := [n for n in a.note if '=' not in n]):
                 raise core.WsError(f'--note needs SECTION=TEXT, e.g. --note "Handoff=Decision: use Postgres"; got "{bad[0]}".')
             notes = _notes(a.note)
+            given = sys.argv[1:] if argv is None else argv  # in `--next write tests` the second word is taken for a task
+            if a.id and a.next and {(a.next, a.id), ('--next=' + a.next, a.id)} & set(zip(given, given[1:])) and not core.task_path(root, a.id).exists():
+                raise core.WsError(f'No task {a.id}. If that word belongs to the next step, put the whole text in quotes: {_NEXT_STEP}. Your tasks: `ws task list`.')
             result = core.checkpoint(root, a.id, a.status, a.next, a.expected_sha, a.worker, a.token, notes)
             out({k: v for k, v in result.items() if k != 'sha'} if human() else result)  # `ws task sha` prints it for a person
             if not a.id and (note := core.other_task_note(root, result['task'], 'ws checkpoint {id} --status in_progress --next "<exact next step>"')): print(note, file=sys.stderr)
