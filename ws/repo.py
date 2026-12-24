@@ -946,7 +946,7 @@ def rehome(repo, root, state, yes, dry_run):
     if not (root / 'workspace.json').is_file(): raise core.WsError('Linked workspace is missing; restore the recorded workspace before retrying ws start.')
     old = moved(repo, state)  # '' when a retry finds the repo already listed
     if old and state.get('complete') is not False and _block_gone(repo, state):
-        raise core.WsError(f'Nothing was changed. This folder was moved or copied and has a new .git, so ws cannot tell whether it is the same project. Next: `ws start --undo`, then `ws start` for notes of its own. The old notes stay in {root}.')
+        raise core.WsError(f'Nothing was changed. This folder was moved or copied and has a new .git; it may be another project. Next: `ws start --undo`, then `ws start` for notes of its own. The old notes stay in {root}.')
     exclude, _ = exclusions(repo, dict(state, exclude=str(own_exclude(repo))))
     print(f'This repo was moved or copied. Link {repo} to private workspace {root}:', file=sys.stderr)
     print('  ' + str(root / 'workspace.json') + ' (repo list)', file=sys.stderr)
