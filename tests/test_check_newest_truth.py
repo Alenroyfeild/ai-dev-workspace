@@ -166,7 +166,9 @@ class NewestTruth(Base):
         record = core.task_read(self.root, 'N-1')['text']
         kept = lambda text, start: '\n'.join(l for l in text.splitlines() if l.strip().startswith(start))
         exported = str(portable_export.render_handoff(self.root, 'N-1'))
-        return {'brief': core.brief(self.root).partition('Do not redo:')[2].partition('Last evidence')[0], 'resume': kept(resume.build(self.root), 'Do not redo:'),
+        listed = core.brief(self.root).partition('Do not redo:')[2]
+        for after in ('\nLast evidence', '\nLast recorded check', '\nLast passing check'): listed = listed.partition(after)[0]  # what the brief says about checks is no advice
+        return {'brief': listed, 'resume': kept(resume.build(self.root), 'Do not redo:'),
                 'recap': kept(core.recap(self.root)['markdown'], '- Rejected:'),
                 'pr-notes': core.pr_notes(self.root, 'N-1')['markdown'].partition('Tried and rejected')[2],
                 'export': exported.partition('Do not redo')[2].partition('Last evidence')[0],

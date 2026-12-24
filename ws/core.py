@@ -4556,6 +4556,8 @@ CAPTURE_CONSTRAINT_PREFIX = f'Captured last session (unverified): {CAPTURE_CONST
 CAPTURE_EARLIER_PREFIX = 'Captured in earlier sessions (unverified):'
 # These fields hold the newest next step and corrections; lower-priority fields give way to them.
 PLAN_WARNING = 'Captured plan differs from saved checkpoint; verify before replacing.'
+FAILED_OUTPUT = 'Output of the failed check:'
+RULE_ELSEWHERE = '[one more does not fit here: ws lesson list]'
 CHECK_FRESH = 'Last passing check'  # how every line of _check_freshness starts, except the first step below
 CHECK_FAILED = 'Last recorded check failed'  # and this one, when no pass is there to compare
 CHECK_OPEN = 'Failed earlier, not run again since: '  # what is known, not that something is broken now: neither its command nor one that covers it has passed
@@ -4578,6 +4580,15 @@ def _clip_chars(line, limit):
         if a < end <= b: end = a
         if a < start <= b: start = b + 1
     return line[:end].rstrip() + ' […] ' + line[start:].lstrip()
+
+
+STEP_CHARS = 413  # of the line with the next step
+
+
+def _step_shown(value):
+    """The next step as a brief shows it, so that no room is held for words that are left out."""
+    line = f'Next action: {value}'
+    return _clip_chars(line, STEP_CHARS).removeprefix('Next action: ') if len(line) > STEP_CHARS else value
 
 
 DONE_WHEN_WORDS, DONE_WHEN_CHARS = 6, 30  # `Done when: 3 of 12 open.`
@@ -4651,6 +4662,8 @@ def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, i
         elif not prefix and len(value.split()) <= limit:
             clipped = ' '.join(value.split()) if len(value.split()) <= allowance else ''  # a fixed warning line is whole or absent
             truncated |= not clipped
+        elif prefix == 'Standing rule:' and len(value.split()) > allowance:  # never cut: without its "except" it would say the opposite
+            clipped = RULE_ELSEWHERE if len(RULE_ELSEWHERE.split()) <= allowance else ''
         elif prefix in verbatim:
             clipped = _saved_lines(value, allowance)
             if not clipped and verbatim[prefix]:
@@ -4666,7 +4679,7 @@ def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, i
         if not clipped: continue
         separator = '\n' if prefix in verbatim and '\n' in clipped else ' '
         line = (prefix + separator + clipped).strip().replace(DONE_WHEN_HERE, ' ')  # saved text never makes the mark
-        char_limits = {'Repo:': 200, 'Next action:': 413, 'Blockers:': 300, 'Last evidence (saved):': 350,
+        char_limits = {'Repo:': 200, 'Next action:': STEP_CHARS, 'Blockers:': 300, 'Last evidence (saved):': 350,
                        'Explicit Handoff (saved task record):': 650}
         char_limit = char_limits.get(prefix, 200 if prefix.startswith('Task ') else 0)
         if char_limit and len(line) > char_limit:
@@ -5130,14 +5143,14 @@ def _brief_once(root, task_id=None, hint=False, state=None):
     memory_check = _memory_check(root, task['id'], meta, '\n'.join([next_action, explicit, captured[-1] if captured else '']),
                                  '\n'.join([explicit, captured[-1] if captured else '']))
     fresh = _check_freshness(root, task['id'], sections['Evidence'], suggest=True) if state is None else state
-    # `ws check` writes what it ran; the state line names the newest pass already. Older passes go with it: they are not the last evidence.
-    # Failed runs, what a person wrote and a run whose command does not fit into the state line stay.
+    # `ws check` writes what it ran; the state line names the newest pass already. Older runs go with it: they are not the last evidence, and
+    # a failure that is still open has its own line. What a person wrote stays, and all of it when the command does not fit into the state line.
     evidence_lines = [line for line in sections['Evidence'].splitlines() if line.strip()]
     runs = [_CHECK_EVIDENCE_RE.match(line.strip()) for line in evidence_lines]
     if runs and runs[-1] and runs[-1]['kind'] == 'passed':
         command = _clean_command(runs[-1]['cmd'])
         if not command.endswith('…') and fresh.startswith(tuple(f'{start} {command}{end}' for start in (CHECK_FRESH + ':', CHECK_INFO) for end in (' at ', ';'))):
-            evidence_lines = [line for line, run in zip(evidence_lines, runs) if not (run and run['kind'] == 'passed')]
+            evidence_lines = [line for line, run in zip(evidence_lines, runs) if not run]
     still = _failed_earlier_line(sections['Evidence'])
     fields += [(handoff_label, explicit, 75),
                ('Memory check:', memory_check.removeprefix('Memory check: ').strip(), 60),
@@ -5153,6 +5166,9 @@ def _brief_once(root, task_id=None, hint=False, state=None):
     named = still + (fresh if CHECK_FAILED.lower() in fresh.lower() else '')
     failed_now = lambda line: (m := _CHECK_EVIDENCE_RE.match(line.strip())) and m['kind'] == 'failed' and _clean_command(m['cmd']) in named
     evidence = '\n'.join(_display_check_evidence(line) for line in evidence_lines if not failed_now(line))  # the state of the check names it already
+    failed = next((run.string for run in reversed(runs) if run and failed_now(run.string)), '')
+    output = re.search(r' \(full output: ([^()]+)\)$', failed)
+    if output: fields.append((FAILED_OUTPUT, output[1], len(output[1].split())))
     if evidence:
         # Saved answer fields precede optional background so a long Handoff cannot starve them.
         answer_names = ('Next action:', 'Blockers:', 'Do not redo:')
@@ -5196,6 +5212,7 @@ def _brief_once(root, task_id=None, hint=False, state=None):
     # decisions and everything optional give way to it.
     first = [(p, ' '.join(v.split()[:n])) for p, v, n in fields if v and (not p or p.startswith('Task ') or p in (*BRIEF_FIRST, CAPTURE_CORRECTION_LABEL))]
     first += [(handoff_label, ' '.join(explicit[explicit.rfind('\nDecision: ') + 1:].split()[:75])), ('', split_hint), ('', '[truncated: see task record]')]
+    long_step = max(0, len(_step_shown(shown_next).split()) - 45) if len(shown_next) > 400 else 0  # `first` counts 45 words of such a step, and the index has it with more
     from . import answers
     room = max(35, total - sum(len(f'{p} {v}'.split()) for p, v in first) - 4)  # 4: its label, and one word of play in the plain form
     chars = max(285, answers.LIMIT - DONE_WHEN_CHARS - sum(len(p) + len(v) + 2 for p, v in first) - 20)
@@ -5225,14 +5242,14 @@ def _brief_once(root, task_id=None, hint=False, state=None):
             primary = compact_fields[:1] + [f for f in primary if f != compact_fields[0]]
             primary += [f for f in compact_fields if not f[0] and re.fullmatch(r'\+\d+ standing rules: ws lesson list', f[1])]
             if latest: primary.append((handoff_label, latest[1], 75))
-            primary += [(prefix, value, len(value.split())) for prefix, value, _ in compact_fields
+            primary += [(prefix, value, len(value.split())) for prefix, value in ((p, _step_shown(v) if p == 'Next action:' else v) for p, v, _ in compact_fields)
                         if prefix in ('Next action:', 'Blockers:')]
             placed = {p[0] for p in primary if p[0]}  # one line per label; a line without a label is a warning of its own
             primary += [f for f in compact_fields if f[0] not in placed and (f[0] or f not in primary)]
             base = keep_chars(lambda words: _bounded_brief(primary, verbatim={handoff_label: '',
                 'Next action:': '', 'Blockers:': '', 'Do not redo:': '', CAPTURE_CORRECTION_LABEL: ''}, budget=words, rejected=rejected),
                 min(total - 13 - len(split_hint.split()), max(155 - reserved + len(f'{dead_ends} {plan_warning} {fresh} {still}'.split()),
-                                                              sum(len(f'{p} {v}'.split()) for p, v in first) + len(dead_ends.split()) + 3)))  # the index below gives way to these
+                                                              sum(len(f'{p} {v}'.split()) for p, v in first) + len(dead_ends.split()) + 3 + long_step)))  # the index below gives way to these
             if latest and latest[1] not in base: latest = None
             candidates = [(i, item) for i, item in reversed(visible) if not latest or i != latest[0]]
             index, whole = [], []
@@ -5280,8 +5297,8 @@ def _brief_once(root, task_id=None, hint=False, state=None):
         return finished(note, brief, split_hint)
     text = put_together(fields)
     # The details of the check are the last thing that keeps its place: they go when a decision fits instead. Its state stays.
-    if fresh and evidence and decisions_whole(text) < len(saved) and all(map(_CHECK_EVIDENCE_RE.match, map(str.strip, evidence.splitlines()[-2:]))):
-        shorter = put_together([f for f in fields if f[0] != 'Last evidence (saved):'])
+    if fresh and (evidence or output) and decisions_whole(text) < len(saved) and all(map(_CHECK_EVIDENCE_RE.match, map(str.strip, evidence.splitlines()[-2:]))):
+        shorter = put_together([f for f in fields if f[0] not in ('Last evidence (saved):', FAILED_OUTPUT)])
         if decisions_whole(shorter) > decisions_whole(text): text = shorter
     return text, _summary_line(task['id'], remembered, shown_next if saved_next or hidden_next else '', saved_context, unverified_count, age)
 

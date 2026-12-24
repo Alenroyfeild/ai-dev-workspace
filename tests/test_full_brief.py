@@ -1,9 +1,10 @@
 """One limit for the whole start text: what repeats goes first, then details; what not to try again keeps its reason."""
+import re
 import shlex
 from unittest import mock
 
 from test_ws import Base, run_ws
-from ws import core, resume
+from ws import closed_followup, core, resume
 
 READ = 'ws task show T-1 --section "Do not redo"'
 FAILED = '- Check failed (exit 1): python3 -m pytest tests/test_totals.py at 0000000 on 2026-12-23T20:31:17Z'
@@ -169,6 +170,61 @@ class FullBriefTests(Base):
                 text = self.save(decisions=decisions, size=size, Evidence=line('failed', bad + ' src/api', '10') + '\n' + line('failed', bad + ' src/mail', '11') + '\n' + line('passed', good, '12') + '\n' + line('failed', bad, '13'), step=words(20, 'step'))
                 self.assertIn(state, text); self.assertIn('not run again since: ' + core._clean_command(bad + ' src/mail') + ', ' + core._clean_command(bad + ' src/api') + '.', text)
                 self.assertLess(len(text.split()), core.BRIEF_TOTAL_WORDS); self.assertIn('Next action:', text)
+
+    def test_the_brief_names_the_output_of_the_failed_run(self):
+        run = lambda kind, command, second: f'- Check {kind} (exit {int(kind == "failed")}): {command} at 0000000 on 2026-12-23T20:31:{second}Z (full output: vault/Tasks/logs/T-1.check-{second}.txt)'
+        for lines, named, other in (([run('failed', 'pytest', 11)], '11', ''), ([run('passed', 'ruff check', 11), run('failed', 'pytest', 12)], '12', ''), ([run('failed', 'pytest', 11), run('passed', 'pytest', 12)], '', '11'),
+                                    ([run('failed', 'ruff check', 11), run('passed', 'pytest', 12)], '11', '12')):
+            with self.subTest(lines=len(lines), named=named):
+                state = 'Last passing check: pytest at 0000000, still current.' if other else 'Last recorded check failed: pytest; no passing check is recorded.'
+                with mock.patch.object(core, '_check_freshness', return_value=state): self.tearDown(); self.setUp(); text = self.save(Evidence='\n'.join(lines))
+                self.assertEqual(text.count('Output of the failed check: '), int(bool(named)), text)
+                if named: self.assertIn(f'\nOutput of the failed check: vault/Tasks/logs/T-1.check-{named}.txt\n', text)
+                if other: self.assertNotIn(f'check-{other}.txt', text); self.assertNotIn('Check failed', text)  # settled by the newer pass, so it is not the last evidence
+        with mock.patch.object(core, '_check_freshness', return_value=''): self.tearDown(); self.setUp(); self.assertNotIn('Output of the failed check', self.save(Evidence=run('passed', 'pytest', 14)))
+
+    def test_the_path_of_an_output_costs_no_decision(self):
+        state = 'Last recorded check failed: pytest; no passing check is recorded.'
+        for decisions, size in ((5, 34), (6, 28), (8, 32), (10, 16), (10, 20), (3, 20)):
+            whole = []
+            for path in ('', ' (full output: vault/Tasks/logs/T-1.check-11.txt)'):
+                with mock.patch.object(core, '_check_freshness', return_value=state):
+                    self.tearDown(); self.setUp(); text = self.save(decisions=decisions, size=size, step=words(20, 'step'), Evidence='- Check failed (exit 1): pytest at 0000000 on 2026-12-23T20:31:11Z' + path)
+                self.assertIn(state, text); whole.append(sum(words(size, f'c{n}x') in text for n in range(decisions)))
+            with self.subTest(decisions=decisions, size=size): self.assertEqual(*whole)
+
+    def test_a_standing_rule_is_whole_or_it_can_say_the_opposite(self):
+        rules = ('Never push on a Friday except for a repair that support asked for in writing', 'Tests only use the standard library and never the network, except the two in the folder live which are started by hand before a release')
+        go = lambda n, word: 'Go' + f' {word}' * (n - 1) + '.'
+        for name, step, decisions, size in (('short', go(20, 'on'), 0, 20), ('more than 400 characters', go(80, 'ahead'), 9, 20), ('more than 400 characters', go(75, 'ahead'), 12, 35), ('no room at all', go(130, 'on'), 9, 20)):
+            with self.subTest(name=name, decisions=decisions):
+                self.tearDown(); self.setUp()
+                for rule in rules: core.lesson_add(self.root, rule, always=True)
+                text = self.save(decisions=decisions, size=size, step=step, Blockers=words(30, 'blocker'), Do_not_redo=words(8, 'rejected'))
+                shown = [l.removeprefix('Standing rule: ') for l in text.splitlines() if l.startswith('Standing rule: ')]
+                whole = [l for l in shown if l in rules]; self.assertEqual((len(whole), shown.count(core.RULE_ELSEWHERE)), (1, 1) if 'no room' in name else (2, 0), text)
+                self.assertIn('Next action: Go ', text); self.assertIn('Blockers: ' + words(30, 'blocker'), text)
+
+    def test_a_next_step_holds_no_more_room_than_it_is_shown_with(self):
+        rules = ('Never push on a Friday', 'Ask before a new package', 'Never touch the folder live', 'Amounts are cents', 'Tests first', 'No network in tests', 'Say it in simple words', 'Keep the old names')
+        plan = ' we write the refund test for two items and then ask support about the rounding of the last cent before the page goes out'
+        for count, decisions, size in ((100, 2, 60), (100, 12, 35), (160, 9, 20)):  # of 100 words about 80 are shown: 413 characters
+            with self.subTest(count=count, decisions=decisions):
+                self.tearDown(); self.setUp()
+                for rule in rules: core.lesson_add(self.root, rule, always=True)
+                text = self.save(decisions=decisions, size=size, step='Go ' + ' '.join((plan * 8).split()[:count - 1]) + '.', Blockers=words(40, 'b'), Do_not_redo=words(8, 'r'),
+                                 Evidence='- Check failed (exit 1): ' + words(12, 'long') + ' at 0000000 on 2026-12-23T20:31:11Z')
+                for rule in rules: self.assertIn('\nStanding rule: ' + rule + '\n', text)
+
+    def test_a_closed_task_says_which_of_two_runs_failed(self):
+        good = 'npx jest --runInBand -t "a refund of two items" src/cart src/tax --coverage false'; bad = 'npx tsc --noEmit -p . --strict true --skipLibCheck true --target es2022 --module node16'
+        tag = f" [files-v1 {'a' * 64} checkout {'b' * 12}]"
+        for kinds in (('passed', 'failed'), ('failed', 'passed'), ('failed', 'failed'), ('failed',)):
+            with self.subTest(kinds=kinds):
+                evidence = '\n'.join(f'- Check {kind} (exit {int(kind == "failed")}): {bad if kind == "failed" else good} at 0000000 on 2026-12-23T20:31:1{n}Z{tag}' for n, kind in enumerate(kinds))
+                text = closed_followup.render(({'id': 'T-9', 'title': 'Pay'}, {'meta': {'claim_token': ''}, 'sections': {closed_followup.SECTION: 'Decided: cents.', 'Evidence': evidence}}))
+                self.assertEqual(re.findall(r'Check (passed|failed)', text), list(kinds), text); self.assertNotIn('files-v1', text)
+                if len(kinds) == 1: self.assertIn('--skipLibCheck true --target es2022', text)  # one run alone has all the room
 
     def test_newest_passing_check_is_named_once_with_whole_command(self):
         command = 'python3 -m unittest discover -s tests -p test_invoice_totals.py'
