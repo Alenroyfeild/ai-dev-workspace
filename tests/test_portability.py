@@ -70,7 +70,7 @@ class PortabilityTests(Base):
         unsafe = core.command_line([sys.executable, str(KIT / 'bin/ws'), '--workspace-root', str(root)]) + ' brief --hook'
         legacy = run_bounded(unsafe, '{}', shell=True, cwd=base, env=env)
         self.assertEqual(legacy.returncode, 0)  # Hooks fail open: the unquoted percent path skips the hook instead of blocking, with no brief.
-        self.assertNotIn('violet', legacy.stdout)
+        self.assertNotIn('Read the violet', legacy.stdout); self.assertIn('workspaceexpanded', legacy.stdout)  # no saved step, but the folder that cmd.exe made of the name is named as missing
         transcript = root / 'session.jsonl'
         transcript.write_text('\n'.join(map(json.dumps, [{'type': 'user', 'message': {'content': 'Decided: only violet.'}},
             {'type': 'assistant', 'message': {'content': [{'type': 'tool_use'}, {'type': 'text', 'text': 'Next action: read violet.'}]}}])))

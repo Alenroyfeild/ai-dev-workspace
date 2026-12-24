@@ -1,31 +1,51 @@
 #!/usr/bin/env python3
 """Run tests/test_*.py in parallel unittest processes (stdlib only); exit nonzero if any shard fails.
 
-Usage: scripts/test-parallel [-j N] [-v]. Each module runs in its own process (slowest first), so tests keep
-the process isolation they assume; output of a failing module is printed in full.
+Usage: scripts/test-parallel [-j N] [-v] [--limit SECONDS]. Each module runs in its own process (slowest first), so tests keep
+the process isolation they assume. Each one is printed when it ends, a failing one with its output in full: a job that is
+stopped from outside has then said how far it was. A module that runs longer than the limit is stopped and counts as failed.
 """
-import argparse, os, re, subprocess, sys, time
-from concurrent.futures import ThreadPoolExecutor
+import argparse, os, re, signal, subprocess, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / 'tests')); import testutil  # noqa: E402,F401  (every process started here gets its Git setting: no maintenance in the background)
 
 
-def run(module, verbose):
+def stop(proc):
+    """The process and everything it started."""
+    if os.name == 'nt':
+        subprocess.run(['taskkill', '/F', '/T', '/PID', str(proc.pid)], capture_output=True)
+    else:
+        table = subprocess.run(['ps', '-axo', 'pid=,ppid='], capture_output=True, text=True).stdout
+        pairs, family = [tuple(map(int, line.split())) for line in table.splitlines()], [proc.pid]
+        for parent in family: family += [pid for pid, of in pairs if of == parent]
+        for pid in family:
+            try: os.kill(pid, signal.SIGKILL)
+            except OSError: pass  # it has ended by itself
+    proc.wait()
+
+
+def run(module, verbose, limit):
     start = time.monotonic()
     cmd = [sys.executable, '-m', 'unittest'] + (['-v'] if verbose else []) + [module]
     env = dict(os.environ, PYTHONPATH=os.pathsep.join(filter(None, [str(ROOT), os.environ.get('PYTHONPATH', '')])))
-    proc = subprocess.run(cmd, cwd=ROOT / 'tests', env=env, capture_output=True, text=True,
-                          encoding='utf-8', errors='replace')
-    code = 0 if proc.returncode == 5 else proc.returncode  # 5 = no tests in a helper module (Python 3.12+); discover treats that as fine
-    return module, code, proc.stdout + proc.stderr, time.monotonic() - start
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:  # no pipe: a program that is left over would keep it open, and we would wait for that
+        proc = subprocess.Popen(cmd, cwd=ROOT / 'tests', env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err)
+        try: proc.wait(timeout=limit); ended = ''
+        except subprocess.TimeoutExpired: stop(proc); ended = f'stopped after {limit} s'
+        for file in (out, err): file.seek(0)
+        output = (out.read() + err.read()).decode('utf-8', 'replace').replace('\r\n', '\n')  # unittest writes to the second one: its verdict stays last
+    code = 1 if ended else 0 if proc.returncode == 5 else proc.returncode  # 5 = no tests in a helper module (Python 3.12+); discover treats that as fine
+    return module, code, f'{output.rstrip()}\n{ended}' if ended else output, time.monotonic() - start
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('-j', type=int, default=max(2, (os.cpu_count() or 2)))
     p.add_argument('-v', action='store_true')
+    p.add_argument('--limit', type=int, default=600, help='seconds for one module (the slowest one on Windows needs 340)')
     args = p.parse_args()
     files = sorted((ROOT / 'tests').glob('test*.py'), key=lambda f: -f.stat().st_size)  # big modules first
     modules = [f.stem for f in files]
@@ -34,10 +54,13 @@ def main():
     serial = [f.stem for f in files if '# test-parallel: serial' in f.read_text(encoding='utf-8', errors='replace')]
     modules = [m for m in modules if m not in serial]
     failed, total, ran = [], time.monotonic(), 0
-    with ThreadPoolExecutor(max_workers=args.j) as pool:
-        results = list(pool.map(lambda m: run(m, args.v), modules))
-    results += [run(m, args.v) for m in serial]
-    for module, code, output, seconds in results:
+
+    def ended():
+        with ThreadPoolExecutor(max_workers=args.j) as pool:
+            for done in as_completed([pool.submit(run, m, args.v, args.limit) for m in modules]): yield done.result()
+        for m in serial: yield run(m, args.v, args.limit)
+
+    for module, code, output, seconds in ended():
         tail = output.strip().splitlines()[-1:] or ['']
         ran += sum(int(n) for n in re.findall(r'^Ran (\d+) tests?', output, re.M))
         print(f'{module}: {"ok" if code == 0 else "FAILED"} ({seconds:.1f}s) {tail[0]}', flush=True)

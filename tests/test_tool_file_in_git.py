@@ -35,14 +35,15 @@ class ToolFileInGitTests(unittest.TestCase):
 
     def start(self, *args, code=0): return self.ws('start', '--yes', '--no-import', *args, code=code)
 
-    def files(self): return {str(p.relative_to(self.repo)): p.read_bytes() for p in self.repo.rglob('*') if p.is_file() and '.git' not in p.relative_to(self.repo).parts}
+    def files(self): return {p.relative_to(self.repo).as_posix(): p.read_bytes() for p in self.repo.rglob('*') if p.is_file() and '.git' not in p.relative_to(self.repo).parts}
 
     def state(self): return json.loads((self.repo / repo_setup.LINK).read_text(encoding='utf-8'))
 
     def server(self, name='.mcp.json'): return json.loads((self.repo / name).read_text(encoding='utf-8')).get(core.MCP_LOCATIONS['claude'][1], {}).get('ai-dev-workspace')
 
     def test_everything_but_the_tool_server_is_set_up(self):
-        self.commit(names=FILES); clients = 'claude,codex,cursor,copilot,antigravity'
+        self.commit(names=FILES); team = self.files(); clients = 'claude,codex,cursor,copilot,antigravity'  # as bytes: Windows writes other line ends
+        self.assertEqual(sorted(team), sorted(FILES))
         for args in (('--dry-run',), ('--yes',)):
             said = self.ws('start', '--no-import', '--assistants', clients, *args)
             for name in FILES: self.assertRegex(said, '(?m)^' + LEFT + '.*' + re.escape(name))
@@ -53,7 +54,7 @@ class ToolFileInGitTests(unittest.TestCase):
         self.ws('remember', 'Money is integer cents'); self.assertIn('Money is integer cents', self.ws('brief'))
         self.assertNotIn('Next: ws start', self.ws('doctor', '--text'))
         before = self.files(); self.assertNotIn('Refresh', self.start()); self.assertEqual(self.files(), before)
-        self.ws('start', '--undo', '--yes'); self.assertEqual({n: d.decode() for n, d in self.files().items()}, dict.fromkeys(FILES, TEAM))
+        self.ws('start', '--undo', '--yes'); self.assertEqual(self.files(), team)
 
     def test_an_assistant_that_is_added_later_says_it_once(self):
         self.start('--assistants', 'codex'); self.commit(names=('.cursor/mcp.json',)); said = self.start('--assistants', 'codex,cursor')

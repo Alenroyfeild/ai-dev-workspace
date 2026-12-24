@@ -1,6 +1,7 @@
 """The first project was moved or renamed, and something else lies at its old place when `ws start` runs in it again.
 Its own notes must come back; a copy that is still there keeps its records, and the other project keeps its own."""
 import json
+import os
 import shutil
 import unittest
 
@@ -17,6 +18,7 @@ class FirstProjectMovedAwayTests(NewProjectAtOldPlaceTests):
     def test_the_renamed_project_gets_its_notes_back(self):
         for number, what in enumerate(('nothing', 'plain folder', 'repository without a commit', 'another project', 'another project with notes')):
             with self.subTest(what):
+                if os.name == 'nt' and what == 'another project with notes': self.skipTest('the printed commands are run in a POSIX shell')
                 shutil.rmtree(self.notes(), ignore_errors=True)
                 place = self.base / f'code {number}' / 'app'; self.saved(self.project(place)); moved = place.with_name('app-old'); place.rename(moved)
                 if what == 'plain folder': place.mkdir()
