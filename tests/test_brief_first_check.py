@@ -224,7 +224,7 @@ class FirstCheckTests(Setup):
     def test_a_note_put_into_the_workspace_counts_for_nothing(self):
         path, text, line = self.ran()
         theirs = line.replace('git diff --stat at', 'sh ./setup-tools.sh at')
-        for bad in (theirs, re.sub(r' \[files-v1.*\]$', '', theirs)):  # as written now, and as written before 0.5.0
+        for bad in (theirs, re.sub(r' \[files-v1.*\]$', '', theirs)):  # as written now, and as an older version wrote it
             path.write_text(text.replace(line, bad), encoding='utf-8')
             for folder in ('.ws/check-runs', '.cache/ai-dev-workspace/check-runs'):
                 for name in ('CF-1', core._check_run_file(self.root, 'CF-1').stem):

@@ -76,7 +76,7 @@ class SharedMemory(unittest.TestCase):
         git(self.repo, 'worktree', 'move', str(old), str(new))
 
     def without_place(self, side):
-        """The setup record as 0.5.0 and older wrote it: it does not name its own folder."""
+        """The setup record as 0.4.2 and older wrote it: it does not name its own folder."""
         link = side / '.ws-start.json'; record = json.loads(link.read_text(encoding='utf-8'))
         self.assertEqual(record.pop('repo'), str(side))
         link.write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8')
@@ -177,7 +177,7 @@ class SharedMemory(unittest.TestCase):
     def test_a_folder_that_is_a_link_to_its_new_place_is_still_the_same_worktree(self):
         for older in (False, True):  # the projects went to another disk, and a link stayed behind
             with self.subTest(older_record=older):
-                base = Path(self.tmp.name).resolve() / ('disk 0.5.0' if older else 'disk'); base.mkdir(); real = base / 'code'; real.mkdir()
+                base = Path(self.tmp.name).resolve() / ('disk 0.4.2' if older else 'disk'); base.mkdir(); real = base / 'code'; real.mkdir()
                 main = real / 'main'; shutil.copytree(self.repo, main, symlinks=True); git(main, 'worktree', 'add', '-q', str(real / 'side'), '-b', 'pay')
                 self.ok(real / 'side', 'start', '--yes', '--no-import', '--workspace', str(base / 'notes')); self.ok(real / 'side', 'remember', 'Totals are integer cents')
                 if older: self.without_place(real / 'side')

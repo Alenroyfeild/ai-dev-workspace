@@ -1,6 +1,6 @@
 {
   "schema_version": 2,
-  "kit_version": "0.5.0",
+  "kit_version": "0.6.0",
   "content_version": "922b44b2d6e337e09221c78245797fd8c89dc9c2de1b6bbe60e9c404ac278c49",
   "upgrade_pending": [],
   "name": "repo",

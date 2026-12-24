@@ -100,7 +100,7 @@ def _moved_worktree(repo, state, repos):
     """The listed path a linked worktree had before `git worktree move`; '' when that is not certain.
 
     Its exclude file is the main folder's, so only the path in its own record tells. Never the branch: a workspace can
-    hold several projects, and two of them can use the same branch name. A record of 0.5.0 or older has no path;
+    hold several projects, and two of them can use the same branch name. A record of 0.4.2 or older has no path;
     then a workspace that lists one folder only is certain."""
     if not (repo / '.git').is_file() or Path(state['exclude']).resolve() != own_exclude(repo).resolve(): return ''
     old = state['repo'] if 'repo' in state else repos[0] if len(repos) == 1 else ''
@@ -1897,7 +1897,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
         refresh_for = [c for c in wanted if c not in blocked] if blocked else selected  # a client whose file ws cannot read is left out of the merge
         refreshed = refresh(repo, root, state, yes, dry_run, keep=edited, current=intact, selected=refresh_for, lines='' if diff else _diff_hint(selected, workspace and root, memory_dir, no_import), still=still) if not incomplete and not newer and (still or repairs or state.get('kit_version') != core.kit_meta()['version'] or state.get('hook_packs', []) != hook_packs(root) or state.get('plugin', False) != claude_plugin_enabled(repo, state.get('claude_config_dir', '')) or (claude_dir() and state.get('claude_config_dir', '') != claude_dir()) or customized or additions or set(RETIRED) & set(state['files']) or _stale_here(root, repo)) else []
         if refreshed is None: return None
-        if not dry_run and not newer and state.get('repo') != str(repo):  # a record of 0.5.0 or older: it is at its listed place now
+        if not dry_run and not newer and state.get('repo') != str(repo):  # a record of 0.4.2 or older: it is at its listed place now
             state['repo'] = str(repo)
             core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
         if additions and not dry_run:

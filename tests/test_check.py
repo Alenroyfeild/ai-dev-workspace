@@ -154,7 +154,7 @@ class CheckFuseTests(Base):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(core.task_read(self.root, 'T-1', ['Next action'])['meta']['status'], 'done')
 
-    def test_runs_and_records_without_saved_or_given_next_action(self):  # it refused until 0.5.0; more in test_check_without_next.py
+    def test_runs_and_records_without_saved_or_given_next_action(self):  # it refused until 0.6.0; more in test_check_without_next.py
         core.checkpoint(self.root, 'T-1', 'done')
         marker = self.root / 'ran.txt'
         code = f'open({str(marker)!r}, "w").write("x")'

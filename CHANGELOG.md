@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 (2026-12-28)
+## 0.6.0 (2026-12-28)
 
 `ws` is a command-line tool that helps Claude Code and Codex resume unfinished work from notes saved on your computer.
 
@@ -60,7 +60,7 @@ New: the line that Claude Code and Codex show when a session starts now also say
 - In records from older versions, the second and later lines of a failed command stand as entries of their own, so they are still shown under `Do not redo`. Lines that you wrote indented below an entry of `ws check` stay in the record but are not shown there.
 - The task is chosen once per command: if you switch branches during a long `ws check`, the result goes to the task from the start.
 - `ws check` still saves a secret value that starts with `-`, and in a script that uses `redis-cli -a` or `curl -u` it also hides a later value of the same option of another command. Secret hiding is best-effort, and secrets that an older version saved stay in your notes.
-- The Windows hooks have not been tried by a person on a real computer without Git Bash. The Claude Code plugin's own hooks still need Git for Windows, and its live check dates from beta.7 and was not repeated for 0.5.0.
+- The Windows hooks have not been tried by a person on a real computer without Git Bash. The Claude Code plugin's own hooks still need Git for Windows, and its live check dates from beta.7 and was not repeated for 0.6.0.
 
 ## 0.4.2 (2026-12-23)
 

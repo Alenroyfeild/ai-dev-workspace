@@ -5,7 +5,7 @@ on:
   workflow_dispatch:  # the same without a computer: tests the newest commit of main, sets the tag on it, prepares the draft
     inputs:
       tag:
-        description: 'New release tag (for example v0.5.0); it is set on the newest commit of main'
+        description: 'New release tag (for example v0.6.0); it is set on the newest commit of main'
         required: true
         type: string
 env:

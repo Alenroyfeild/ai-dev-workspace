@@ -241,7 +241,7 @@ class CheckFreshTruthTests(Base):
 
     def test_a_record_that_still_counted_the_cache_asks_for_one_more_run(self):
         (self.repo / '__pycache__').mkdir(); (self.repo / '__pycache__/state.cpython-314.pyc').write_text('1')
-        with mock.patch('ws.core._python_cache', return_value=False): self.check_here('old')  # as 0.5.0 recorded it
+        with mock.patch('ws.core._python_cache', return_value=False): self.check_here('old')  # as 0.4.2 recorded it
         self.assert_not_current(self.one())
         self.check(*self.reads('old'))
         self.assertIn('still current', self.one())
