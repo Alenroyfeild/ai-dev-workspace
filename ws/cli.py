@@ -780,7 +780,10 @@ def _main(argv=None):
             if a.workspace_root: raise core.WsError('ws start does not take --workspace-root; run it again without the flag, inside the code repo.')
             try: result = repo.start(a.yes, a.dry_run, a.workspace, a.undo, a.memory_dir, a.no_import, delete_memory=a.delete_memory, assistants=a.assistants, diff=a.diff)
             except core.WsError: raise  # already says what to do; the prefix below is for unexpected file errors
-            except (OSError, ValueError) as exc: raise core.WsError('Repo setup stopped; review local files before retrying: ' + str(exc))
+            except (OSError, ValueError) as exc:
+                from . import start_line
+                top = core.checkout_top(Path.cwd()) if isinstance(exc, ValueError) else None  # no JSON: mostly the setup record itself
+                raise core.WsError(top and start_line.link_trouble(top) or f'Repo setup stopped; review local files before retrying: {exc}') from None
             if result and result.get('undone'):
                 left = result.get('left')
                 message = ('Kept edited repo wiring; ' if result.get('partial') else

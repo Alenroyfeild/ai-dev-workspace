@@ -142,7 +142,7 @@ def link_trouble(repo):
     try: target = json.loads(core.retry_file_access(link.read_text, encoding='utf-8'))
     except OSError: return f'{shown(link)} cannot be read. Next: check its permissions.'
     except (ValueError, RecursionError):
-        return f'{shown(link)} is damaged. Next: restore it from a backup; your notes are not in this file, they are in the private folder.'
+        return f'{shown(link)} is damaged. Next: restore it from a backup; your notes are not in this file, they are in the private folder. Without a backup: move it away, remove the `ai-dev-workspace` entry from `.mcp.json`, then run `ws start` (with `--workspace <folder>` if you had chosen a folder for your notes).'
     target = target.get('workspace') if isinstance(target, dict) else None
     return folder_trouble(target) if isinstance(target, str) and Path(target).is_absolute() else ''
 

@@ -1,0 +1,124 @@
+"""The way out that a message prints is followed here word for word: afterwards the thing that was refused works."""
+import contextlib
+import io
+import json
+import os
+import re
+import shlex
+import unittest
+from unittest import mock
+
+import test_start
+from test_ws import Base
+from ws import cli, core
+
+
+def ws(*args):
+    out, err = io.StringIO(), io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err): code = cli.main(list(args))
+    return code, out.getvalue(), err.getvalue()
+
+
+class ClaimOfSomebodyElseTests(Base):
+    """Ben's session on another computer claimed the task and has stopped."""
+
+    def setUp(self):
+        super().setUp()
+        self.token = core.claim(self.root, 'T-1', 'ben')['token']
+        core._local_claim_path(self.root, 'T-1').unlink()
+
+    def ws(self, *args): return ws('--workspace-root', str(self.root), *args)
+
+    REFUSED = (('checkpoint', 'T-1', '--status', 'in_progress', '--next', 'Go'), ('remember', 'Money is integer cents', '--task', 'T-1'),
+               ('task', 'criteria', 'T-1', 'add', 'Totals match'), ('claim', 'T-1', '--worker', 'anna'), ('release', 'T-1'))
+
+    def test_every_refusal_names_the_owner_the_condition_and_the_commands(self):
+        before = core.task_path(self.root, 'T-1').read_bytes()
+        for args in self.REFUSED:
+            with self.subTest(args=args):
+                code, _, err = self.ws(*args)
+                self.assertEqual(code, 2); self.assertIn('T-1 is claimed by ben', err)
+                self.assertIn('Ask them to release it', err); self.assertIn('Only if that session has stopped', err)  # nobody is told to just take it
+                self.assertLess(err.index('Only if that session has stopped'), err.index('--token'))
+                self.assertIn('`ws task show T-1`', err); self.assertIn('`ws release T-1 --worker ben --token <claim_token>`', err); self.assertIn('`ws claim T-1`', err)
+                self.assertNotIn(self.token, err); self.assertNotIn('--help', err)
+        self.assertEqual(core.task_path(self.root, 'T-1').read_bytes(), before)
+
+    def test_the_printed_commands_work(self):
+        for args in self.REFUSED[:3]:
+            with self.subTest(args=args):
+                err = self.ws(*args)[2]; show, release, claim = (shlex.split(line)[1:] for line in re.findall(r'`(ws (?:task show|release T-1 --worker|claim) ?[^`]*)`', err))
+                shown = self.ws(*show)[1]; token = re.search(r'claim_token: (\w+)', shown)[1]
+                self.assertEqual(self.ws(*(token if word == '<claim_token>' else word for word in release))[0], 0)
+                self.assertEqual(self.ws(*claim, '--worker', 'anna')[0], 0); self.assertEqual(self.ws(*args)[0], 0)
+                self.ws('release', 'T-1'); core.claim(self.root, 'T-1', 'ben'); core._local_claim_path(self.root, 'T-1').unlink()
+
+    def test_a_worker_name_with_a_blank_can_be_copied(self):
+        path = core.task_path(self.root, 'T-1'); path.write_text(core.set_meta(path.read_text(encoding='utf-8'), {'claimed_by': 'ben at home'}), encoding='utf-8')
+        err = self.ws('release', 'T-1')[2]; line = re.search(r'`ws (release T-1 --worker [^`]*)`', err)[1]
+        self.assertIn('ben at home', line.replace('"', "'").split("'")); self.assertEqual(self.ws('release', 'T-1', '--worker', 'ben at home', '--token', self.token)[0], 0)
+
+    def test_a_release_with_a_wrong_token_says_that_nothing_changed(self):
+        code, _, err = self.ws('release', 'T-1', '--worker', 'ben', '--token', 'old')
+        self.assertEqual(code, 2); self.assertIn('nothing changed', err); self.assertEqual(core.parse_meta(core.task_path(self.root, 'T-1').read_text(encoding='utf-8'))['claimed_by'], 'ben')
+
+
+class UnknownTaskTests(Base):
+    def test_a_mistyped_id_is_not_only_told_to_create_a_second_task(self):
+        for args in (('checkpoint', 'T-11', '--status', 'in_progress', '--next', 'x'), ('task', 'show', 'T-11'), ('claim', 'T-11'), ('remember', 'x', '--task', 'T-11')):
+            with self.subTest(args=args):
+                code, _, err = ws('--workspace-root', str(self.root), *args)
+                self.assertEqual(code, 2); self.assertIn('No task T-11. See your tasks with `ws task list`, or create it with `ws task new T-11 "<title>"`.', err)
+
+
+class SetupTests(unittest.TestCase):
+    setUp = test_start.StartTests.setUp
+    start = test_start.StartTests.start
+
+    def saved(self):
+        self.assertEqual(self.start('--yes', '--no-import', '--assistants', 'claude')[0], 0)
+        self.root = self.home / '.ai-dev-workspace/repo'
+        core.task_new(self.root, 'T-1', 'Totals', 'Totals match', repo=str(self.repo)); core.claim(self.root, 'T-1', 'anna'); core.checkpoint(self.root, 'T-1', 'in_progress', 'Write the test')
+
+    def here(self, *args):
+        before = os.getcwd(); os.chdir(self.repo)
+        try: return ws(*args)
+        finally: os.chdir(before)
+
+    def test_a_damaged_setup_record_without_a_backup(self):
+        self.saved(); record = self.repo / '.ws-start.json'; record.write_text('{"works', encoding='utf-8')
+        code, _, err = self.here('brief')
+        self.assertEqual(code, 2); self.assertIn('.ws-start.json is damaged. Next: restore it from a backup; your notes are not in this file', err)
+        self.assertIn('Without a backup: move it away', err); self.assertIn('`ai-dev-workspace` entry', err); self.assertIn('`ws start`', err)
+        code, _, again = self.start('--yes', '--no-import', '--assistants', 'claude')
+        self.assertEqual((code, again.splitlines()[-1]), (2, err.splitlines()[-1]))  # `ws start` names the same way, not `--help`
+        record.rename(self.home / 'away.json')
+        code, _, err = self.start('--yes', '--no-import', '--assistants', 'claude')  # the entry is still there: said, with what to do
+        self.assertEqual(code, 2); self.assertIn('.mcp.json already has an `ai-dev-workspace` entry', err); self.assertIn('remove that entry, then run `ws start` again', err); self.assertNotIn('--help', err)
+        servers = self.repo / '.mcp.json'; data = json.loads(servers.read_text(encoding='utf-8')); del data['mcpServers']['ai-dev-workspace']; servers.write_text(json.dumps(data), encoding='utf-8')
+        code, _, err = self.start('--yes', '--no-import', '--assistants', 'claude'); self.assertEqual(code, 0, err)
+        self.assertIn('Write the test', self.here('resume', 'T-1')[1])
+
+    def test_a_settings_file_that_is_no_json(self):
+        settings = self.repo / '.claude/settings.local.json'; settings.parent.mkdir(exist_ok=True); settings.write_text('{ "hooks": ', encoding='utf-8')
+        code, _, err = self.start('--yes', '--no-import', '--assistants', 'claude')
+        self.assertEqual(code, 2); self.assertIn('Fix or move that file, then run `ws start` again.', err)
+
+    def test_a_missing_link_names_a_command_that_takes_an_id(self):
+        self.saved(); (self.repo / '.ws-start.json').unlink()
+        with mock.patch.dict(os.environ, {'WS_ROOT': str(self.root)}):
+            said = self.here('brief')[1]; self.assertIn('name a task by its ID, for example `ws resume <ID>`', said)
+            code, out, err = self.here('resume', 'T-1')
+        self.assertEqual(code, 0, err); self.assertIn('Write the test', out)
+
+
+class SmallOnesTests(Base):
+    def test_commands_stand_between_backticks(self):
+        code, _, err = ws('--workspace-root', str(self.root), 'digest', str(self.root / 'nothing.log'))
+        self.assertEqual(code, 2); self.assertIn('Next: check that it exists and that you may read it', err); self.assertNotIn('then run ws doctor', err)
+        core.claim(self.root, 'T-1', 'anna'); code, _, err = ws('--workspace-root', str(self.root), 'task', 'next')
+        self.assertEqual(code, 2); self.assertIn('`ws task list` shows claims and dependencies', err)
+
+
+if __name__ == '__main__':
+    unittest.main()

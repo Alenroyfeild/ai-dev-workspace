@@ -971,7 +971,7 @@ def _bom_run(like):
 def _json(text, name):
     try: return core.json_loads(text)
     except core.JsonTooDeep: raise core.WsError(_too_deep(name)) from None
-    except ValueError as exc: raise core.WsError(f'Repo setup stopped; nothing was changed. {name} is not valid JSON ({exc}); JSON comments are not supported. Fix or move that file, then run ws start again.') from None
+    except ValueError as exc: raise core.WsError(f'Repo setup stopped; nothing was changed. {name} is not valid JSON ({exc}); JSON comments are not supported. Fix or move that file, then run `ws start` again.') from None
 
 
 def memory_instructions(where, command, at_start=True):
@@ -1187,7 +1187,7 @@ def render(repo, root, clients, prior, plugin=False, recorded=()):
         data = _json(desired[name] if name in desired else prior(name) or b'{}', name)
         if not isinstance(data, dict) or not isinstance(data.get(key, {}), dict): raise core.WsError('Invalid MCP settings: ' + name)
         servers = data.setdefault(key, {})
-        if 'ai-dev-workspace' in servers: raise core.WsError('Existing workspace MCP entry in ' + name + '; review it before ws start.')
+        if 'ai-dev-workspace' in servers: raise core.WsError(f'{name} already has an `ai-dev-workspace` entry that this setup did not write; nothing was changed. Next: if it is from an earlier setup, remove that entry, then run `ws start` again.')
         servers['ai-dev-workspace'] = core.mcp_command(root); desired[name] = _dump_json(data, desired[name] if name in desired else prior(name))
     if (Path(root) / 'workspace.json').is_file() and codex_rules.wanted(hook_packs(root), clients):  # Codex enforces these itself; the guard hook stays the full check
         previous = prior(codex_rules.NAME) or b''
@@ -1489,7 +1489,7 @@ def _claude_skips_agents(repo, local):
 def _backup(root, name, data, outside=False):
     """Keep bytes ws can no longer restore in a private backup, beside the workspace when `outside`; returns the file."""
     folder = root.parent / (root.name + '-kept-files') if outside else root / '.ws/backups'
-    if any(core.is_link(p) for p in ((folder,) if outside else (folder.parent, folder))): raise core.WsError('Start refuses symlinked backups; replace the link, then run ws start again.')
+    if any(core.is_link(p) for p in ((folder,) if outside else (folder.parent, folder))): raise core.WsError('Start refuses symlinked backups; replace the link, then run `ws start` again.')
     target = folder / (core.now().replace(':', '').replace('+', '-') + '-' + core.uuid.uuid4().hex[:6]) / name
     core.atomic_write(core.long_path(target), data)
     return target
@@ -1541,7 +1541,7 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
     for name in keep:
         if name not in current: print('Kept your edits, not refreshed: ' + str(repo / name), file=sys.stderr)
         if name in RETIRED and path(repo, name).is_file():
-            print(f'{name} stops {RETIRED[name].title()} from reading your AGENTS.md, and ws no longer needs it: move your own lines elsewhere, delete the file, then run ws start again.', file=sys.stderr)
+            print(f'{name} stops {RETIRED[name].title()} from reading your AGENTS.md, and ws no longer needs it: move your own lines elsewhere, delete the file, then run `ws start` again.', file=sys.stderr)
     quiet = bool(lines)
     if changes or gone:
         print('Refresh repo setup for this ai-dev-workspace version (saved memory is kept):', file=sys.stderr)
@@ -1648,7 +1648,7 @@ def _tracked_refusal(tracked, clients, workspace, memory_dir, no_import):
     if rest and all(needs.values()):
         return (message + f' Next: to set up without {" and ".join(c.title() for c in clients if c in blocked)}, run:\n  '
                 + _rerun(rest, workspace, memory_dir, no_import))
-    return message + ' Next: ws does not edit files that are in Git; untrack them (only if your team agrees), then run ws start again.'
+    return message + ' Next: ws does not edit files that are in Git; untrack them (only if your team agrees), then run `ws start` again.'
 
 
 def workspace_path(candidate):
@@ -1777,7 +1777,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
     if why := core.unclear_tree('so nothing was set up or removed'): raise core.WsError(why)
     try: result = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, encoding='utf-8', errors='replace', timeout=10)
     except (OSError, subprocess.SubprocessError) as exc: raise core.WsError('Cannot inspect this Git repo; check git and retry ws start: ' + str(exc))
-    if result.returncode: raise core.WsError('Run ws start inside a git code repository.')
+    if result.returncode: raise core.WsError('This folder is in no Git repository. Go to your project folder and run `ws start` there; for a new project run `git init` first.')
     repo = Path(result.stdout.strip()).resolve(); current = setup.branch(repo)
     if not current and not remove: raise core.WsError('Choose a git branch before ws start; detached HEAD has no task name.')
     if core.LINE_BREAK_RE.search(current) and not remove: raise core.WsError('This branch name has a line break or control character, so ws cannot name its task; rename the branch (git branch -m) and run ws start again.')

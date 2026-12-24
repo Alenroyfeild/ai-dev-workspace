@@ -790,7 +790,7 @@ def read_text(path, roots=None, errors='replace', preserve_newlines=False):
         return text if preserve_newlines else text.replace('\r\n', '\n')  # Default reads recognize Windows frontmatter.
     except (OSError, RuntimeError) as exc:
         if WINDOWS and isinstance(exc, PermissionError): raise
-        raise WsError('File cannot be read safely; check the path, then run ws doctor.')
+        raise WsError('File cannot be read safely. Next: check that it exists and that you may read it; for a file of the workspace, `ws doctor` says more.')
 
 
 def pack_manifest(name):
@@ -1694,7 +1694,7 @@ def task_path(root, task_id):
 def existing_task_path(root, task_id):
     path = task_path(root, task_id)
     if not path.is_file():
-        raise WsError(f'No task {task_id}. Create it with `ws task new {task_id} "<title>"`.')
+        raise no_task(task_id)
     return path
 
 
@@ -1880,7 +1880,7 @@ def _cycle_through(graph, start):
 def task_depend(root, task_id, other):
     for ref in (task_id, other):
         if not task_path(root, ref).is_file():
-            raise WsError(f'No task {ref}. Create it with `ws task new {ref} "<title>"`.')
+            raise no_task(ref)
     if task_id == other:
         raise WsError(f'{task_id} cannot depend on itself; remove it from --depends-on.')
     with lock(root):
@@ -2125,7 +2125,7 @@ def task_split_log(root, task_id, dry_run=False, worker=None, token=None):
         if not dry_run:
             worker, token = _claim_defaults(root, task_id, worker, token)
             if meta.get('claimed_by') and (worker != meta['claimed_by'] or token != meta.get('claim_token')):
-                raise WsError(f'{task_id} is claimed by {meta["claimed_by"]}; pass its worker and token.')
+                raise claimed_by_other(task_id, meta)
         log = task_log_path(root, task_id)
         link = f'[[Tasks/logs/{task_id}.log]]'
         record, chunk, names = _split_plan(text, task_id, link)
@@ -2154,14 +2154,14 @@ def task_find(root, ref):
 def existing_task_path(root, task_id):
     path = task_path(root, task_id)
     if not path.is_file():
-        raise WsError(f'No task {task_id}. Create it with `ws task new {task_id} "<title>"`.')
+        raise no_task(task_id)
     return path
 
 
 def task_read(root, task_id, sections=None):
     path = task_path(root, task_id)
     if not path.is_file():
-        raise WsError(f'No task {task_id}. Create it with `ws task new {task_id} "<title>"`.')
+        raise no_task(task_id)
     text = read_lenient(path)
     bad = {'conflicted': True} if conflicted(text) else {}
     if not sections:
@@ -2225,8 +2225,7 @@ def _claim_locked(root, task_id, worker):
             local = {}
         if local.get('token') and local.get('token') == meta.get('claim_token'):
             return {'task': task_id, 'worker': meta['claimed_by'], 'token': local['token'], 'resumed': True}
-        raise WsError(f'{task_id} is claimed by {meta["claimed_by"]} since {meta.get("claimed_at")}. '
-                      'Release it first (only after checking that session has stopped).')
+        raise claimed_by_other(task_id, meta)
     if meta.get('status') == 'done':
         raise WsError(f'{task_id} is done; reopen it with a checkpoint first.')
     token = uuid.uuid4().hex
@@ -2265,7 +2264,20 @@ def claim_next(root, worker):
             if any(tasks.get(d, {}).get('status') != 'done' for d in _deps(tasks[task_id])):
                 continue
             return _claim_locked(root, task_id, worker)
-        raise WsError('No eligible unclaimed tasks; run ws task list to see claims and dependencies.')
+        raise WsError('No eligible unclaimed tasks; `ws task list` shows claims and dependencies.')
+
+
+def no_task(task_id):
+    return WsError(f'No task {task_id}. See your tasks with `ws task list`, or create it with `ws task new {task_id} "<title>"`.')
+
+
+def claimed_by_other(task_id, meta, first=''):
+    """The refusal for a task that another session holds, with the whole way out: `ws task show` prints the token that `ws release` wants."""
+    owner = meta['claimed_by']; since = f' since {meta["claimed_at"]}' if meta.get('claimed_at') else ''
+    worker = owner if re.fullmatch(r'[\w.@-]+', owner) else command_line([owner])
+    return WsError(f'{first}{task_id} is claimed by {owner}{since}. Ask them to release it (`ws release {task_id}`). '
+                   f'Only if that session has stopped, release it yourself: `ws task show {task_id}` shows its claim_token, then run '
+                   f'`ws release {task_id} --worker {worker} --token <claim_token>` (the release_task tool takes the same worker and token) and `ws claim {task_id}`.')
 
 
 def release(root, task_id, worker=None, token=None):
@@ -2276,7 +2288,8 @@ def release(root, task_id, worker=None, token=None):
         if conflicted(text): raise WsError(conflict_hint(root, task_id))
         meta = parse_meta(text)
         if meta.get('claimed_by') != worker or meta.get('claim_token') != token:
-            raise WsError('Worker/token do not match the claim; nothing changed. Use the worker and token from the claim.')
+            if not meta.get('claimed_by'): raise WsError(f'{task_id} is not claimed by anybody; nothing changed.')
+            raise claimed_by_other(task_id, meta, 'Worker and token do not match the claim; nothing changed. ')
         atomic_write(path, set_meta(text, {'claimed_by': '', 'claim_token': '', 'claimed_at': ''}))
         _local_claim_path(root, task_id).unlink(missing_ok=True)
     return {'task': task_id, 'released': True}
@@ -2338,7 +2351,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
         if conflicted(text): raise WsError(conflict_hint(root, task_id))
         meta = parse_meta(text)
         if meta.get('claimed_by') and (worker != meta['claimed_by'] or token != meta.get('claim_token')):
-            raise WsError(f'{task_id} is claimed by {meta["claimed_by"]}; pass its worker and token.')
+            raise claimed_by_other(task_id, meta)
         refuse_private_notes(next_action, notes, f'{text}\n{own_lines}')
         if expected_sha is not None and not str(expected_sha).strip():
             raise WsError(f'expected_sha is empty, so the stale-write check cannot run. Pass the current value from `ws task sha {task_id}`, or omit it to save without the check.')
@@ -2544,13 +2557,13 @@ def remember(root, text, task_id=None, replaces=None):
         task_id = claimed_task_id(root, task_id)
         path = task_path(root, task_id)
         if not path.is_file():
-            raise WsError(f'No task {task_id}. Create it with `ws task new {task_id} "<title>"`.')
+            raise no_task(task_id)
         original = read_exact(path)
         if conflicted(original): raise WsError(conflict_hint(root, task_id))
         meta = parse_meta(original)
         worker, token = _claim_defaults(root, task_id, None, None)
         if meta.get('claimed_by') and (worker != meta['claimed_by'] or token != meta.get('claim_token')):
-            raise WsError(f'{task_id} is claimed by {meta["claimed_by"]}; ask them to release it (`ws release {task_id}` or the release_task tool), then claim it (`ws claim {task_id}` or claim_task).')
+            raise claimed_by_other(task_id, meta)
         head, tail = _split_handoff(original)
         old = None
         if replaces and replaces.strip(): head, old = _replace_decision(head, replaces, decision)
@@ -3386,6 +3399,11 @@ UNLISTED = ('This Git repository is not in the workspace {root}, so no task was 
 UNPICKED = 'so no task was picked and nothing was read or saved'
 
 
+def by_id(how=''):
+    """How to name a task: in the words of the caller, or with a command that takes an ID (`ws brief` takes none)."""
+    return f' ({how})' if how else ', for example `ws resume <ID>`'
+
+
 def _listed_around(root, folder):
     """The nearest listed checkout that the repository in this folder lies in; None when it lies in none."""
     try: listed = [repo_path(root, r).resolve() for r in config(root).get('repos', [])]
@@ -3439,7 +3457,7 @@ def unlisted_hint(root, how=''):
     found = _unproven(root)
     if not found: return ''
     kind, folder = found
-    named = f'name a task by its ID{how and f" ({how})"}'
+    named = f'name a task by its ID{by_id(how)}'
     if kind == 'missing':
         return (f'The link from {folder} to the workspace {root} is missing (for example a new clone), {UNPICKED}. '
                 f'Run `ws start` in {folder} to connect it again, or {named}.')
@@ -3450,15 +3468,15 @@ def unlisted_hint(root, how=''):
     if kind == 'detached':
         ids = ', '.join(_claimed_of_repository(root, folder)[:5]) or 'none'
         return (f'HEAD is detached in {folder}, {UNPICKED}. Claimed tasks of this repository: {ids}. '
-                f'Create a branch here (`git switch -c <name>`) and run `ws start`, or {named}: `ws resume <ID>`.')
+                f'Create a branch here (`git switch -c <name>`) and run `ws start`, or {named}.')
     if hint := unread_hint(root, how): return hint  # a task is saved for this very folder: `ws start` here is not the way out
     if not _git_accepts(folder):
         return f'Git does not accept the `.git` in {folder} as a repository, {UNPICKED}. `git -C {shlex.quote(str(folder))} status` says why; or {named}.'
     start = '`unset WS_ROOT`, then `ws start`' if os.environ.get('WS_ROOT') else '`ws start`'
     if outer := _listed_around(root, folder):
         return (f'This folder belongs to a Git repository of its own inside {outer}, {UNPICKED}. To work here, run {start}. '
-                f'To use a task of {outer}, name it{how and f" ({how})"}.')
-    return UNLISTED.format(root=root, start=start, how=how and f' ({how})')
+                f'To use a task of {outer}, name it{by_id(how)}.')
+    return UNLISTED.format(root=root, start=start, how=by_id(how))
 
 
 def _several_claims(root):
@@ -3659,7 +3677,7 @@ def unread_hint(root, how=''):
     folder = next((folder for _, folder in unsure if folder), None)
     if not folder: return ''
     ids = ', '.join(task for task, at in unsure if at == folder)
-    named = f'name a task by its ID{how and f" ({how})"}'
+    named = f'name a task by its ID{by_id(how)}'
     start = f'Task {ids} is saved for {folder}, but '
     if not folder.exists():
         return f'{start}that folder is gone, {UNPICKED}. If you moved it, run `ws start` in its new place, or {named}.'
@@ -4668,7 +4686,7 @@ def task_criteria(root, task_id, action='list', value='', evidence=''):
         meta = parse_meta(text)
         worker, token = _claim_defaults(root, task_id, None, None)
         if meta.get('claimed_by') and (worker != meta['claimed_by'] or token != meta.get('claim_token')):
-            raise WsError(f'{task_id} is claimed by {meta["claimed_by"]}; ask them to release it (`ws release {task_id}` or the release_task tool), then claim it (`ws claim {task_id}` or claim_task).')
+            raise claimed_by_other(task_id, meta)
         all_lines = section(text, 'Acceptance criteria').splitlines()  # prose the user wrote here is kept as it is
         slots = [i for i, l in enumerate(all_lines) if CRITERION_RE.match(l)]
         lines = [all_lines[i] for i in slots]
@@ -5966,7 +5984,7 @@ def repeat_guard(root):
 
 def _need_task(root, task_id):
     if not task_path(root, task_id).is_file():
-        raise WsError(f'No task {task_id}. Create it with `ws task new {task_id} "<title>"`.')
+        raise no_task(task_id)
 
 
 def trace(root, task_id):

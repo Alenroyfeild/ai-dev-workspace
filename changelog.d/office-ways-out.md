@@ -1,0 +1,1 @@
+Fixed: The way out that a message names now works when it is followed word for word: a task that a stopped session still holds (the message names the token and the three commands), a damaged `.ws-start.json` without a backup, a leftover MCP entry, a mistyped task ID (`ws task list` comes first), and "name a task by its ID" (with a command that takes an ID).
