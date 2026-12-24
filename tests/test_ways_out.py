@@ -96,7 +96,7 @@ class SetupTests(unittest.TestCase):
         self.assertEqual(code, 2); self.assertIn('.ws-start.json is damaged. Next: restore it from a backup; your notes are not in this file', err)
         self.assertIn('Without a backup: move it away', err); self.assertIn('`ai-dev-workspace` entry', err); self.assertIn('`ws start`', err)
         code, _, again = self.start('--yes', '--no-import', '--assistants', 'claude')
-        self.assertEqual((code, again.splitlines()[-1]), (2, err.splitlines()[-1]))  # `ws start` names the same way, not `--help`
+        self.assertEqual((code, again.splitlines()[-1]), (2, err.splitlines()[-1].replace(os.sep, '/')))  # `ws start` names the same way, not `--help`; its test helper turns the slashes round
         record.rename(self.home / 'away.json')
         code, _, err = self.start('--yes', '--no-import', '--assistants', 'claude')  # the entry is still there: said, with what to do
         self.assertEqual(code, 2); self.assertIn('.mcp.json already has an `ai-dev-workspace` entry', err); self.assertIn('remove that entry, then run `ws start` again', err); self.assertNotIn('--help', err)

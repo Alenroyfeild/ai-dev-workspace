@@ -149,7 +149,8 @@ class FullBriefTests(Base):
                 text = self.save(step=step)
                 self.assertIn('Next action: ' + step, text)  # whole, also when the command no longer repeats it
                 self.assertEqual(text.count(step), 2 if size == 8 else 1)
-                self.assertIn('To save your place: ws checkpoint T-1 --status in_progress --next ' + (f"'{step}'" if size == 8 else '"<exact next step>"'), text)
+                command = 'To save your place: ws checkpoint T-1 --status in_progress --next '; ready = (f"{command}'{step}'\n", f'{command}"{step}"\n')  # Windows has double quotes
+                self.assertTrue(any(line in text for line in (ready if size == 8 else [command + '"<exact next step>"\n'])), text)
                 self.assertIn(step, resume.build(self.root, 'T-1').split('To save your place: ')[1])  # `ws resume` keeps the ready command
 
     def test_a_failed_check_stands_there_once_and_other_evidence_stays(self):
