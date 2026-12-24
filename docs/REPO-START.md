@@ -18,7 +18,8 @@ exists. ws changes nothing in that repository.
 Claude gets .claude/rules/ai-dev-workspace.md, settings.local.json and a project
 .mcp.json; Codex gets project hooks. Git's local info/exclude keeps all repo
 additions private. If you delete or replace `.git` later, that file goes with it: run
-`ws start` again before your next `git add`.
+`ws start` again before your next `git add`. If another project begins in the same folder,
+run `ws start --undo`, then `ws start`: it shows the command for notes of its own.
 Setup stops if a target file is tracked or is a symlink, with two
 exceptions. A tracked .mcp.json, .cursor/mcp.json, .vscode/mcp.json or
 .agents/mcp_config.json stays as it is and is left out, with a message: that assistant

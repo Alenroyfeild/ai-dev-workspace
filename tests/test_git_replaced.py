@@ -301,6 +301,46 @@ class GitReplacedTests(Setup):
         self.assertEqual((code, own.read_bytes().count(b'# ws:start:')), (0, 1), out + err)
         self.assertEqual(self.run_ws('start', '--undo', '--yes')[0], 0)
 
+    ANOTHER = 'This repository has none of the commits that your notes name. If it is another project, run `ws start --undo`, then `ws start`'
+
+    def saved_notes(self):
+        self.assertEqual(self.start('--assistants', 'claude')[0], 0)
+        for args in (('remember', 'Prices are cents'), ('checkpoint', '--status', 'in_progress', '--next', 'Add the price test')):
+            code, out, err = self.run_ws(*args); self.assertEqual(code, 0, out + err)
+
+    def test_a_new_history_is_named_when_the_notes_know_none_of_its_commits(self):
+        """Another project in the same folder, or the same one published with a fresh history: ws cannot tell, so it says what it sees and leads to both ways."""
+        self.saved_notes(); self.drop_git()
+        seeded_repo(self.repo, 'feature/synthetic', {'other.py': 'x = 1\n'})
+        code, out, err = self.start()
+        self.assertEqual((code, self.open_files()), (0, []), out + err)
+        self.assertEqual(sum(self.ANOTHER in line for line in err.splitlines()), 1, err)
+        self.assertIn('Prices are cents', self.run_ws('brief')[1])  # a line, no stop
+        self.assertNotIn(self.ANOTHER, ''.join(map(str, self.start())))
+        self.assertEqual(self.run_ws('start', '--undo', '--yes')[0], 0)
+        code, out, err = self.start('--assistants', 'claude')
+        self.assertEqual(code, 2, out + err)
+        self.assertIn('for a new project, run', err); self.assertIn('if it is the same project', err)
+
+    def test_no_word_about_it_while_a_commit_is_there_or_nobody_can_know(self):
+        self.saved_notes()
+        for what, args in (('the same history', ()), ('a shallow clone, whose earlier commits Git does not know', ('--depth', '1'))):
+            with self.subTest(what):
+                self.git('commit', '-q', '--allow-empty', '-m', 'later')
+                clone = self.home / f'clone{len(args)}'; self.git('clone', '-q', *args, self.repo.as_uri(), str(clone))
+                self.drop_git(); (clone / '.git').rename(self.repo / '.git')
+                code, out, err = self.start()
+                self.assertEqual((code, self.open_files()), (0, []), out + err)
+                self.assertIn('Git no longer hides', err); self.assertNotIn(self.ANOTHER, err)
+
+    def test_notes_that_name_no_commit_say_nothing_about_another_project(self):
+        self.drop_git(); self.git('init', '-q', '-b', 'feature/synthetic')  # saved before the first commit
+        self.saved_notes(); self.drop_git()
+        seeded_repo(self.repo, 'feature/synthetic', {'other.py': 'x = 1\n'})
+        code, out, err = self.start()
+        self.assertEqual(code, 0, out + err)
+        self.assertIn('Git no longer hides', err); self.assertNotIn(self.ANOTHER, err)
+
     @unittest.skipIf(os.name == 'nt' or not hasattr(os, 'geteuid') or os.geteuid() == 0, 'needs a folder this user cannot write')
     def test_a_read_only_info_folder_ends_with_a_message(self):
         self.replace_git()

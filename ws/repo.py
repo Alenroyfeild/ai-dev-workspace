@@ -228,11 +228,13 @@ def open_to_git(root):
     return [str(p) for p in core.read_roots(root)[1:] if (p / LINK).is_file() and core._git_at(p, 'rev-parse', '--show-prefix') == [''] and _block_gone(p)]  # [''] = the top of a repository
 
 
-def hide_again(repo, state, yes, dry_run):
+def hide_again(repo, root, state, yes, dry_run):
     """Put the block back when `.git` was replaced or lies elsewhere; one that somebody changed stays as it is. False: the answer was no."""
     if state.get('complete') is False or not _block_gone(repo, state): return True
     exclude = own_exclude(repo)
     print(f'Git no longer hides the setup files of ws here, as after a new `git init`. Their lines go back into {exclude}.', file=sys.stderr)
+    if _earlier_notes(root, repo)[1] is False and core._git_at(repo, 'rev-parse', '--is-shallow-repository') == ['false']:  # a fresh history of the same project looks alike
+        print('This repository has none of the commits that your notes name. If it is another project, run `ws start --undo`, then `ws start`: it shows the command for notes of its own.', file=sys.stderr)
     agreed = confirm(yes, dry_run); state['exclude'] = str(exclude)
     if not agreed: return dry_run
     with core.lock(Path(state['workspace'])):
@@ -1955,7 +1957,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
             if not listed or state.get('complete') is False or not _block_gone(repo, state):  # else only the lines are missing, see below
                 if not rehome(repo, root, state, yes, dry_run, (selected, memory_dir, no_import)): return None
                 state = load(repo)
-        if not hide_again(repo, state, yes, dry_run): return None
+        if not hide_again(repo, root, state, yes, dry_run): return None
         if not dry_run: clear_temporary(repo, FILES, 60)
         previous_clients = state.get('assistants', ['claude', 'codex'])
         if state.get('complete') is False and not core._vtuple(state.get('kit_version') or '0.0.0') > core._vtuple(core.kit_meta()['version']):
