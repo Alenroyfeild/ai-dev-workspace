@@ -2483,8 +2483,8 @@ def _with_dead_ends(saved, note, name):
     return '\n'.join([*kept, *new, *last]).strip()
 
 
-def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=None, token=None, notes=None, *, own_lines='', notes_only=False):
-    """Save status, next action and notes. `notes_only` is `ws check` without a saved next step: the same checks and the same
+def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=None, token=None, notes=None, *, own_lines='', notes_only=False, step_given=True):
+    """Save status, next action and notes. `step_given` is False when the caller only passes on the saved step. `notes_only` is `ws check` without a saved next step: the same checks and the same
     lock, but only the notes change. It is no checkpoint, so status, next action and the checkpoint fields stay as they are."""
     status = status_aliases(root).get(status.strip().lower(), status.strip().lower())
     if status not in STATUSES and not notes_only:
@@ -2523,6 +2523,8 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
         text = set_meta(text, {'updated': values['updated']} if notes_only else values)
         step = section(text, 'Next action')  # the same step: the record keeps it with its private words, which the caller never had
         if not notes_only and not (PRIVATE_TAG_RE.search(step) and plain_text(step).split() == next_action.split()): text = _put_section(text, 'Next action', next_action)
+        if step_given and next_action.strip() and not notes_only:  # a check moves checkpoint_at, so the step has a time of its own
+            text = set_meta(text, {'next_at': values['updated'], 'next_mark': _step_mark(section(text, 'Next action'))})
         for name, body in (notes or {}).items():
             if name not in NOTE_SECTIONS:
                 raise WsError(f'Unknown section {name}; use one of the valid note sections as a key in notes (CLI: --note "<section>=text"). Valid note sections: {", ".join(NOTE_SECTIONS)}.')
@@ -4256,7 +4258,7 @@ def _memory_check(root, task_id, meta, next_action, handoff=''):
 
 
 _CHECK_EVIDENCE_RE = re.compile(
-    r'^- Check (?P<kind>passed|failed) \(exit (?P<code>-?\d+)\): (?P<cmd>.+) at (?P<sha>no repo|no-git|[0-9a-f]{7,64}) on \S+'
+    r'^- Check (?P<kind>passed|failed) \(exit (?P<code>-?\d+)\): (?P<cmd>.+) at (?P<sha>no repo|no-git|[0-9a-f]{7,64}) on (?P<at>\S+)'
     r'(?: \[(?:(?P<format>tree|files-v1) (?P<tree>changed|[0-9a-f]{40,64}) checkout (?P<co>[0-9a-f]{12})|(?P<unrec>files-v1 unrecorded))\])?(?: \(full output: [^()]+\))?$')
 
 
@@ -4870,6 +4872,36 @@ def _step_shown(value):
     """The next step as a brief shows it, so that no room is held for words that are left out."""
     line = f'Next action: {value}'
     return _clip_chars(line, STEP_CHARS).removeprefix('Next action: ') if len(line) > STEP_CHARS else value
+
+
+STEP_BEHIND_MINUTES = 10  # less is the same stretch of work
+
+
+def _step_mark(step):
+    """Ties `next_at` to its step: an older version saves a new step and leaves the unknown fields as they are."""
+    return digest_text(' '.join(step.split()))[:12]
+
+
+def _step_behind(meta, step, evidence):
+    """'Next action saved 2 h before the newest decision.', or the last passed check. A fact, no judgement: the step can still be right.
+    '' when the time of this step is not known."""
+    if meta.get('next_mark') != _step_mark(step): return ''
+    passed = [run['at'] for run in map(_CHECK_EVIDENCE_RE.match, map(str.strip, evidence.splitlines())) if run and run['kind'] == 'passed']
+    stamps = {'the newest decision': meta.get('remembered_at'), 'the last passed check': passed[-1].replace('Z', '+00:00') if passed else ''}
+    times = {what: at for what, stamp in stamps.items() if (at := _last_save({'at': stamp}, ('at',)))}
+    saved = _last_save(meta, ('next_at',))
+    if not saved or not times: return ''
+    what = max(times, key=times.get); minutes = int((times[what] - saved).total_seconds() // 60)
+    if minutes < STEP_BEHIND_MINUTES: return ''
+    return f"Next action saved {f'{minutes} min' if minutes < 60 else f'{minutes // 60} h' if minutes < 48 * 60 else f'{minutes // 1440} days'} before {what}."
+
+
+def _place_step_behind(text, line, room):
+    """Under the next step, in room the finished brief left over: it never costs another line."""
+    from . import answers
+    lines = text.split('\n'); at = next((n for n, shown in enumerate(lines, 1) if shown.startswith('Next action: ')), 0)
+    if line and at and len(f'{text} {line}'.split()) <= room and len(text) + len(line) + 1 < answers.LIMIT: lines.insert(at, line)
+    return '\n'.join(lines)
 
 
 DONE_WHEN_WORDS, DONE_WHEN_CHARS = 6, 30  # `Done when: 3 of 12 open.`
@@ -5521,7 +5553,8 @@ def _brief_once(root, task_id=None, hint=False, state=None):
         left = answers.LIMIT - DONE_WHEN_CHARS - len(note) - len(split_hint) - 3 - held
         while len(text := build(words)) > left and words > 60: words -= 5
         return text
-    finished = lambda *parts: _place_done_when('\n'.join(filter(None, parts)), fields, most - 1)
+    behind = _step_behind(meta, next_action, sections['Evidence'])
+    finished = lambda *parts: _place_step_behind(_place_done_when('\n'.join(filter(None, parts)), fields, most - 1), behind, most - 1)
     saved = [' '.join(explicit[start:end].split()) for number, start, end in _handoff_entries(explicit) if number and explicit.startswith('Decision: ', start)]
     def decisions_whole(text): return sum(line in ' '.join(text.split()) for line in saved)
     items, body, shown_safe = [], _handoff_body(record['text']), '\n'.join(safe.splitlines())

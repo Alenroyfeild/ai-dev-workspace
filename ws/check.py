@@ -469,7 +469,7 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
             else: status = 'in_progress'
             try:
                 saved = core.checkpoint(root, task_id, status, next_action, after['sha'] if expected_sha is None else expected_sha, worker, token,
-                                        note_values, own_lines=f"{own_lines}\n{note_values['Evidence']}\n{next_action}", notes_only=result_only)
+                                        note_values, own_lines=f"{own_lines}\n{note_values['Evidence']}\n{next_action}", notes_only=result_only, step_given=given)
                 break
             except core.TaskChanged:  # another save came between this reading and this save: read again, so that neither is lost
                 if expected_sha is not None or time.monotonic() >= end: raise
