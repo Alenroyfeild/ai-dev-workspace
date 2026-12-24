@@ -77,4 +77,4 @@ class OlderDecisionsTests(Base):
         path.write_text(text.replace(first, block + first, 1), encoding='utf-8')
         brief = core.brief(self.root, 'T-1')
         self.assertIn('[2] Decision: Keep number 0 as it is in the list of the export and tell nobody about it.', brief)
-        self.assertRegex(brief, r'(?m)^\[1\] 2026-12-17 always run the slow tests twice before the…$')
+        self.assertRegex(brief, r'(?m)^\[1\] 2026-12-17 unverified: always run the slow tests twice before…$')

@@ -51,6 +51,21 @@ class CapturedSessionsShownTests(Base):
         self.session('You must read the readme first.', CENTS); self.long_handoff(); self.session('Only look at the tests.', KEYS); text = self.brief()
         self.assertIn(CENTS, text); self.assertIn(KEYS, text); self.assertNotIn('read the readme', text)
 
+    def test_every_sentence_of_a_session_says_unverified_in_the_list(self):
+        for said in ('Somebody counts as late only after 30 days.', 'Only members from Bonn are in the list.', 'Never send the mails from this script.'):
+            with self.subTest(said):  # the first one was replaced by the saved decision, the others are harmless
+                self.tearDown(); self.setUp(); self.session(said); self.session(KEYS); core.remember(self.root, 'Somebody counts as late only after 45 days without payment', 'T-1'); self.long_handoff(); text = self.brief()
+                shown = said if len(said.split()) < 8 else ' '.join(said.split()[:7]) + '…'
+                self.assertEqual([line[4:] for line in text.splitlines() if said[:20] in line and 'Decision:' not in line], [f'{core.now()[:10]} unverified: ' + shown])
+                self.assertRegex(text, r'(?m)^\[\d\] (\d{4}-\d\d-\d\d )?Decision: Somebody counts as late only after 45 days without payment$')
+
+    def test_a_sentence_that_is_no_decision_stays_short_in_the_list(self):  # eight words with the mark: the room belongs to what somebody saved
+        self.session('Only look at ' + ' '.join(f'file{n}' for n in range(30)) + '.'); self.long_handoff()
+        self.assertRegex(self.brief(), r'(?m)^\[\d\] \d{4}-\d\d-\d\d unverified: Only look at file0 file1 file2 file3…$')
+
+    def test_a_session_without_a_sentence_of_the_person_has_no_line_in_the_list(self):
+        self.session('Go on.'); self.long_handoff(); self.assertNotIn('unverified:', self.brief())
+
     def test_wishes_of_an_earlier_session_do_not_fill_the_brief(self):
         self.session('You must read the readme first.'); self.session(KEYS); text = self.brief()
         self.assertNotIn('read the readme', text); self.assertNotIn('Captured in earlier sessions', text)

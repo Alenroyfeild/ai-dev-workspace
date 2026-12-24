@@ -5265,12 +5265,12 @@ def _brief_once(root, task_id=None, hint=False, state=None):
                 text = '\n'.join(filter(None, [note, base, *lines, *more, split_hint]))
                 return len(text.split()) <= total + reserved and len(text) + DONE_WHEN_CHARS < answers.LIMIT
             for number, item in candidates:
-                date = re.search(r'\b\d{4}-\d{2}-\d{2}\b', item); quoted = (number, item) not in explicit_items; value = item
-                if quoted:  # a captured session: its decisions, else the first other thing that the person said
+                date = re.search(r'\b\d{4}-\d{2}-\d{2}\b', item); quoted = (number, item) not in explicit_items; value = item.strip(' \t\r\n-')
+                if quoted:  # a captured session: its decisions, else the first other thing that the person said; both say that nobody saved them
                     block = next(iter(re.findall(capture_pattern, item.replace('\r\n', '\n'), re.S)), '')
                     at = next((n for n in range(len(told) - 1, -1, -1) if told[n][0] == block), None); kept = told.pop(at)[1] if at is not None else []
-                    value = 'unverified: ' + ' '.join(kept) if kept else next((c for c in _captured_clauses(block)[0] if not _is_captured_decision_clause(c)), '')
-                value = value.strip(' \t\r\n-')
+                    said = (' '.join(kept) or next((c for c in _captured_clauses(block)[0] if not _is_captured_decision_clause(c)), '')).strip(' \t\r\n-')
+                    value = said and 'unverified: ' + said
                 clause = re.split(r'(?<=[.!?])\s+|\n', value, maxsplit=1)[0]
                 words = redact(strip_private(clause)).split()
                 if not words: continue
@@ -5279,7 +5279,7 @@ def _brief_once(root, task_id=None, hint=False, state=None):
                 start = lambda count, head=head, words=words, full=full: head + ' '.join(words[:count]) + ('…' if len(full) > len(words[:count]) else '')
                 line = next((l for l in map(start, range(min(8, len(words)), 0, -1)) if fits([*index, l], pointer)), '')  # with the pointer, which may be needed
                 if not line: break
-                index.append(line); whole.append(head + ' '.join(full) if not quoted or value.startswith('unverified: ') else line)  # other captured text stays short
+                index.append(line); whole.append(head + ' '.join(full) if not quoted or kept else line)  # other captured text stays short
             omitted = len(items) - len(index) - int(latest is not None)
             # Room that is left finishes cut items, the shortest missing part first; then the newest one still cut gets the rest.
             if not omitted and fits(whole): index = whole
