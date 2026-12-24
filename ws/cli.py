@@ -484,6 +484,13 @@ class _CleanStream:
     def __getattr__(self, name): return getattr(self._stream, name)
 
 
+def _notes(given):
+    """The texts of `--note SECTION=TEXT` by section; of two for the same section the second goes below the first."""
+    notes = {}
+    for name, text in (note.split('=', 1) for note in given): notes[name] = f'{notes[name]}\n{text}' if name in notes else text
+    return notes
+
+
 def main(argv=None):
     stderr = sys.stderr
     if stderr is not None: sys.stderr = _CleanStream(stderr)  # fd 2 closed: sys.stderr is None and print() skips it
@@ -987,9 +994,9 @@ def _main(argv=None):
             from . import resume
             message, summary = core.brief_and_summary(root, task_id, hint=True)
             return resume.brief_with_commands(root, message), summary
-        def say_left_out(task_id, *saved):
+        def say_left_out(task_id, *saved, typed=None):
             from . import resume
-            if said := resume.left_out(root, task_id, saved): print(said, file=sys.stderr)
+            if said := resume.left_out(root, task_id, saved, typed): print(said, file=sys.stderr)
         @core.contextlib.contextmanager
         def saved_locally():  # the record is already saved; say so when sharing it cannot go ahead
             try: yield
@@ -1386,7 +1393,7 @@ def _main(argv=None):
             if command[:1] == ['--']: command = command[1:]
             if (bad := [n for n in a.note if '=' not in n]):
                 raise core.WsError(f'--note needs SECTION=TEXT; got "{bad[0]}".')
-            notes = dict(n.split('=', 1) for n in a.note)
+            notes = _notes(a.note)
             if command:
                 if a.status is not None: raise core.WsError('With a command, status comes from its exit code; omit `--status`.')
                 from . import check as check_command
@@ -1397,7 +1404,7 @@ def _main(argv=None):
         elif a.cmd == 'checkpoint':
             if (bad := [n for n in a.note if '=' not in n]):
                 raise core.WsError(f'--note needs SECTION=TEXT, e.g. --note "Handoff=Decision: use Postgres"; got "{bad[0]}".')
-            notes = dict(n.split('=', 1) for n in a.note)
+            notes = _notes(a.note)
             result = core.checkpoint(root, a.id, a.status, a.next, a.expected_sha, a.worker, a.token, notes)
             out({k: v for k, v in result.items() if k != 'sha'} if human() else result)  # `ws task sha` prints it for a person
             if not a.id and (note := core.other_task_note(root, result['task'], 'ws checkpoint {id} --status in_progress --next "<exact next step>"')): print(note, file=sys.stderr)
@@ -1410,7 +1417,7 @@ def _main(argv=None):
             said += f" (replaced: {result['replaced']})" if 'replaced' in result else ' (nothing changed)' if 'already_saved' in result else ''
             out(said if human() else result)
             if not a.task and (note := core.other_task_note(root, result['task'], 'ws remember "<decision>" --task {id}')): print(note, file=sys.stderr)
-            if 'already_saved' not in result: say_left_out(result['task'], result['remembered'])
+            if 'already_saved' not in result: say_left_out(result['task'], result['remembered'], typed=[a.text])
             if a.team:
                 from . import sharing
                 with saved_locally(): share_gate(sharing.standalone(root, 'decision', a.text))

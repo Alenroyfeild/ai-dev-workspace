@@ -333,24 +333,32 @@ def build(root, task_id=None, *, notices=None, mcp=False, state=None):
     return output
 
 
-def left_out(root, task_id, saved):
-    """After a save: the sentence for the user when the brief that now results does not hold the `saved` texts whole, with the command
-    that does; '' when it does. Never an error, the save is done. The line about the last check is only as long as the real one."""
+def left_out(root, task_id, saved, typed=None):
+    """After a save: the sentence for the user when the record does not hold all that was typed, or the brief that now results not the
+    `saved` texts whole, with the command that shows them; '' when they do. Never an error, the save is done. The line about the last
+    check is only as long as the real one."""
     flat = lambda text: ' '.join(re.sub(r'(?m)^(\s*(?:[-*] )?)> ', r'\1', text).split())
     try:
         parts = [flat(part) for text in saved for part in core._list_items(core.plain_text(core.redact(core.strip_private(text or ''))))]
         parts = [part for part in parts if part.lower().rstrip('.') not in ('', 'none', 'none yet')]
-        if not parts: return ''
-        safe = core.strip_private(core.task_read(root, task_id)['text'])
+        typed = [text or '' for text in (saved if typed is None else typed)]; open_text = [core.strip_private(text) for text in typed]
+        gone = [said for said, before, after in (('left out as private', typed, open_text), ('hidden as a possible secret', open_text, map(core.redact, open_text)))
+                if list(map(flat, before)) != list(map(flat, after))]
+        cut = f"Saved, but a part was {' and a part was '.join(gone)}." if gone else ''
+        alone = f'{cut} Run `ws task show {shlex.quote(task_id)}` to see what is saved.' if cut else ''
+        if not parts: return alone
+        safe = core.strip_private(core.task_read(root, task_id)['text']); record = flat(safe)
+        whole = all(flat(re.sub(r'^\s*[-*]\s+', '', line)).replace('<!--', '&lt;!--') in record for text in saved for line in (text or '').splitlines())
+        lead = cut or ('Saved in full.' if whole else 'Saved.')
         ran = re.findall(r'(?m)^- Check (?:passed|failed) \([^)]*\): (.*?) at \S+ on ', core.section(safe, 'Evidence'))
         state = f'{core.CHECK_INFO} {core._clean_command(ran[-1])} at 0000000, 1 commit and 1 file changed since; not verified now.' if ran else ''
         brief = flat(brief_with_commands(root, core._brief_once(root, task_id, state=state)[0]))
         missing = [part for part in parts if part not in brief]
-        if not missing: return ''
+        if not missing: return alone
         page = flat(build(root, task_id, notices=[], state=state))
     except (core.WsError, OSError, ValueError, subprocess.SubprocessError): return ''
     where = 'ws resume' if all(part in page for part in missing) else f'ws task show {shlex.quote(task_id)}'
-    return f"Saved in full. Some details don't fit in the current brief. Run `{where}` to review them."
+    return f"{lead} Some details don't fit in the current brief. Run `{where}` to review them."
 
 
 def brief_with_commands(root, text):

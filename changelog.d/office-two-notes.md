@@ -1,0 +1,1 @@
+Fixed: Two `--note` for the same section are both saved; before, the first one was lost. "Saved in full." stands only where every word is in the record: when a part was left out as private or hidden as a possible secret, `ws` says that instead, also after `ws remember`.

@@ -2418,11 +2418,18 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
             if name == 'Handoff':
                 warn_if_spaces_look_removed(body)
                 # Decisions saved with `ws remember` outlive Handoff rewrites; editing the file is how to drop one.
-                outside = lambda s: re.sub(r'<!-- ws:captured:.*?<!-- /ws:captured -->', '', s, flags=re.S).splitlines()
-                present = {l.strip() for l in outside(body)}
-                kept = [l for l in outside(section(text, name)) if l.startswith(('Decision: ', 'Replaced ')) and l.strip() not in present]
-                body = '\n'.join(kept + [body.strip()]) if kept else body
-            text = set_section(text, name, plain_text(body, keep_capture=True))
+                # So do their indented lines and reasons, and the blocks from sessions and imports, unless the new text brings them itself.
+                blocks = re.compile(r'<!-- ws:captured:.*?<!-- /ws:captured -->|^### Imported [^\n]*\n.*?<!-- /ws:imported -->', re.S | re.M)
+                outside = lambda s, blocks=blocks: blocks.sub('', s).splitlines()
+                present, saved, kept, keep = {l.strip() for l in outside(body)}, section(text, name), [], False
+                for line in outside(saved):
+                    if line.startswith(('Decision: ', 'Replaced ')): keep = line.strip() not in present
+                    elif line.strip() and not line.startswith((' ', '\t', 'Reason:')): keep = False
+                    if keep and line.strip(): kept.append(line)
+                told = [block for block in blocks.findall(saved) if block.split('\n')[0].strip() not in body]
+                body = '\n\n'.join(filter(None, ['\n'.join(filter(None, [*kept, plain_text(body, keep_capture=True).strip()])), *told]))
+            else: body = plain_text(body, keep_capture=True)
+            text = set_section(text, name, body)
         atomic_write(path, text)
         if not notes_only:
             from . import closed_followup
@@ -4960,7 +4967,9 @@ def _is_counted_decision_clause(clause):
 
 
 def _is_captured_decision_clause(clause):
-    return bool(re.match(r'\s*(?:decision|correction)\s*:|.*\bdecided\b', clause, re.I | re.S) or _CAPTURE_CORRECTION.match(clause))
+    if clause.rstrip().endswith('?'): return False  # a question, whatever it begins with
+    if re.match(r'\s*(?:decision|correction)\s*:', clause, re.I) or _CAPTURE_CORRECTION.match(clause): return True
+    return bool(re.search(r'\bdecided\b', clause, re.I)) and not re.search(r"(?:\bnot|n['’]t|\bnever)\s+(?:\w+\s+)?decided\b", clause, re.I)
 
 
 def _captured_clauses(block):
@@ -5570,8 +5579,8 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
                 text = content if isinstance(content, str) else ''
                 if isinstance(content, list):
                     text = _session_text([item for item in content if isinstance(item, dict) and item.get('type') == 'text'])
-                # Private markers: `#private` / leading `/private` drops the message, <private> blocks are cut.
-                if re.search(r'#private\b', text, re.I) or text.lstrip().lower().startswith('/private'):
+                # Private markers: `#private`, or `/private` at the start of a line, drops the message; <private> blocks are cut.
+                if marked_private(text) or text.lstrip().lower().startswith('/private'):
                     continue
                 if kind == 'assistant':
                     worked |= isinstance(content, list) and any(isinstance(item, dict) and item.get('type') == 'tool_use' for item in content)
@@ -5581,10 +5590,10 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
                     # Session mechanics ("in this session only investigate") are not product decisions;
                     # numbered decisions in one sentence become separate items so none is clipped away.
                     decisions.extend(item for sentence in _split_capture_override_clauses(_constraint_clauses(text))
-                                     if (re.search(r'\b(must|do not|decided|only|always|never)\b|^\s*decision\s*:', sentence, re.I)
+                                     if (re.search(r'\b(must|do not|decided|only|always|never)\b|^\s*decision\s*:(?!.*\?\s*\Z)', sentence, re.I)
                                          or _CAPTURE_CORRECTION.match(sentence)
                                          or followup and re.search(r'^(?:Correction|Actually|Next (?:step|action))\b|\binstead\b', sentence, re.I))
-                                     and not re.search(r'\bsession\b', sentence, re.I)
+                                     and (re.match(r'\s*decision\s*:', sentence, re.I) or not re.search(r'\bsession\b', sentence, re.I))
                                      for item in re.split(r';?\s+(?=\(\d+\)\s)', sentence))
         # Newest assistant message that still has text once private spans are cut. What it says about test results is left out below.
         summary = next(filter(str.strip, (localize_paths(redact(strip_private(text)), root) for text in reversed(summaries))), '')
@@ -5593,7 +5602,7 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
         # it remains an unverified summary, never a user constraint or completed check.
         if (client == 'claude' and source is not None and not closed and recognized
                 and isinstance(last_assistant_message, str) and len(last_assistant_message) <= 16384
-                and not re.search(r'#private\b', last_assistant_message, re.I)
+                and not marked_private(last_assistant_message)
                 and not last_assistant_message.lstrip().lower().startswith('/private')):
             candidate = _captured_step(localize_paths(redact(strip_private(last_assistant_message)), root))
             if candidate: summary = candidate
