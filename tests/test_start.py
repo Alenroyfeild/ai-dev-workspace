@@ -706,7 +706,7 @@ class StartTests(unittest.TestCase):
         first = self.start('--yes')[1]; again = self.start('--yes')[1]
         task = core.task_list(core.find_root())[0]['id']
         recover = f'; if a new session does not mention task {task}, run ws brief here and paste only the lines the assistant needs.'
-        codex = 'trust the folder, type /hooks once, approve the entries, then open a new session'  # two new people opened Codex and nothing had loaded
+        codex = 'trust the folder, type /hooks once, look at the entries and approve only the ones that start ws, then open a new session'  # two new people opened Codex and nothing had loaded
         line = f'Open this repo in Claude as usual and trust local hooks/MCP when asked. In Codex, {codex}{recover}'
         self.assertEqual(task, 'feature-synthetic')
         for output in (first, again):

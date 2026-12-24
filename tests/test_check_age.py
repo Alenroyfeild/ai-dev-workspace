@@ -227,7 +227,7 @@ class CheckAgeTests(Base):
         self.assertIn("the task's branch has changed since", line)
         self.git('branch', '-qD', 'feature/a')
         line = core._check_freshness(self.root, 'A-1', self.evidence('A-1'), ignore_workspace=True)
-        self.assertIn("freshness unknown (the task's branch could not be compared)", line)
+        self.assertIn("cannot tell whether it still matches these files (the task's branch could not be compared)", line)
 
     def test_each_commit_is_read_once_for_a_list(self):
         from ws import check_age

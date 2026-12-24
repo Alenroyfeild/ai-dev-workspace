@@ -55,7 +55,7 @@ class NotesInGitTests(unittest.TestCase):
         self.home_in_git()
         text = self.doctor('--text')
         self.assertTrue(text.startswith('Needs attention: '), text)
-        self.assertIn('inside another Git repository', text.splitlines()[0])
+        self.assertIn('inside another Git repository', text.splitlines()[0]); self.assertIn('its next `git add -A` would take them along', text.splitlines()[0])
         self.assertIn('/.ai-dev-workspace/', text)
         self.assertEqual(json.loads(self.doctor('--json'))['notes_in_git']['line'], '/.ai-dev-workspace/')
         (self.home / '.gitignore').write_text('.ai-dev-workspace\n', encoding='utf-8')  # any ignore rule counts, not only the named line

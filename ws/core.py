@@ -2343,7 +2343,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
         if expected_sha is not None and not str(expected_sha).strip():
             raise WsError(f'expected_sha is empty, so the stale-write check cannot run. Pass the current value from `ws task sha {task_id}`, or omit it to save without the check.')
         if expected_sha and expected_sha != digest_text(text.removeprefix('\ufeff')):  # same text as `ws task sha` shows
-            raise TaskChanged(f'Task changed since you read it; get the current sha with `ws task sha {task_id}` (and re-read what changed) before checkpointing.')
+            raise TaskChanged(f'Your update was not saved: {task_id} changed since you read it. Read it again with `ws task show {task_id}`, get its new sha with `ws task sha {task_id}`, then save again.')
         values = {'status': status, 'updated': now(), 'checkpoint_at': now(), 'checkpoint_count': int(meta.get('checkpoint_count', 0)) + 1}
         nonce = uuid.uuid4().hex if status == 'done' and not notes_only else ''
         if nonce: values['closing_nonce'] = nonce
@@ -4241,7 +4241,7 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False, suggest=Fa
         label = _clean_command(command)
         lead, advice = (CHECK_INFO, 'not verified now') if suggest else (f'{CHECK_FRESH}:', 'rerun before relying on it')
         tail = f"; the {CHECK_FAILED.lower()}: {_clean_command(failed['cmd'])}.{'' if suggest else ' Rerun it.'}" if failed else '.'
-        unknown = lambda why: f'{lead} {label}, freshness unknown ({why}); {advice}{tail}'
+        unknown = lambda why: f'{lead} {label}; cannot tell whether it still matches these files ({why}); {advice}{tail}'
         if repo is None:  # no files to compare with the last pass
             return f"{CHECK_FAILED}: {_clean_command(failed['cmd'])}." if failed else ''
         try:
@@ -4259,10 +4259,10 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False, suggest=Fa
         if not count.isdigit(): return unknown('git could not compare')
         recorded = (last['tree'], last['co']) if last['format'] == 'files-v1' else None
         if last['unrec']:  # scanning today cannot recover the state the check actually tested
-            return f'{lead} {label} at {short}, freshness unknown (the tested files could not be recorded{_check_reason(root, task_id, last.string)}); {advice}{tail}'
+            return f'{lead} {label} at {short}; cannot tell whether it still matches these files (the tested files could not be recorded{_check_reason(root, task_id, last.string)}); {advice}{tail}'
         why = []
         now = tree_fingerprint(root, repo, why=why) if recorded else None
-        unknown = lambda why: f'{lead} {label} at {short}, freshness unknown ({why}); {advice}{tail}'
+        unknown = lambda why: f'{lead} {label} at {short}; cannot tell whether it still matches these files ({why}); {advice}{tail}'
         counts = lambda n, f: (f'{lead} {label} at {short}, {n} commit{"" if n == 1 else "s"} and {len(f)} file{"" if len(f) == 1 else "s"} changed since'
                                f'; {advice}{tail}')
         comparable = bool(recorded and now and recorded[1] == now[1] and recorded[0] != 'changed')
@@ -6705,8 +6705,8 @@ def one_time_copy(prefix=None):
     return prefix.parent.name == 'pipx' and prefix.parent.parent.name in ('.cache', 'Caches')
 
 
-ONE_TIME = ('This ws is a one-time copy from uvx or pipx run. It lies in a cache that is cleared later, and then the hooks would point to nothing. '
-            'Install it first: `uv tool install ai-dev-workspace` or `pipx install ai-dev-workspace`. Then run the same command again.')
+ONE_TIME = ('This is a temporary copy of ws from uvx or pipx run: its folder is cleared later, and then your assistant would not find it. '
+            'Install it first with `uv tool install ai-dev-workspace` or `pipx install ai-dev-workspace`, then run the same command again.')
 
 
 def package_upgrade_command(prefix=None):

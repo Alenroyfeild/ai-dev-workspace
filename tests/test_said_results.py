@@ -75,7 +75,7 @@ class ReminderNamesTheCheckTests(failed.FailedCheckStaysTests):
 
     def test_also_when_only_the_next_step_is_missing(self):
         path = core.task_path(self.root, 'N-1'); self.passes('unit'); path.write_text(core.set_section(path.read_text(encoding='utf-8'), 'Next action', ''), encoding='utf-8')
-        before = self.reminder('ws check -- pytest'); self.assertIn('has no next step', before); self.edit(); self.assertEqual(self.reminder('ws check -- pytest'), before + self.SAID)
+        before = self.reminder('ws check -- pytest'); self.assertIn('has no next step yet', before); self.edit(); self.assertEqual(self.reminder('ws check -- pytest'), before + self.SAID)
 
     def test_nothing_is_added_without_a_check_that_ran_here_and_no_new_reminder_appears(self):
         before = self.reminder(); self.edit(); self.assertEqual(self.reminder(), before)

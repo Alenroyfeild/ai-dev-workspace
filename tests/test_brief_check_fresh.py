@@ -92,8 +92,8 @@ class BriefCheckFreshTests(Base):
         self.setup_task()
         for failure in (subprocess.TimeoutExpired('git', 2), OSError('no git')):
             with mock.patch.object(core, 'git_read', side_effect=failure):
-                self.assertIn('freshness unknown', self.lines()[0])
-                self.assertIn('freshness unknown', resume.build(self.root))
+                self.assertIn('cannot tell whether it still matches these files', self.lines()[0])
+                self.assertIn('cannot tell whether it still matches these files', resume.build(self.root))
 
     def test_resume_shows_line_and_a_full_page_never_drops_it(self):
         repo = self.setup_task()

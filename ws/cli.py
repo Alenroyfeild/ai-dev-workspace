@@ -208,7 +208,7 @@ def doctor_verdict(report):
         return 'Needs attention: repo hooks point to something missing. Next: run ws start again in that repo.'
     if report.get('unwired_hooks'): return 'Needs attention: a repo hook file is not wired (' + report['unwired_hooks'][0]['file'] + '). Next: inspect the local hook file; see the repo guidance below.'
     around = report.get('notes_in_git')
-    if around and not around['tracked']: return f"Needs attention: your private notes lie inside another Git repository ({around['repository']}). Next: add the line {around['line']} to {around['exclude']}."
+    if around and not around['tracked']: return f"Needs attention: your private notes lie inside another Git repository ({around['repository']}), and its next `git add -A` would take them along. Next: add the line {around['line']} to {around['exclude']}."
     if not connected: return 'Needs attention: no assistant connected. Next: run ws start in your repo, or ws connect claude.'
     settings = report.get('claude_settings', {})
     if settings.get('attention') and claude_connected(report):
@@ -397,8 +397,8 @@ def unrecorded_work(root, uses):
     if 'check' in saved:
         record = core.task_read(root, task, ['Next action'])
         if record['meta'].get('status') == 'done' or core.saved_next_action(record['sections']['Next action'], record['meta']): return ''
-        return (f'The check is recorded, but {task} has no next step. Unfinished: `ws checkpoint {task} --status in_progress --next "..."`. '
-                f'If objective met: `ws checkpoint {task} --status done`.{older}')
+        return (f'The test result is saved. {task} has no next step yet. If work remains: `ws checkpoint {task} --status in_progress --next "..."`. '
+                f'If it is finished: `ws checkpoint {task} --status done`.{older}')
     return (f'Files changed this session but {task} was not updated. Unfinished: '
             f'`ws check [--next "..."] -- <test>` or `ws checkpoint {task} --status in_progress --next "..."`. '
             f'If objective met: `[<test> &&] ws checkpoint {task} --status done`. '
@@ -813,7 +813,7 @@ def _main(argv=None):
                 chosen = [n for n in ('Claude', 'Codex') if n.lower() in ready]
                 opening = 'Open this repo in ' + ('Claude' if 'Claude' in chosen else 'your assistant') + ' as usual and trust local hooks/MCP when asked'
                 if 'Codex' in chosen:  # Codex loads no hook before it is approved, and does not always ask
-                    opening = (opening + '. In' if 'Claude' in chosen else 'Open this repo in') + ' Codex, trust the folder, type /hooks once, approve the entries, then open a new session'
+                    opening = (opening + '. In' if 'Claude' in chosen else 'Open this repo in') + ' Codex, trust the folder, type /hooks once, look at the entries and approve only the ones that start ws, then open a new session'
                 opening += recover + '.'
                 following = 'task ' + result['task'] if result['task'] else 'no saved task'
                 following += ' (' + result['branch'] + '); work normally and save a checkpoint before stopping.'

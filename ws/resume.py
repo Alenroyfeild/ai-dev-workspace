@@ -213,7 +213,7 @@ def build(root, task_id=None, *, notices=None, mcp=False, state=None):
         no_create = core.config(root).get('capture') is False or core._default_branch_open(root)  # a save creates no task here
         outlook, reopen = ('', '') if no_create else core._save_outlook(root)
         if no_create or outlook == 'pick':
-            pick = 'Use find_task, then pass its ID to remember or checkpoint.' if mcp else 'Run ws task list and claim the intended task.'
+            pick = 'Use find_task, then pass its ID to remember or checkpoint.' if mcp else 'See your tasks with ws task list, then select one with ws claim <ID>.'
         elif outlook == 'done':  # the branch task is done: a save fails until it is reopened
             pick = re.sub(r'ws checkpoint \S+ --status in_progress --next "<next step>"', lambda m: _mcp_command(m.group(0)), reopen) if mcp else reopen
         else:

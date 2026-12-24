@@ -130,7 +130,7 @@ class CheckWithoutNextTests(Base):
             with self.subTest(code=code), mock.patch.object(core, 'atomic_write', side_effect=OSError(28, 'No space left on device')), mock.patch('sys.stderr') as err:
                 self.assertEqual(check.run(self.root, 'N-1', [sys.executable, '-c', f'raise SystemExit({code})']), want)
                 said = ''.join(c.args[0] for c in err.write.call_args_list)
-                self.assertIn('ws check: result not saved: ', said); self.assertNotIn('recorded', said)
+                self.assertIn('but its result is not saved: ', said); self.assertIn('ws check: the test ran and ' + ('passed' if code == 0 else 'failed'), said); self.assertIn('run the same command again', said); self.assertNotIn('and recorded', said)
                 self.assertEqual('the check passed but nothing was saved; exiting 3' in said, code == 0)
         self.assertTrue(folder.is_dir()); self.assertNotIn('- Check', self.record()[1]['Evidence'])
 
@@ -152,7 +152,7 @@ class CheckWithoutNextTests(Base):
         path.write_text(path.read_text(encoding='utf-8').replace('claim_token: ' + meta['claim_token'], 'claim_token: another'), encoding='utf-8'); before = path.read_bytes()
         for code, want in ((0, 3), (5, 5)):
             result = self.check(f'raise SystemExit({code})')
-            self.assertEqual(result.returncode, want); self.assertIn('ws check: result not saved: N-1 is claimed by', result.stderr)
+            self.assertEqual(result.returncode, want); self.assertIn('but its result is not saved: N-1 is claimed by', result.stderr)
         self.assertEqual(path.read_bytes(), before)
 
     def test_a_status_that_ws_does_not_know_stays_and_loses_no_result(self):
@@ -170,7 +170,7 @@ class CheckWithoutNextTests(Base):
     def test_the_reminder_asks_for_the_missing_step_after_a_check(self):
         self.check()
         said = self.reminder('ws check -- pytest')
-        self.assertIn('The check is recorded, but N-1 has no next step.', said); self.assertIn('`ws checkpoint N-1 --status in_progress --next "..."`', said)
+        self.assertIn('The test result is saved. N-1 has no next step yet.', said); self.assertIn('`ws checkpoint N-1 --status in_progress --next "..."`', said)
         self.assertEqual(self.reminder('ws check -- pytest', 'ws checkpoint N-1 --status in_progress --next "Go on"'), '')
         self.assertEqual(self.reminder('ws check -- pytest && ws checkpoint N-1 --status in_progress --next "Go on"'), '')
         core.checkpoint(self.root, 'N-1', 'in_progress', 'Go on'); self.assertEqual(self.reminder('ws check -- pytest'), '')

@@ -105,7 +105,7 @@ class ResumeParityTests(Base):
             self.assertTrue(fresh in lines or short in lines, text)
             self.assertTrue(self.line(text), text)
             return 'whole' if fresh in lines else 'short'
-        for fresh, short in (('Last passing check: npm test at 1234567, freshness unknown (another checkout); rerun before relying on it.', 'Last passing check: rerun before relying on it.'),
+        for fresh, short in (('Last passing check: npm test at 1234567; cannot tell whether it still matches these files (another checkout); rerun before relying on it.', 'Last passing check: rerun before relying on it.'),
                              ('Last passing check: echo still current. at 1234567, the files now differ from the ones it tested; rerun before relying on it.', 'Last passing check: rerun before relying on it.'),
                              ('Last passing check: npm test at 1234567, still current.', 'Last passing check: still current.')):
             self.assertEqual(page(fresh, short), 'whole')  # with room nothing is shortened

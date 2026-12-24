@@ -403,7 +403,7 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         except (OSError, subprocess.SubprocessError):
             same = False  # the command does not run in the task's repo, so nothing here says what it tested
         before = core.tree_fingerprint(root, repo, budget=120, why=why, seen=seen[0]) if same else None
-        if same and before is None and why: print(f'ws check: the tested files cannot be recorded ({why[0]}); freshness will read as unknown.', file=sys.stderr)
+        if same and before is None and why: print(f'ws check: the tested files cannot be recorded ({why[0]}), so ws cannot tell later whether this result still matches them.', file=sys.stderr)
     try:
         if tail is None:
             code = _stream(command)
@@ -473,7 +473,8 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         from . import resume
         if said := resume.left_out(root, task_id, [next_action if given else '', *(notes or {}).values()]): print(said, file=sys.stderr)
     except (core.WsError, OSError) as exc:
-        print(f'ws check: {"result" if result_only else "checkpoint"} not saved: {core.redact(str(exc))}', file=sys.stderr)
+        print(f'ws check: the test ran and {f"failed (exit {code})" if code else "passed"}, but {"its result is" if result_only else "its result and the next step are"} not saved: {core.redact(str(exc))}\n'
+              'ws check: solve that first, then run the same command again.', file=sys.stderr)
         if code == 0:
             print('ws check: the check passed but nothing was saved; exiting 3.', file=sys.stderr)
             return 3

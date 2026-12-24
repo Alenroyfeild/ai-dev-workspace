@@ -19,7 +19,7 @@ class OneTimeCopyTests(unittest.TestCase):
             code, out, err = self.start('--yes', '--no-import')
             self.assertEqual(code, 2, out + err)
             self.assertIn('uv tool install ai-dev-workspace', err)
-            self.assertIn('pipx install ai-dev-workspace', err)
+            self.assertIn('pipx install ai-dev-workspace', err); self.assertIn('This is a temporary copy of ws', err); self.assertIn('then run the same command again', err)
             self.assertFalse((self.repo / '.ws-start.json').exists())
             self.assertFalse((self.home / '.ai-dev-workspace').exists())
             code, out, err = self.start('--dry-run', '--no-import')  # looking is fine
@@ -27,7 +27,7 @@ class OneTimeCopyTests(unittest.TestCase):
             self.assertIn('uv tool install ai-dev-workspace', err)
         code, out, err = self.start('--yes', '--no-import')
         self.assertEqual(code, 0, err)
-        self.assertNotIn('one-time copy', err)
+        self.assertNotIn('temporary copy', err)
         with mock.patch.object(core, 'one_time_copy', return_value=True):  # undo must work from anywhere
             code, out, err = self.start('--undo', '--yes')
             self.assertEqual(code, 0, err)

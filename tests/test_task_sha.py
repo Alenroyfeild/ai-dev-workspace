@@ -51,9 +51,10 @@ class TaskShaTests(unittest.TestCase):
 
     def test_stale_sha_names_the_command(self):
         sha = core.task_read(self.root, 'T1')['sha']
-        core.checkpoint(self.root, 'T1', 'in_progress', 'first')
-        with self.assertRaisesRegex(core.WsError, 'changed since you read it.*ws task sha T1'):
+        core.checkpoint(self.root, 'T1', 'in_progress', 'first'); before = core.task_path(self.root, 'T1').read_bytes()
+        with self.assertRaisesRegex(core.WsError, 'Your update was not saved: T1 changed since you read it.*ws task show T1.*ws task sha T1'):
             core.checkpoint(self.root, 'T1', 'in_progress', 'second', expected_sha=sha)
+        self.assertEqual(core.task_path(self.root, 'T1').read_bytes(), before)  # the sentence is true
 
     def test_omitted_expected_sha_still_saves(self):
         core.checkpoint(self.root, 'T1', 'in_progress', 'no check requested')

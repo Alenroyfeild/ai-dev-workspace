@@ -135,7 +135,7 @@ class CheckFreshTruthTests(Base):
         self.git('worktree', 'add', '-q', '--detach', str(other))
         self.check(*self.reads('old'), cwd=other)  # the command did not run in the task's checkout
         line = self.one()
-        self.assertIn('freshness unknown', line)
+        self.assertIn('cannot tell whether it still matches these files', line)
         self.assertNotIn('still current', line)
 
     def test_record_with_another_checkout_id_is_unknown(self):
@@ -145,14 +145,14 @@ class CheckFreshTruthTests(Base):
         marker = ' checkout '
         start = text.index(marker) + len(marker)
         path.write_text(text[:start] + '0' * 12 + text[start + 12:], encoding='utf-8')
-        self.assertIn('freshness unknown (it ran in another checkout)', self.one())
+        self.assertIn('cannot tell whether it still matches these files (it ran in another checkout)', self.one())
 
     def test_old_format_record_is_unknown_never_current(self):
         head = self.git('rev-parse', 'HEAD')
         old = f'- Check passed (exit 0): python -m unittest at {head[:7]} on 2026-12-15T10:00:00Z'
         core.checkpoint(self.root, 'CF-1', 'in_progress', 'Finish state.txt output.', notes={'Evidence': old})
         line = self.one()
-        self.assertIn('freshness unknown', line)
+        self.assertIn('cannot tell whether it still matches these files', line)
         self.assertIn('rerun before relying on it', line)
         self.assertNotIn('still current', line)
 
@@ -160,14 +160,14 @@ class CheckFreshTruthTests(Base):
         head = self.git('rev-parse', 'HEAD')
         old = f'- Check passed (exit 0): python -m unittest at {head[:7]} on 2026-12-15T10:00:00Z (full output: vault/Tasks/logs/x.txt)'
         core.checkpoint(self.root, 'CF-1', 'in_progress', 'Finish state.txt output.', notes={'Evidence': old})
-        self.assertIn('freshness unknown', self.one())
+        self.assertIn('cannot tell whether it still matches these files', self.one())
 
     def test_command_that_edits_a_tracked_file_is_unknown(self):
         edit = "open('state.txt', 'w').write('mutated\\n')"
         self.check(sys.executable, '-c', edit)
         self.git('checkout', '--', 'state.txt')
         line = self.one()
-        self.assertIn('freshness unknown (files changed while it ran)', line)
+        self.assertIn('cannot tell whether it still matches these files (files changed while it ran)', line)
         self.assertNotIn('still current', line)
 
     WRITES = "import pathlib, sys, time; d = pathlib.Path('made'); d.mkdir(exist_ok=True); (d / 'a.bin').write_text(str(time.time_ns())); sys.exit(int(sys.argv[1]))"
@@ -278,7 +278,7 @@ class CheckFreshTruthTests(Base):
     def test_git_failure_is_unknown_not_a_crash(self):
         self.check(*self.reads('old'))
         with mock.patch('ws.core.tree_fingerprint', return_value=None):
-            self.assertIn('freshness unknown (git could not compare)', self.one())
+            self.assertIn('cannot tell whether it still matches these files (git could not compare)', self.one())
 
     def test_moved_head_still_counts_commits_and_files(self):
         self.check(*self.reads('old'))
@@ -319,7 +319,7 @@ class CheckFreshTruthTests(Base):
         self.check(*self.reads('old'))
         self.assertIn('[files-v1 unrecorded]', self.evidence())
         with mock.patch('ws.core.tree_fingerprint', return_value=None) as fingerprint:
-            self.assertIn('freshness unknown (the tested files could not be recorded: nested repo or submodule)', self.one())
+            self.assertIn('cannot tell whether it still matches these files (the tested files could not be recorded: nested repo or submodule)', self.one())
         fingerprint.assert_not_called()
 
     def test_unreadable_tracked_file_is_not_reported_as_git_error(self):
@@ -367,9 +367,9 @@ class CheckFreshTruthTests(Base):
         self.git('commit', '-qm', 'add submodule')
         result = self.check(*self.reads('old'))
         self.assertIn('the tested files cannot be recorded (nested repo or submodule)', result.stderr)
-        self.assertIn('freshness unknown (the tested files could not be recorded: nested repo or submodule)', self.assert_not_current(self.one()))
+        self.assertIn('cannot tell whether it still matches these files (the tested files could not be recorded: nested repo or submodule)', self.assert_not_current(self.one()))
         (self.repo / 'sub' / 'lib.txt').write_bytes(b'two\n')
-        self.assertIn('freshness unknown', self.assert_not_current(self.one()))
+        self.assertIn('cannot tell whether it still matches these files', self.assert_not_current(self.one()))
 
     def test_nested_repo_edit_is_unknown(self):
         nest = self.repo / 'nest'
@@ -379,9 +379,9 @@ class CheckFreshTruthTests(Base):
         self.git('add', '.', cwd=nest); self.git('commit', '-qm', 'n', cwd=nest)
         result = self.check(*self.reads('old'))
         self.assertIn('the tested files cannot be recorded (nested repo or submodule)', result.stderr)
-        self.assertIn('freshness unknown (the tested files could not be recorded: nested repo or submodule)', self.assert_not_current(self.one()))
+        self.assertIn('cannot tell whether it still matches these files (the tested files could not be recorded: nested repo or submodule)', self.assert_not_current(self.one()))
         (nest / 'n.txt').write_bytes(b'two\n')
-        self.assertIn('freshness unknown', self.assert_not_current(self.one()))
+        self.assertIn('cannot tell whether it still matches these files', self.assert_not_current(self.one()))
 
     def windows_fstat(self, **override):
         """os.fstat as Windows with Python 3.12 reports it: another st_ino, st_dev and ctime for the same unchanged file."""
@@ -405,7 +405,7 @@ class CheckFreshTruthTests(Base):
         for change in ({'st_size': 999}, {'st_mtime_ns': 1}):
             with self.windows_fstat(**change):
                 line = self.assert_not_current(self.one())
-                self.assertIn('freshness unknown (could not read the files now: changed while reading)', line)
+                self.assertIn('cannot tell whether it still matches these files (could not read the files now: changed while reading)', line)
 
     def test_directory_replaced_by_a_symlink_is_unknown_and_named(self):
         (self.repo / 'sub').mkdir()
@@ -419,7 +419,7 @@ class CheckFreshTruthTests(Base):
         import shutil
         shutil.rmtree(self.repo / 'sub')
         os.symlink(outside, self.repo / 'sub')
-        self.assertIn('freshness unknown (could not read the files now: symlinked parent)', self.assert_not_current(self.one()))
+        self.assertIn('cannot tell whether it still matches these files (could not read the files now: symlinked parent)', self.assert_not_current(self.one()))
 
     def test_eol_filtered_rewrite_is_changed(self):
         self.write('.gitattributes', '* text eol=lf\n')
@@ -439,7 +439,7 @@ class CheckFreshTruthTests(Base):
         self.check(*self.reads('old'))
         os.chdir(other)  # the reader runs in another checkout at the same commit
         line = self.assert_not_current(self.one())
-        self.assertIn('freshness unknown (another checkout)', line)
+        self.assertIn('cannot tell whether it still matches these files (another checkout)', line)
 
     def test_reading_never_writes_to_the_repo(self):
         self.write('loose.txt', 'untracked\n')

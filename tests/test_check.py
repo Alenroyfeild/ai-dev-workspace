@@ -134,13 +134,13 @@ class CheckFuseTests(Base):
     def test_passing_check_with_failed_save_exits_3(self):
         result = self._check('--expected-sha', 'stale', '--', sys.executable, '-c', 'print("ok")')
         self.assertEqual(result.returncode, 3)
-        self.assertIn('checkpoint not saved', result.stderr)
+        self.assertIn('but its result and the next step are not saved: Your update was not saved: ', result.stderr)
         self.assertEqual(core.task_read(self.root, 'T-1', ['Next action'])['meta']['status'], 'in_progress')
 
     def test_failing_check_with_failed_save_keeps_child_code(self):
         result = self._check('--expected-sha', 'stale', '--', sys.executable, '-c', 'raise SystemExit(5)')
         self.assertEqual(result.returncode, 5)
-        self.assertIn('checkpoint not saved', result.stderr)
+        self.assertIn('but its result and the next step are not saved: Your update was not saved: ', result.stderr)
 
     def test_next_after_double_dash_belongs_to_child(self):
         result = self._check('--', sys.executable, '-c', 'import sys; print(sys.argv[1:])', '--next', 'x')
