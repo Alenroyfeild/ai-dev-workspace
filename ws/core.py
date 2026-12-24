@@ -5246,10 +5246,17 @@ def _brief_once(root, task_id=None, hint=False, state=None):
                         if prefix in ('Next action:', 'Blockers:')]
             placed = {p[0] for p in primary if p[0]}  # one line per label; a line without a label is a warning of its own
             primary += [f for f in compact_fields if f[0] not in placed and (f[0] or f not in primary)]
-            base = keep_chars(lambda words: _bounded_brief(primary, verbatim={handoff_label: '',
-                'Next action:': '', 'Blockers:': '', 'Do not redo:': '', CAPTURE_CORRECTION_LABEL: ''}, budget=words, rejected=rejected),
-                min(total - 13 - len(split_hint.split()), max(155 - reserved + len(f'{dead_ends} {plan_warning} {fresh} {still}'.split()),
-                                                              sum(len(f'{p} {v}'.split()) for p, v in first) + len(dead_ends.split()) + 3 + long_step)))  # the index below gives way to these
+            def opening(primary, dead_ends):
+                return keep_chars(lambda words: _bounded_brief(primary, verbatim={handoff_label: '',
+                    'Next action:': '', 'Blockers:': '', 'Do not redo:': '', CAPTURE_CORRECTION_LABEL: ''}, budget=words, rejected=rejected),
+                    min(total - below, max(155 - reserved + len(f'{dead_ends} {plan_warning} {fresh} {still}'.split()),
+                                           sum(len(f'{p} {v}'.split()) for p, v in first) + len(dead_ends.split()) + 3 + long_step)))
+            below = 13 + len(split_hint.split())  # for the index, which gives way to the lines above it
+            base = opening(primary, dead_ends)
+            if latest and latest[1] not in base:  # the room of the rejected approach did not count the index: it gives way before the newest decision
+                less = rejected(room - below)
+                shorter = opening([(p, less, room) if p == 'Do not redo:' else (p, v, n) for p, v, n in primary], less)
+                if latest[1] in shorter: base = shorter
             if latest and latest[1] not in base: latest = None
             candidates = [(i, item) for i, item in reversed(visible) if not latest or i != latest[0]]
             index, whole = [], []

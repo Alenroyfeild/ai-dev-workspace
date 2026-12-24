@@ -1,0 +1,1 @@
+Fixed: A long rejected approach no longer takes the room of the newest decision in the brief: when both do not fit beside the list of older notes, the rejected approach is named with the way to it, and the decision stays whole.

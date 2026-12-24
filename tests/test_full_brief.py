@@ -216,6 +216,14 @@ class FullBriefTests(Base):
                                  Evidence='- Check failed (exit 1): ' + words(12, 'long') + ' at 0000000 on 2026-12-23T20:31:11Z')
                 for rule in rules: self.assertIn('\nStanding rule: ' + rule + '\n', text)
 
+    def test_a_long_rejected_approach_gives_way_before_the_newest_decision(self):
+        for decisions, size, first in ((12, 60, 110), (6, 70, 98), (8, 30, 140), (3, 40, 128)):
+            for rejected in range(first, first + 20, 2):  # the band in which it just fitted beside everything except the list of older items
+                with self.subTest(decisions=decisions, size=size, rejected=rejected):
+                    self.tearDown(); self.setUp()
+                    text = self.save(decisions=decisions, size=size, step=words(14, 'step'), Do_not_redo=words(rejected, 'r'), Evidence='- Check failed (exit 1): pytest at 0000000 on 2026-12-23T20:31:11Z')
+                    self.assertIn(words(size, f'c{decisions - 1}x'), text); self.assertIn('Do not redo: ', text); self.assertLess(len(text.split()), core.BRIEF_TOTAL_WORDS)
+
     def test_a_closed_task_says_which_of_two_runs_failed(self):
         good = 'npx jest --runInBand -t "a refund of two items" src/cart src/tax --coverage false'; bad = 'npx tsc --noEmit -p . --strict true --skipLibCheck true --target es2022 --module node16'
         tag = f" [files-v1 {'a' * 64} checkout {'b' * 12}]"
