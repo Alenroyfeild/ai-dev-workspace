@@ -2288,7 +2288,7 @@ def release(root, task_id, worker=None, token=None):
         if conflicted(text): raise WsError(conflict_hint(root, task_id))
         meta = parse_meta(text)
         if meta.get('claimed_by') != worker or meta.get('claim_token') != token:
-            if not meta.get('claimed_by'): raise WsError(f'{task_id} is not claimed by anybody; nothing changed.')
+            if not meta.get('claimed_by'): raise WsError(f'{task_id} is not claimed by anybody; nothing changed. To work on it: `ws claim {task_id}`.')
             raise claimed_by_other(task_id, meta, 'Worker and token do not match the claim; nothing changed. ')
         atomic_write(path, set_meta(text, {'claimed_by': '', 'claim_token': '', 'claimed_at': ''}))
         _local_claim_path(root, task_id).unlink(missing_ok=True)

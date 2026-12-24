@@ -63,6 +63,10 @@ class ClaimOfSomebodyElseTests(Base):
         code, _, err = self.ws('release', 'T-1', '--worker', 'ben', '--token', 'old')
         self.assertEqual(code, 2); self.assertIn('nothing changed', err); self.assertEqual(core.parse_meta(core.task_path(self.root, 'T-1').read_text(encoding='utf-8'))['claimed_by'], 'ben')
 
+    def test_a_task_that_nobody_holds_says_how_to_take_it(self):
+        self.ws('release', 'T-1', '--worker', 'ben', '--token', self.token); code, _, err = self.ws('release', 'T-1', '--worker', 'ben', '--token', self.token)
+        self.assertEqual(code, 2); self.assertIn('T-1 is not claimed by anybody; nothing changed.', err); self.assertEqual(self.ws(*shlex.split(re.search(r'`ws ([^`]*)`', err)[1]))[0], 0)
+
 
 class UnknownTaskTests(Base):
     def test_a_mistyped_id_is_not_only_told_to_create_a_second_task(self):
