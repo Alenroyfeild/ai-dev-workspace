@@ -5310,10 +5310,11 @@ def _brief_once(root, task_id=None, hint=False, state=None):
     # way named, which the list does. For the newest one the rejected approach gives way; the details of the check stand behind it in the list.
     details = ('Last evidence (saved):', FAILED_OUTPUT)
     newest_whole = lambda text: not saved or saved[-1] in text
+    has_a_line = saved and len(saved[-1].split()) <= 75 and len(f'{handoff_label} {saved[-1]}') <= DECISION_CHARS  # nothing gives way to a longer one
     if not listed and decisions_whole(text) < len(saved):
         other = put_together(fields, True)
-        if not newest_whole(text) or newest_whole(other) and decisions_whole(other) >= decisions_whole(text): text, listed = other, True
-    if not newest_whole(text) and len(saved[-1].split()) <= 75 and len(f'{handoff_label} {saved[-1]}') <= DECISION_CHARS:  # nothing gives way to one that is too long anyway
+        if has_a_line and not newest_whole(text) or newest_whole(other) and decisions_whole(other) >= decisions_whole(text): text, listed = other, True
+    if has_a_line and not newest_whole(text):
         less = lambda room: [(p, rejected(room), n) if p == 'Do not redo:' and v else (p, v, n) for p, v, n in fields]
         for tried in (less(room - below - long_step), less(0)):
             if newest_whole(other := put_together(tried, True)): text, fields, listed = other, tried, True; break

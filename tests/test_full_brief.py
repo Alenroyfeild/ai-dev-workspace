@@ -273,7 +273,7 @@ class FullBriefTests(Base):
         text = self.save(decisions=1, size=70, mark='reconciliation-of-', step=words(44, 'configuration'), Do_not_redo=words(20, 'infrastructure'), Evidence='- ' + words(35, 'acknowledgement'))
         self.assertIn('Do not redo: ' + words(20, 'infrastructure') + '\n', text)
         self.assertIn('Reconciliation-of-0x reconciliation-of-0x1 ', text)  # its beginning, and the way to the rest
-        self.assertIn('older items: ws task show T-1 --item N)', text)
+        self.assertIn('\n[truncated: ws task show T-1]\n', text)
 
     def test_decisions_that_are_left_out_always_have_a_command(self):
         for decisions, size, step, rejected, wait, evidence in ((7, 8, 20, 90, 39, '- Check passed (exit 0): pytest at 0000000 on 2026-12-23T20:31:17Z'), (7, 8, 110, 90, 0, '- ' + words(20, 'proof') + '\n' + FAILED)):
