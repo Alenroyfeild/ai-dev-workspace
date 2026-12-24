@@ -27,8 +27,9 @@ ws checkpoint --status in_progress --next "Add the rate-limit check"
 ws brief
 ```
 
-`ws start` lists its files and asks before applying repo-local setup. Private
-memory lives outside the code repo; generated local wiring is Git-excluded.
+`ws start` lists its files and asks before applying repo-local setup. If it finds
+notes that do not seem to belong to this project, it changes nothing and prints both
+ways on. Private memory lives outside the code repo; generated local wiring is Git-excluded.
 Configured and approved local hooks can hand over a task brief (best effort);
 `ws brief` prints it by hand. Rerun `ws start`
 for setup status; `ws start --undo` removes unchanged files that setup owns and

@@ -73,7 +73,7 @@ synthetic transcripts; they do not establish live hook delivery or capture rates
 
 ## Several repositories in one workspace
 
-In a listed repository or one of its worktrees, `brief`, `resume`, `nudge`, `remember`, `checkpoint` and `check` without a task ID use only that repository's tasks. Outside every listed repository they consider all of them, as before. `recap`, `search`, `task list` and `status` always cover the whole workspace, so they can show text from its other repositories. A task ID you name works from anywhere; if it belongs to another repository, `ws` says which.
+In a listed repository or one of its worktrees, `brief`, `resume`, `nudge`, `remember`, `checkpoint` and `check` without a task ID use only that repository's tasks. In a folder that is in no Git repository, such as the workspace itself, they consider all of them. In a Git repository that is not listed they pick none, say so and save nothing: run `ws start` there to give it notes of its own. `recap`, `search`, `task list` and `status` always cover the whole workspace, so they can show text from its other repositories. A task ID you name works from anywhere; if it belongs to another repository, `ws` says which.
 
 ## Git worktrees
 
