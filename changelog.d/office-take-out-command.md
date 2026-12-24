@@ -1,0 +1,1 @@
+Fixed: The commands that take tracked setup files out of Git are easier to use. `ws start` shows its command on every run until `.ws-start.json` is no longer tracked, not only once, and the one from `ws start --undo` now works from any folder of the project.

@@ -230,7 +230,10 @@ def open_to_git(root):
 
 def hide_again(repo, root, state, yes, dry_run):
     """Put the block back when `.git` was replaced or lies elsewhere; one that somebody changed stays as it is. False: the answer was no."""
-    if state.get('complete') is False or not _block_gone(repo, state): return True
+    if state.get('complete') is False: return True
+    if not _block_gone(repo, state):
+        if core._git_at(repo, 'ls-files', '--', LINK): _take_out(repo, state)  # nobody tracks the record on purpose
+        return True
     exclude = own_exclude(repo)
     print(f'Git no longer hides the setup files of ws here, as after a new `git init`. Their lines go back into {exclude}.', file=sys.stderr)
     if _earlier_notes(root, repo)[1] is False and core._git_at(repo, 'rev-parse', '--is-shallow-repository') == ['false']:  # a fresh history of the same project looks alike
@@ -242,10 +245,15 @@ def hide_again(repo, root, state, yes, dry_run):
             core.atomic_write(exclude, (exclude.read_bytes() if exclude.is_file() else b'') + base64.b64decode(state['exclude_block']))
         record = load(repo)  # after the lines: a run that stops here is finished by the next one
         if record['exclude'] != str(exclude): core.atomic_write(path(repo, LINK), json.dumps(dict(record, exclude=str(exclude)), indent=2) + '\n')
-    tracked = subprocess.check_output(['git', '-C', str(repo), 'ls-files', '-z', '--', LINK, *state['files']], encoding='utf-8', errors='replace').split('\0')[:-1]
-    if tracked: print('Git tracks some of them already. This takes them out of the next commit; commits that have them keep them:\n  '
-                      + setup_command(['git', '-C', str(repo), 'rm', '--cached', '-f', '--', *tracked]), file=sys.stderr)  # -f: also when they are staged and changed since; the files stay
+    _take_out(repo, state)
     return True
+
+
+def _take_out(repo, state):
+    """Print the command for the setup files that Git tracks; ws itself changes nothing in the index."""
+    tracked = subprocess.check_output(['git', '-C', str(repo), 'ls-files', '-z', '--', LINK, *state['files']], encoding='utf-8', errors='replace').split('\0')[:-1]
+    if tracked: print('Git tracks setup files of ws here. This takes them out of the next commit; commits that have them keep them:\n  '
+                      + setup_command(['git', '-C', str(repo), 'rm', '--cached', '-f', '--', *tracked]), file=sys.stderr)  # -f: also when they are staged and changed since; the files stay
 
 
 def restore_file(repo, state, name, outside=False, tracked=False, redo=False):
@@ -339,7 +347,7 @@ def undo(repo, state, outside=False, redo=False):
     exclude, block = exclusions(repo, state, gone_ok=True)  # with a new `.git` there is nothing to take out
     listed = subprocess.check_output(['git', '-C', str(repo), 'ls-files', '-z', '--', LINK, *state['files']], encoding='utf-8', errors='replace')
     tracked = set(listed.split('\0'))
-    if LINK in tracked: raise core.WsError(f'Git tracks {LINK}, so ws removed nothing; run `{setup_command(["git", "-C", str(repo), "rm", "--cached", "-f", "--", LINK])}`, then ws start --undo again.')
+    if LINK in tracked: raise core.WsError(f'Git tracks {LINK}, so ws removed nothing. Next: run `{setup_command(["git", "-C", str(repo), "rm", "--cached", "-f", "--", LINK])}`, then `ws start --undo` again.')
     kept, left = [], {}
     for name in state.get('left', []):  # tracked files an earlier, unfinished undo could not clear
         if name in FILES and (what := _ws_left(repo, name)): left[name] = what

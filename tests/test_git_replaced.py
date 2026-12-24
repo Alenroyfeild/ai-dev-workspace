@@ -153,6 +153,31 @@ class GitReplacedTests(Setup):
         code, out, err = self.run_ws('start', '--undo', '--yes'); self.assertNotEqual(code, 0); subprocess.run(shlex.split(re.search('`(git .*?)`', err)[1]), check=True, capture_output=True)
         code, out, err = self.run_ws('start', '--undo', '--yes'); self.assertEqual(code, 0, out + err)
 
+    def test_the_command_is_shown_again_until_somebody_ran_it(self):
+        self.replace_git()
+        self.git('add', '-A'); self.git('commit', '-qm', 'everything')
+        first = self.printed(self.start()[2])
+        code, out, err = self.start()
+        self.assertEqual((code, self.printed(err)), (0, first), out + err)
+        self.assertNotIn('Git no longer hides', err)
+        subprocess.run(first, check=True, capture_output=True)
+        self.assertNotIn('--cached', self.start()[2])
+
+    def test_a_setup_file_that_you_track_on_purpose_is_not_named_each_time(self):
+        self.assertEqual(self.start('--assistants', 'claude')[0], 0)
+        self.git('add', '-f', '.mcp.json')
+        self.assertNotIn('--cached', self.start()[2])
+
+    def test_undo_names_a_command_that_works_from_any_folder(self):
+        below = self.repo / 'sub'; below.mkdir(); self.replace_git()
+        self.git('add', '-A'); self.git('commit', '-qm', 'everything')
+        code, out, err = self.run_ws('start', '--undo', '--yes')
+        self.assertEqual(code, 2, out + err); self.assertIn('so ws removed nothing', err)
+        command = shlex.split(next(part for part in err.split('`') if ' --cached ' in part))
+        subprocess.run(command, cwd=below, check=True, capture_output=True)
+        code, out, err = self.run_ws('start', '--undo', '--yes')
+        self.assertEqual((code, (self.repo / '.ws-start.json').exists()), (0, False), out + err)
+
     def test_a_file_you_had_before_is_named_too_because_our_entry_is_in_it(self):
         (self.repo / '.mcp.json').write_text('{"mcpServers": {"mine": {"command": "mine"}}}\n', encoding='utf-8')
         self.replace_git()
