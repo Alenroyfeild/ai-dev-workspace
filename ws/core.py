@@ -2501,9 +2501,19 @@ def other_task_note(root, used, command):
     return f"Saved to {used} (this branch's task). You also claimed {other}; to save there: {command.format(id=other)}"
 
 
+_REPLACED_RE = re.compile(r'Replaced \d{4}-\d\d-\d\d by: ')  # as `_replace_decision` writes it
+
+
 def drop_replaced(text):
-    """Drop superseded `Replaced` lines; they stay in the record only."""
-    return '\n'.join(l for l in text.splitlines() if not l.startswith('Replaced '))
+    """Drop each replaced decision with its reason and its indented lines; they stay in the record only."""
+    kept, old = [], False
+    for line in text.splitlines():
+        if _REPLACED_RE.match(line): old = True; continue
+        if line.strip():
+            old = old and line.startswith((' ', '\t', 'Reason:'))
+            if old: continue
+        kept.append(line)
+    return '\n'.join(kept)
 
 
 def _decision_texts(body):
@@ -2669,7 +2679,7 @@ def pr_notes(root, task_id=None, link=True):
         return '' if value == section(template, name) or value.lower().rstrip('.') in ('none', 'none yet') else value
 
     decisions = []
-    for raw in strip_private(body('Handoff'), '').splitlines():  # strip first: a multi-line <private> span must not feed Decision:/Reason: lines
+    for raw in drop_replaced(strip_private(body('Handoff'), '')).splitlines():  # strip first: a multi-line <private> span must not feed Decision:/Reason: lines
         line = raw.strip()
         if line.startswith('Decision:'): decisions.append('- ' + line[9:].strip())
         elif line.startswith('Reason:') and decisions: decisions.append('  - Why: ' + line[7:].strip())
