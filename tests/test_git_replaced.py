@@ -55,6 +55,23 @@ class GitReplacedTests(Setup):
         self.assertEqual((code, self.exclude.read_bytes()), (0, after))
         self.assertNotIn('Git no longer hides', err)
 
+    def test_two_starts_at_once_write_the_lines_once(self):
+        """The other run may write them while this one asks, or while it waits for its turn."""
+        real_confirm, real_lock = repo_module.confirm, core.lock
+        def other_run():
+            if b'# ws:start:' not in self.exclude.read_bytes():
+                block = base64.b64decode(json.loads((self.repo / '.ws-start.json').read_text(encoding='utf-8'))['exclude_block'])
+                self.exclude.write_bytes(self.exclude.read_bytes() + block)
+        def confirm(*args, **kwargs): other_run(); return real_confirm(*args, **kwargs)
+        def lock(root): other_run(); return real_lock(root)
+        for name, where, wrapped in (('while it asks', repo_module, {'confirm': confirm}), ('while it waits', core, {'lock': lock})):
+            with self.subTest(name):
+                self.replace_git()
+                with mock.patch.multiple(where, **wrapped): code, out, err = self.start()
+                self.assertEqual((code, self.exclude.read_bytes().count(b'# ws:start:'), self.open_files()), (0, 1, []), out + err)
+                self.assertEqual(self.run_ws('start', '--undo', '--yes')[0], 0)
+                self.drop_git(); seeded_repo(self.repo, 'feature/synthetic', {'AGENTS.md': 'User rules remain.\n'})
+
     def test_a_git_folder_without_an_exclude_file_gets_one(self):
         self.replace_git()
         shutil.rmtree(self.repo / '.git/info')
@@ -191,10 +208,62 @@ class GitReplacedTests(Setup):
         code, out, err = self.start()
         self.assertEqual((code, self.open_files()), (0, []), out + err)
         self.assertEqual((own.read_bytes().count(b'# ws:start:'), (parent / '.git/info/exclude').read_bytes()), (1, outer))
-        # As a repository of its own it has another exclude file. `ws start` does not repair that, so doctor does not send anybody there.
-        (self.repo / '.git').unlink(); seeded_repo(self.repo, 'main', {'i.py': 'i = 2\n'})
-        self.assertNotIn('Git no longer hides', self.run_ws('doctor', '--text')[1])
-        self.assertNotIn('moved or copied', self.start()[2])  # it was neither, and undo does not work there
+
+    def git_data_elsewhere(self):
+        """The ways in which Git reads another exclude file at the same place than the one in the setup record."""
+        first, git = self.repo, lambda *args: subprocess.run(['git', *args], cwd=self.repo, check=True, capture_output=True)
+        def into(name):
+            self.repo = first.with_name(name); self.repo.mkdir(); os.chdir(self.repo)
+        def commit(): (self.repo / 'a.py').write_text('a = 1\n', encoding='utf-8'); git('add', 'a.py'); git('-c', 'user.name=f', '-c', 'user.email=f@example.invalid', 'commit', '-qm', 'one')
+        self.addCleanup(os.chdir, first)
+        into('outside'); git('init', '-q'); commit(); yield 'set up inside, now outside', lambda: (self.drop_git(), git('init', '-q', '--separate-git-dir', str(first.with_name('x.git'))), commit())
+        into('inside'); git('init', '-q', '--separate-git-dir', str(first.with_name('y.git'))); commit()
+        yield 'set up outside, now inside', lambda: ((self.repo / '.git').unlink(), git('init', '-q'), commit())
+        self.repo = first; os.chdir(first); self.assertEqual(self.start('--assistants', 'claude')[0], 0)
+        git('worktree', 'add', '-q', '-b', 'side', str(first.with_name('linked'))); self.repo = first.with_name('linked'); os.chdir(self.repo)
+        yield 'a worktree that is a repository of its own now', lambda: ((self.repo / '.git').unlink(), git('init', '-q'), commit())
+
+    def test_git_data_at_another_place_is_the_same_repair(self):
+        link = lambda: json.loads((self.repo / '.ws-start.json').read_text(encoding='utf-8'))
+        for name, change in self.git_data_elsewhere():
+            with self.subTest(name):
+                code, out, err = self.start('--assistants', 'claude'); self.assertEqual((code, self.open_files()), (0, []), out + err)
+                old = Path(link()['exclude']); change()
+                self.assertIn('.ws-start.json', self.open_files())
+                kept, own = old.read_bytes() if old.is_file() else None, repo_module.own_exclude(self.repo)
+                self.assertNotEqual(old.resolve(), own.resolve())
+                self.assertIn('Git no longer hides', self.verdict())
+                before = own.read_bytes(), link()
+                code, out, err = self.run_ws('start', '--dry-run')
+                self.assertEqual((code, own.read_bytes(), link()), (0, *before), out + err)
+                code, out, err = self.start()
+                self.assertEqual((code, self.open_files(), own.read_bytes().count(b'# ws:start:')), (0, [], 1), out + err)
+                self.assertEqual((Path(link()['exclude']).resolve(), old.read_bytes() if old.is_file() else None), (own.resolve(), kept))
+                self.assertNotIn('moved or copied', err)  # it was neither
+                self.assertNotIn('Git no longer hides', self.start()[2] + self.verdict())
+                self.assertEqual((self.run_ws('start', '--undo', '--yes')[0], own.read_bytes()), (0, before[0]))
+                self.assertFalse((self.repo / '.ws-start.json').exists())
+
+    def test_undo_works_there_without_another_start(self):
+        for name, change in self.git_data_elsewhere():
+            with self.subTest(name):
+                self.assertEqual(self.start('--assistants', 'claude')[0], 0)
+                change(); own = repo_module.own_exclude(self.repo); before = own.read_bytes()
+                code, out, err = self.run_ws('start', '--undo', '--yes')
+                self.assertEqual((code, own.read_bytes(), (self.repo / '.ws-start.json').exists()), (0, before, False), out + err)
+
+    def test_a_run_that_stops_between_the_lines_and_the_record_is_finished_by_the_next(self):
+        name, change = next(self.git_data_elsewhere())
+        self.assertEqual(self.start('--assistants', 'claude')[0], 0); change()
+        real = core.atomic_write
+        def stops(path, *args, **kwargs):
+            if Path(path).name == '.ws-start.json': raise OSError('stopped here')
+            return real(path, *args, **kwargs)
+        with mock.patch.object(core, 'atomic_write', stops): self.assertNotEqual(self.start()[0], 0)
+        self.assertEqual(self.open_files(), [])
+        code, out, err = self.start(); own = repo_module.own_exclude(self.repo)
+        self.assertEqual((code, own.read_bytes().count(b'# ws:start:')), (0, 1), out + err)
+        self.assertEqual(self.run_ws('start', '--undo', '--yes')[0], 0)
 
     @unittest.skipIf(os.name == 'nt' or not hasattr(os, 'geteuid') or os.geteuid() == 0, 'needs a folder this user cannot write')
     def test_a_read_only_info_folder_ends_with_a_message(self):
@@ -225,6 +294,27 @@ class GitReplacedTests(Setup):
         os.chdir(first)
         self.assertIn('Old project', self.run_ws('brief')[1])
 
+    def test_the_printed_commands_for_a_copy_work_word_for_word(self):
+        """With the same folder name the usual place for notes is taken by the first project; with another name it is free."""
+        self.assertEqual(self.start('--assistants', 'claude')[0], 0)
+        self.assertEqual(self.run_ws('remember', 'Old project: prices are cents')[0], 0)
+        first = self.repo; self.addCleanup(os.chdir, first)
+        for place, options in (('b/repo', ()), ('c/repo', ('--assistants', 'claude', '--no-import')), ('b/next', ())):
+            with self.subTest(place, options=options):
+                self.repo = first.parent / place; self.repo.parent.mkdir(exist_ok=True)
+                shutil.copytree(first, self.repo); self.drop_git(); os.chdir(self.repo)
+                seeded_repo(self.repo, 'feature/synthetic', {'b.py': 'next = 1\n'})
+                code, out, err = self.start(*options); self.assertEqual(code, 2, out + err)
+                commands = [shlex.split(line) for line in err.splitlines() if line.startswith('  ws ')]
+                self.assertEqual([c[:3] for c in commands][:1], [['ws', 'start', '--undo']], err); self.assertEqual(len(commands), 2, err)
+                for command in commands:
+                    code, out, err = self.run_ws(*command[1:], '--yes'); self.assertEqual(code, 0, out + err)
+                self.assertEqual(self.open_files(), [])
+                self.assertNotIn('Old project', self.run_ws('brief')[1])
+                clients = json.loads((self.repo / '.ws-start.json').read_text(encoding='utf-8'))['assistants']
+                if options: self.assertEqual(clients, ['claude'])
+        os.chdir(first); self.assertIn('Old project', self.run_ws('brief')[1])
+
     def test_a_renamed_folder_with_a_new_history_gets_a_way_out_that_works(self):
         self.assertEqual(self.start('--assistants', 'claude')[0], 0)
         self.assertEqual(self.run_ws('remember', 'Old project: prices are cents')[0], 0)
@@ -235,7 +325,7 @@ class GitReplacedTests(Setup):
         code, out, err = self.start()
         self.assertEqual(code, 2, out + err)
         self.assertNotIn('restore the recorded block', err)
-        self.assertIn('`ws start --undo`, then `ws start`', err)
+        self.assertTrue(err.endswith('\n  ws start --undo\n  ws start\n'), err)
         self.assertIn(str(root.resolve()), err)
         self.assertEqual(self.run_ws('start', '--undo', '--yes')[0], 0)
         self.assertEqual((self.start('--assistants', 'claude')[0], self.open_files()), (0, []))

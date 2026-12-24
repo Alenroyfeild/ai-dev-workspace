@@ -156,8 +156,8 @@ def exclusions(repo, state, gone_ok=False):
     exclude = Path(state['exclude'])
     expected = own_exclude(repo)
     if exclude.resolve() != expected.resolve():
-        if not moved(repo, state): raise core.WsError('Start record points at another Git exclude file; restore it before undo.')
-        exclude = expected  # moved or copied repo: only this repo's own exclude file is used
+        if not moved(repo, state) and not (gone_ok and _block_gone(repo, state)): raise core.WsError('Start record points at another Git exclude file; restore it before undo.')
+        exclude = expected  # moved or copied, or Git keeps its data elsewhere now: only this repo's own exclude file is used
     if exclude.is_symlink(): raise core.WsError('Local Git exclude changed to a symlink; restore it before undo.')
     block = base64.b64decode(state['exclude_block'])
     if 'exclude_was' in state and exclude.is_file():  # stopped between the record and the exclude file
@@ -181,10 +181,10 @@ def exclusions(repo, state, gone_ok=False):
 
 
 def _block_gone(repo, state=None):
-    """Whether not even the first line is left of the block that hides the setup files from Git: `.git` was deleted or replaced."""
+    """Whether the exclude file that Git reads here has not even the first line of the block that hides the setup files: `.git` was
+    deleted or replaced, or its data lies at another place now."""
     try:
         exclude, record = own_exclude(repo), state or load(repo)
-        if not state and exclude.resolve() != Path(record['exclude']).resolve(): return False  # ws start does not repair that
         first = base64.b64decode(record['exclude_block']).split()[1]
         return first not in (exclude.read_bytes().split() if exclude.is_file() else [])
     except (OSError, ValueError, TypeError, LookupError, core.WsError, subprocess.SubprocessError): return False  # reported where the block is needed
@@ -196,12 +196,17 @@ def open_to_git(root):
 
 
 def hide_again(repo, state, yes, dry_run):
-    """Put the block back when `.git` was replaced; one that somebody changed stays as it is. False: the answer was no."""
+    """Put the block back when `.git` was replaced or lies elsewhere; one that somebody changed stays as it is. False: the answer was no."""
     if state.get('complete') is False or not _block_gone(repo, state): return True
     exclude = own_exclude(repo)
     print(f'Git no longer hides the setup files of ws here, as after a new `git init`. Their lines go back into {exclude}.', file=sys.stderr)
-    if not confirm(yes, dry_run): return dry_run
-    core.atomic_write(exclude, (exclude.read_bytes() if exclude.is_file() else b'') + base64.b64decode(state['exclude_block']))
+    agreed = confirm(yes, dry_run); state['exclude'] = str(exclude)
+    if not agreed: return dry_run
+    with core.lock(Path(state['workspace'])):
+        if _block_gone(repo, state):  # another `ws start` may have written them since the question
+            core.atomic_write(exclude, (exclude.read_bytes() if exclude.is_file() else b'') + base64.b64decode(state['exclude_block']))
+        record = load(repo)  # after the lines: a run that stops here is finished by the next one
+        if record['exclude'] != str(exclude): core.atomic_write(path(repo, LINK), json.dumps(dict(record, exclude=str(exclude)), indent=2) + '\n')
     tracked = subprocess.check_output(['git', '-C', str(repo), 'ls-files', '-z', '--', LINK, *state['files']], encoding='utf-8', errors='replace').split('\0')[:-1]
     if tracked: print('Git tracks some of them already. This takes them out of the next commit; commits that have them keep them:\n  '
                       + setup_command(['git', '-C', str(repo), 'rm', '--cached', '--', *tracked]), file=sys.stderr)
@@ -941,12 +946,20 @@ def _named_workspace(folder):
     except (core.WsError, OSError, ValueError, KeyError, TypeError, RuntimeError): return None
 
 
-def rehome(repo, root, state, yes, dry_run):
+def _notes_of_its_own(repo, assistants, memory_dir, no_import):
+    """The `ws start` that works at once after an undo here: in the usual place, or beside it when that is taken."""
+    usual = Path.home().resolve() / '.ai-dev-workspace' / repo.name
+    free = not os.path.lexists(usual) or empty_folder(usual) or bool(core.repository_setups(repo)[0])
+    return _rerun(assistants, None if free else _free_workspace(usual, repo), memory_dir, no_import)
+
+
+def rehome(repo, root, state, yes, dry_run, options=(None, None, False)):
     """The repo folder was moved or copied: link this path to its workspace (memory and hooks stay as they are)."""
     if not (root / 'workspace.json').is_file(): raise core.WsError('Linked workspace is missing; restore the recorded workspace before retrying ws start.')
     old = moved(repo, state)  # '' when a retry finds the repo already listed
     if old and state.get('complete') is not False and _block_gone(repo, state):
-        raise core.WsError(f'Nothing was changed. This folder was moved or copied and has a new .git; it may be another project. Next: `ws start --undo`, then `ws start` for notes of its own. The old notes stay in {root}.')
+        raise core.WsError(f'Nothing was changed. This folder was moved or copied and has a new .git; it may be another project. The old notes stay in {root}. '
+                           'Next: for notes of its own, run\n  ws start --undo\n  ' + _notes_of_its_own(repo, *options))
     exclude, _ = exclusions(repo, dict(state, exclude=str(own_exclude(repo))))
     print(f'This repo was moved or copied. Link {repo} to private workspace {root}:', file=sys.stderr)
     print('  ' + str(root / 'workspace.json') + ' (repo list)', file=sys.stderr)
@@ -1855,8 +1868,9 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
         # Listed but the record still names another exclude file: an interrupted relink; finish it (rehome only ever writes this repo's own path).
         if not listed or Path(state['exclude']).resolve() != own_exclude(repo).resolve():
             if not listed and not moved(repo, state): raise core.WsError(_belongs_elsewhere(repo, root, state))
-            if not rehome(repo, root, state, yes, dry_run): return None
-            state = load(repo)
+            if not listed or state.get('complete') is False or not _block_gone(repo, state):  # else only the lines are missing, see below
+                if not rehome(repo, root, state, yes, dry_run, (selected, memory_dir, no_import)): return None
+                state = load(repo)
         if not hide_again(repo, state, yes, dry_run): return None
         previous_clients = state.get('assistants', ['claude', 'codex'])
         if state.get('complete') is False and not core._vtuple(state.get('kit_version') or '0.0.0') > core._vtuple(core.kit_meta()['version']):
