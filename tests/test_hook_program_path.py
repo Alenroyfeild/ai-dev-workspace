@@ -196,6 +196,7 @@ class RebuiltEnvironmentTests(unittest.TestCase):
         self.base = Path(tempfile.mkdtemp(prefix='rebuilt-')).resolve(); self.addCleanup(rmtree_owned, self.base, self.base); isolate_home(self, self.base)
         patch = mock.patch.dict(os.environ); patch.start(); self.addCleanup(patch.stop); os.environ.pop('PYTHONPATH', None)  # scripts/test-parallel sets it: ws would come from this checkout
         self.env = self.base / 'env'; subprocess.run([PYTHON, '-m', 'venv', '--without-pip', '--symlinks', str(self.env)], check=True, capture_output=True); self.bin = self.env / 'bin'
+        real = (self.bin / 'python3').resolve(); (self.bin / 'python3').unlink(); (self.bin / 'python3').symlink_to(real)  # started as python3.12, venv links python3 to that name, which goes now
         for name in self.bin.glob('python3.*'): name.unlink()
         site, = self.env.glob('lib/python3*/site-packages'); package = site / 'ws'; leave = shutil.ignore_patterns('__pycache__')
         shutil.copytree(core.KIT / 'ws', package, ignore=leave); shutil.copy(core.KIT / 'kit.json', package / 'kit.json')

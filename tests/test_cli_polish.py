@@ -9,6 +9,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from testutil import QUIET_GIT
+
 
 ROOT = Path(__file__).resolve().parents[1]
 CLI = ROOT / 'bin/ws'
@@ -72,7 +74,7 @@ class CliPolishTests(unittest.TestCase):
     def _clean_git(*args, cwd):
         env = {k: v for k, v in os.environ.items() if not k.startswith('GIT_')}
         env['GIT_OPTIONAL_LOCKS'] = '0'
-        result = subprocess.run(['git', *args], cwd=cwd, env=env, text=True, capture_output=True)
+        result = subprocess.run(['git', *QUIET_GIT, *args], cwd=cwd, env=env, text=True, capture_output=True)
         return result.stdout.strip() or result.stderr.strip()
 
     @staticmethod
