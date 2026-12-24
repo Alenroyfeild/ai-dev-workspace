@@ -2399,9 +2399,11 @@ def _unmet_criteria_warning(task_id, text):
 
 
 def _stale_check_warning(root, task_id, text):
-    """Warning (never a refusal) when done is saved and the newest passing check no longer matches the tree; '' when current or unknown."""
-    line = _check_freshness(root, task_id, section(text, 'Evidence'), ignore_workspace=True)
-    return '' if not line or line.endswith('still current.') or line.startswith(CHECK_FAILED) else line
+    """Warning (never a refusal) when done is saved and the newest passing check no longer matches the tree, or an earlier check failed
+    and nothing that covers it has passed; '' when current or unknown."""
+    evidence = section(text, 'Evidence')
+    line = _check_freshness(root, task_id, evidence, ignore_workspace=True)
+    return ' '.join(filter(None, ('' if line.endswith('still current.') or line.startswith(CHECK_FAILED) else line, _failed_earlier_line(evidence))))
 
 
 NEW_TASK_STEP = '`ws task list` to see task IDs, or `ws task new <id> "<title>"` to create one'
@@ -4301,6 +4303,42 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False, suggest=Fa
         return ''
 
 
+def failed_earlier(evidence):
+    """The commands whose newest recorded run failed, newest first, without the newest run of all: that one has its own line.
+    A later pass settles a failure when it ran the same command or one that covers it; a pass of any other command says nothing about it."""
+    records = [m for m in map(_CHECK_EVIDENCE_RE.match, (l.strip() for l in evidence.splitlines())) if m]
+    failed = {}
+    for record in records:  # in the order of the last runs
+        failed.pop(record['cmd'], None)
+        if record['kind'] == 'failed': failed[record['cmd']] = record
+        else: failed = {command: run for command, run in failed.items() if not _covers(record['cmd'], command)}
+    return [command for command, run in reversed(list(failed.items())) if run is not records[-1]]
+
+
+_OTHER_TARGET = {'make', 'gmake', 'just', 'ninja', 'rake', 'gradle', 'gradlew', 'mvn', 'mvnw', 'ant', 'task', 'go'}  # one word more is another target there, not a part
+_INSTALLS = {'npm', 'pnpm', 'yarn', 'bun'}  # what these do without a word more
+
+
+def _covers(wide, narrow):
+    """Does a pass of `wide` answer for `narrow`? Yes when the words of `wide` begin `narrow`: `pytest` runs what `pytest tests/test_a.py` runs."""
+    def words(command):
+        try: parts = shlex.split(command)
+        except ValueError: parts = command.split()
+        return [part for part in parts if part not in ('-q', '-v', '--quiet', '--verbose')]
+    wide, narrow = words(wide), words(narrow)
+    if not wide or narrow[:len(wide)] != wide: return False
+    if narrow == wide: return True
+    called = [part for part in wide if not re.match(r'\w+=', part)]
+    program = re.split(r'[/\\]', called[0])[-1].lower().rsplit('.', 1)[0] if called else ''
+    return bool(program) and program not in _OTHER_TARGET and not (len(called) == 1 and program in _INSTALLS)
+
+
+def _failed_earlier_line(evidence):
+    """The line of the brief and of `ws resume` about them; '' when there is none."""
+    names = [_clean_command(command) for command in failed_earlier(evidence)]
+    return CHECK_OPEN + ', '.join(names[:2]) + (f' (+{len(names) - 2} more)' if names[2:] else '') + '.' if names else ''
+
+
 def _clean_command(command, limit=60):
     command = ' '.join(redact(strip_private(command)).split())
     return command if len(command) <= limit else command[:limit - 1].rstrip() + '…'
@@ -4465,6 +4503,7 @@ CAPTURE_EARLIER_PREFIX = 'Captured in earlier sessions (unverified):'
 PLAN_WARNING = 'Captured plan differs from saved checkpoint; verify before replacing.'
 CHECK_FRESH = 'Last passing check'  # how every line of _check_freshness starts, except the first step below
 CHECK_FAILED = 'Last recorded check failed'  # and this one, when no pass is there to compare
+CHECK_OPEN = 'Failed earlier, not run again since: '  # what is known, not that something is broken now: neither its command nor one that covers it has passed
 CHECK_AGAIN = 'First: run the last check again, the code changed since: '
 CHECK_INFO = f'{CHECK_FRESH} (information only):'
 CHECK_COMMAND_CHARS = 160  # `ws check` keeps this much of a command in Evidence
@@ -4515,7 +4554,7 @@ def _quote_imitations(value):
         said = words(line)
         return any(len(said) >= len(own) and all(''.join(a) == ''.join(b) for a, b in zip(said, own[:-1]))
                    and ''.join(own[-1]) in (''.join(said[len(own) - 1]), said[len(own) - 1][0]) for own in starts)
-    starts = [words(text) for text in (CHECK_FRESH, CHECK_FAILED, CHECK_AGAIN.split(',')[0], start_line.NOT_LOADED, start_line.PARTLY)]
+    starts = [words(text) for text in (CHECK_FRESH, CHECK_FAILED, CHECK_AGAIN.split(',')[0], CHECK_OPEN.split(':')[0], start_line.NOT_LOADED, start_line.PARTLY)]
     return ''.join('> ' + line if ours(line) and not line.lstrip().startswith('>') else line for line in lines)
 
 
@@ -4528,7 +4567,7 @@ def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, i
     for index, (prefix, value, limit) in enumerate(fields):
         if value and (prefix in _BRIEF_PRIORITY or value == PLAN_WARNING):
             pending[index] = len(prefix.split()) + min(limit, len(value.split()))
-        elif not prefix and value.startswith((CHECK_FRESH, CHECK_AGAIN, CHECK_FAILED)) or prefix == 'Blockers:' and 0 < len(value.split()) <= 40 or prefix == 'Do not redo:' and value:
+        elif not prefix and value.startswith((CHECK_FRESH, CHECK_AGAIN, CHECK_FAILED, CHECK_OPEN)) or prefix == 'Blockers:' and 0 < len(value.split()) <= 40 or prefix == 'Do not redo:' and value:
             late[index] = len(prefix.split()) + min(limit, len(value.split()))
     for index, (prefix, value, limit) in enumerate(fields):
         if not value: continue
@@ -5033,6 +5072,7 @@ def _brief_once(root, task_id=None, hint=False, state=None):
     memory_check = _memory_check(root, task['id'], meta, '\n'.join([next_action, explicit, captured[-1] if captured else '']),
                                  '\n'.join([explicit, captured[-1] if captured else '']))
     fresh = _check_freshness(root, task['id'], sections['Evidence'], suggest=True) if state is None else state
+    still = _failed_earlier_line(sections['Evidence'])
     fields += [(handoff_label, explicit, 75),
                ('Memory check:', memory_check.removeprefix('Memory check: ').strip(), 60),
                ('Next action:', shown_next, max(45, len(shown_next.split())) if len(shown_next) <= 400 else 45),
@@ -5041,10 +5081,11 @@ def _brief_once(root, task_id=None, hint=False, state=None):
                ('Do not redo:', '', 0),  # below, when the room for it is known
                ('', plan_warning, 11),
                ('Captured next step (unverified):', captured_step, CAPTURED_STEP_WORDS),
-               ('', fresh, 40)]
+               ('', fresh, 40), ('', still, 30)]
     imported = '\n'.join(filter(None, [sections['Imported memory'], *native_lines]))
     if imported: fields.append(('Imported context (unverified):', imported, 35))
-    failed_now = lambda line: CHECK_FAILED.lower() in fresh.lower() and (m := _CHECK_EVIDENCE_RE.match(line.strip())) and m['kind'] == 'failed' and _clean_command(m['cmd']) in fresh
+    named = still + (fresh if CHECK_FAILED.lower() in fresh.lower() else '')
+    failed_now = lambda line: (m := _CHECK_EVIDENCE_RE.match(line.strip())) and m['kind'] == 'failed' and _clean_command(m['cmd']) in named
     evidence = '\n'.join(line for line in sections['Evidence'].splitlines() if line.strip() and not failed_now(line))  # the state of the check names it already
     if evidence:
         # Saved answer fields precede optional background so a long Handoff cannot starve them.
@@ -5124,7 +5165,7 @@ def _brief_once(root, task_id=None, hint=False, state=None):
             primary += [f for f in compact_fields if f[0] not in placed and (f[0] or f not in primary)]
             base = keep_chars(lambda words: _bounded_brief(primary, verbatim={handoff_label: '',
                 'Next action:': '', 'Blockers:': '', 'Do not redo:': '', CAPTURE_CORRECTION_LABEL: ''}, budget=words, rejected=rejected),
-                min(total - 13 - len(split_hint.split()), max(155 - reserved + len(f'{dead_ends} {plan_warning} {fresh}'.split()),
+                min(total - 13 - len(split_hint.split()), max(155 - reserved + len(f'{dead_ends} {plan_warning} {fresh} {still}'.split()),
                                                               sum(len(f'{p} {v}'.split()) for p, v in first) + len(dead_ends.split()) + 3)))  # the index below gives way to these
             if latest and latest[1] not in base: latest = None
             candidates = [(i, item) for i, item in reversed(visible) if not latest or i != latest[0]]

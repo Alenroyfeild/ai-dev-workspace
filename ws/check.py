@@ -345,11 +345,16 @@ def _stream_tail(root, task_id, command, tail):
 
 def _with_line(evidence, line):
     """Evidence plus this line, without the oldest of `ws check`'s own lines beyond MAX_CHECK_LINES. The newest pass always
-    stays: after many failures in a row it is still what the files are compared with. Every other line stays as written."""
+    stays: after many failures in a row it is still what the files are compared with. The last run of a command that has not passed
+    since goes after all others. Every other line stays as written."""
     lines = [*evidence.splitlines(), line]
     ours = [n for n, i in enumerate(lines) if i.startswith((CHECK_LINE, FAIL_LINE))]
     passed = [n for n in ours if lines[n].startswith(CHECK_LINE)][-1:]
-    old = [n for n in ours if n not in passed]
+    unsettled, last = set(core.failed_earlier('\n'.join(lines))), {}
+    for n in ours:
+        if m := core._CHECK_EVIDENCE_RE.match(lines[n].strip()): last[m['cmd']] = n
+    keep = {last[command] for command in unsettled}
+    old = sorted((n for n in ours if n not in passed), key=lambda n: (n in keep or n == ours[-1], n))
     drop = set(old[:max(0, len(ours) - MAX_CHECK_LINES)])
     return '\n'.join(i for n, i in enumerate(lines) if n not in drop).strip('\n')
 

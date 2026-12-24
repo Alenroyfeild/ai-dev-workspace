@@ -241,6 +241,7 @@ def build(root, task_id=None, *, notices=None, mcp=False, state=None):
     evidence = core.section(safe, 'Evidence')
     lessons = _visible_lessons(root, safe_task)
     fresh = core._check_freshness(root, task['id'], evidence) if state is None else state
+    still = core._failed_earlier_line(evidence)
     notice_text = _notice_text(notices, mcp)
     team = _team_context(root, safe_title, action, handoff)
     rejected, rejected_less, rejected_short = _rejected(safe, task['id'], mcp)
@@ -269,6 +270,7 @@ def build(root, task_id=None, *, notices=None, mcp=False, state=None):
              long := handoff_line(1600),  # shorter below when the page is full
              evidence_line(200),
              *([fresh] if fresh else []),
+             *([still] if still else []),
              'Matching lessons: ' + ('; '.join(_clean(lesson, 120) for lesson in lessons) or 'None'),
              f'Team context: {team}',
              f'Notices: {notice_text}{refresh}']
@@ -316,7 +318,7 @@ def build(root, task_id=None, *, notices=None, mcp=False, state=None):
             if not too_long(output): break
     # What must not be repeated or trusted never goes without a word: first the pointer, then the short warning.
     short = f'{core.CHECK_FAILED}: rerun it.' if core.CHECK_FAILED.lower() in fresh.lower() else 'Last passing check: still current.' if fresh.endswith('still current.') else 'Last passing check: rerun before relying on it.'
-    for long, less in ((f'Do not redo: {rejected_less}', f'Do not redo: {rejected_short}'), (fresh, short), (evidence_line(80), evidence_line(80).partition(' (all: ')[0])):
+    for long, less in ((f'Do not redo: {rejected_less}', f'Do not redo: {rejected_short}'), (fresh, short), (still, 'An earlier check failed and was not run again since.'), (evidence_line(80), evidence_line(80).partition(' (all: ')[0])):
         if too_long(output) and long in lines and len(less) < len(long):
             lines[lines.index(long)] = less
             output = '\n'.join(lines)

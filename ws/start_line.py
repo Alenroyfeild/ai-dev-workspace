@@ -88,6 +88,7 @@ def with_check(root, task, summary):
     except (core.WsError, OSError, ValueError): return summary
     words = next((short for start, short in CHECK_WORDS if said.startswith(start)), 'last recorded check still counts')
     words += next((f', {passed}' for passed in PASS_WORDS.values() if f'; {passed}: ' in said), '')
+    if newest.startswith('- Check passed') and (open_ := len(core.failed_earlier(evidence))): words += f', {open_} earlier failed check{"s" * (open_ > 1)} not run again since'
     if summary.startswith(NOTHING_YET): summary = 'No decision or next step saved yet for ' + summary[len(NOTHING_YET):]  # the check is saved
     before, found, after = summary.partition('next: ')
     return f'{before if before.endswith(("· ", "Remembered: ")) else before + " · "}{words}' + (f' · {found}{after}' if found else '')
