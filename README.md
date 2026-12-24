@@ -26,18 +26,18 @@ pipx install ai-dev-workspace
 cd path/to/your/repository &&
 ws start --assistants codex
 ```
-Use your repo path; generated files stay out of commits. If it finds notes that do not seem to belong to this project, it stops and prints both ways on.
+Use your repo path; generated files stay out of commits. **configured (CLI not found)** means that this assistant is not installed here yet; your notes work without it. If it finds notes that do not seem to belong to this project, it stops and prints both ways on.
 
-**2. Save where you stop.** Only after setup confirms the intended repository, type this yourself (a chat that is already open may not be carried over): one decision, and in `--next` where you stopped and what comes next:
+**2. Save where you stop.** Only after setup confirms the intended repository, save a decision and next step yourself (an open chat may not carry over):
 ```bash
 ws remember "<your actual decision>" &&
 ws checkpoint --status in_progress --next "<your actual next step>" && ws brief
 ```
-Run tests: `ws check -- <your test command>`; update a completed next step explicitly.
+Run tests: `ws check -- <your test command>`. A test that passes sets the task to `review`: it says that the test ran, not that your work is finished. Update a completed next step explicitly.
 
-**3. Verify recovery.** In Codex, trust the folder, type `/hooks`, review and approve `.codex/hooks.json` entries, then reopen the session. Until approved, the Codex startup hook does not deliver the brief. In either assistant, open a fresh session on the same branch and ask for your decision and next step. Missing? Run `ws brief` ([diagnosis](docs/TUTORIAL.md#4-session-2-what-the-next-assistant-sees)). [Tell us](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) how recovery went (public form; no private names or session text).
+**3. Verify recovery.** To see it work without an assistant, open a new terminal in the project and run `ws brief`. In Codex, trust the folder, type `/hooks`, review and approve `.codex/hooks.json` entries, then reopen the session. Until approved, the Codex startup hook does not deliver the brief. In either assistant, open a fresh session on the same branch and ask for your decision and next step. Missing? Run `ws brief` ([diagnosis](docs/TUTORIAL.md#4-session-2-what-the-next-assistant-sees)). [Tell us](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) how recovery went (public form; no private names or session text).
 
-Claude Code users can [ask it to set up](#let-claude-code-set-it-up); Codex users need no Claude install. Preview only: `ws start --dry-run`.
+[Claude-assisted setup](#let-claude-code-set-it-up); Codex needs no Claude install. Preview only: `ws start --dry-run`.
 
 ![Offline simulation, no live assistant: a decision saved under Claude Code shows up in the brief that Codex starts from (animation)](https://raw.githubusercontent.com/Alenroyfeild/ai-dev-workspace/main/docs/demo.gif)
 
@@ -72,7 +72,7 @@ Other installs: [Setup guide](docs/SETUP.md).
 
 ## Let Claude Code set it up
 
-Paste this into Claude Code in your repository. It asks Claude to show the plan and to wait for your yes. Review each step and approve hooks yourself. Tried with Claude Code only.
+Paste into Claude Code in your repository. Review each step and approve hooks yourself. Tested only with Claude Code.
 ```text
 Set up ws (the PyPI package ai-dev-workspace) in this repository. It saves my decisions and my next step for a new session. Keep this order, and do not go on without my yes:
 1. Run `ws --version`. If it is missing, show me `pipx install ai-dev-workspace` and wait for my yes before you run it.
@@ -88,13 +88,13 @@ Set up ws (the PyPI package ai-dev-workspace) in this repository. It saves my de
 
 ## Example
 
-The [tutorial](docs/TUTORIAL.md) follows one task through two sessions.
+[Tutorial: one task, two sessions](docs/TUTORIAL.md).
 
 - **Switch Claude Code ↔ Codex mid-task:** save a checkpoint, then continue with a bounded brief from the saved task memory; client context can differ ([guide](docs/guides/share-memory-claude-code-codex.md)).
 
 ## Features
 
-[Feature reference and architecture](docs/OVERVIEW.md#feature-reference) · [Experimental features and limits](docs/EXPERIMENTAL.md). Keep the simple handoff first.
+[Feature reference and architecture](docs/OVERVIEW.md#feature-reference) · [Experimental features and limits](docs/EXPERIMENTAL.md).
 
 ## How it works
 
@@ -137,8 +137,8 @@ Local Git branch task → saved Markdown → bounded brief, on demand or via rev
 
 ## Status & contributing
 
-`ai-dev-workspace` is pre-1.0 (v0.5.0 on PyPI). The results above link to reproducible runs, and results are published even when `ws` does not win ([principles](docs/PRINCIPLES.md)). Planned work is in the [Roadmap](docs/ROADMAP.md) and the [changelog](CHANGELOG.md).
+`ai-dev-workspace` is pre-1.0 (v0.5.0 on PyPI). We publish reproducible results, even when `ws` does not win ([principles](docs/PRINCIPLES.md)). [Roadmap](docs/ROADMAP.md) and [changelog](CHANGELOG.md).
 
-Bugs: [Something broke](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=bug.yml). Tried it, it worked, or something confused you: [How did it go?](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml). Code and docs changes through [CONTRIBUTING.md](CONTRIBUTING.md). If `ws` saved you from re-explaining a task, a star helps other developers find it.
+Bugs: [Something broke](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=bug.yml). Feedback: [How did it go?](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml). Contributions: [CONTRIBUTING.md](CONTRIBUTING.md). If `ws` saved you from re-explaining a task, a star helps other developers find it.
 
 Released under the [MIT License](LICENSE). <!-- mcp-name: io.github.Alenroyfeild/ai-dev-workspace mcp-name: io.github.alenroyfeild/ai-dev-workspace -->

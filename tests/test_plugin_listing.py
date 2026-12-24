@@ -25,7 +25,7 @@ CATEGORY = 'Productivity'
 BRAND_COLOR = '#4F46E5'
 BRAND_COLOR_DARK = '#6366F1'
 
-CLAUDE_CODEX_LONG_DESC = 'Reopen your branch handoff in Claude Code. Recover branch decisions, next steps, and dead ends from local Markdown. Repo-marketplace Preview; requires the ws CLI and ws start.'
+CLAUDE_CODEX_LONG_DESC = 'Recover your saved Git task decisions and next step after restarting Claude Code, from local Markdown. Keep saved dead ends too. Repo-marketplace Preview; requires the ws CLI and ws start.'
 CODEX_LONG_DESC = 'Recover decisions, the next step, and rejected approaches when you reopen a Git task in Codex. Local marketplace Preview; install the ws CLI, run ws start, and review hooks. Use repo setup for MCP.'
 
 CURSOR_LONG_DESC = 'Recover Git task decisions, next steps, and dead ends from local Markdown. Cursor adapter Preview; fixture-tested only. Requires the ws CLI and ws start.'
@@ -60,7 +60,8 @@ class PluginListingTests(unittest.TestCase):
         interface = manifest['interface']
         self.assertEqual(interface['displayName'], SHARED_DISPLAY_NAME)
         self.assertEqual(interface['shortDescription'], SHARED_SHORT_DESC)
-        self.assertEqual(interface['longDescription'], CODEX_LONG_DESC)
+        self.assertEqual(interface['longDescription'], CODEX_LONG_DESC +
+                         ' The brief contains saved decisions and next steps, not full chat history.')
         self.assertEqual(interface['developerName'], DEVELOPER_NAME)
         self.assertEqual(interface['category'], CATEGORY)
         self.assertEqual(interface['capabilities'], [])
@@ -104,7 +105,8 @@ class PluginListingTests(unittest.TestCase):
         meta = {kw.arg: kw.value for kw in call.keywords}
         self.assertEqual(ast.literal_eval(meta['description']), 'Local Markdown handoffs for Claude Code and Codex: resume the right Git task with decisions, the next step, and what not to retry.')
         keywords = set(ast.literal_eval(meta['keywords']).split())
-        self.assertTrue({'session-memory', 'decisions', 'dead-ends', 'markdown', 'guards'} <= keywords)
+        self.assertTrue({'session-memory', 'decisions', 'dead-ends', 'markdown', 'guards',
+                         'session-handoff', 'context-loss'} <= keywords)
 
     def test_all_referenced_assets_exist_and_open_cleanly(self):
         assets_dir = ROOT / 'assets'

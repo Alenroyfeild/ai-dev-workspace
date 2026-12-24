@@ -19,10 +19,20 @@ class DiscoverabilityTests(unittest.TestCase):
 
     def test_search_metadata_names_memory_skills_and_secondary_client(self):
         words = set(ast.literal_eval(self.metadata()['keywords']).split())
-        self.assertTrue({'ai-memory', 'agent-skills', 'antigravity'} <= words)
+        self.assertTrue({'ai-memory', 'agent-skills', 'antigravity', 'session-handoff', 'context-loss'} <= words)
         urls = self.metadata()['project_urls']
         labels = {ast.literal_eval(key) for key in urls.keys}
         self.assertTrue({'Tutorial', 'Client verification'} <= labels)
+
+    def test_restart_guide_title_names_saved_decisions(self):
+        title = (ROOT / 'docs/guides/keep-decisions-without-background-ai.md').read_text(encoding='utf-8').splitlines()[0]
+        self.assertEqual(title, '# Claude Code lost context after a restart: how to keep saved decisions between sessions without a background AI')
+
+    def test_quick_start_explains_missing_cli_passing_check_and_manual_recovery(self):
+        quick = (ROOT / 'README.md').read_text(encoding='utf-8').split('## Quick start', 1)[1].split('\n## ', 1)[0]
+        self.assertIn('**configured (CLI not found)** means that this assistant is not installed here yet; your notes work without it.', quick)
+        self.assertIn('A test that passes sets the task to `review`: it says that the test ran, not that your work is finished.', quick)
+        self.assertIn('To see it work without an assistant, open a new terminal in the project and run `ws brief`.', quick)
 
     def test_both_summaries_state_release_channels_and_runtime_limits(self):
         for name in ('llms.txt', 'llms-full.txt'):

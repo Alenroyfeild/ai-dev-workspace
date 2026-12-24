@@ -47,7 +47,7 @@ setup(name='ai-dev-workspace', version=package_version(json.loads((ROOT / 'kit.j
       project_urls={'Documentation': REPO + '/blob/main/docs/OVERVIEW.md', 'Changelog': REPO + '/blob/main/CHANGELOG.md',
                     'Issues': REPO + '/issues', 'Source': REPO, 'Tutorial': REPO + '/blob/main/docs/TUTORIAL.md',
                     'Client verification': REPO + '/blob/main/docs/CLIENT-VERIFICATION.md'},
-      keywords='ai coding assistant memory claude-code codex cursor copilot gemini-cli mcp agents context handoff ai-memory agent-skills antigravity session-memory decisions dead-ends markdown guards',
+      keywords='ai coding assistant memory claude-code codex cursor copilot gemini-cli mcp agents context handoff ai-memory agent-skills antigravity session-memory decisions dead-ends markdown guards session-handoff context-loss',
       classifiers=['Development Status :: 4 - Beta', 'Environment :: Console', 'Intended Audience :: Developers',
                    'Operating System :: OS Independent',
                    'Programming Language :: Python :: 3', 'Programming Language :: Python :: 3.9', 'Programming Language :: Python :: 3.12',
