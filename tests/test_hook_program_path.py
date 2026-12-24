@@ -51,6 +51,28 @@ class HookProgramPathTests(unittest.TestCase):
         server = core.mcp_command(self.root)
         self.assertEqual(server, {'command': str(self.bin / 'python'), 'args': [str(self.bin / 'ai-dev-workspace'), '--root', str(self.root)]})
 
+    def names_of(self, python, prefix=None, base='/usr'):
+        """The interpreter in the Claude hooks and in the tool server when ws runs with this Python of the folder."""
+        with mock.patch.object(core.sys, 'executable', str(self.bin / python)), mock.patch.object(core.sys, 'prefix', prefix or str(self.bin.parent)), mock.patch.object(core.sys, 'base_prefix', base):
+            lines = [line for _, line in self.notes_hooks('claude')]; server = core.mcp_command(self.root)['command']
+            names = {core.shlex.split(core.MISSING_WS_GUARD.sub('', line))[0] for line in lines} | {server}
+        self.assertEqual(len(names), 1, names); return Path(names.pop())
+
+    def test_in_an_environment_no_line_names_the_version_of_python(self):
+        """An environment made with pip starts ws with `python3.12`: the only name in it that is gone after a rebuild with another Python."""
+        self.installed()
+        for name in ('python3', 'python3.12'): (self.bin / name).symlink_to(PYTHON)
+        self.assertEqual(self.names_of('python3.12'), self.bin / 'python3')
+        for name in ('python', 'python3'): self.assertEqual(self.names_of(name), self.bin / name)  # these stay: no line changes
+
+    def test_the_version_stays_where_another_name_may_be_another_python(self):
+        self.installed(); (self.bin / 'python3.12').symlink_to(PYTHON)
+        self.assertEqual(self.names_of('python3.12'), self.bin / 'python3.12')  # no `python3` beside it
+        (self.bin / 'python3').write_text('#!/bin/sh\n')
+        self.assertEqual(self.names_of('python3.12'), self.bin / 'python3.12')  # another program
+        (self.bin / 'python3').unlink(); (self.bin / 'python3').symlink_to(PYTHON)
+        self.assertEqual(self.names_of('python3.12', prefix='/usr'), self.bin / 'python3.12')  # no environment: `python3` can become a Python without ws
+
     def test_without_the_script_of_this_installation_the_line_is_as_before(self):
         self.installed()
         for what in ('gone', 'of another installation'):
@@ -164,6 +186,64 @@ class RealSetupTests(unittest.TestCase):
         file.write_text(json.dumps(data, indent=2) + '\n', encoding='utf-8'); self.assertTrue(all(line.startswith('python3 ') for _, line in self.lines('.codex/hooks.json')))
         self.ws('start', '--yes', '--no-import'); after = self.lines('.codex/hooks.json')
         self.assertEqual(len(after), 4); self.assertFalse([line for _, line in after if line.startswith('python3 ')])
+
+
+@unittest.skipIf(os.name == 'nt', 'on Windows an environment has no name with a version')
+class RebuiltEnvironmentTests(unittest.TestCase):
+    """A real environment, set up as pip does it, and rebuilt at the same place with another Python: only the name with the version is another one."""
+
+    def setUp(self):
+        self.base = Path(tempfile.mkdtemp(prefix='rebuilt-')).resolve(); self.addCleanup(rmtree_owned, self.base, self.base); isolate_home(self, self.base)
+        self.env = self.base / 'env'; subprocess.run([PYTHON, '-m', 'venv', '--without-pip', '--symlinks', str(self.env)], check=True, capture_output=True); self.bin = self.env / 'bin'
+        for name in self.bin.glob('python3.*'): name.unlink()
+        site, = self.env.glob('lib/python3*/site-packages'); package = site / 'ws'; leave = shutil.ignore_patterns('__pycache__')
+        shutil.copytree(core.KIT / 'ws', package, ignore=leave); shutil.copy(core.KIT / 'kit.json', package / 'kit.json')
+        for name in ('bin', 'mcp', 'template', 'packs', 'skills', 'rules'): shutil.copytree(core.KIT / name, package / name, ignore=leave)
+        self.install('python3.77'); self.repo = self.base / 'app'; self.repo.mkdir()
+        for args in (('init', '-q', '-b', 'main'), ('config', 'user.name', 'T'), ('config', 'user.email', 't@example.invalid'), ('commit', '-q', '--allow-empty', '-m', 'x')):
+            subprocess.run(['git', '-C', str(self.repo), *args], check=True, capture_output=True)
+        self.ws('start', '--yes', '--no-import', '--assistants', 'claude,codex'); self.ws('remember', 'Money is integer cents')
+
+    def install(self, python):
+        for name in self.bin.glob('python3.*'): name.unlink()
+        (self.bin / python).symlink_to('python3')
+        for name, start in (('ws', 'from ws.cli import main'), ('ai-dev-workspace', 'from ws.cli import mcp_main as main')):
+            (self.bin / name).write_text(f'#!{self.bin / python}\nimport sys\n{start}\nif __name__ == "__main__":\n    sys.exit(main())\n', encoding='utf-8'); (self.bin / name).chmod(0o755)
+
+    def ws(self, *args):
+        run = subprocess.run([str(self.bin / 'ws'), *args], cwd=self.repo, input='', capture_output=True, encoding='utf-8')
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr); return run.stdout + run.stderr
+
+    def files(self): return {name: (self.repo / name).read_bytes() for name in ('.claude/settings.local.json', '.codex/hooks.json', '.mcp.json', '.codex/config.toml', '.claude/rules/ai-dev-workspace.md')}
+
+    def all_start(self):
+        """Every written hook ends well, the session starts bring the notes, and both tool servers answer."""
+        for file in ('.claude/settings.local.json', '.codex/hooks.json'):
+            for event, line in commands(json.loads((self.repo / file).read_text(encoding='utf-8'))['hooks']):
+                with self.subTest(file=file, event=event):
+                    run = subprocess.run(['/bin/sh', '-c', line], cwd=self.repo, input=json.dumps({'hook_event_name': event, 'session_id': 's', 'cwd': str(self.repo)}), capture_output=True, encoding='utf-8')
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    if event == 'SessionStart': self.assertIn('Money is integer cents', run.stdout)
+        entry = json.loads((self.repo / '.mcp.json').read_text(encoding='utf-8'))['mcpServers']['ai-dev-workspace']; toml = (self.repo / '.codex/config.toml').read_text(encoding='utf-8')
+        ask = json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'initialize', 'params': {'protocolVersion': '2024-11-05', 'capabilities': {}, 'clientInfo': {'name': 't', 'version': '1'}}}) + '\n'
+        self.assertIn(json.dumps(entry['command']), toml)  # Codex starts the same one
+        self.assertTrue(Path(entry['command']).exists(), entry['command'])
+        self.assertIn('ai-dev-workspace', subprocess.run([entry['command'], *entry['args']], cwd=self.repo, input=ask, capture_output=True, encoding='utf-8').stdout)
+
+    def test_everything_starts_after_a_rebuild_and_a_new_start_changes_nothing(self):
+        self.all_start(); before = self.files(); self.install('python3.88'); self.all_start()
+        self.assertNotIn('Refresh', self.ws('start', '--yes', '--no-import')); self.assertEqual(self.files(), before)
+
+    def test_a_line_with_the_version_is_replaced_once(self):
+        after = self.files(); old, new = str(self.bin / 'python3.77').encode(), str(self.bin / 'python3').encode()
+        self.assertFalse([name for name in after if old in after[name]])
+        for name in after: (self.repo / name).write_bytes(after[name].replace(new, old))  # as the version before wrote them
+        link = self.repo / repo_setup.LINK; state = json.loads(link.read_text(encoding='utf-8'))
+        for name, data in self.files().items():
+            if name in state['files']: state['files'][name]['sha'] = core.hashlib.sha256(data).hexdigest()
+        link.write_text(json.dumps(state), encoding='utf-8'); self.assertNotEqual(self.files(), after)
+        self.assertIn('Refresh', self.ws('start', '--yes', '--no-import')); self.assertEqual(self.files(), after)
+        self.assertNotIn('Refresh', self.ws('start', '--yes', '--no-import')); self.assertEqual(self.files(), after)
 
 
 if __name__ == '__main__':

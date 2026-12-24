@@ -35,8 +35,17 @@ KIT = PACKAGE_DIR if PACKAGED else PACKAGE_DIR.parent
 WINDOWS = os.name == 'nt'
 
 
+DATED_PYTHON = re.compile(r'\d\.\d+$')  # `python3.12`: gone when an environment is rebuilt with another Python
+
+
 def python_command():
-    return sys.executable if PACKAGED or WINDOWS else 'python3'
+    """The Python that hooks and configs name. In an environment that is `python3`, not `python3.12`, when both are the same file. Outside
+    one the name stays as it is: there `python3` can become another Python, one without ws."""
+    if not PACKAGED and not WINDOWS: return 'python3'
+    if WINDOWS or sys.prefix == sys.base_prefix or not DATED_PYTHON.search(sys.executable): return sys.executable
+    plain = str(Path(sys.executable).with_name('python3'))
+    try: return plain if os.path.samefile(plain, sys.executable) else sys.executable
+    except OSError: return sys.executable
 
 
 def program(name):

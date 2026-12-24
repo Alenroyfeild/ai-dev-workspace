@@ -797,10 +797,10 @@ def _stale_here(root, repo):
 def _outdated_here(repo):
     """This repo's ws-written hooks run another installed copy (for example pipx, then uv tool), or are a Claude hook
     as an older ws wrote it (no missing-ws guard; on Windows a quoted program, which PowerShell cannot start), or a notes hook of
-    another client that starts Python instead of the script: ws start rewrites them."""
+    another client that starts Python instead of the script, or a line with the versioned name of this Python: ws start rewrites them."""
     try: names = [n for n in load(repo)['files'] if n in HOOK_FILES]
     except (OSError, ValueError, core.WsError): return False
-    mine = Path(core.program('ws')).resolve()
+    mine, python = Path(core.program('ws')).resolve(), core.python_command()
     for name in names:
         try: data = core.json_loads(core.retry_file_access((repo / name).read_text, encoding='utf-8-sig'))
         except (OSError, ValueError, RecursionError): continue
@@ -809,6 +809,7 @@ def _outdated_here(repo):
             if parts and Path(parts[1]).name == 'ws' and Path(parts[1]).exists() and Path(parts[1]).resolve() != mine: return True
             old = command.startswith('"') if core.WINDOWS else command.endswith(('--hook', '--client claude', '--client "claude"'))
             if parts and name == '.claude/settings.local.json' and old: return True
+            if parts and core.DATED_PYTHON.search(parts[0]) and not core.DATED_PYTHON.search(python) and Path(parts[0]).parent == Path(python).parent: return True
             by_python = name != '.claude/settings.local.json' and not core.WINDOWS and os.access(mine, os.X_OK) and parts and Path(shlex.split(command)[0]).name != 'ws'
             if by_python and {'brief', 'nudge', 'paste'} & set(parts): return True
     return False

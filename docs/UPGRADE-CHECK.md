@@ -64,7 +64,7 @@ If verification fails, stop affected sessions and keep the upgraded copies for c
 
 ### Go back to 0.4.2
 
-Install 0.4.2 the way you installed `ws` (pipx: `pipx install --force ai-dev-workspace==0.4.2`) and open a new session. No undo is needed: 0.4.2 reads the notes and the setup of 0.5.0.
+Install 0.4.2 the way you installed `ws` (pipx: `pipx install --force ai-dev-workspace==0.4.2`) and open a new session. You can go on without an undo: 0.4.2 reads the notes and the setup of this version. To take `ws` out of a project, run `ws start --undo` there **before** you go back: 0.4.2 does not know the new hook lines of Codex, Cursor and Gemini CLI and leaves them in the project.
 
 ### Go back to a version older than 0.4.2
 
