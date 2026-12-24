@@ -5629,15 +5629,15 @@ def _brief_once(root, task_id=None, hint=False, state=None):
                     block = next(iter(re.findall(capture_pattern, item.replace('\r\n', '\n'), re.S)), '')
                     at = next((n for n in range(len(told) - 1, -1, -1) if told[n][0] == block), None); kept = told.pop(at)[1] if at is not None else []
                     said = (' '.join(kept) or next((c for c in _captured_clauses(block)[0] if not _is_captured_decision_clause(c)), '')).strip(' \t\r\n-')
-                    value = said and 'unverified: ' + said
+                    value = said and 'From chat (unverified): ' + said
                 clause = re.split(r'(?<=[.!?])\s+|\n', value, maxsplit=1)[0]
                 words = redact(strip_private(clause)).split()
                 if not words: continue
                 full = redact(strip_private(value)).split()
                 head = f'[{number}] {date.group() + " " if date else ""}'
                 start = lambda count, head=head, words=words, full=full: head + ' '.join(words[:count]) + ('…' if len(full) > len(words[:count]) else '')
-                before = index if not quoted or (number, item) == newest_said else [w if ' unverified: ' not in w else l for w, l in zip(whole, index)]  # an older session leaves saved ones their room
-                lines = [head + ' '.join(full)] * ((number, item) == newest_saved and len(full) <= 75) + [start(n) for n in range(min(8, len(words)), 0, -1)]
+                before = index if not quoted or (number, item) == newest_said else [w if ' From chat (unverified): ' not in w else l for w, l in zip(whole, index)]  # an older session leaves saved ones their room
+                lines = [head + ' '.join(full)] * ((number, item) == newest_saved and len(full) <= 75) + [start(n) for n in range(min(10 if quoted else 8, len(words)), 3 if quoted else 0, -1)]  # the chat label has three words and stays whole
                 line = next((l for l in lines if fits([*before, l], pointer)), '')  # with the pointer, which may be needed
                 if not line: break
                 index.append(line); whole.append(head + ' '.join(full) if not quoted or kept else line); numbers.append(number)  # other captured text stays short
@@ -5646,8 +5646,8 @@ def _brief_once(root, task_id=None, hint=False, state=None):
             # Room that is left finishes cut items, the shortest missing part first; then the newest one still cut gets the rest.
             if not omitted and fits(whole): index = whole
             missing = {n: len(whole[n].split()) - len(line.split()) for n, line in enumerate(index) if whole[n] != line}
-            newest = next((n for n, line in enumerate(index) if ' unverified: ' not in line), None) if newer_note else None
-            spoken_line = lambda n: ' unverified: ' in index[n]  # what somebody saved is finished first, and before that the newest decision when a note is newer
+            newest = next((n for n, line in enumerate(index) if ' From chat (unverified): ' not in line), None) if newer_note else None
+            spoken_line = lambda n: ' From chat (unverified): ' in index[n]  # what somebody saved is finished first, and before that the newest decision when a note is newer
             for n in sorted(missing, key=lambda n: (n != newest, spoken_line(n), missing[n])):
                 if fits([*index[:n], whole[n], *index[n + 1:]], pointer): index[n] = whole[n]; del missing[n]
             if missing:
