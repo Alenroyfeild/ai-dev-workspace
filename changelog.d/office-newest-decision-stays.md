@@ -1,1 +1,1 @@
-Fixed: A long rejected approach no longer takes the room of the newest decision in the brief: when both do not fit beside the list of older notes, the rejected approach is named with the way to it, and the decision stays whole.
+Fixed: The newest decision stands whole in the brief, up to 650 characters. When it does not fit beside a long rejected approach, the rejected approach is named with the way to it. Decisions that are left out always have the command that shows them.

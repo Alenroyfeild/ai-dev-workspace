@@ -4583,6 +4583,8 @@ def _clip_chars(line, limit):
 
 
 STEP_CHARS = 413  # of the line with the next step
+DECISION_CHARS = 650  # of the line with the newest decision, its label included; a longer one is cut
+LINE_CHARS = {'Repo:': 200, 'Next action:': STEP_CHARS, 'Blockers:': 300, 'Last evidence (saved):': 350, 'Explicit Handoff (saved task record):': DECISION_CHARS}
 
 
 def _step_shown(value):
@@ -4679,9 +4681,7 @@ def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, i
         if not clipped: continue
         separator = '\n' if prefix in verbatim and '\n' in clipped else ' '
         line = (prefix + separator + clipped).strip().replace(DONE_WHEN_HERE, ' ')  # saved text never makes the mark
-        char_limits = {'Repo:': 200, 'Next action:': STEP_CHARS, 'Blockers:': 300, 'Last evidence (saved):': 350,
-                       'Explicit Handoff (saved task record):': 650}
-        char_limit = char_limits.get(prefix, 200 if prefix.startswith('Task ') else 0)
+        char_limit = LINE_CHARS.get(prefix, 200 if prefix.startswith('Task ') else 0)
         if char_limit and len(line) > char_limit:
             line = _clip_chars(line, char_limit)
             truncated = True
@@ -5215,21 +5215,22 @@ def _brief_once(root, task_id=None, hint=False, state=None):
     long_step = max(0, len(_step_shown(shown_next).split()) - 45) if len(shown_next) > 400 else 0  # `first` counts 45 words of such a step, and the index has it with more
     from . import answers
     room = max(35, total - sum(len(f'{p} {v}'.split()) for p, v in first) - 4)  # 4: its label, and one word of play in the plain form
-    chars = max(285, answers.LIMIT - DONE_WHEN_CHARS - sum(len(p) + len(v) + 2 for p, v in first) - 20)
+    chars = max(285, answers.LIMIT - DONE_WHEN_CHARS - sum(min(len(p) + len(v), LINE_CHARS.get(p, answers.LIMIT)) + 2 for p, v in first) - 20)  # a line has no more than it is shown with
     rejected = lambda room: _dead_ends(sections, template, room, rejected_where(task['id']), chars) if room >= 0 else DEAD_ENDS_SAVED.format(shlex.quote(task['id']))
     dead_ends = rejected(room)
     fields = [(p, dead_ends, room) if p == 'Do not redo:' else (p, v, n) for p, v, n in fields]
-    def keep_chars(build, words):
+    def keep_chars(build, words, held=0):
         """The text for `words` words, or for fewer while it has too many characters: cut at its end it would lose lines without a word."""
-        left = answers.LIMIT - DONE_WHEN_CHARS - len(note) - len(split_hint) - 3
+        left = answers.LIMIT - DONE_WHEN_CHARS - len(note) - len(split_hint) - 3 - held
         while len(text := build(words)) > left and words > 60: words -= 5
         return text
     finished = lambda *parts: _place_done_when('\n'.join(filter(None, parts)), fields, most - 1)
     saved = [' '.join(line.split()) for line in explicit.splitlines() if line.startswith('Decision: ')]
     def decisions_whole(text): return sum(line in text for line in saved)
-    def put_together(fields):
-        if len(handoff.split()) > 75 and len(task_items(root, task['id'])) >= 2:
-            items = task_items(root, task['id'])
+    items = _handoff_items(record['text'])
+    below = 13 + len(split_hint.split())  # for the list of older items, which gives way to the lines above it
+    def put_together(fields, listed):
+        if listed:
             visible = [(i, item) for i, item in enumerate(items, 1)
                        if item.replace('\r\n', '\n') in safe]
             explicit_items = [(i, item) for i, item in visible if not item.startswith(('### Captured ', '<!-- ws:captured:'))]
@@ -5246,22 +5247,20 @@ def _brief_once(root, task_id=None, hint=False, state=None):
                         if prefix in ('Next action:', 'Blockers:')]
             placed = {p[0] for p in primary if p[0]}  # one line per label; a line without a label is a warning of its own
             primary += [f for f in compact_fields if f[0] not in placed and (f[0] or f not in primary)]
+            pointer = f'(+{len(items)} older items: ws task show {task["id"]} --item N)'
             def opening(primary, dead_ends):
                 return keep_chars(lambda words: _bounded_brief(primary, verbatim={handoff_label: '',
                     'Next action:': '', 'Blockers:': '', 'Do not redo:': '', CAPTURE_CORRECTION_LABEL: ''}, budget=words, rejected=rejected),
                     min(total - below, max(155 - reserved + len(f'{dead_ends} {plan_warning} {fresh} {still}'.split()),
-                                           sum(len(f'{p} {v}'.split()) for p, v in first) + len(dead_ends.split()) + 3 + long_step)))
-            below = 13 + len(split_hint.split())  # for the index, which gives way to the lines above it
+                                           sum(len(f'{p} {v}'.split()) for p, v in first) + len(dead_ends.split()) + 3 + long_step)), held=len(pointer) + 1)
+            dead_ends = next((v for p, v, _ in fields if p == 'Do not redo:'), '')
             base = opening(primary, dead_ends)
-            if latest and latest[1] not in base:  # the room of the rejected approach did not count the index: it gives way before the newest decision
-                less = rejected(room - below)
-                shorter = opening([(p, less, room) if p == 'Do not redo:' else (p, v, n) for p, v, n in primary], less)
-                if latest[1] in shorter: base = shorter
-            if latest and latest[1] not in base: latest = None
+            if latest and latest[1] not in base:  # too long for its line: it stands in the list, once
+                latest = None
+                base = opening([f for f in primary if f[0] != handoff_label], dead_ends)
             candidates = [(i, item) for i, item in reversed(visible) if not latest or i != latest[0]]
             index, whole = [], []
             told = list(zip(captured, spoken))  # two sessions can hold the same words: the newer one is asked first
-            pointer = f'(+{len(items)} older items: ws task show {task["id"]} --item N)'
             def fits(lines, *more):  # words and characters: a text cut at its end would lose the way to the older items
                 text = '\n'.join(filter(None, [note, base, *lines, *more, split_hint]))
                 return len(text.split()) <= total + reserved and len(text) + DONE_WHEN_CHARS < answers.LIMIT
@@ -5294,18 +5293,33 @@ def _brief_once(root, task_id=None, hint=False, state=None):
             if omitted: index.append(f'(+{omitted} older items: ws task show {task["id"]} --item N)')
             elif missing: index.append(f'(cut older items: ws task show {task["id"]} --item N)')
             return finished(note, base, *index, split_hint)
-        brief = keep_chars(lambda words: _bounded_brief(fields, truncated, verbatim={
+        def named(text):  # a decision that is not whole here: the command instead of "see task record", which has as much room
+            cut = '[truncated: see task record]'
+            return text if decisions_whole(text) == len(saved) or not text.endswith(cut) else text.removesuffix(cut) + f'[truncated: ws task show {task["id"]}]'
+        brief = keep_chars(lambda words: named(_bounded_brief(fields, truncated, verbatim={
                     handoff_label: explicit,
                     'Next action:': next_action,
                     'Do not redo:': '',
                     CAPTURE_CORRECTION_LABEL: '',
-                }, budget=words, items={prefix: items for prefix, items in ((CAPTURE_CONSTRAINT_PREFIX, constraint_items), (CAPTURE_EARLIER_PREFIX, earlier_items)) if items}, rejected=rejected),
+                }, budget=words, items={prefix: items for prefix, items in ((CAPTURE_CONSTRAINT_PREFIX, constraint_items), (CAPTURE_EARLIER_PREFIX, earlier_items)) if items}, rejected=rejected)),
                 total - 5 - len(split_hint.split()))  # 5: the truncation line
         return finished(note, brief, split_hint)
-    text = put_together(fields)
+    listed = len(handoff.split()) > 75 and len(items) >= 2
+    text = put_together(fields, listed)
+    # One check of the finished text, whichever way it was put together: the newest decision is whole in it, and a decision that is not has its
+    # way named, which the list does. For the newest one the rejected approach gives way; the details of the check stand behind it in the list.
+    details = ('Last evidence (saved):', FAILED_OUTPUT)
+    newest_whole = lambda text: not saved or saved[-1] in text
+    if not listed and decisions_whole(text) < len(saved):
+        other = put_together(fields, True)
+        if not newest_whole(text) or newest_whole(other) and decisions_whole(other) >= decisions_whole(text): text, listed = other, True
+    if not newest_whole(text) and len(saved[-1].split()) <= 75 and len(f'{handoff_label} {saved[-1]}') <= DECISION_CHARS:  # nothing gives way to one that is too long anyway
+        less = lambda room: [(p, rejected(room), n) if p == 'Do not redo:' and v else (p, v, n) for p, v, n in fields]
+        for tried in (less(room - below - long_step), less(0)):
+            if newest_whole(other := put_together(tried, True)): text, fields, listed = other, tried, True; break
     # The details of the check are the last thing that keeps its place: they go when a decision fits instead. Its state stays.
     if fresh and (evidence or output) and decisions_whole(text) < len(saved) and all(map(_CHECK_EVIDENCE_RE.match, map(str.strip, evidence.splitlines()[-2:]))):
-        shorter = put_together([f for f in fields if f[0] not in ('Last evidence (saved):', FAILED_OUTPUT)])
+        shorter = put_together([f for f in fields if f[0] not in details], listed)
         if decisions_whole(shorter) > decisions_whole(text): text = shorter
     return text, _summary_line(task['id'], remembered, shown_next if saved_next or hidden_next else '', saved_context, unverified_count, age)
 

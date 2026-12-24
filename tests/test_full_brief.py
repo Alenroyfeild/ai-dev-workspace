@@ -89,6 +89,17 @@ class FullBriefTests(Base):
                 self.assertIn('Next action: ' + long(9, 'step') + '\n', text)
                 self.assertIn('\nDo not redo: ', text)
 
+    def test_the_way_to_the_older_decisions_has_its_characters(self):
+        long = lambda count, name: ' '.join([name.capitalize()] + [name.ljust(13, 'x')] * (count - 1)) + '.'
+        for size in range(40, 62, 2):  # the lines above leave fewer characters than the way needs
+            for more in ('', 'yyyyyyy'):
+                with self.subTest(size=size, more=len(more)):
+                    self.tearDown(); self.setUp()
+                    text = self.save(step=long(20, 'step'), decisions=3, size=30, mark='decisionword', Do_not_redo=long(size, 'tried')[:-1] + more + '.', Evidence='- ' + long(20, 'proof'))
+                    self.assertNotIn('[truncated; more:', text)
+                    self.assertIn(words(30, 'decisionword2x'), text)
+                    if words(30, 'decisionword0x') not in text: self.assertIn(' older items: ws task show T-1 --item N)', text)
+
     def test_one_that_does_not_fit_shows_whole_sentences_and_where_the_rest_is(self):
         first, second = 'Do not send raw requests to the bank, e.g. with curl.', 'They were booked twice.'
         text = self.save(decisions=10, size=40, Do_not_redo=f'{first} {second} ' + words(260, 'rest'))
@@ -224,6 +235,54 @@ class FullBriefTests(Base):
                     self.tearDown(); self.setUp()
                     text = self.save(decisions=decisions, size=size, step=words(14, 'step'), Do_not_redo=words(rejected, 'r'), Evidence='- Check failed (exit 1): pytest at 0000000 on 2026-12-23T20:31:11Z')
                     self.assertIn(words(size, f'c{decisions - 1}x'), text); self.assertIn('Do not redo: ', text); self.assertLess(len(text.split()), core.BRIEF_TOTAL_WORDS)
+
+    def test_the_newest_decision_is_whole_whatever_else_is_long(self):
+        proof, passed = '- ' + words(24, 'proof'), FAILED.replace('failed (exit 1)', 'passed (exit 0)').replace('totals', 'other')
+        for decisions, size, step, wait, evidence, first in (  # each band of 24 words: the rejected approach fits, but not beside everything that stands before the decisions
+                (1, 15, 4, 0, f'{FAILED}\n{proof}\n{passed}', 152), (1, 70, 44, 0, f'{FAILED}\n{proof}', 56), (1, 70, 20, 5, f'{proof}\n{FAILED}', 72), (1, 40, 12, 0, passed, 124),
+                (2, 15, 4, 0, f'{proof}\n{passed}', 164), (2, 15, 20, 20, f'{proof}\n{FAILED}', 110), (2, 15, 44, 39, passed, 80), (4, 20, 110, 39, f'{passed}\n{FAILED}\n{proof}', 74)):
+            for rejected in range(first, first + 24, 6):
+                with self.subTest(decisions=decisions, size=size, step=step, wait=wait, rejected=rejected):
+                    self.tearDown(); self.setUp()
+                    text = self.save(step=words(step, 's'), decisions=decisions, size=size, Do_not_redo=words(rejected, 't'), Evidence=evidence, **({'Blockers': words(wait, 'w')} if wait else {}))
+                    self.assertIn(words(size, f'c{decisions - 1}x'), text)
+                    self.assertRegex(text, r'\nDo not redo: (T |1 saved; read before retrying: )')  # it gives way, but never without a word
+                    if any(words(size, f'c{n}x') not in text for n in range(decisions)): self.assertIn('older items: ws task show T-1 --item N)', text)
+
+    def test_what_gives_way_and_what_does_not(self):
+        passed, mixed = '- Check passed (exit 0): pytest at 0000000 on 2026-12-23T20:31:17Z', '- ' + words(20, 'proof') + '\n' + FAILED
+        whole, begins, named = words, lambda n, name: 'Raw requests failed. (more: ' + READ + ')', lambda n, name: '1 saved; read before retrying: ' + READ
+        for sizes, mark, step, (count, name, shown), evidence, there in (
+                ((40, 40, 40), 'reconciliation', 12, (90, 't', whole), mixed, []),  # the newest is longer than its line: nothing gives way, and it stands there once
+                ((8, 8, 8, 8), 'c', 12, (120, 't', whole), mixed, [1, 2, 3]),  # the list would show one only
+                ((8, 8, 40), 'c', 70, (90, 't', whole), '', [2]),  # the list would show the two old ones and cut the newest
+                ((40, 40, 40), 'c', 70, (90, 't', begins), '', [0, 1, 2]),
+                ((20, 20, 20, 20), 'c', 110, (102, 't', begins), '', [0, 1, 2, 3]),  # the next step is shown with more than 45 words
+                ((40, 40, 40), 'c', 70, (60, 'infrastructure', named), mixed, [1, 2]),
+                ((8, 8, 8, 8), 'c', 12, (90, 'infrastructure', named), passed, [0, 1, 2, 3])):
+            with self.subTest(sizes=sizes, mark=mark, step=step, rejected=count):
+                self.tearDown(); self.setUp()
+                for n, size in enumerate(sizes): core.remember(self.root, words(size, f'{mark}{n}x'), 'T-1')
+                note = ('Raw requests failed. ' if shown is begins else '') + words(count, name)
+                text = self.save(step=words(step, 's'), Do_not_redo=note, Evidence=evidence)
+                self.assertEqual(self.rejected(text), 'Do not redo: ' + shown(count, name))
+                self.assertEqual([n for n, size in enumerate(sizes) if words(size, f'{mark}{n}x') in text], there)
+                self.assertEqual(text.count(f'{mark}{len(sizes) - 1}x1 '), 1)
+
+    def test_nothing_gives_way_to_a_decision_that_is_too_long_anyway(self):
+        text = self.save(decisions=1, size=70, mark='reconciliation-of-', step=words(44, 'configuration'), Do_not_redo=words(20, 'infrastructure'), Evidence='- ' + words(35, 'acknowledgement'))
+        self.assertIn('Do not redo: ' + words(20, 'infrastructure') + '\n', text)
+        self.assertIn('Reconciliation-of-0x reconciliation-of-0x1 ', text)  # its beginning, and the way to the rest
+        self.assertIn('older items: ws task show T-1 --item N)', text)
+
+    def test_decisions_that_are_left_out_always_have_a_command(self):
+        for decisions, size, step, rejected, wait, evidence in ((7, 8, 20, 90, 39, '- Check passed (exit 0): pytest at 0000000 on 2026-12-23T20:31:17Z'), (7, 8, 110, 90, 0, '- ' + words(20, 'proof') + '\n' + FAILED)):
+            with self.subTest(decisions=decisions, step=step):
+                self.tearDown(); self.setUp()
+                text = self.save(step=words(step, 's'), decisions=decisions, size=size, Do_not_redo=words(rejected, 't'), Evidence=evidence, **({'Blockers': words(wait, 'w')} if wait else {}))
+                self.assertNotIn(words(size, 'c0x'), text)
+                self.assertIn(words(size, f'c{decisions - 1}x'), text)
+                self.assertRegex(text, r'\n(\[truncated: ws task show T-1\]|\(\+\d+ older items: ws task show T-1 --item N\))\n')
 
     def test_a_closed_task_says_which_of_two_runs_failed(self):
         good = 'npx jest --runInBand -t "a refund of two items" src/cart src/tax --coverage false'; bad = 'npx tsc --noEmit -p . --strict true --skipLibCheck true --target es2022 --module node16'
