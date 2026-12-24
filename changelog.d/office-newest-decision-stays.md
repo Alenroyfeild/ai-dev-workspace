@@ -1,1 +1,1 @@
-Fixed: The newest decision stands whole in the brief, up to 650 characters. When it does not fit beside a long rejected approach, the rejected approach is named with the way to it. Decisions that are left out always have the command that shows them.
+Fixed: A newest decision of up to 70 words (600 characters) stands whole in the brief. When it does not fit beside a long rejected approach, the rejected approach is shortened or named with the command that shows it. Decisions that are left out always have a command, too.
