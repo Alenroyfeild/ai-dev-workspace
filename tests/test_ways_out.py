@@ -136,6 +136,12 @@ class SetupTests(unittest.TestCase):
         for text in ('{"mcpServers": {}}', now.replace('server.py', 'mine.py')):
             file.write_text(text, encoding='utf-8'); self.assertNotIn('another version', self.doctor())  # `ws start` leaves it alone
 
+    def test_a_damaged_setup_record_is_not_called_old(self):
+        self.saved(); (self.repo / '.mcp.json').write_text('{"mcpServers": {}}', encoding='utf-8'); record = self.repo / '.ws-start.json'
+        state = json.loads(record.read_text(encoding='utf-8')); del state['kit_version']
+        for text in ('{"files": ', json.dumps(state)):
+            record.write_text(text, encoding='utf-8'); said = self.doctor(); self.assertIn('no assistant connected', said); self.assertNotIn('another version', said)
+
 
 class SmallOnesTests(Base):
     def test_commands_stand_between_backticks(self):

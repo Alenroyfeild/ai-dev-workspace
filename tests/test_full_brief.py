@@ -134,7 +134,8 @@ class FullBriefTests(Base):
         for note in ('Rewriting the client ' + long,  # one sentence, too long
                      'Use the old client for reads. But never for payments, because ' + long,  # its exception would be lost
                      'Use the old client for reads. Not for payments ' + long,
-                     'Retry with approx. ' + long, 'Retry in `a. B` ' + long, 'Wait... Then ' + long):
+                     'Retry with approx. ' + long, 'Retry in `a. B` ' + long, 'Wait... Then ' + long,
+                     'Never write `total = 1. Rest = 2` ' + long, 'The tool prints 3 lines. and then stops ' + long):
             with self.subTest(note[:30]):
                 self.tearDown(); self.setUp()
                 self.assertEqual(self.rejected(self.save(Do_not_redo=note)), f'Do not redo: 1 saved; read before retrying: {READ}')
@@ -268,6 +269,10 @@ class FullBriefTests(Base):
                 self.assertEqual(self.rejected(text), 'Do not redo: ' + shown(count, name))
                 self.assertEqual([n for n, size in enumerate(sizes) if words(size, f'{mark}{n}x') in text], there)
                 self.assertEqual(text.count(f'{mark}{len(sizes) - 1}x1 '), 1)
+
+    def test_little_room_shows_the_first_words_of_one_more_decision(self):
+        text = self.save(decisions=4, size=40, step=words(4, 'step'), Do_not_redo=words(150, 't'))
+        self.assertRegex(text, r'\n\[3\] Decision: C2x c2x1( c2x\d+)*…\n\(\+2 older items: ws task show T-1 --item N\)\n')
 
     def test_nothing_gives_way_to_a_decision_that_is_too_long_anyway(self):
         text = self.save(decisions=1, size=70, mark='reconciliation-of-', step=words(44, 'configuration'), Do_not_redo=words(20, 'infrastructure'), Evidence='- ' + words(35, 'acknowledgement'))

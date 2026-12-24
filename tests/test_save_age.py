@@ -52,6 +52,12 @@ class SaveAgeTests(Base):
         path.write_text(core.set_meta(path.read_text(), {'remembered_at': '', 'checkpoint_at': ''}))
         self.assert_age()
 
+    def test_newer_checkpoint_counts(self):
+        self.save(60)
+        with mock.patch.object(core, 'now', return_value=(FIXED - datetime.timedelta(days=1)).isoformat()):
+            core.checkpoint(self.root, 'T-1', 'in_progress', 'Add negative quantity test')
+        self.assert_age()
+
     def test_newer_decision_counts(self):
         self.save(60)
         with mock.patch.object(core, 'now', return_value=(FIXED - datetime.timedelta(days=1)).isoformat()):

@@ -2,6 +2,7 @@
 Its own notes must come back; a copy that is still there keeps its records, and the other project keeps its own."""
 import json
 import os
+import re
 import shutil
 import unittest
 
@@ -47,6 +48,20 @@ class FirstProjectMovedAwayTests(NewProjectAtOldPlaceTests):
         self.ws(copy, 'start', '--yes', '--no-import'); self.assertEqual(self.sees(self.place), [True] * 3)
         self.assertIn(f'repo: {self.place}\n', (self.own_notes() / 'vault/Tasks/main.md').read_text(encoding='utf-8'))
 
+    def test_a_copy_does_not_take_a_record_that_names_no_commit(self):
+        """As older versions left them: then only the folder that is still there tells that this is a copy."""
+        self.saved(self.project(self.place)); record = self.own_notes() / 'vault/Tasks/main.md'
+        text = re.sub(r'(?m)^checkpoint_commit:.*$', 'checkpoint_commit:', record.read_text(encoding='utf-8')); record.write_text(text, encoding='utf-8')
+        for claim in (self.own_notes() / '.ws').rglob('*.json'):
+            held = json.loads(claim.read_text(encoding='utf-8'))
+            if isinstance(held, dict) and held.pop('git_head', None): held.pop('common', None); claim.write_text(json.dumps(held), encoding='utf-8')
+        copy = self.place.with_name('copy'); shutil.copytree(self.place, copy, symlinks=True); self.ws(copy, 'start', '--yes', '--no-import')
+        self.assertIn(f'repo: {self.place}\n', record.read_text(encoding='utf-8')); self.assertEqual(self.sees(self.place), [True] * 3)
+
+    def test_the_place_that_was_left_is_not_listed_any_more(self):
+        self.saved(self.project(self.place)); moved = self.place.with_name('app-old'); self.place.rename(moved); self.project(self.place, 'second'); self.back(moved)
+        self.assertEqual(json.loads((self.own_notes() / 'workspace.json').read_text(encoding='utf-8'))['repos'], [str(moved)])
+
     def worktree(self, first, path, branch): git(first, 'worktree', 'add', '-q', '-b', branch, str(path)); return path
 
     def test_a_moved_worktree_gets_its_notes_back_whatever_is_at_its_old_place(self):
@@ -70,6 +85,11 @@ class FirstProjectMovedAwayTests(NewProjectAtOldPlaceTests):
     def test_a_copied_worktree_is_not_connected(self):
         first = self.project(self.base / 'first'); place = self.saved(self.worktree(first, self.base / 'place', 'pay')); copy = self.base / 'copy'
         shutil.copytree(place, copy, symlinks=True); self.assertIn('nothing was changed', self.ws(copy, 'start', '--yes', '--no-import', code=2)); self.assertEqual(self.sees(place), [True] * 3)
+
+    def test_a_copied_worktree_is_not_connected_when_the_original_has_no_setup_any_more(self):
+        first = self.project(self.base / 'first'); place = self.saved(self.worktree(first, self.base / 'place', 'pay')); copy = self.base / 'copy'
+        shutil.copytree(place, copy, symlinks=True); (place / '.ws-start.json').unlink(); before = self.files(self.notes())
+        self.assertIn('nothing was changed', self.ws(copy, 'start', '--yes', '--no-import', code=2)); self.assertEqual(self.files(self.notes()), before)
 
 
 for name in [n for n in dir(NewProjectAtOldPlaceTests) if n.startswith('test_')]: setattr(FirstProjectMovedAwayTests, name, None)  # only its helpers
