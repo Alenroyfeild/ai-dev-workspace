@@ -225,6 +225,26 @@ class GitReplacedTests(Setup):
         self.assertEqual((code, self.open_files()), (0, []), out + err)
         self.assertEqual((own.read_bytes().count(b'# ws:start:'), (parent / '.git/info/exclude').read_bytes()), (1, outer))
 
+    def test_a_submodule_that_became_a_repository_of_its_own_can_be_set_up_again(self):
+        parent = self.repo
+        inner = parent.with_name('inner'); seeded_repo(inner, 'main', {'i.py': 'i = 1\n'})
+        self.git('-c', 'protocol.file.allow=always', 'submodule', '--quiet', 'add', str(inner), 'part')
+        self.repo = parent / 'part'; self.addCleanup(os.chdir, parent); os.chdir(self.repo)
+        self.assertEqual(self.start('--assistants', 'claude')[0], 0)
+        self.assertEqual(self.run_ws('remember', 'Prices are cents')[0], 0)
+        old = parent / '.git/modules/part/info/exclude'; before = old.read_bytes()
+        (self.repo / '.git').unlink(); seeded_repo(self.repo, 'main', {'i.py': 'i = 2\n'})
+        self.assertIn('Git no longer hides', self.run_ws('doctor', '--text')[1])
+        code, out, err = self.start()
+        self.assertEqual((code, self.open_files()), (0, []), out + err)
+        self.assertNotIn('moved or copied', err)
+        self.assertEqual(old.read_bytes(), before)  # not ours to change any more
+        # The old Git folder still holds the commit these notes name, and the new history does not: another project saved them. Kept, not shown.
+        self.assertNotIn('Prices are cents', self.run_ws('brief')[1])
+        self.assertTrue(any('Prices are cents' in p.read_text(encoding='utf-8') for p in (self.home / '.ai-dev-workspace/part/vault/Tasks').glob('*.md')))
+        self.assertNotIn('Git no longer hides', self.run_ws('doctor', '--text')[1])
+        self.assertEqual((self.run_ws('start', '--undo', '--yes')[0], self.open_files()), (0, []))
+
     def git_data_elsewhere(self):
         """The ways in which Git reads another exclude file at the same place than the one in the setup record."""
         first, git = self.repo, lambda *args: subprocess.run(['git', *args], cwd=self.repo, check=True, capture_output=True)
