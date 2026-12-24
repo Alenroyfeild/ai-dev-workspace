@@ -235,6 +235,7 @@ def build(root, task_id=None, *, notices=None, mcp=False, state=None):
     action = core.section(safe, 'Next action')
     original_action = core.section(raw, 'Next action')
     saved_action = _saved_action(action, meta)
+    age = '' if record.get('conflicted') else core.saved_age(meta, original_action, core.section(safe, 'Handoff'))
     checkpoint = _clean(meta.get('checkpoint_at', ''), 70) or 'Not recorded'
     count = _clean(meta.get('checkpoint_count', '0'), 12)
     handoff = core.drop_replaced(core.section(safe, 'Handoff'))
@@ -262,7 +263,7 @@ def build(root, task_id=None, *, notices=None, mcp=False, state=None):
     closed = closed_followup.recent(root, ignore_task=task['id']) if closed_followup.empty_branch(root, task, include_start=True) else None
     closed_lines = closed_followup.render(closed).splitlines()[1:] if closed else []  # drop its repeated safety line
     lines = [SAFETY, f'Task: {_clean(task["id"], 100)} — {_clean(safe_title, 120)}',
-             f'State: {_clean(status, 30)}; {_clean(claim, 120) or "unclaimed"}'] + closed_lines + _standing(root, mcp=mcp) + [
+             f'State: {_clean(status, 30)}; {_clean(claim, 120) or "unclaimed"}{age and f" · {age}"}'] + closed_lines + _standing(root, mcp=mcp) + [
              next_line(400),
              blockers_line(300),
              *([f'Do not redo: {rejected}'] if rejected else []),
