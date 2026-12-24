@@ -1,6 +1,6 @@
 {
   "name": "ai-dev-workspace",
-  "version": "0.6.0",
+  "version": "0.5.0",
   "description": "Recover decisions, the next step, and rejected approaches when you reopen a Git task in Codex. Local marketplace Preview; install the ws CLI, run ws start, and review hooks. Use repo setup for MCP.",
   "author": {
     "name": "Alenroyfeild"

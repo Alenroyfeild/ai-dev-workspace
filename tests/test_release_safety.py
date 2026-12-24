@@ -136,8 +136,8 @@ class PyPIFiles(unittest.TestCase):
 
     def test_a_beta_uses_the_spelling_of_pypi(self):
         self.assertEqual(self.module.canonical('v0.1.0-beta.7'), '0.1.0b7')
-        self.assertEqual(self.module.canonical('v0.6.0'), '0.6.0')
-        for name in ('0.6.0', 'v0.6', 'v0.6.0 ', 'v0.6.0/../x'):
+        self.assertEqual(self.module.canonical('v0.5.0'), '0.5.0')
+        for name in ('0.5.0', 'v0.5', 'v0.5.0 ', 'v0.5.0/../x'):
             with self.subTest(name=name), self.assertRaises(ValueError): self.module.canonical(name)
 
     def run_main(self, answers, *args):
