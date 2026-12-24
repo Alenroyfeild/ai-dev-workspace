@@ -13,7 +13,7 @@ These ten commands are the core of the handoff loop. Flag variations, including 
 | `ws check -- <test command>` | Run a test and save its result. If files change later, the brief says so and names the command to run again. Only files of the project are compared: not ignored files, Python's cache, settings outside it, or another version of Python or a package. Works without a saved next step too; `--next "<exact next action>"` before `--` saves one with it. [All options and limits](#tasks-and-checkpoints). |
 | `ws task new <ID> "<title>" [--objective T] [--branch B] [--repo R]` | Create a task record. |
 | `ws task list` | List task IDs and their saved state before choosing work. |
-| `ws task show <ID> --section "Next action"` | Read saved task text. Repeat `--section` for the evidence, blockers or full handoff. `--item N` prints the numbered decision or captured block exactly as saved; MCP `read_task` accepts `item: N`. |
+| `ws task show <ID> --section "Next action"` | Read saved task text. Repeat `--section` for the evidence, blockers or full handoff. `--item N` prints the numbered decision or captured block exactly as saved, with its indented lines; MCP `read_task` accepts `item: N`. |
 | `ws claim <ID> [--worker W]` | Take a task as `$USER`, or as `--worker`. |
 | `ws release <ID> [--worker W] [--token T]` | Give the task back. `--worker` and `--token` default to the claim saved by `ws claim`. To recover a claim whose owner has stopped, pass the owner and the token you observed; a changed token refuses the release and nothing changes. |
 
@@ -71,7 +71,7 @@ ws brief
 
 Check that the corrected decision appears in the brief and the old one does not. You can also ask your assistant to save it with the MCP `remember` tool and its `replaces` argument, then confirm with `ws brief`. A correction made only in chat is not a reliable saved record.
 
-- `--replaces` takes the number of the earlier decision (1 is the first `Decision:` line in the Handoff, the order the brief lists them) or text that matches exactly one. No match, or several, saves nothing and lists the candidates.
+- `--replaces` takes the number that stands before the earlier decision in the brief (`[2]`; the newest one stands there without a number), or text that matches exactly one. No match, or several, saves nothing and lists the candidates.
 - The old line stays in the task record as `Replaced <date> by: ... | was: ...` (see `ws task show <ID> --section Handoff`); the brief, checkpoints and recaps no longer treat it as a decision.
 - Without `--replaces`, `ws remember` appends and keeps earlier notes; review the task's Handoff if old notes conflict.
 - The decision survives a checkpoint. Use `/handoff` or `ws checkpoint` to record the next action too.

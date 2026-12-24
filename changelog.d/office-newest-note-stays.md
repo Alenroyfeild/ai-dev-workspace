@@ -1,0 +1,1 @@
+Fixed: The brief shows the newest entry of the Handoff in whatever words it is written, and counts older notes that do not fit, with the command that shows them. Before, a note without the word `Decision:` could be missing without a sign, and so could the indented second line of a decision (its "except"). A long blocker is cut and no longer missing.

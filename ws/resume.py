@@ -32,6 +32,9 @@ def _latest(value, limit):
                     if tail_size + added > limit - 2: break
                     tail.insert(0, word); tail_size += added
                 return '… ' + ' '.join(tail)
+            if line.startswith('Decision:'):  # never an older one without this one, which may have changed it
+                if limit - used - 4 >= 60 and not any(l.startswith('Decision:') for l in selected): selected.insert(0, _clean(line, limit - used - 5))
+                break
             continue
         selected.insert(0, line); used += size
     if selected: return '… ' + '; '.join(selected)
