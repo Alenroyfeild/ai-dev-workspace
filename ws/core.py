@@ -2968,20 +2968,20 @@ def refresh_native(root, locked=False):
 MAX_QUERY_WORDS = 20
 
 
-_CHAT_BLOCK = re.compile(r'^### (?:Captured|Imported) \d{4}-\d\d-\d\d \(unverified[^\n]*\n(.*?)(?=^<!-- /?ws:(?:captured|imported)|^## |\Z)', re.M | re.S)
+_CHAT_BLOCK = re.compile(r'^### (Captured|Imported) \d{4}-\d\d-\d\d \(unverified[^\n]*\n(.*?)(?=^<!-- /?ws:(?:captured|imported)|^## |\Z)', re.M | re.S)
 
 
 def _chat_lines(text):
-    """Numbers of the lines that only a chat or the memory of an assistant holds. A block without its end reaches to the next section."""
-    lines, at, line = set(), 0, 1
+    """Line number -> label for lines that only a chat or the memory of an assistant holds. A block without its end reaches to the next section."""
+    lines, at, line = {}, 0, 1
     for block in _CHAT_BLOCK.finditer(text):
-        first = line + text.count('\n', at, block.start(1)); at, line = block.end(1), first + block[1].count('\n')
-        lines.update(range(first, line))
+        first = line + text.count('\n', at, block.start(2)); at, line = block.end(2), first + block[2].count('\n')
+        lines.update(dict.fromkeys(range(first, line), 'From chat (unverified): ' if block[1] == 'Captured' else 'Imported (unverified): '))
     return lines
 
 
 def search(root, query, limit=20, category=''):
-    """Rank vault notes by query-word hits; return path:line snippets, not whole files. A line that nobody saved says `unverified`."""
+    """Rank vault notes by query-word hits; return path:line snippets, not whole files. A line that nobody saved says `(unverified)`."""
     if category:
         from . import knowledge
         return knowledge.search(root, query, category)[:limit]
@@ -3009,7 +3009,7 @@ def search(root, query, limit=20, category=''):
                 n = sum(low.count(w) for w in words)
                 if n:
                     score += n + (3 if line.startswith('#') else 0)
-                    best.append((n, i, ('unverified: ' if i in chat else '') + redact(line.strip())[:160]))
+                    best.append((n, i, chat.get(i, '') + redact(line.strip())[:160]))
         if score:
             best.sort(reverse=True)
             hits.append({'path': shown, 'score': score,

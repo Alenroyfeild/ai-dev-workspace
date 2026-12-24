@@ -30,14 +30,14 @@ class SearchUnverifiedTests(Base):
     def test_a_sentence_from_the_chat_says_so_and_a_saved_one_does_not(self):
         self.session(SAID); core.remember(self.root, SAVED, 'T-1')
         said, = [line for line in self.lines('integer cents') if 'integer cents' in line]
-        self.assertRegex(said, r'^\d+: unverified: .*integer cents\.$')
+        self.assertRegex(said, r'^\d+: From chat \(unverified\): .*integer cents\.$')
         saved, = [line for line in self.lines('decimals') if 'two decimals' in line]
         self.assertNotIn('unverified', saved)
 
     def test_the_step_and_the_sections_after_the_block_carry_no_mark(self):
         self.session(SAID)
         text = core.task_path(self.root, 'T-1').read_text(encoding='utf-8')
-        marked = {int(line.split(':', 1)[0]) for line in self.lines() if 'unverified: ' in line}
+        marked = {int(line.split(':', 1)[0]) for line in self.lines() if 'From chat (unverified): ' in line}
         first, last = (text[:text.index(mark)].count('\n') + 1 for mark in ('### Captured ', '<!-- /ws:captured -->'))
         self.assertTrue(marked); self.assertTrue(all(first < n < last for n in marked), (first, marked, last))
         self.assertIn('Print the amounts.', '\n'.join(line for line in self.lines('print') if 'unverified' not in line))
@@ -46,13 +46,13 @@ class SearchUnverifiedTests(Base):
         self.session(SAID); self.change('\n<!-- /ws:captured -->', '')
         self.change('## Do not redo\n', '## Do not redo\n\nThe amounts were rounded twice.\n')
         lines = self.lines()
-        self.assertTrue(any('unverified: ' in line and 'integer cents' in line for line in lines), lines)
+        self.assertTrue(any('From chat (unverified): ' in line and 'integer cents' in line for line in lines), lines)
         self.assertFalse(any('unverified' in line and 'rounded twice' in line for line in lines), lines)
 
     def test_lines_taken_over_from_the_memory_of_an_assistant_say_so_too(self):
         self.change('## Handoff\n', '## Handoff\n\n### Imported 2026-12-24 (unverified, from claude)\n- The tax table is monthly.\n<!-- /ws:imported -->\n')
         line, = [line for line in self.lines('monthly') if 'monthly' in line]
-        self.assertRegex(line, r'^\d+: unverified: - The tax table is monthly\.$')
+        self.assertRegex(line, r'^\d+: Imported \(unverified\): - The tax table is monthly\.$')
 
     def test_the_heading_that_already_says_it_is_not_marked_twice(self):
         self.session(SAID)
