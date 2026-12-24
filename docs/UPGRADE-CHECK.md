@@ -6,7 +6,7 @@
 
 1. Before updating, save your work and record `ws --version`, `ws status --versions --text` and `ws brief`. Keep a separate verified backup as described below, including your repository and custom settings.
 2. Update ws using the package manager you originally used. If Python itself changed, use that manager's normal reinstall for the new interpreter. A `ws` that works in the terminal does not prove that the hooks still find it.
-3. Preview with `ws upgrade --dry-run` in the private workspace. Review the changes before applying the upgrade. **Then run `ws start` once in each connected repository:** it renews the lines that start the hooks, and changes nothing where they are current. Run `ws start --dry-run` first and confirm only the intended changes; review any custom files that need attention. A later change of Python alone needs this only for some installations: see "A new Python under ws" below.
+3. Run `ws status --versions --text` to find the saved-notes folder on the `Workspace:` line. In that folder, preview `ws upgrade --dry-run` and review before applying. **Then run `ws start` once in each connected repository:** preview with `ws start --dry-run` first and confirm only intended changes; review custom files. Current hook lines stay unchanged. Later Python changes need this only for some installations (see below).
 4. Open a fresh Claude Code session and inspect its integration in the normal way. In Codex, changed hook definitions require approval again, and until then Codex skips them: type `/hooks`, review and approve the intended definitions, then [verify them in a fresh session](#verify-custom-hooks-in-a-fresh-session).
 5. Quick check: run `ws doctor --text`, `ws status --versions --text` and `ws brief`. Compare the task, decision and next action with your saved copy; compare the recorded check if you have one. Ask the fresh assistant about the task separately. If anything is missing or incorrect, stop affected work, keep both copies and follow the restore instructions below.
 
@@ -14,20 +14,19 @@ Configuration checks are not proof that a running assistant has received or read
 
 ## Upgrade an existing installation
 
-Upgrade the CLI, private workspace and each repo's wiring separately. Before changes, record `ws --version`, `ws update --check`, `ws status --text` and `ws stats`. Status reports repo wiring versions and edited blockers. Stats reports local counts, record sizes and capture health; keep the output for comparison. These are configuration checks, not live assistant or hook proof.
+Upgrade the CLI, private workspace and each repo's wiring separately. Before changes, record `ws --version`, `ws update --check`, `ws status --text` and `ws stats`. Status reports repo wiring versions and edited blockers. Stats reports local counts, record sizes and capture health; keep the output for comparison.
 
 To recheck after closing the terminal, run `ws status --versions --text` (or `--json`). It compares local records only and notes pending proposals, missing recorded files and interrupted setup. It does not verify expected hook or guard activation; run `ws doctor` for wiring diagnostics. A matching version is not proof that a client has reloaded. This command does not fetch the latest release or change any files.
 
 ### Back up first
 
-Replace the paths below with your private workspace, CLI source checkout and code repo. Keep the backup outside all three. Copy each additional code repo to a separate directory. For a package installation, record the version and install method instead of copying a source checkout.
+Replace the paths with your saved-notes folder and code repo. Keep backups outside both, one copy per repo. If installed from source, also copy the CLI checkout separately; otherwise record version and install method. On Windows, make equivalent complete copies in File Explorer.
 
 ```sh
 umask 077
 backup="$HOME/ws-backups/$(date +%Y%m%d-%H%M%S)"
 mkdir -p "$backup"
 cp -R "/path/to/private-workspace" "$backup/workspace"
-cp -R "/path/to/cli-source-checkout" "$backup/cli-source-checkout"
 cp -R "/path/to/code-repo" "$backup/code-repo"
 ```
 
@@ -35,7 +34,7 @@ Copy complete directories, including dotfiles, Git history, ignored client setti
 
 ### Choose the CLI update route
 
-For pipx, run `pipx upgrade ai-dev-workspace`. For a venv, use that environment's pip and original install source. For a source installation, inspect the checkout first:
+Use your original install method: `pipx upgrade ai-dev-workspace`, `uv tool upgrade ai-dev-workspace`, or your venv's pip and original source. Unsure? Check before installing again. For a source checkout, inspect it first:
 
 ```sh
 cd "/path/to/cli-source-checkout" &&
@@ -49,10 +48,15 @@ The update check uses local refs and does not fetch. A local branch without a re
 
 ### Upgrade memory and refresh each repo
 
-From the private workspace:
+From the workspace folder, preview first:
 
 ```sh
 ws upgrade --dry-run
+```
+
+If the preview shows only expected changes, apply:
+
+```sh
 ws upgrade --yes
 ws status --text
 ws stats
@@ -60,9 +64,9 @@ ws stats
 
 For older wiring, migration output and status print `Repo wiring for <repo>: <old> -> run: cd <repo> && ws start`. From each code repo, run `ws start --dry-run`, inspect its preview, then run `ws start` and confirm. A workspace upgrade alone does not refresh repo hooks.
 
-**A new Python under ws:** with pipx, `uv tool` or a private environment, the hooks and the tool server that this version sets up keep working when the environment is rebuilt with another Python at the same place. Lines from an earlier version name a folder with the Python version in it and stop working then: run `ws start` once in each repo. The lines of any other installation still name that folder, for example after `pip install --user`, which puts `ws` in another folder than Python: run `ws start` once in each repo after each change of Python. When the hooks of a repo name a program that is gone, `ws brief` and `ws status` say so there; your notes stay as they are.
+**If Python changes:** older hook commands may stop working. After this update, preview and run `ws start` once in each connected repo. With pipx, `uv tool` or a private environment, this version's hooks and tool server keep working if that environment is rebuilt with another Python at the same place. For other installs (such as `pip install --user`), repeat the refresh after each Python change. If a hook names a missing program, `ws brief` and `ws status` say so; saved notes remain.
 
-**Codex asks once more:** the first `ws start` with this version changes the hook lines for Codex. Review and approve them with `/hooks`; until then Codex skips them and loads no notes by itself.
+**Codex asks once more:** the first `ws start` with this version changes the hook lines for Codex. Review and approve them with `/hooks`; until then Codex skips them. Read your saved notes manually with `ws brief`.
 
 If a message names an edited file, compare it with the backup before confirming. For `.codex/config.toml`, `ws connect codex` prints the expected ai-dev-workspace block; repair that block by hand while preserving other servers and settings, then preview again. Missing or edited files can keep setup pending.
 
@@ -76,7 +80,7 @@ If verification fails, stop affected sessions and keep the upgraded copies for c
 
 ### Go back to 0.4.2
 
-Install 0.4.2 the way you installed `ws` (pipx: `pipx install --force ai-dev-workspace==0.4.2`) and open a new session. You can go on without an undo: 0.4.2 reads the notes and the setup of this version. To take `ws` out of a project, run `ws start --undo` there **before** you go back: 0.4.2 does not know the new hook lines of Codex, Cursor and Gemini CLI and leaves them in the project.
+To keep using 0.4.2, install it with your original manager (pipx: `pipx install --force ai-dev-workspace==0.4.2`) and open a new session. No undo is needed: 0.4.2 reads this version's notes and setup. To remove `ws` from a project, first run `ws start --undo` there with the newer version, then downgrade. 0.4.2 cannot remove the new Codex, Cursor and Gemini CLI hook lines.
 
 ### Go back to a version older than 0.4.2
 
