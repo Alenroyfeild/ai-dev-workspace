@@ -1,0 +1,1 @@
+Fixed: A sentence such as "All tests pass", which an assistant only said, is no longer kept as the captured next step: a test result comes from `ws check`. When a session ends with changed files and nothing saved, the reminder also names the command of a check that ran before the newest edits.

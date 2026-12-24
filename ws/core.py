@@ -4465,6 +4465,30 @@ def _captured_step(summary):
     return latest
 
 
+# "All 12 tests pass.": a result, not a step. Only `ws check` says that. A condition before it ("once the tests pass, ...") makes it a step.
+_SAID_RESULT = re.compile(r"""(?:^|[,;:]|\s[–—-]\s|\s+and\b)[\s*_`]*(?:\b(?:and|so|now|done|great|yes|with|all|the|every|both|full|whole|entire|unit|integration|existing|new|of|my|our|\d+)\b[\s!,:*_`]*)*
+    \b(?:tests?|checks?|suite|specs?|build|lint(?:er)?|ci)\b(?:\s+(?:suite|cases?|files?|runs?))?\s+(?:(?:are|is|was|were|have|has|now|all|still|also|successfully)\s+)*
+    (?:pass(?:es|ed|ing)?|green|succeed(?:s|ed)?)\b(?!\s+(?:the|an?|it|its|this|that|every)\b)(?:(?!\s[–—-]\s)[^.!?;,])*""", re.I | re.X)
+_CONDITION = re.compile(r'\b(?:until|till|when|once|if|unless|after|before|makes?|ensure|so that|whether|that|see|check|verify|confirm|get|should|must|need|why|where|which|not?|never|except|but|apart|besides|other than|fail(?:s|ed|ing)?)\b', re.I)
+
+
+def _without_said_results(text):
+    """What an assistant said last, without the sentences and parts of sentences that only claim a test result."""
+    kept, cut = [], False
+    for sentence in re.split(r'(?<=[.!?])\s+|\n+', text):
+        lead = re.match(r'\W*next (?:step|action)\W+(?:(?:is|will be)\b\W*)?', sentence, re.I); start = lead.end() if lead else 0
+        rest = said = sentence[start:]
+        if len(said) > 600 or re.search(r'[\s*_`]{20}', said) or not all(re.search(words, said, re.I) for words in (r'\b(?:pass|green|succeed)', r'\b(?:test|check|suite|spec|build|lint|ci\b)')): kept.append(sentence); continue  # the pattern below is slow on odd text
+        for found in reversed(list(_SAID_RESULT.finditer(said))):
+            if not _CONDITION.search(said[:found.end()]): rest = rest[:found.start()] + rest[found.end():]
+        if rest == said: kept.append(sentence); continue
+        cut = True
+        rest = re.sub(r'^\W*(?:(?:and|so|but|done|great)\b\W*)*', '', rest).rstrip(' ,;:*_`')
+        if re.search(r'\w\W+\w', rest): kept.append(sentence[:start] + rest)
+    if not cut: return text
+    return ' '.join(kept) if re.search(r'\w\W+\w', ' '.join(kept)) else ''  # "Done!" alone is left of it
+
+
 def _imported_items(text, limit):
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     if sum(len(line.split()) for line in lines) <= limit:
@@ -4832,7 +4856,7 @@ def _captured_clauses(block):
     if constraints.startswith('- '): clauses = [line.removeprefix('- ') for line in constraints.splitlines() if line.strip()]
     else: clauses = _constraint_clauses(constraints)
     if not labelled: clauses.reverse()
-    return _split_capture_override_clauses(clauses), step if separator else None
+    return _split_capture_override_clauses(clauses), _without_said_results(step) if separator else None
 
 
 def _spoken_decisions(blocks, explicit):
@@ -5384,7 +5408,7 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
                                          or followup and re.search(r'^(?:Correction|Actually|Next (?:step|action))\b|\binstead\b', sentence, re.I))
                                      and not re.search(r'\bsession\b', sentence, re.I)
                                      for item in re.split(r';?\s+(?=\(\d+\)\s)', sentence))
-        # Newest assistant message that still has text once private spans are cut.
+        # Newest assistant message that still has text once private spans are cut. What it says about test results is left out below.
         summary = next(filter(str.strip, (localize_paths(redact(strip_private(text)), root) for text in reversed(summaries))), '')
         # Claude Stop can include its latest message before the transcript is fully updated.
         # Only a bounded explicit next step in the already verified session is considered;
@@ -5395,6 +5419,7 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
                 and not last_assistant_message.lstrip().lower().startswith('/private')):
             candidate = _captured_step(localize_paths(redact(strip_private(last_assistant_message)), root))
             if candidate: summary = candidate
+        spoke, summary = bool(summary), _without_said_results(summary)
     except WsError:
         return 'unreadable_transcript'
     except (OSError, UnicodeError, ValueError, TypeError, AttributeError, KeyError, RecursionError):
@@ -5402,7 +5427,7 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
     if not recognized:
         return 'transcript_too_large' if large else 'unsupported_transcript'
     worked |= clipped and not followup  # a log this size is not an idle session
-    if (followup and not decisions) or (not worked and not (followup and decisions)) or not (decisions or summary):
+    if (followup and not decisions) or (not worked and not (followup and decisions)) or not (decisions or summary or spoke):
         return 'no_work_or_memory'
     def compose(earlier=()):
         # Newest corrections get the budget first, but stored clauses remain chronological and explicit about overrides.
@@ -5461,6 +5486,9 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
     earlier = [line[2:] for line in own.group().splitlines() if line.startswith('- ')] if own and clipped else []
     block = block_of(compose(earlier) if earlier else body)
     if own and clipped and own.group().split('\n')[2:] == block.split('\n')[2:]: block = own.group()  # only the date would move
+    if not (decisions or summary or earlier):  # the last words were only a test result: an older step of this session is no longer its last word
+        if not own: return 'no_work_or_memory'
+        block = ''
     if own:
         section_text = section_text[:own.start()] + block + section_text[own.end():]
     else:

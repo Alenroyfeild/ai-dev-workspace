@@ -388,16 +388,21 @@ def unrecorded_work(root, uses):
     saved = {recorded(use) for use in uses}
     if 'checkpoint' in saved: return ''
     task = core.sole_local_claim(root)
+    if not task: return ''
+    try:  # '' unless the last check ran here and the code changed since; a reminder comes also when that cannot be told
+        evidence = core.strip_private(core.task_read(root, task, ['Evidence'])['sections']['Evidence'])
+        older = core._check_freshness(root, task, evidence, suggest=True).partition(core.CHECK_AGAIN)[2]
+    except (core.WsError, OSError, ValueError, KeyError): older = ''
+    older = f' The last check that passed ran before the newest edits; run it again: `{older}`.' if older else ''
     if 'check' in saved:
-        if not task: return ''
         record = core.task_read(root, task, ['Next action'])
         if record['meta'].get('status') == 'done' or core.saved_next_action(record['sections']['Next action'], record['meta']): return ''
         return (f'The check is recorded, but {task} has no next step. Unfinished: `ws checkpoint {task} --status in_progress --next "..."`. '
-                f'If objective met: `ws checkpoint {task} --status done`.')
+                f'If objective met: `ws checkpoint {task} --status done`.{older}')
     return (f'Files changed this session but {task} was not updated. Unfinished: '
             f'`ws check [--next "..."] -- <test>` or `ws checkpoint {task} --status in_progress --next "..."`. '
             f'If objective met: `[<test> &&] ws checkpoint {task} --status done`. '
-            f'Skip only if these edits were unrelated to {task}.') if task else ''
+            f'Skip only if these edits were unrelated to {task}.{older}')
 
 
 def mcp_main():
