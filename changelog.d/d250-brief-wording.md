@@ -1,1 +1,1 @@
-Changed: The brief names the newest passing check once when its state line can hold the complete command, hides machine fingerprints from evidence displays, and explains that a local task claim can continue without another claim.
+Changed: The brief names the newest passing check once when its state line can hold the complete command and hides machine fingerprints from evidence displays.
