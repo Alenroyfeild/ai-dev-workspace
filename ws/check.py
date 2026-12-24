@@ -350,10 +350,7 @@ def _with_line(evidence, line):
     lines = [*evidence.splitlines(), line]
     ours = [n for n, i in enumerate(lines) if i.startswith((CHECK_LINE, FAIL_LINE))]
     passed = [n for n in ours if lines[n].startswith(CHECK_LINE)][-1:]
-    unsettled, last = set(core.failed_earlier('\n'.join(lines))), {}
-    for n in ours:
-        if m := core._CHECK_EVIDENCE_RE.match(lines[n].strip()): last[m['cmd']] = n
-    keep = {last[command] for command in unsettled}
+    keep = core.open_failures(lines)
     old = sorted((n for n in ours if n not in passed), key=lambda n: (n in keep or n == ours[-1], n))
     drop = set(old[:max(0, len(ours) - MAX_CHECK_LINES)])
     return '\n'.join(i for n, i in enumerate(lines) if n not in drop).strip('\n')

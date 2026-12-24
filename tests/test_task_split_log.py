@@ -164,6 +164,54 @@ class SplitLogTests(unittest.TestCase):
         log = core.task_log_path(self.root, 'BIG').read_text(encoding='utf-8')
         self.assertEqual(sum(1 for l in log.split('\n') if l.startswith('evidence line ')), 395)
 
+    # ---- checks: what the brief says about them is the same after a split
+    def checks(self, *runs):
+        """Write `+command` (passed) and `-command` (failed) as `ws check` does, one line each; any other text stays as it is."""
+        lines = [{'+': f'- Check passed (exit 0): {r[1:]} at 1234567 on 2026-12-24', '-': f'- Check failed (exit 1): {r[1:]} at 1234567 on 2026-12-24'}.get(r[0], r) for r in runs]
+        self.path.write_text(core.set_section(self.path.read_text(encoding='utf-8'), 'Evidence', '\n'.join(lines)), encoding='utf-8')
+
+    def evidence(self): return core.section(self.path.read_text(encoding='utf-8'), 'Evidence')
+
+    def said(self):
+        """The three things that the brief takes from the lines: open failures, the newest run, the newest pass."""
+        lines = [l for l in self.evidence().splitlines() if l.startswith('- Check ')]
+        return core.failed_earlier(self.evidence()), lines[-1:], [l for l in lines if 'passed' in l][-1:]
+
+    def test_an_open_failure_stays_and_a_settled_one_moves(self):
+        self.checks('-bad', '-mended', '+mended', '-pytest tests/a.py', '+pytest', *(f'+ok{n}' for n in range(6)))
+        before = self.evidence().splitlines(); self.assertEqual(self.said()[0], ['bad'])
+        core.task_split_log(self.root, 'BIG')
+        after = self.evidence().splitlines(); log = core.task_log_path(self.root, 'BIG').read_text(encoding='utf-8').splitlines()
+        self.assertEqual(self.said()[0], ['bad'])
+        self.assertEqual(after[1:], [before[0], *before[-5:]])  # after the line that names the log
+        self.assertEqual([l for l in before[1:-5] if l not in log], [])
+        self.assertNotIn(before[0], log)
+
+    def test_the_newest_pass_stays_before_more_than_five_failures(self):
+        self.checks('+old', '+good', *(f'-bad{n}' for n in range(7)))
+        before = self.said(); core.task_split_log(self.root, 'BIG')
+        self.assertEqual(self.said(), before); self.assertIn(': good at', self.evidence()); self.assertNotIn(': old at', self.evidence())
+
+    def test_the_newest_check_stays_before_more_than_five_other_lines(self):
+        self.checks('+first', '+good', '-bad', *(f'* a line of mine {n}' for n in range(8)))
+        before = self.said(); core.task_split_log(self.root, 'BIG')
+        self.assertEqual(self.said(), before); self.assertNotIn(': first at', self.evidence())
+
+    def test_a_split_changes_nothing_of_what_the_checks_say(self):
+        import random
+        pick = random.Random(5); commands = ('pytest', 'pytest tests/a.py', 'mypy', 'mypy --strict', 'make', 'make lint', 'npm test')
+        for round_ in range(60):
+            runs = [pick.choice('+-') + pick.choice(commands) if pick.random() < .8 else f'* a line of mine {n}' for n in range(pick.randint(3, 14))]
+            with self.subTest(runs=runs):
+                core.task_log_path(self.root, 'BIG').unlink(missing_ok=True); self.checks(*runs)
+                said, lines = self.said(), Counter(self.evidence().splitlines())
+                core.task_split_log(self.root, 'BIG')
+                self.assertEqual(self.said(), said)
+                log = core.task_log_path(self.root, 'BIG'); moved = log.read_text(encoding='utf-8').splitlines() if log.exists() else []
+                self.assertEqual(lines - Counter(self.evidence().splitlines()) - Counter(moved), Counter())
+                again = self.path.read_bytes(); core.task_split_log(self.root, 'BIG')
+                self.assertEqual(self.path.read_bytes(), again)  # nothing is left to move
+
     def test_short_evidence_and_failures_stay(self):
         text = core.set_section(self.path.read_text(encoding='utf-8'), 'Evidence', 'a\nb\nc')
         text = core.set_section(text, 'Failures', 'tried X, failed') + '\n' + 'pad\n' * 10

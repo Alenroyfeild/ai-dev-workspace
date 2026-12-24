@@ -2019,7 +2019,7 @@ def task_fix_status(root, apply=False):
 
 
 SPLIT_KEEP = ('Objective', 'Acceptance criteria', 'Blockers', 'Next action', 'Handoff', 'Failures', 'Do not redo')
-SPLIT_TRIM = ('Evidence', 'Checks')  # keep only the newest SPLIT_TRIM_LINES non-empty lines
+SPLIT_TRIM = ('Evidence', 'Checks')  # keep only the newest SPLIT_TRIM_LINES non-empty lines, and the checks that still say something
 SPLIT_TRIM_LINES = 5
 SPLIT_KEEP_NEWEST = 2
 TASK_RECORD_MAX_KB = 20
@@ -2066,6 +2066,12 @@ def _checkpoint_blocks(lines):
     return blocks
 
 
+def _checks_that_count(lines):
+    """Numbers of the check lines that the brief still speaks of: the newest run, the newest pass and every open failure."""
+    runs = [(n, m) for n, m in enumerate(_CHECK_EVIDENCE_RE.match(l.strip()) for l in lines) if m]
+    return {n for n, _ in runs[-1:] + [run for run in runs if run[1]['kind'] == 'passed'][-1:]} | open_failures(lines)
+
+
 def _split_plan(text, task_id, link):
     """(new record text, moved text, moved section names). Moved lines are slices of the original, so they stay byte-identical."""
     lines = text.split('\n')
@@ -2083,9 +2089,11 @@ def _split_plan(text, task_id, link):
             if len(content) <= SPLIT_TRIM_LINES: kept.append([pos, name, body]); continue
             cut = content[-SPLIT_TRIM_LINES]
             while cut > 1 and body_fenced[cut] and body_fenced[cut - 1]: cut -= 1  # never cut inside a fence
-            if cut <= 1 or not [l for l in body[1:cut] if l.strip() and l != stub]: kept.append([pos, name, body]); continue
-            moved.append((pos, -1, ['<!-- split-log: from section ' + name + ' -->', body[0]] + [l for l in body[1:cut] if l != stub])); names.append(name)
-            kept.append([pos, name, [body[0], stub] + body[cut:]]); continue
+            counts = _checks_that_count(body)
+            older = [l for i, l in enumerate(body[1:cut], 1) if l != stub and i not in counts]
+            if not [l for l in older if l.strip()]: kept.append([pos, name, body]); continue
+            moved.append((pos, -1, ['<!-- split-log: from section ' + name + ' -->', body[0]] + older)); names.append(name)
+            kept.append([pos, name, [body[0], stub] + [body[i] for i in sorted(counts) if i < cut] + body[cut:]]); continue
         moved.append((pos, -1, ['<!-- split-log: from section ' + name + ' -->'] + body)); names.append(name)
     kept.sort(key=lambda item: item[0])
     found = [(k, a, b) for k, (_, _, body) in enumerate(kept) for a, b in _checkpoint_blocks(body)]
@@ -4341,6 +4349,13 @@ def failed_earlier(evidence):
         if record['kind'] == 'failed': failed[record['cmd']] = record
         else: failed = {command: run for command, run in failed.items() if not _covers(record['cmd'], command)}
     return [command for command, run in reversed(list(failed.items())) if run is not records[-1]]
+
+
+def open_failures(lines):
+    """Numbers of the lines with the last run of each command that `failed_earlier` names."""
+    unsettled = set(failed_earlier('\n'.join(lines)))
+    last = {m['cmd']: n for n, m in enumerate(_CHECK_EVIDENCE_RE.match(l.strip()) for l in lines) if m}
+    return {last[command] for command in unsettled}
 
 
 _OTHER_TARGET = {'make', 'gmake', 'just', 'ninja', 'rake', 'gradle', 'gradlew', 'mvn', 'mvnw', 'ant', 'task', 'go'}  # one word more is another target there, not a part
