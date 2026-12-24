@@ -1,5 +1,6 @@
 """Private repo wiring; workspace memory stays outside the code checkout."""
 import base64
+import contextlib
 import difflib
 import errno
 import hashlib
@@ -11,10 +12,12 @@ import stat
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 from . import closed_followup, core, setup, upgrade, memory_import, safe_delete, codex_rules, start_line
 
 LINK = '.ws-start.json'
+TEMPORARY = '**/' + core.TEMPORARY + '*'  # its line in the exclude file
 CLAUDE_RULE = '.claude/rules/ai-dev-workspace.md'
 RULES_MARK = b'Private task memory: '  # first line of the instruction text ws writes
 # Written up to 0.4.1 and now removed on refresh: either one stops its client from reading the project's AGENTS.md.
@@ -114,10 +117,16 @@ def _moved_worktree(repo, state, repos):
     return old if 'repo' in state and core._worktree_home(repo) and free else ''
 
 
-def _vacated(old, repo):
-    """Whether nothing of the repository in `repo` is left at the path it was moved from: no folder, no repository, or one that has
-    none of its first commits. Else it was copied, and what is there keeps its records."""
-    if not os.path.lexists(Path(old) / '.git'): return True
+def _uses(folder, root):
+    """Whether this folder has a setup record that names this workspace, or one that cannot be read."""
+    return os.path.lexists(Path(folder) / LINK) and _named_workspace(folder) in (None, root.resolve())
+
+
+def _vacated(old, repo, root):
+    """Whether nothing of the repository in `repo` is left at the path it was moved from: no folder, no repository, one without a
+    setup record for this workspace (a fresh clone), or one that has none of its first commits. Else it was copied, and what is
+    there keeps its records."""
+    if not os.path.lexists(Path(old) / '.git') or not _uses(old, root): return True
     theirs, first = core._files_common(Path(old)), core._git_at(repo, 'rev-list', '--max-parents=0', 'HEAD')
     return bool(theirs and first) and not core._same_folder(theirs, core._files_common(repo)) and all(core._holds(theirs, one) is False for one in first)
 
@@ -304,7 +313,7 @@ def undo(repo, state, outside=False, redo=False):
     exclude, block = exclusions(repo, state, gone_ok=True)  # with a new `.git` there is nothing to take out
     listed = subprocess.check_output(['git', '-C', str(repo), 'ls-files', '-z', '--', LINK, *state['files']], encoding='utf-8', errors='replace')
     tracked = set(listed.split('\0'))
-    if LINK in tracked: raise core.WsError(f'Git tracks {LINK}, so ws removed nothing; run `git rm --cached {LINK}`, then ws start --undo again.')
+    if LINK in tracked: raise core.WsError(f'Git tracks {LINK}, so ws removed nothing; run `{setup_command(["git", "-C", str(repo), "rm", "--cached", "--", LINK])}`, then ws start --undo again.')
     kept, left = [], {}
     for name in state.get('left', []):  # tracked files an earlier, unfinished undo could not clear
         if name in FILES and (what := _ws_left(repo, name)): left[name] = what
@@ -329,7 +338,7 @@ def undo(repo, state, outside=False, redo=False):
         print('Kept edited local files: ' + ', '.join(kept) + '; restore or delete them, then run ws start --undo again.', file=sys.stderr)
     else:
         if exclude.exists(): core.atomic_write(exclude, exclude.read_bytes().replace(block, b'', 1))
-        path(repo, LINK).unlink()
+        path(repo, LINK).unlink(); clear_temporary(repo, FILES)
         for name in state.get('directories', []):
             if core.is_link(repo / name): continue  # the user linked a folder here since setup; leave it
             directory = path(repo, name)
@@ -525,11 +534,20 @@ def confirm(yes, dry_run, imports=False, outcome='this step was not applied'):
     except EOFError: print(file=sys.stderr); raise core.WsError('No confirmation; use ws start --yes or --dry-run.')  # newline: end the prompt line
 
 
+def _codex_pasted(repo, root):
+    """Whether the project's own `.codex/config.toml` holds the printed block, word for word."""
+    try: return '\n' + core.codex_mcp_config(root) in '\n' + path(repo, CODEX_CONFIG).read_bytes().decode('utf-8-sig').replace('\r\n', '\n') + '\n'
+    except (OSError, ValueError, core.WsError): return False
+
+
 def codex_files(repo, root):
+    """{the project's Codex config: its text} when ws writes it: it is absent, or an earlier setup without its record left exactly this text."""
     if core.client_connected(root, 'codex', global_only=True): return {}
     target = path(repo, '.codex/config.toml')
     block = core.codex_mcp_config(root)
     if target.exists():
+        if target.read_bytes() == block.encode() and not core._git_at(repo, 'ls-files', '--', CODEX_CONFIG): return {CODEX_CONFIG: block.encode()}
+        if _codex_pasted(repo, root): return {}
         print('Codex: manual step pending. Review and paste this block into ' + str(target) + ':\n' + block, file=sys.stderr)
         return {}
     return {'.codex/config.toml': block.encode()}
@@ -670,7 +688,7 @@ def codex_pending(root, check_global=True):
     def status(p):  # a corrupt start record must not crash doctor; ws start reports it
         try:
             record = load(p)
-            return record.get('codex_status') if 'codex' in record.get('assistants', ['claude', 'codex']) else None  # an unselected client has no pending step
+            return record.get('codex_status') if 'codex' in record.get('assistants', ['claude', 'codex']) and not _codex_pasted(p, root) else None  # an unselected client has no pending step
         except (OSError, ValueError, core.WsError): return None
     return [str(p / '.codex/config.toml') for p in core.read_roots(root)[1:]
             if (p / LINK).is_file() and status(p) in (('manual step pending', 'connected via global config') if global_connected else ('manual step pending',))]
@@ -893,6 +911,7 @@ def upgrade_codex(repo, root, state, yes, dry_run):
     if not desired:
         if core.client_connected(root, 'codex', global_only=True):
             state['codex_status'] = 'connected via global config'; return True
+        if _codex_pasted(repo, root): state['codex_status'] = 'connected'; return True
         if state.get('codex_status') == 'manual step pending': return True
         record_before = core.retry_file_access(path(repo, LINK).read_bytes)
         if not confirm(yes, dry_run): return False
@@ -916,7 +935,7 @@ def upgrade_codex(repo, root, state, yes, dry_run):
     if subprocess.check_output(['git', '-C', str(repo), 'ls-files', '--', LINK, *desired], encoding='utf-8', errors='replace').strip(): raise core.WsError('Start will not change tracked files; untrack them, then rerun `ws start`.')
     exclude, block = exclusions(repo, state)
     updated = block.replace(b'# /ws:start', ('\n'.join('/' + n for n in desired) + '\n# /ws:start').encode())
-    state['files'].update({n: dict(before=base64.b64encode(data).decode() if data is not None else None, sha=hashlib.sha256(data or b'').hexdigest()) for n, data in before.items()})
+    state['files'].update({n: dict(before=None, sha=hashlib.sha256(data or b'').hexdigest()) for n, data in before.items()})
     state.update(complete=False, exclude_previous=state['exclude_block'], exclude_block=base64.b64encode(updated).decode())
     core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
     core.atomic_write(exclude, exclude.read_bytes().replace(block, updated, 1))
@@ -928,15 +947,20 @@ def upgrade_codex(repo, root, state, yes, dry_run):
 
 def relink_tasks(root, old, new):
     """Point task records whose `repo:` is the moved-from path at the new one; other records, also those another project
-    saved at that path, before or since, are untouched."""
-    theirs = core._files_common(Path(old))
+    saved at that path, before or since, are untouched. A task of a removed worktree is known only by the Git folder in its claim."""
+    theirs, was, now = _uses(old, root) and core._files_common(Path(old)), str(Path(old) / '.git'), Path(new) / '.git'
     for task in core.task_list(root):
         if core._another_project(root, task['id'], Path(new)): continue
         path = core.task_path(root, task['id'])
         try: text = path.read_text(encoding='utf-8')
         except UnicodeDecodeError: print(f'Left {path.name} as is: it is not valid UTF-8, so its repo path was not updated.', file=sys.stderr); continue
         meta = core.parse_meta(text)
-        if meta.get('repo') != old or theirs and any(core._holds(theirs, c) for c in _saved_at(root, task['id'], meta)[1]): continue
+        if theirs and any(core._holds(theirs, c) for c in _saved_at(root, task['id'], meta)[1]): continue
+        claim = core._local_claim_path(root, task['id'])
+        try: local = json.loads(core.read_text(claim, [root]))
+        except (OSError, ValueError, core.WsError): local = None
+        if isinstance(local, dict) and local.get('common') == was and now.is_dir(): core.atomic_write(claim, json.dumps({**local, 'common': str(now)}) + '\n')
+        if meta.get('repo') != old: continue
         core.atomic_write(path, core.set_meta(text, {'repo': new}))
 
 
@@ -967,7 +991,7 @@ def rehome(repo, root, state, yes, dry_run, options=(None, None, False)):
     if not confirm(yes, dry_run): return False
     with core.lock(root):
         cfg = core.config(root)
-        left = bool(old) and _vacated(old, repo)
+        left = bool(old) and _vacated(old, repo, root)
         # Only the path this repo moved from is dropped, and only when nothing there uses this workspace; other entries (unmounted drives) stay.
         cfg['repos'] = [r for r in cfg.get('repos', []) if r != old or not left or _named_workspace(r) == root.resolve()] + [str(repo)] * (str(repo) not in cfg.get('repos', []))
         core.atomic_write(root / 'workspace.json', json.dumps(cfg, indent=2) + '\n')
@@ -1265,6 +1289,13 @@ def starter(repo, root):
     return kind if kind and kind not in core.config(root).get('packs', []) else ''
 
 
+def taken_back(repo, names):
+    """The setup files that a `.gitignore` takes back in: its `!` lines count more than the local exclude file."""
+    run = subprocess.run(['git', '-C', str(repo), 'check-ignore', '-v', '-z', '--no-index', '--stdin'], input='\0'.join(names) + '\0', capture_output=True, encoding='utf-8', errors='replace')
+    rows = run.stdout.split('\0')  # source, line, pattern, name; and again
+    return sorted(rows[n + 3] for n in range(0, len(rows) - 3, 4) if rows[n].endswith('.gitignore') and rows[n + 2].startswith('!'))
+
+
 def _without_stale_block(data, digest, exclude):
     """Drop this repo's leftover exclude block (git clean -fdx deleted the record, not the block); refuse a malformed one."""
     begin = rb'\r?\n# ws:start:' + digest.encode() + rb'\r?\n'
@@ -1298,9 +1329,18 @@ def extend_exclude(repo, state, names):
     lines = block.decode().splitlines()
     extra = b''.join(('/' + n).encode() + nl for n in names if '/' + n not in lines)
     grown = block[:-len(end)] + extra + end
-    new_dirs = {p.relative_to(repo).as_posix() for n in names for p in (repo / n).parents if repo in p.parents and not p.exists()}
+    new_dirs = {p.relative_to(repo).as_posix() for n in names if n != TEMPORARY for p in (repo / n).parents if repo in p.parents and not p.exists()}
     state['directories'] = sorted(set(state.get('directories', [])) | new_dirs, key=lambda n: n.count('/'), reverse=True)
     _write_exclude(repo, state, exclude, block, grown)
+
+
+def clear_temporary(repo, names, age=0):
+    """Remove the unfinished files that a stopped run left beside the files of this setup; one of the last `age` seconds may be in use."""
+    for folder in {(repo / name).parent for name in (LINK, *names)}:
+        if any(core.is_link(p) for p in (folder, *folder.parents) if repo in p.parents): continue
+        for left in folder.glob(core.TEMPORARY + '*'):
+            with contextlib.suppress(OSError):
+                if not core.is_link(left) and left.is_file() and time.time() - left.stat().st_mtime >= age: left.unlink()
 
 
 def shrink_exclude(repo, state, names):
@@ -1645,6 +1685,8 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
     listed = base64.b64decode(state['exclude_block']).decode().splitlines()
     stale = [n for n in FILES if n not in state['files'] and '/' + n in listed]  # not ws's (stopped run): the block must not hide them
     if stale: shrink_exclude(repo, state, stale)
+    if '/' + TEMPORARY not in listed:  # a setup of 0.4.2 or older
+        with contextlib.suppress(core.WsError): extend_exclude(repo, state, [TEMPORARY])  # lines changed by hand stay as they are
     # Kept (user-edited) files stay pending unless customized-but-current: the version moves only once every recorded file is current. Packs and plugin describe the hook/MCP files only,
     # so they move as soon as none of those is kept; otherwise a stale value would hide a later flip back (the rest was already rewritten).
     covered = selected is None or set(state.get('assistants', ['claude', 'codex'])) <= set(selected)  # a narrower run leaves other clients' hook files untouched
@@ -1872,6 +1914,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
                 if not rehome(repo, root, state, yes, dry_run, (selected, memory_dir, no_import)): return None
                 state = load(repo)
         if not hide_again(repo, state, yes, dry_run): return None
+        if not dry_run: clear_temporary(repo, FILES, 60)
         previous_clients = state.get('assistants', ['claude', 'codex'])
         if state.get('complete') is False and not core._vtuple(state.get('kit_version') or '0.0.0') > core._vtuple(core.kit_meta()['version']):
             # An interrupted setup is redone from the start: undo returns ws's files, then a clean first run finishes it (saved memory is kept).
@@ -1884,7 +1927,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
             rows = memory_import.preview(repo, memory_dir, dry_run=dry_run, skip=ours) if importing else []
             if dry_run or not confirm(yes, dry_run): return None
             if not importing and not no_import and state.get('import_memory') is True:
-                if yes: print('This repair imports no memory; to import it, run `ws start --undo`, then `ws start`.', file=sys.stderr)
+                if yes: print(f'This repair imports no memory; to import it, run `ws start --undo`, then `{_rerun(selected, None if root == Path.home().resolve() / ".ai-dev-workspace" / repo.name else root, memory_dir, False)}`.', file=sys.stderr)
                 elif rows := memory_import.preview(repo, skip=ours):
                     print('Also import these files into private memory? The repair works without it. [y/N] ', end='', file=sys.stderr)
                     try: importing = _answer('the repair was not applied') in ('y', 'yes')
@@ -2016,10 +2059,13 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
     if tracked: raise core.WsError(_tracked_refusal(tracked.splitlines(), clients, workspace and root, memory_dir, no_import))
     exclude = repo / subprocess.check_output(['git', '-C', str(repo), 'rev-parse', '--git-path', 'info/exclude'], encoding='utf-8', errors='replace').strip()  # root-anchored; absolute output wins
     if exclude.is_symlink(): raise core.WsError('Start refuses a symlinked Git exclude file. Replace it with a plain file, then rerun `ws start`.')
-    block = ('\n# ws:start:' + core.digest_text(str(repo))[:12] + '\n' + '\n'.join('/' + n for n in (LINK, *desired, '.claude/worktrees/')) + '\n# /ws:start\n').encode()  # Claude Code's linked worktrees live under .claude/worktrees/
+    block = ('\n# ws:start:' + core.digest_text(str(repo))[:12] + '\n' + '\n'.join('/' + n for n in (LINK, *desired, '.claude/worktrees/', TEMPORARY)) + '\n# /ws:start\n').encode()  # Claude Code's linked worktrees live under .claude/worktrees/
     before = {n: path(repo, n).read_bytes() if path(repo, n).exists() else None for n in desired}
-    print(f'Preview: files in {repo} (Git-excluded) and private workspace {root}', file=sys.stderr)
-    if earlier and known is None: print(f'Notes from before are taken over: {earlier}. Another project was at this place? Then use a folder of its own: '
+    seen = taken_back(repo, [LINK, *desired]); them = 'them' if len(seen) > 1 else 'it'
+    print(f'Preview: files in {repo}{"" if seen else " (Git-excluded)"} and private workspace {root}', file=sys.stderr)
+    if seen: print(f"Git will see {', '.join(seen)}: your .gitignore takes {them} back in. Keep {them} out of your commits.", file=sys.stderr)
+    if earlier and known is None: print(f'Notes from before are taken over: {earlier}. Another project was at this place? Then '
+                                        + ('use a folder of its own:\n  ws start --undo\n  ' if yes and not dry_run else 'answer no and use a folder of its own:\n  ')
                                         + _rerun(selected, _free_workspace(root, repo), memory_dir, no_import), file=sys.stderr)
     if around := core.notes_in_git(root): print(core.notes_in_git_text(around), file=sys.stderr)
     if shared: print(f'Another worktree of this repository ({shared}) uses this workspace; this folder joins it and shares its memory.', file=sys.stderr)
@@ -2047,7 +2093,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
         show_wiring(name, before[name] or b'', data, quiet, root=root)
     if quiet: print(_diff_hint(selected, workspace and root, memory_dir, no_import), file=sys.stderr)
     print('  ' + str(exclude) + ' (local exclusions)', file=sys.stderr)
-    yours = [n for n, data in before.items() if data is not None]  # existing untracked files join the exclude block
+    yours = [n for n, data in before.items() if data is not None and n != CODEX_CONFIG]  # existing untracked files join the exclude block
     if yours: print('Hidden from git status until ws start --undo (already yours): ' + ', '.join(yours), file=sys.stderr)
     outside = {'workspace.json', '.ws/lock', core.LINKED, '.ws/claims/' + task + '.json', 'vault/Tasks/' + task + '.md'}
     if fresh: outside |= {p.relative_to(core.KIT / 'template').as_posix() for p in (core.KIT / 'template').rglob('*') if p.is_file()} - {'routing-presets.json'} | set(upgrade.skills()) | set(upgrade.pointer_files()) | {'routing.json', 'vault/Project/Codebase map.md'}
@@ -2080,10 +2126,9 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
                 raise
             raise core.WsError(f'Workspace path is not writable: {root}. Choose an unused writable location with '
                                '`ws start --workspace "NEW-WORKSPACE-PATH"` outside this repo.') from exc
-    owned = {n: dict(before=base64.b64encode(data).decode() if data is not None else None, sha=hashlib.sha256(data or b'').hexdigest()) for n, data in before.items()}
+    owned = {n: dict(before=base64.b64encode(data).decode() if data is not None and n != CODEX_CONFIG else None, sha=hashlib.sha256(data or b'').hexdigest()) for n, data in before.items()}
     directories = {p.relative_to(repo).as_posix() for n in desired for p in (repo / n).parents if repo in p.parents and not p.exists()}
-    if leftover != previous_exclude: core.atomic_write(exclude, leftover); previous_exclude = leftover
-    state = dict(kit_version=core.kit_meta()['version'], hook_packs=hook_packs(root), plugin=plugin, claude_config_dir=claude_dir(), codex_status='connected' if '.codex/config.toml' in desired else 'connected via global config' if core.client_connected(root, 'codex', global_only=True) else 'manual step pending', workspace=str(root), files=owned, left_out=sorted(left), import_memory=not no_import, complete=False, exclude_previous='', exclude_before=base64.b64encode(previous_exclude).decode(), assistants=clients, repo=str(repo), directories=sorted(directories, key=lambda n: n.count('/'), reverse=True), exclude=str(exclude), exclude_block=base64.b64encode(block).decode())
+    state = dict(kit_version=core.kit_meta()['version'], hook_packs=hook_packs(root), plugin=plugin, claude_config_dir=claude_dir(), codex_status='connected' if '.codex/config.toml' in desired or _codex_pasted(repo, root) else 'connected via global config' if core.client_connected(root, 'codex', global_only=True) else 'manual step pending', workspace=str(root), files=owned, left_out=sorted(left), import_memory=not no_import, complete=False, exclude_previous='', exclude_before=base64.b64encode(leftover).decode(), assistants=clients, repo=str(repo), directories=sorted(directories, key=lambda n: n.count('/'), reverse=True), exclude=str(exclude), exclude_block=base64.b64encode(block).decode())
     if shared:  # list this checkout, after confirmation, if the other one still vouches for it
         if (root, shared) not in core.repository_setups(repo)[0]: raise core.WsError('The other worktree setup changed during setup; review it before retrying ws start.')
         with core.lock(root):
@@ -2096,6 +2141,8 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
         if not (root / 'workspace.json').is_file() or str(repo) not in core.config(root).get('repos', []):
             raise core.WsError('Workspace changed during setup; review it before retrying ws start.')
         if path(repo, LINK).exists(): raise core.WsError('Setup record appeared during confirmation; keep it safe and review before ws start.')
+        if leftover != previous_exclude:  # only now: these lines can be those of a setup that has just run, and another worktree may have added its own
+            core.atomic_write(exclude, _without_stale_block(exclude.read_bytes(), core.digest_text(str(repo))[:12], exclude))
         core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
     core.atomic_write(exclude, (exclude.read_bytes() if exclude.exists() else b'') + block)
     state.pop('exclude_previous'); state.pop('exclude_before'); core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')

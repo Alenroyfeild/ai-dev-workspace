@@ -62,9 +62,9 @@ listed repo is wired to it or cannot be inspected.
 
 Codex MCP: if global Codex config already connects this workspace, start reports
 "configured". Otherwise start creates `.codex/config.toml` only when it is absent
-(Git-excluded, removed by `--undo`). An existing project config is never parsed,
-edited or backed up: start prints the MCP block and its destination, and start and
-doctor show "manual step pending" until you paste it yourself. Existing repo setups
+(Git-excluded, removed by `--undo`). An existing project config is never edited or
+backed up: start prints the MCP block and its destination, and start and doctor show
+"manual step pending" until the block stands in it as it was printed. Existing repo setups
 offer the connection in one confirmation without replacing hooks or saved memory.
 `ws connect codex` preview/`--write` remains available; it edits global config, with a backup.
 

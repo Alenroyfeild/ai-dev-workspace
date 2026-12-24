@@ -1,0 +1,1 @@
+Fixed: Two first `ws start` at the same time no longer leave the setup files visible to Git. A file that a stopped `ws start` left unfinished is hidden from Git after the next `ws start`, and that one, a later one or `ws start --undo` removes it. When a `.gitignore` takes setup files back in (a line such as `!.mcp.json`), `ws start` names them and no longer says "Git-excluded".

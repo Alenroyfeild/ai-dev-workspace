@@ -1537,6 +1537,9 @@ def replace_file(source, target):
     retry_file_access(os.replace, source, target)
 
 
+TEMPORARY = '.ws-tmp-'  # how the name of a file begins that replaces another; `ws start` hides and removes one that a stopped run left
+
+
 def atomic_write(path, text):
     if path.parent.name == 'Tasks' and path.suffix == '.md' and path.is_file():  # a task from a newer kit stays read-only
         try:
@@ -1550,7 +1553,7 @@ def atomic_write(path, text):
         number = task_format(parse_meta(front))  # the same parser readers use, over the whole frontmatter
         if number > TASK_FORMAT: raise WsError(newer_format_message(f'Task {path.stem}', number))
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix='.' + path.name + '.', dir=path.parent)
+    fd, tmp = tempfile.mkstemp(prefix=TEMPORARY + path.name[:40] + '.', dir=path.parent)
     try:
         with (os.fdopen(fd, 'wb') if isinstance(text, bytes) else os.fdopen(fd, 'w', encoding='utf-8', newline='')) as stream:
             stream.write(text)

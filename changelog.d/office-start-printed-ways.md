@@ -1,0 +1,1 @@
+Fixed: Three commands that `ws start` prints work as they are printed: the way to notes of its own after `ws start --yes` took over the notes of an earlier project, the `git rm --cached` before an undo when you stand in a subfolder, and the way to import memory after a repair, which now keeps the folder you chose with `--workspace`.
