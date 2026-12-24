@@ -121,7 +121,7 @@ class SetupTests(unittest.TestCase):
                 self.assertEqual(self.start('--yes', '--no-import', '--assistants', assistants)[0], 0); self.root = self.home / '.ai-dev-workspace/repo'
                 self.assertTrue(self.doctor().startswith('OK'), self.doctor())
                 file = self.repo / name; now = file.read_text(encoding='utf-8'); place = re.search(r'args"?\s*[:=]\s*\[\s*"((?:[^"\\]|\\.)+)"', now)[1]
-                old = now.replace(place, '/old/lib/python3.9/site-packages/ws/mcp/server.py', 1); self.assertNotEqual(old, now); file.write_text(old, encoding='utf-8')
+                old = now.replace(place, '/old/lib/python3.9/site-packages/ws/mcp/server.py', 1); self.assertNotEqual(old, now); file.write_bytes(old.encode('utf-8'))
                 record = self.repo / '.ws-start.json'; state = json.loads(record.read_text(encoding='utf-8')); state['files'][name]['sha'] = hashlib.sha256(file.read_bytes()).hexdigest(); state['kit_version'] = '0.4.2'; record.write_text(json.dumps(state), encoding='utf-8')  # as the older version left it
                 said = self.doctor(); self.assertIn('Needs attention: the setup in ', said); self.assertIn(' is from another version of ws. Next: run `ws start` there once.', said); self.assertNotIn('no assistant connected', said); self.assertNotIn('ws connect', said)
                 self.assertEqual(self.start('--yes', '--no-import')[0], 0)  # the printed way
