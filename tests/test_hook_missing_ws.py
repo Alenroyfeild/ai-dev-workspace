@@ -52,6 +52,28 @@ class HookLauncherTests(unittest.TestCase):
                 result = run(command)
                 self.assertEqual((result.returncode, result.stdout), (code, 'payload\n'), command)
 
+    @unittest.skipIf(os.name == 'nt', 'needs /bin/sh')
+    def test_the_script_starts_itself_only_where_its_first_line_finds_the_python_of_ws(self):
+        """After `pip install --user` no script stands beside that Python, and the one of the package begins with `env python3`:
+        in the PATH of an assistant that can be another Python, one too old for ws."""
+        kit = self.base / 'site/ws'; (kit / 'bin').mkdir(parents=True); script = kit / 'bin/ws'
+        script.write_text('#!/usr/bin/env python3\nprint("ws ran")\n'); script.chmod(0o755)
+        (self.base / 'old').mkdir(); old = self.base / 'old/python3'; old.write_text('#!/bin/sh\nexit 1\n'); old.chmod(0o755)
+        run = lambda command: subprocess.run(['/bin/sh', '-c', command], input='', capture_output=True, text=True, env={'PATH': f'{old.parent}:/usr/bin:/bin'})
+        with mock.patch.dict(os.environ, SHELL='/bin/sh'), mock.patch.object(core, 'WINDOWS', False), mock.patch.object(core, 'KIT', kit):
+            for client in ('codex', 'cursor', 'gemini'):
+                with mock.patch.object(core, 'python_command', return_value=sys.executable): hooks = commands(core.memory_hooks(self.root, client))
+                self.assertGreaterEqual(len(hooks), 4)
+                for command in hooks:
+                    result = run(command); self.assertEqual((result.returncode, result.stdout), (0, 'ws ran\n'), command)
+                    self.assertIsNotNone(repo_setup._ws_hook_parts(command), command); self.assertTrue(upgrade.managed_command(command), command)
+                script.rename(kit / 'gone')
+                for command in hooks: self.assertIn(run(command).returncode, (0, 1), command)  # never 2, which stops a prompt
+                (kit / 'gone').rename(script)
+                for python in ('python3', str(kit / 'bin/python3')):  # a source checkout, and an environment: there the script finds the same Python
+                    with mock.patch.object(core, 'python_command', return_value=python):
+                        for command in commands(core.memory_hooks(self.root, client)): self.assertTrue(command.startswith(core.command_line([str(script)])), command)
+
     def test_other_clients_get_their_own_ending_and_guards_none(self):
         with mock.patch.dict(os.environ, SHELL='/bin/zsh'), mock.patch.object(core, 'WINDOWS', False), mock.patch.object(core, 'python_command', return_value='python3'), \
                 mock.patch.object(core, 'KIT', Path('/kit')):

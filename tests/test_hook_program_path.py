@@ -248,5 +248,66 @@ class RebuiltEnvironmentTests(unittest.TestCase):
         self.assertNotIn('Refresh', self.ws('start', '--yes', '--no-import')); self.assertEqual(self.files(), after)
 
 
+#               the environment is rebuilt with another Python | no `python3` in the PATH of the assistant | a `python3` there that is too old
+STARTS = {'pipx': (True, True, True), 'uv tool': (True, True, True), 'own environment': (True, True, True),
+          'pip install --user': (False, True, True),  # its Python has a version in its name and its site-packages too: `ws start` again
+          'source checkout': (True, False, False)}  # its lines say `python3`, as in 0.4.2
+
+
+@unittest.skipIf(os.name == 'nt', 'hooks of other shapes, see test_hook_missing_ws')
+class InstallationTableTests(unittest.TestCase):
+    """Each way to install ws, and what can happen to Python afterwards: which hooks still start, and that none stops a prompt."""
+    def setUp(self):
+        self.base = Path(tempfile.mkdtemp(prefix='ws-layouts-')).resolve(); self.addCleanup(rmtree_owned, self.base, self.base); isolate_home(self, self.base)
+        self.root = self.base / 'notes'; self.root.mkdir(); (self.root / 'workspace.json').write_text('{}')
+        self.none = self.base / 'none'; self.none.mkdir(); self.old = self.base / 'old'; self.old.mkdir(); self.now = self.base / 'now'; self.now.mkdir()
+        self.program(self.old / 'python3', '#!/bin/sh\nexit 1\n'); (self.now / 'python3').symlink_to(PYTHON)
+
+    def program(self, file, text): file.parent.mkdir(parents=True, exist_ok=True); file.write_text(text); file.chmod(0o755)
+
+    def pythons(self, bin, *names):
+        bin.mkdir(parents=True, exist_ok=True)
+        for file in bin.glob('python*'): file.unlink()
+        for name in names: (bin / name).symlink_to(PYTHON)
+
+    def install(self, layout):
+        """(the packaged kit or checkout, the Python that runs ws, its prefix, what a new Python does to the files)."""
+        home = self.base / layout.replace(' ', '-'); said = 'print("ws ran")\n'
+        if layout == 'source checkout':
+            for name in ('bin/ws', 'mcp/server.py'): self.program(home / name, '#!/usr/bin/env python3\n' + said)
+            return home, PYTHON, sys.prefix, lambda: None
+        kit = home / 'lib/python3.12/site-packages/ws'
+        for name in ('bin/ws', 'mcp/server.py'): self.program(kit / name, '#!/usr/bin/env python3\n' + said)
+        bin = home / 'bin'
+        if layout == 'pip install --user': self.pythons(bin, 'python3.12')
+        else:
+            self.pythons(bin, 'python', 'python3', 'python3.12')
+            for name in ('ws', 'ai-dev-workspace'): self.program(bin / name, f'#!{bin / "python"}\n# from ws.cli import main\n' + said)
+        def rebuilt(): self.pythons(bin, *(('python3.13',) if layout == 'pip install --user' else ('python', 'python3', 'python3.13'))); (home / 'lib/python3.12').rename(home / 'lib/python3.13')
+        return kit, str(bin / {'pipx': 'python', 'uv tool': 'python3'}.get(layout, 'python3.12')), '/usr' if layout == 'pip install --user' else str(home), rebuilt
+
+    def test_which_hooks_start_after_a_change_of_python(self):
+        for layout, works in STARTS.items():
+            kit, python, prefix, rebuilt = self.install(layout)
+            with mock.patch.dict(os.environ, SHELL='/bin/sh'), mock.patch.object(core, 'PACKAGED', layout != 'source checkout'), mock.patch.object(core, 'KIT', kit), \
+                    mock.patch.object(core.sys, 'executable', python), mock.patch.object(core.sys, 'prefix', prefix), mock.patch.object(core.sys, 'base_prefix', '/usr'):
+                hooks = {client: commands(core.memory_hooks(self.root, client)['hooks']) for client in ('claude', 'codex', 'cursor', 'gemini')}; server = core.mcp_command(self.root)
+                before = [core.command_line([core.python_command() if layout == 'source checkout' else python, str(kit / 'bin/ws')])]
+            for event, line in hooks['codex']:  # each line differs from the one of 0.4.2, so Codex asks for approval once, as the change list says
+                self.assertFalse(line.startswith(before[0]) and '||' not in line, line)
+            # In this order: the rebuild comes last and stays.
+            for path, answer, change in ((self.none, works[1], None), (self.old, works[2], None), (self.now, True, None), (self.now, works[0], rebuilt)):
+                if change: change()
+                for client, lines in hooks.items():
+                    for event, line in lines:
+                        with self.subTest(layout, path=path.name, rebuilt=bool(change), client=client, event=event):
+                            run = subprocess.run(['/bin/sh', '-c', line], input='', capture_output=True, text=True, env={'PATH': str(path)})
+                            self.assertEqual((run.returncode, run.stdout) == (0, 'ws ran\n'), answer, (line, run)); self.assertNotEqual(run.returncode, 2, line)
+                            if not answer and (client, event) == ('codex', 'SessionStart'): self.assertIn('notes were not loaded', run.stdout)
+                with self.subTest(layout, path=path.name, rebuilt=bool(change), what='tool server'):
+                    found = shutil.which(server['command'], path=str(path)); run = found and subprocess.run([found, *server['args']], input='', capture_output=True, text=True, env={'PATH': str(path)})
+                    self.assertEqual(bool(run) and run.stdout == 'ws ran\n', answer, server)
+
+
 if __name__ == '__main__':
     unittest.main()

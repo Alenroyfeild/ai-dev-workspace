@@ -131,6 +131,13 @@ class SetupTests(unittest.TestCase):
                 self.assertEqual(self.start('--yes', '--no-import')[0], 0)  # the printed way
                 self.assertTrue(self.doctor().startswith('OK'), self.doctor()); self.assertEqual(self.start('--undo', '--yes')[0], 0)
 
+    def test_the_doctor_names_a_project_of_another_version_also_when_its_assistants_are_connected(self):
+        """`ws upgrade` ran and `ws start` did not, or stopped partway, or ran in one worktree of two."""
+        self.saved(); self.assertTrue(self.doctor().startswith('OK'), self.doctor()); record = self.repo / '.ws-start.json'
+        state = json.loads(record.read_text(encoding='utf-8')); state['kit_version'] = '0.4.2'; record.write_text(json.dumps(state), encoding='utf-8')
+        said = self.doctor(); self.assertIn(f'Needs attention: the setup in {self.repo.resolve()} is from another version of ws. Next: run `ws start` there once.', said)
+        self.assertEqual(self.start('--yes', '--no-import')[0], 0); self.assertTrue(self.doctor().startswith('OK'), self.doctor())  # the printed way
+
     def test_an_entry_removed_or_changed_by_hand_is_not_called_old(self):
         self.saved(); file = self.repo / '.mcp.json'; now = file.read_text(encoding='utf-8')
         for text in ('{"mcpServers": {}}', now.replace('server.py', 'mine.py')):

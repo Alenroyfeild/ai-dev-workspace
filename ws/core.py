@@ -1052,9 +1052,10 @@ def hook_command(arguments, suffix, client):
     # Python exits 2 for a file that is gone. In Codex 2 stops the prompt or keeps the turn going, and ws itself answers these clients
     # with JSON, never with 2. So a notes hook starts the script itself: a shell that finds no program says 127, which stops nothing.
     # A guard (no suffix) must not become silent and keeps its 2. Codex runs hooks in the user's own shell, so the tail is only what
-    # sh, zsh and fish all know.
+    # sh, zsh and fish all know. The script starts itself only where its first line finds the Python that has ws: beside that Python, or
+    # where the line would say `python3` as well. After `pip install --user` it is `env python3`, and that can be another, too old one.
     if client != 'claude' and not WINDOWS and suffix:
-        script = os.access(arguments[1], os.X_OK)
+        python, script = arguments[:2]; script = os.access(script, os.X_OK) and (python == 'python3' or os.path.dirname(python) == os.path.dirname(script))
         known = os.path.basename(os.environ.get('SHELL') or 'sh') in ('sh', 'bash', 'zsh', 'fish', 'dash', 'ksh')
         tail = NOT_STARTED if client == 'codex' and suffix[0] == 'brief' else '' if script else ' || exit 1'
         return ' '.join([command_line(arguments[1:] if script else arguments), *suffix]) + (tail if known else '')
@@ -6760,7 +6761,7 @@ def doctor(root=None, mcp=False):
         report['cli_found'] = cli_found()
         report['configured_clients'] = {client: client_connected(root, client)
                                         for client in ('claude', 'codex', 'cursor', 'vscode', 'gemini', 'antigravity')}
-        if not any(report['configured_clients'].values()): report['other_version'] = repo.other_version(root)
+        report['other_version'] = repo.other_version(root)
         report['protocol_checks'], report['protocol_check_date'] = _protocol_health(
             root, report['configured_clients'])
         report['client_instructions'] = {
