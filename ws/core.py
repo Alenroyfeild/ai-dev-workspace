@@ -2968,8 +2968,20 @@ def refresh_native(root, locked=False):
 MAX_QUERY_WORDS = 20
 
 
+_CHAT_BLOCK = re.compile(r'^### (?:Captured|Imported) \d{4}-\d\d-\d\d \(unverified[^\n]*\n(.*?)(?=^<!-- /?ws:(?:captured|imported)|^## |\Z)', re.M | re.S)
+
+
+def _chat_lines(text):
+    """Numbers of the lines that only a chat or the memory of an assistant holds. A block without its end reaches to the next section."""
+    lines, at, line = set(), 0, 1
+    for block in _CHAT_BLOCK.finditer(text):
+        first = line + text.count('\n', at, block.start(1)); at, line = block.end(1), first + block[1].count('\n')
+        lines.update(range(first, line))
+    return lines
+
+
 def search(root, query, limit=20, category=''):
-    """Rank vault notes by query-word hits; return path:line snippets, not whole files."""
+    """Rank vault notes by query-word hits; return path:line snippets, not whole files. A line that nobody saved says `unverified`."""
     if category:
         from . import knowledge
         return knowledge.search(root, query, category)[:limit]
@@ -2990,13 +3002,14 @@ def search(root, query, limit=20, category=''):
         except WsError: continue
         if path.name == 'INDEX.md' or path.name.endswith('.index.md'):
             contents = re.sub(r'<!-- ws:cards -->.*?<!-- /ws:cards -->', lambda m: '\n' * m[0].count('\n'), contents, flags=re.S)
-        with io.StringIO(_private_as_spaces(contents)) as source:
+        contents = _private_as_spaces(contents); chat = _chat_lines(contents)
+        with io.StringIO(contents) as source:
             for i, line in enumerate(source, 1):
                 low = line.lower()
                 n = sum(low.count(w) for w in words)
                 if n:
                     score += n + (3 if line.startswith('#') else 0)
-                    best.append((n, i, redact(line.strip())[:160]))
+                    best.append((n, i, ('unverified: ' if i in chat else '') + redact(line.strip())[:160]))
         if score:
             best.sort(reverse=True)
             hits.append({'path': shown, 'score': score,
