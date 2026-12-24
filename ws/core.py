@@ -5129,7 +5129,7 @@ def _brief_once(root, task_id=None, hint=False, state=None):
                ('Do not redo:', '', 0),  # below, when the room for it is known
                ('', plan_warning, 11),
                ('Captured next step (unverified):', captured_step, CAPTURED_STEP_WORDS),
-               ('', fresh, 40), ('', still, 30)]
+               ('', fresh, len(fresh.split())), ('', still, len(still.split()))]  # never cut: long commands took out the words that say which one failed
     imported = '\n'.join(filter(None, [sections['Imported memory'], *native_lines]))
     if imported: fields.append(('Imported context (unverified):', imported, 35))
     named = still + (fresh if CHECK_FAILED.lower() in fresh.lower() else '')

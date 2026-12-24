@@ -159,6 +159,17 @@ class FullBriefTests(Base):
         self.assertNotIn('Last evidence (saved): \n', text)
         self.assertNotIn('Last evidence (saved):', self.save(Evidence=FAILED))
 
+    def test_long_commands_never_cut_out_that_the_last_check_failed(self):
+        good = 'npx jest --runInBand -t "a refund of two items" src/cart src/tax --coverage false'; bad = 'npx tsc --noEmit -p . --strict true --skipLibCheck true --target es2022 --module node16'
+        line = lambda kind, command, second: f'- Check {kind} (exit {int(kind == "failed")}): {command} at 0000000 on 2026-12-23T20:31:{second}Z'
+        state = f'{core.CHECK_INFO} {core._clean_command(good)} at 0000000, the files now differ from the ones it tested; not verified now; the {core.CHECK_FAILED.lower()}: {core._clean_command(bad)}.'
+        for decisions, size in ((1, 8), (2, 60), (9, 20), (12, 35)):
+            with self.subTest(decisions=decisions, size=size), mock.patch.object(core, '_check_freshness', return_value=state):
+                self.tearDown(); self.setUp()
+                text = self.save(decisions=decisions, size=size, Evidence=line('failed', bad + ' src/api', '10') + '\n' + line('failed', bad + ' src/mail', '11') + '\n' + line('passed', good, '12') + '\n' + line('failed', bad, '13'), step=words(20, 'step'))
+                self.assertIn(state, text); self.assertIn('not run again since: ' + core._clean_command(bad + ' src/mail') + ', ' + core._clean_command(bad + ' src/api') + '.', text)
+                self.assertLess(len(text.split()), core.BRIEF_TOTAL_WORDS); self.assertIn('Next action:', text)
+
     def test_details_of_the_check_go_before_a_decision_does(self):
         passed = '- Check passed (exit 0): python3 -m pytest tests/test_totals.py at 0000000 on 2026-12-23T20:31:17Z'
         state = 'Last passing check (information only): python3 -m pytest tests/test_totals.py at 0000000, 1 commit and 1 file changed since; not verified now.'
