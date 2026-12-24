@@ -1,4 +1,5 @@
 """`.git` was deleted or replaced after `ws start`: the lines that hide the setup files from Git went with it."""
+import base64
 import json
 import os
 import shlex
@@ -10,6 +11,7 @@ from pathlib import Path
 from unittest import mock
 from test_start_repair import StartRepairTests as Setup
 from testutil import rmtree_owned, seeded_repo
+from ws import core, repo as repo_module
 
 WS = Path(__file__).resolve().parents[1] / 'bin/ws'
 
@@ -35,13 +37,17 @@ class GitReplacedTests(Setup):
         seeded_repo(self.repo, 'feature/synthetic', {'AGENTS.md': 'User rules remain.\n'})
         self.assertIn('.ws-start.json', self.open_files())
 
+    def printed(self, err):
+        """The command that `ws start` prints for files Git tracks, as a shell reads it."""
+        return shlex.split(next(line for line in err.splitlines() if ' --cached ' in line))
+
     def test_start_hides_the_setup_files_again_and_says_so_once(self):
         self.replace_git()
         before = self.exclude.read_bytes()
         code, out, err = self.start()
         self.assertEqual((code, self.open_files()), (0, []), out + err)
         self.assertEqual(sum('Git no longer hides' in line for line in err.splitlines()), 1, err)
-        self.assertNotIn('git rm', err)
+        self.assertNotIn('--cached', err)
         self.assertTrue(self.exclude.read_bytes().startswith(before))
         after = self.exclude.read_bytes()
         self.assertEqual(after.count(b'# ws:start:'), 1)
@@ -99,25 +105,26 @@ class GitReplacedTests(Setup):
         self.start()
         self.assertEqual(self.exclude.read_bytes(), changed)
 
-    def test_files_in_a_commit_stay_there_and_the_printed_command_takes_them_out(self):
+    def test_files_in_a_commit_stay_there_and_the_printed_command_takes_them_out_from_any_folder(self):
+        self.addCleanup(os.chdir, self.repo)
+        self.repo = self.repo.with_name('my project'); below = self.repo / 'sub'; below.mkdir(parents=True); os.chdir(below)
+        seeded_repo(self.repo, 'feature/synthetic', {'AGENTS.md': 'User rules remain.\n'})
         self.replace_git()
         self.git('add', '-A'); self.git('commit', '-qm', 'everything')
         tracked = set(self.git('ls-files').splitlines())
         code, out, err = self.start()
         self.assertEqual((code, set(self.git('ls-files').splitlines())), (0, tracked), out + err)
-        command = shlex.split(next(line for line in err.splitlines() if 'git rm --cached' in line))
-        subprocess.run(command, cwd=self.repo, check=True, capture_output=True)
+        subprocess.run(self.printed(err), cwd=below, check=True, capture_output=True)
         self.assertEqual((self.git('ls-files').split(), self.open_files()), (['AGENTS.md'], []))
         self.assertTrue(all((self.repo / name).is_file() for name in tracked))
         self.git('commit', '-qm', 'without them')
-        self.assertNotIn('git rm', self.start()[2])
+        self.assertNotIn('--cached', self.start()[2])
 
     def test_a_file_you_had_before_is_named_too_because_our_entry_is_in_it(self):
         (self.repo / '.mcp.json').write_text('{"mcpServers": {"mine": {"command": "mine"}}}\n', encoding='utf-8')
         self.replace_git()
         self.git('add', '-A'); self.git('commit', '-qm', 'everything')
-        line = next(line for line in self.start()[2].splitlines() if 'git rm --cached' in line)
-        self.assertIn('.mcp.json', line)
+        self.assertIn('.mcp.json', self.printed(self.start()[2]))
         self.assertIn('mine', (self.repo / '.mcp.json').read_text(encoding='utf-8'))
 
     def test_a_no_says_nothing_about_a_finished_setup(self):
@@ -187,6 +194,7 @@ class GitReplacedTests(Setup):
         # As a repository of its own it has another exclude file. `ws start` does not repair that, so doctor does not send anybody there.
         (self.repo / '.git').unlink(); seeded_repo(self.repo, 'main', {'i.py': 'i = 2\n'})
         self.assertNotIn('Git no longer hides', self.run_ws('doctor', '--text')[1])
+        self.assertNotIn('moved or copied', self.start()[2])  # it was neither, and undo does not work there
 
     @unittest.skipIf(os.name == 'nt' or not hasattr(os, 'geteuid') or os.geteuid() == 0, 'needs a folder this user cannot write')
     def test_a_read_only_info_folder_ends_with_a_message(self):
@@ -206,7 +214,10 @@ class GitReplacedTests(Setup):
         first, self.repo = self.repo, self.repo.with_name('next')
         shutil.copytree(first, self.repo); self.drop_git(); os.chdir(self.repo); self.addCleanup(os.chdir, first)
         seeded_repo(self.repo, 'feature/synthetic', {'b.py': 'next = 1\n'})
-        for how in ('--dry-run', '--yes'): self.assertEqual(self.run_ws('start', how)[0], 2)
+        for how in ('--dry-run', '--yes'):
+            code, out, err = self.run_ws('start', how)
+            self.assertEqual(code, 2, out + err)
+            self.assertIn('moved or copied and has a new .git', err)
         self.assertEqual((self.home / '.ai-dev-workspace/repo/workspace.json').read_bytes(), listed)
         self.assertEqual(self.run_ws('start', '--undo', '--yes')[0], 0)
         self.assertEqual(self.start('--assistants', 'claude')[0], 0)
@@ -214,13 +225,48 @@ class GitReplacedTests(Setup):
         os.chdir(first)
         self.assertIn('Old project', self.run_ws('brief')[1])
 
-    def test_a_record_without_its_block_starts_as_before(self):
+    def test_a_renamed_folder_with_a_new_history_gets_a_way_out_that_works(self):
+        self.assertEqual(self.start('--assistants', 'claude')[0], 0)
+        self.assertEqual(self.run_ws('remember', 'Old project: prices are cents')[0], 0)
+        root = self.home / '.ai-dev-workspace/repo'; notes = sorted((p, p.read_bytes()) for p in (root / 'vault/Tasks').glob('*.md'))
+        os.chdir(self.home); self.addCleanup(os.chdir, self.home)
+        old, self.repo = self.repo, self.repo.with_name('renamed'); old.rename(self.repo); os.chdir(self.repo)
+        self.drop_git(); seeded_repo(self.repo, 'feature/synthetic', {'b.py': 'next = 1\n'})
+        code, out, err = self.start()
+        self.assertEqual(code, 2, out + err)
+        self.assertNotIn('restore the recorded block', err)
+        self.assertIn('`ws start --undo`, then `ws start`', err)
+        self.assertIn(str(root.resolve()), err)
+        self.assertEqual(self.run_ws('start', '--undo', '--yes')[0], 0)
+        self.assertEqual((self.start('--assistants', 'claude')[0], self.open_files()), (0, []))
+        self.assertNotIn('Old project', self.run_ws('brief')[1])
+        self.assertEqual(sorted((p, p.read_bytes()) for p in (root / 'vault/Tasks').glob('*.md')), notes)
+
+    def test_a_setup_stopped_before_it_wrote_the_block_is_finished_after_a_rename(self):
+        self.assertEqual(self.start('--assistants', 'claude')[0], 0)
+        link = self.repo / '.ws-start.json'; state = json.loads(link.read_text(encoding='utf-8'))
+        before = self.exclude.read_bytes().replace(base64.b64decode(state['exclude_block']), b'')
+        self.exclude.write_bytes(before)
+        link.write_text(json.dumps({**state, 'complete': False, 'exclude_before': base64.b64encode(before).decode()}), encoding='utf-8')
+        os.chdir(self.home); self.addCleanup(os.chdir, self.home)
+        self.repo = self.repo.rename(self.repo.with_name('renamed')); os.chdir(self.repo)
+        code, out, err = self.start()
+        self.assertEqual((code, self.open_files()), (0, []), out + err)
+
+    def test_only_undo_goes_on_without_the_block(self):
+        self.replace_git()
+        state = repo_module.load(self.repo)
+        self.assertEqual(repo_module.exclusions(self.repo, state, gone_ok=True)[1], b'')
+        with self.assertRaisesRegex(core.WsError, 'exclude block changed'): repo_module.exclusions(self.repo, state)
+
+    def test_doctor_reads_a_damaged_record_as_before(self):
         self.assertEqual(self.start('--assistants', 'claude')[0], 0)
         link = self.repo / '.ws-start.json'; state = json.loads(link.read_text(encoding='utf-8'))
         for broken in (None, '', 'no base64!'):
             with self.subTest(block=broken):
                 link.write_text(json.dumps({**state, 'exclude_block': broken}), encoding='utf-8')
-                self.assertEqual(self.start()[0], 0)
+                code, out, err = self.run_ws('doctor', '--text')
+                self.assertEqual((code, 'Git no longer hides' in out), (0, False), out + err)
 
 
 for name in [n for n in dir(Setup) if n.startswith('test_')]: setattr(GitReplacedTests, name, None)  # their own file runs those
