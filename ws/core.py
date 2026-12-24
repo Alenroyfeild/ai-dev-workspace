@@ -6593,6 +6593,7 @@ def doctor(root=None, mcp=False):
         report['cli_found'] = cli_found()
         report['configured_clients'] = {client: client_connected(root, client)
                                         for client in ('claude', 'codex', 'cursor', 'vscode', 'gemini', 'antigravity')}
+        if not any(report['configured_clients'].values()): report['other_version'] = repo.other_version(root)
         report['protocol_checks'], report['protocol_check_date'] = _protocol_health(
             root, report['configured_clients'])
         report['client_instructions'] = {

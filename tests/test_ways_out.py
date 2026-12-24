@@ -1,5 +1,6 @@
 """The way out that a message prints is followed here word for word: afterwards the thing that was refused works."""
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -110,6 +111,26 @@ class SetupTests(unittest.TestCase):
             said = self.here('brief')[1]; self.assertIn('name a task by its ID, for example `ws resume <ID>`', said)
             code, out, err = self.here('resume', 'T-1')
         self.assertEqual(code, 0, err); self.assertIn('Write the test', out)
+
+    def doctor(self): return ws('--workspace-root', str(self.root), 'doctor', '--text')[1].splitlines()[0]
+
+    def test_after_an_update_the_doctor_does_not_say_that_nothing_is_connected(self):
+        """0.4.x wrote the place of the tool server in another form. After the update that entry still works, and one `ws start` renews it."""
+        for assistants, name in (('claude', '.mcp.json'), ('codex', '.codex/config.toml')):
+            with self.subTest(assistants=assistants):
+                self.assertEqual(self.start('--yes', '--no-import', '--assistants', assistants)[0], 0); self.root = self.home / '.ai-dev-workspace/repo'
+                self.assertTrue(self.doctor().startswith('OK'), self.doctor())
+                file = self.repo / name; now = file.read_text(encoding='utf-8'); place = re.search(r'args"?\s*[:=]\s*\[\s*"((?:[^"\\]|\\.)+)"', now)[1]
+                old = now.replace(place, '/old/lib/python3.9/site-packages/ws/mcp/server.py', 1); self.assertNotEqual(old, now); file.write_text(old, encoding='utf-8')
+                record = self.repo / '.ws-start.json'; state = json.loads(record.read_text(encoding='utf-8')); state['files'][name]['sha'] = hashlib.sha256(file.read_bytes()).hexdigest(); state['kit_version'] = '0.4.2'; record.write_text(json.dumps(state), encoding='utf-8')  # as the older version left it
+                said = self.doctor(); self.assertIn('Needs attention: the setup in ', said); self.assertIn(' is from another version of ws. Next: run `ws start` there once.', said); self.assertNotIn('no assistant connected', said); self.assertNotIn('ws connect', said)
+                self.assertEqual(self.start('--yes', '--no-import')[0], 0)  # the printed way
+                self.assertTrue(self.doctor().startswith('OK'), self.doctor()); self.assertEqual(self.start('--undo', '--yes')[0], 0)
+
+    def test_an_entry_removed_or_changed_by_hand_is_not_called_old(self):
+        self.saved(); file = self.repo / '.mcp.json'; now = file.read_text(encoding='utf-8')
+        for text in ('{"mcpServers": {}}', now.replace('server.py', 'mine.py')):
+            file.write_text(text, encoding='utf-8'); self.assertNotIn('another version', self.doctor())  # `ws start` leaves it alone
 
 
 class SmallOnesTests(Base):

@@ -1,0 +1,1 @@
+Fixed: After an update from 0.4.x, `ws doctor` no longer says "no assistant connected" between `ws upgrade` and `ws start`. It names the project whose setup is from another version, and `ws start` as the one step that is left.

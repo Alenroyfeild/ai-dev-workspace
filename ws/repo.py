@@ -1110,6 +1110,11 @@ def hook_file_state(repo, root, client, plugin):
     return ('ok', '') if _has_every_ws_hook(data, generated, repo) else ('unwired', '')
 
 
+def other_version(root):
+    """Started repos that an earlier version of ws set up; one `ws start` renews them. With the same version it leaves changes made by hand alone."""
+    return [row['repo'] for row in wiring_status(root) if row['started'] and row['kit_version'] and not row['current']]
+
+
 def claude_selected(root):
     """Whether Claude reads this workspace from a started repo: it was chosen, or the plugin feeds it there."""
     for repo in core.read_roots(root)[1:]:
