@@ -6,6 +6,7 @@ Run `ws start` inside the Git checkout. It previews each repo file it would writ
 only counts the private workspace files (`ws start --dry-run --diff` lists them), asks once,
 and stores memory in ~/.ai-dev-workspace/<repo-name>. Use
 `--workspace <dir>` to choose another external folder, or `--yes` for scripts.
+If it finds notes that do not seem to belong to this project, it stops and prints [both ways on](#another-project-in-the-same-folder).
 The current branch names the automatically claimed task. Run it again for status.
 `ws start` names the task for the current branch after it: characters such as `/` become `-`, long names are cut at 80 characters, and a hash suffix is added only if that name is already taken (`fix/login-bug` gets `fix-login-bug`). A branch you switch to after setup gets its task later, when an assistant session starts there or your first `ws remember` or `ws checkpoint` creates it; that ID is `BR-` plus a 10-character hash, and running `ws start` again does not create it. Existing branch tasks keep their IDs and saved text. Next action stays empty until you save a real checkpoint; setup does not count as remembered work.
 

@@ -26,7 +26,7 @@ pipx install ai-dev-workspace
 cd path/to/your/repository &&
 ws start --assistants codex
 ```
-Use your repo path; generated files stay out of commits.
+Use your repo path; generated files stay out of commits. If it finds notes that do not seem to belong to this project, it stops and prints both ways on.
 
 **2. Save where you stop.** Only after setup confirms the intended repository, type this yourself (a chat that is already open may not be carried over): one decision, and in `--next` where you stopped and what comes next:
 ```bash

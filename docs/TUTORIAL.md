@@ -70,7 +70,7 @@ Review the preview; Enter declines. The `Set up:` line must name your intended w
 
 If setup reports `configured (CLI not found)` for an assistant, its repo files are in place but its executable was not found on PATH, so continue with the manual `ws` commands below.
 
-`ws` names the private workspace after the repo folder, so it is `~/.ai-dev-workspace/demo-app` here. If you ran this tutorial before and that folder still exists, `ws start` stops with `Workspace belongs elsewhere or is not a workspace`. Leave the earlier folder alone and pick a new one: `ws start --workspace "$HOME/.ai-dev-workspace/demo-app-2" --assistants codex --no-import` (or `claude` for your selected assistant). The `Set up:` line then names your folder; wherever later steps show `~/.ai-dev-workspace/demo-app`, use the folder it printed.
+`ws` names the private workspace after the repo folder, so it is `~/.ai-dev-workspace/demo-app` here. If you ran this tutorial before and that folder still exists, `ws start` may report `Workspace belongs elsewhere or is not a workspace` or `Existing notes found`. Leave the earlier notes as they are and follow the printed command for a new project. The `Set up:` line then names your folder; wherever later steps show `~/.ai-dev-workspace/demo-app`, use the folder it printed.
 
 Hook and instruction files go in the repo but are listed in `.git/info/exclude`. Memory goes in `~/.ai-dev-workspace/demo-app`, outside the repo. Check it:
 
