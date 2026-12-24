@@ -2335,6 +2335,12 @@ def _replaced_next(before, after):
     return named
 
 
+def with_checks(body, evidence):
+    """A new text for Evidence, then the results of `ws check` that stand there: an open failure outlives what somebody writes about it."""
+    checks = [line for line in evidence.splitlines() if _CHECK_EVIDENCE_RE.match(line.strip())]
+    return '\n'.join([line for line in body.strip().splitlines() if line not in checks] + checks) if checks else body
+
+
 def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=None, token=None, notes=None, *, own_lines='', notes_only=False):
     """Save status, next action and notes. `notes_only` is `ws check` without a saved next step: the same checks and the same
     lock, but only the notes change. It is no checkpoint, so status, next action and the checkpoint fields stay as they are."""
@@ -2387,6 +2393,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
                 new = _dead_end_bullets(body)
                 if kept and new.lower().rstrip('.') in ('none', 'none yet'): new = ''
                 body = '\n'.join(['- ' + i for i in kept] + [new]).strip()
+            if name == 'Evidence' and not own_lines: body = with_checks(plain_text(body), section(text, name))  # `ws check` has done that itself
             if name == 'Handoff':
                 warn_if_spaces_look_removed(body)
                 # Decisions saved with `ws remember` outlive Handoff rewrites; editing the file is how to drop one.
@@ -4306,7 +4313,7 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False, suggest=Fa
             return _check_again(root, task_id, last, line, bool(failed)) if suggest else line
         if comparable:
             meta = task_read(root, task_id, ['Objective'])['meta']
-            if meta.get('branch') and meta['branch'] == current_branch(repo): _BRIEF_GIT.checked = (task_id, last.string, recorded[0] == now[0])
+            if not meta.get('branch') or meta['branch'] == current_branch(repo): _BRIEF_GIT.checked = (task_id, last.string, recorded[0] == now[0])
         if comparable and recorded[0] == now[0]:
             if meta.get('branch') and meta['branch'] != current_branch(repo):  # these files are not the task's: answer as `ws needs-you` does
                 from .check_age import CheckAge
@@ -4358,14 +4365,17 @@ def open_failures(lines):
     return {last[command] for command in unsettled}
 
 
-_OTHER_TARGET = {'make', 'gmake', 'just', 'ninja', 'rake', 'gradle', 'gradlew', 'mvn', 'mvnw', 'ant', 'task', 'go'}  # one word more is another target there, not a part
-_INSTALLS = {'npm', 'pnpm', 'yarn', 'bun'}  # what these do without a word more
+_RUNS_ALL = {'pytest', 'py.test', 'unittest', 'jest', 'vitest', 'mocha', 'phpunit', 'rspec'}  # without a name they run everything
+_RUNS_TEST = {'npm', 'pnpm', 'yarn', 'bun', 'cargo', 'manage.py'}  # the same after the word `test`; for `make` and others one word more is another target
+_STARTS_IT = {('env',), ('npx',), ('uv', 'run'), ('poetry', 'run'), ('pipenv', 'run'), ('hatch', 'run'), ('pdm', 'run'), ('bundle', 'exec'), ('pnpm', 'exec'), ('coverage', 'run', '-m')}
 _ONLY_LESS = re.compile(r'-[ktxs]|-vv+|--|--lf|--last-failed|--ff|--tb=.*')  # any other option may ask for more: `mypy --strict`
 
 
 def _covers(wide, narrow):
     """Does a pass of `wide` answer for `narrow`? Yes when the words of `wide` begin `narrow`: `pytest` runs what `pytest tests/test_a.py` runs.
-    Not when `narrow` has an option more that may be stricter."""
+    Only for a program that runs everything when nothing is named, and not when `narrow` has an option more that may be stricter."""
+    if long_command(narrow) or wide == narrow: return wide == narrow  # nobody can see what its end asks for
+    if long_command(wide): return len(narrow) == CHECK_COMMAND_CHARS and narrow.startswith(wide[:-LONG_MARK])  # 0.4.2 kept the beginning only
     def words(command):
         try: parts = shlex.split(command)
         except ValueError: parts = command.split()
@@ -4373,10 +4383,22 @@ def _covers(wide, narrow):
     wide, narrow = words(wide), words(narrow)
     if not wide or narrow[:len(wide)] != wide: return False
     if narrow == wide: return True
-    if any(part.startswith('-') and not _ONLY_LESS.fullmatch(part) for part in narrow[len(wide):]): return False
-    called = [part for part in wide if not re.match(r'\w+=', part)]
-    program = re.split(r'[/\\]', called[0])[-1].lower().rsplit('.', 1)[0] if called else ''
-    return bool(program) and program not in _OTHER_TARGET and not (len(called) == 1 and program in _INSTALLS)
+    called = wide[3:] if wide[0] == 'cd' and wide[2:3] == ['&&'] else wide
+    while called:  # what only starts the program
+        skip = 1 if re.match(r'\w+=', called[0]) else next((len(words) for words in _STARTS_IT if tuple(called[:len(words)]) == words), 0)
+        if not skip and re.fullmatch(r'python[\d.]*(\.exe)?|py', re.split(r'[/\\]', called[0])[-1].lower()): skip = 2 if called[1:2] == ['-m'] else 1
+        if not skip: break
+        called = called[skip:]
+    program = re.split(r'[/\\]', called[0])[-1].lower().removesuffix('.exe').removesuffix('.cmd') if called else ''
+    rest = called[2:] if called[1:2] == ['run'] else called[1:]
+    if program not in _RUNS_ALL and (program not in _RUNS_TEST or rest[:1] != ['test']): return False
+    named, more = [part for part in rest[program in _RUNS_TEST:] if not part.startswith('-')], iter(narrow[len(wide):])
+    for part in more:
+        if part in ('-k', '-t') and part not in wide: next(more, None)  # chooses among the same tests; of two the last one counts
+        elif part.startswith('-'):
+            if not _ONLY_LESS.fullmatch(part): return False
+        elif named or re.match(r'\.\.|[/~]|[A-Za-z]:[/\\]', part): return False  # one place more, or one outside this folder
+    return True
 
 
 def _failed_earlier_line(evidence):
@@ -4579,6 +4601,8 @@ CHECK_OPEN = 'Failed earlier, not run again since: '  # what is known, not that 
 CHECK_AGAIN = 'First: run the last check again, the code changed since: '
 CHECK_INFO = f'{CHECK_FRESH} (information only):'
 CHECK_COMMAND_CHARS = 160  # `ws check` keeps this much of a command in Evidence
+LONG_MARK = 12  # characters at the end of a longer one: `…#` and what tells it from others with the same beginning
+long_command = re.compile(r'…#[0-9a-f]{10}\Z').search
 DEAD_ENDS_SAVED = 'read `ws task show {}` first'  # when not even the number of the entries fits
 BRIEF_FIRST = ('Status:', 'Claim:', 'Repo:', 'Standing rule:', 'Memory check:', 'Next action:', 'Blockers:')  # keep their words before a rejected approach
 _MEMORY_INSTRUCTION_RE = re.compile(r'(?:Re-read [^\n]{1,40}? before acting\. )?(?:Re-read|Check what replaced) [^\n]{1,40}? before acting; if it contradicts this handoff, stop and ask\.')

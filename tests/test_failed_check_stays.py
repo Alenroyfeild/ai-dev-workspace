@@ -85,12 +85,18 @@ class FailedCheckStaysTests(Base):
 
     def test_a_command_that_covers_it_settles_it(self):
         for wide, narrow in (('pytest', 'pytest tests/test_a.py'), ('pytest', 'pytest -k login'), ('pytest -q', 'pytest tests/test_a.py'), ('pytest', 'pytest -v tests/test_a.py::test_one'), ('pytest tests', 'pytest --quiet tests -k login'),
-                             ('python3 -m unittest', 'python3 -m unittest tests.test_a'), ('npm test', 'npm test -- login'), ('pytest tests/test_a.py', 'pytest tests/test_a.py --verbose'), ('A=1 pytest', 'A=1 pytest tests/test_a.py')):
+                             ('python3 -m unittest', 'python3 -m unittest tests.test_a'), ('npm test', 'npm test -- login'), ('pytest tests/test_a.py', 'pytest tests/test_a.py --verbose'), ('A=1 pytest', 'A=1 pytest tests/test_a.py'), ('env CI=1 uv run pytest', 'env CI=1 uv run pytest -k login'), ('cargo test', 'cargo test login'), ('python manage.py test', 'python manage.py test cart'),
+                             ('cd cart && pytest', 'cd cart && pytest tests/test_a.py'), ('npm run test', 'npm run test -- login'), ('bundle exec rspec', 'bundle exec rspec spec/a.rb')):
             with self.subTest(wide=wide, narrow=narrow): self.assertEqual(self.earlier('-' + narrow, '+' + wide, '+true'), [])
 
     def test_a_command_that_does_not_cover_it_settles_nothing(self):
         for other, failed in (('pytest tests/test_b.py', 'pytest tests/test_a.py'), ('pytest -k login', 'pytest tests/test_a.py'), ('pytest tests/test_a.py', 'pytest'), ('ruff', 'pytest'), ('ruff check', 'ruff format --check'), ('py', 'pytest tests'), ('pytest tests/test_a', 'pytest tests/test_a.py'),
-                              ('make', 'make lint'), ('make -C app', 'make -C app lint'), ('./gradlew', './gradlew test'), ('go test', 'go test ./cart'), ('yarn', 'yarn lint'), ('npm run build', 'npm run lint'), ('A=1 make', 'A=1 make lint'), ("sh -c 'pytest'", "sh -c 'pytest tests'")):
+                              ('make', 'make lint'), ('make -C app', 'make -C app lint'), ('./gradlew', './gradlew test'), ('go test', 'go test ./cart'), ('yarn', 'yarn lint'), ('npm run build', 'npm run lint'), ('A=1 make', 'A=1 make lint'), ("sh -c 'pytest'", "sh -c 'pytest tests'"),
+                              ('env CI=1 make', 'env CI=1 make integration'), ('bundle exec rake', 'bundle exec rake integration'), ('zig build', 'zig build test'), ('./run', './run integration'), ('npx nx', 'npx nx test'), ('uv run', 'uv run pytest'),
+                              ('pytest', 'cd cart && pytest'), ('cd shop && pytest', 'cd cart && pytest'), ('cd cart && make', 'cd cart && make lint'), ('npm run', 'npm run test'), ('cargo', 'cargo test'),
+                              # one place more is more, also a place outside the folder in which it ran; of two `-k` the last one counts
+                              ('pytest tests/a', 'pytest tests/a tests/b'), ('cargo test cart', 'cargo test cart shop'), ('python3 -m unittest tests.a', 'python3 -m unittest tests.a tests.b'), ('npm test -- a', 'npm test -- a b'),
+                              ('pytest -k login', 'pytest -k login -k refund'), ('pytest', 'pytest ../shop'), ('pytest', 'pytest /srv/shop')):
             with self.subTest(other=other, failed=failed): self.assertEqual(self.earlier('-' + failed, '+' + other, '+true'), [failed])
 
     def test_an_option_can_ask_for_more_so_the_plain_command_does_not_settle_it(self):
@@ -111,3 +117,69 @@ class FailedCheckStaysTests(Base):
         line = '- Check failed (exit 1): run --token ' + 'ghp_' + 'a1B2' * 9 + ' ' + 'word ' * 20 + 'end at 0000000 on 2026-12-15T10:00:00Z\n- Check passed (exit 0): true at 0000000 on 2026-12-15T11:00:00Z'
         core.checkpoint(self.root, 'N-1', 'in_progress', 'Go on.', notes={'Evidence': line}); text = core.brief(self.root, 'N-1')
         found = [l for l in text.splitlines() if l.startswith(LINE)]; self.assertEqual(len(found), 1); self.assertNotIn('ghp_', text); self.assertTrue(found[0].endswith('….'), found)
+
+    # ---- nothing takes an open failure out of sight, and nothing else is lost beside it
+    def evidence(self): return core.task_read(self.root, 'N-1', ['Evidence'])['sections']['Evidence']
+
+    def test_a_note_about_the_evidence_replaces_your_text_and_keeps_the_checks(self):
+        """The handoff skill saves `--note "Evidence=..."` at the end of a session."""
+        self.fails('unit'); self.passes('lint'); checks = self.evidence().splitlines()
+        self.ws('checkpoint', 'N-1', '--status', 'in_progress', '--next', 'Go on.', '--note', 'Evidence=Read the form twice.'); self.said('unit')
+        self.assertEqual(self.evidence().splitlines(), ['Read the form twice.', *checks])
+        self.ws('checkpoint', 'N-1', '--status', 'in_progress', '--next', 'Go on.', '--note', 'Evidence=Read it again.\n' + checks[-1]); self.said('unit')
+        self.assertEqual(self.evidence().splitlines(), ['Read it again.', *checks])  # a check that the text repeats stands once, in its place
+        self.assertEqual(self.start(), 'Remembered: last recorded check still counts, 1 earlier failed check not run again since · next: go')
+
+    def test_a_check_with_a_note_about_the_evidence_saves_both(self):
+        self.fails('unit'); (self.repo / 'lint').write_text('x\n'); self.git('add', 'lint')
+        self.ws('check', '--task', 'N-1', '--next', 'Go on.', '--note', 'Evidence=Screenshot 14 shows the form.', '--', 'git', 'ls-files', '--error-unmatch', 'lint'); self.said('unit')
+        lines = self.evidence().splitlines(); self.assertEqual((lines[0], len(lines)), ('Screenshot 14 shows the form.', 3), lines)
+
+    def test_the_same_command_in_two_folders_is_two_checks(self):
+        for name in ('cart', 'shop floor'): (self.repo / name).mkdir()
+        (self.repo / 'shop floor/a.txt').write_text('x\n'); self.git('add', '.'); test = ('git', 'ls-files', '--error-unmatch', 'a.txt')
+        run = lambda folder, code: self.assertEqual(run_ws('--workspace-root', self.root, 'check', '--task', 'N-1', '--', *test, cwd=self.repo / folder).returncode, code)
+        run('cart', 1); run('shop floor', 0)
+        self.assertIn(LINE + 'cd cart && git ls-files --error-unmatch a.txt.', core.brief(self.root, 'N-1')); self.assertIn("cd 'shop floor' && git ls-files", self.evidence())
+        (self.repo / 'cart/a.txt').write_text('x\n'); self.git('add', '.'); run('cart', 0); self.said()
+
+    def test_two_long_commands_that_differ_at_their_end_are_two_checks(self):
+        many = [f'tests.test_a_long_module_name_{n}' for n in range(6)]; ran = ['git', 'ls-files', *many]
+        self.ws('check', '--task', 'N-1', '--', *ran, '--error-unmatch', 'unit', code=1); self.ws('check', '--task', 'N-1', '--', *ran); self.ws('check', '--task', 'N-1', '--', 'git', 'status')
+        self.assertEqual(len(core.failed_earlier(self.evidence())), 1, self.evidence())
+        for line in self.evidence().splitlines(): self.assertLessEqual(len(core._CHECK_EVIDENCE_RE.match(line)['cmd']), core.CHECK_COMMAND_CHARS)
+        long = lambda sign, end: sign + check.kept_command(' '.join(['pytest', *(f'tests/test_{n:03}.py' for n in range(20)), end]))
+        self.assertEqual(self.earlier(long('-', 'a'), long('+', 'b'), '+true'), [long('', 'a')]); self.assertEqual(self.earlier(long('-', 'a'), long('+', 'a'), '+true'), [])
+        self.assertEqual(self.earlier(long('-', 'a'), '+pytest', '+true'), [long('', 'a')])  # nobody can see whether its end asks for more
+        old = ' '.join(['pytest', *(f'tests/test_{n:03}.py' for n in range(20)), 'a'])[:core.CHECK_COMMAND_CHARS]
+        self.assertEqual(self.earlier('-' + old, long('+', 'a'), '+true'), [])  # 0.4.2 kept the beginning only
+
+    def test_a_slow_check_does_not_settle_a_failure_that_came_while_it_ran(self):
+        """It tested the files as they were when it started."""
+        real, ran = check._stream, []
+        def slow(command):
+            ran.append(command)
+            if len(ran) == 1: self.fails('unit')  # in another terminal
+            return real(command)
+        with mock.patch.object(check, '_stream', slow), mock.patch.object(core, '_covers', lambda wide, narrow: True):
+            self.assertEqual(check.run(self.root, 'N-1', ['git', 'status']), 0)
+            kinds = [m['kind'] for m in map(core._CHECK_EVIDENCE_RE.match, self.evidence().splitlines())]
+            self.assertEqual(kinds, ['passed', 'failed'])  # in the order in which they started
+        self.passes('lint'); self.said('unit')
+
+    def test_every_open_failure_is_counted(self):
+        for n in range(12): self.fails(f'part{n}')
+        self.passes('lint'); self.assertIn('12 earlier failed checks not run again since', self.start())
+        for n in range(3): self.passes('lint')
+        self.assertEqual(len(core.failed_earlier(self.evidence())), 12); self.assertEqual(len([l for l in self.evidence().splitlines() if 'passed' in l]), 1)
+
+    def test_a_task_without_a_branch_is_compared_with_the_files_that_are_open(self):
+        self.git('branch', '-M', 'main'); self.passes('lint'); self.git('commit', '-qm', 'lint'); still = 'last recorded check still counts'
+        def start(): core.brief(self.root, 'N-1'); return self.start()  # as the hook does it
+        self.assertIn(still, start()); self.git('switch', '-qc', 'refund'); self.assertIn(still, start())
+        (self.repo / 'code.py').write_text('a = 2\n')
+        for step in ('changed', 'committed'):
+            with self.subTest(step):
+                if step == 'committed': self.git('commit', '-qam', 'two')
+                self.assertNotIn(still, start())
+        self.git('switch', '-q', 'main'); self.assertIn(still, start())

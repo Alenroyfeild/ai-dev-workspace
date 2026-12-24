@@ -235,7 +235,7 @@ class NewestTruth(Base):
         self.run_check('unit-suite')
         for n in range(check.MAX_CHECK_LINES + 2): self.run_check(f'lint-{n}', code=1)
         lines = [l for l in self.section('Evidence').splitlines() if l.startswith('- Check ')]
-        self.assertEqual(len(lines), check.MAX_CHECK_LINES)
+        self.assertEqual(len(lines), check.MAX_CHECK_LINES + 3)  # the pass and all twelve failures: each is another command, and none has passed since
         self.assertIn('--grep=unit-suite', lines[0])
         self.assertIn(f'lint-{check.MAX_CHECK_LINES + 1} ', lines[-1])
         self.assertIn('unit-suite at', next(l for l in core.brief(self.root).splitlines() if l.startswith('Last passing check')))

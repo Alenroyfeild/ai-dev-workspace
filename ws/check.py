@@ -6,6 +6,7 @@ import functools
 import glob
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -19,6 +20,7 @@ _CHUNK = 8192
 CHECK_LINE = '- Check passed (exit 0): '
 FAIL_LINE = '- Check failed (exit '
 MAX_CHECK_LINES = 10
+MAX_OPEN_FAILURES = 40
 SAVE_SECONDS = 60  # how long a finished check goes on trying to save while others save too
 KEEP_CHECK_LOGS = 5
 
@@ -343,16 +345,25 @@ def _stream_tail(root, task_id, command, tail):
     return code, relative
 
 
-def _with_line(evidence, line):
+def kept_command(text):
+    """A command as Evidence keeps it: a long one cut, with a mark that tells it from others with the same beginning."""
+    if len(text) <= core.CHECK_COMMAND_CHARS: return text
+    return f'{text[:core.CHECK_COMMAND_CHARS - core.LONG_MARK]}…#{core.digest_text(text)[:core.LONG_MARK - 2]}'
+
+
+def _with_line(evidence, line, since=None):
     """Evidence plus this line, without the oldest of `ws check`'s own lines beyond MAX_CHECK_LINES. The newest pass always
-    stays: after many failures in a row it is still what the files are compared with. The last run of a command that has not passed
-    since goes after all others. Every other line stays as written."""
-    lines = [*evidence.splitlines(), line]
+    stays: after many failures in a row it is still what the files are compared with. So does the last run of a command that has
+    not passed since. Every other line stays as written. A pass goes before a failure that is not in `since`, the lines from
+    when it started: it tested the files as they were then, so it does not answer for that failure."""
+    lines = evidence.splitlines()
+    at = next((n for n, i in enumerate(lines) if i.startswith(FAIL_LINE) and i not in since), len(lines)) if since is not None and line.startswith(CHECK_LINE) else len(lines)
+    lines.insert(at, line)
     ours = [n for n, i in enumerate(lines) if i.startswith((CHECK_LINE, FAIL_LINE))]
     passed = [n for n in ours if lines[n].startswith(CHECK_LINE)][-1:]
     keep = core.open_failures(lines)
-    old = sorted((n for n in ours if n not in passed), key=lambda n: (n in keep or n == ours[-1], n))
-    drop = set(old[:max(0, len(ours) - MAX_CHECK_LINES)])
+    settled = [n for n in ours if n not in passed and n not in keep and n != ours[-1]]
+    drop = {*settled[:max(0, len(ours) - MAX_CHECK_LINES)], *sorted(keep)[:max(0, len(keep) - MAX_OPEN_FAILURES)]}
     return '\n'.join(i for n, i in enumerate(lines) if n not in drop).strip('\n')
 
 
@@ -381,7 +392,7 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         core._adopt_branch_task(root, lambda record: core.refuse_private_notes(next_action or '', notes, record))
     task_id = core.claimed_task_id(
         root, task_id, 'pass the ID: `ws check --task <id> --next "<exact next action>" -- <command>`')
-    snapshot = core.task_read(root, task_id, ['Next action'])
+    snapshot = core.task_read(root, task_id, ['Next action', 'Evidence'])
     if snapshot.get('conflicted'):
         raise core.WsError(core.conflict_hint(root, task_id))
     if not given:  # only to refuse early; what is saved is read again after the run
@@ -393,12 +404,13 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
     repo = core._task_repo(root, task_id)
     saved = snapshot['meta'].get('repo')
     core.require_task_checkout(root, task_id, repo or (core.repo_path(root, saved).resolve() if saved else None))
-    before, why, seen = None, [], ({}, {})
+    before, why, seen, folder = None, [], ({}, {}), ''
     if repo is not None:  # the tested files: fingerprint them before the command can change anything
         try:
             same = os.path.realpath(core._git_out(Path.cwd(), 'rev-parse', '--show-toplevel')) == os.path.realpath(core._git_out(repo, 'rev-parse', '--show-toplevel'))
         except (OSError, subprocess.SubprocessError):
             same = False  # the command does not run in the task's repo, so nothing here says what it tested
+        if same: folder = core.git_read(Path.cwd(), 'rev-parse', '--show-prefix').strip('/\n')
         before = core.tree_fingerprint(root, repo, budget=120, why=why, seen=seen[0]) if same else None
         if same and before is None and why: print(f'ws check: the tested files cannot be recorded ({why[0]}), so ws cannot tell later whether this result still matches them.', file=sys.stderr)
     try:
@@ -416,15 +428,16 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         print(f'ws check: command did not start: {detail}; nothing ran and nothing was saved; the last recorded check stays as it was.{hint}', file=sys.stderr)
         return 127
     note_values, own_lines, result_only = dict(notes or {}), '', not next_action
+    text_given = note_values.get('Evidence')
+    said = ' '.join(core.command_text(command).splitlines())  # one line: a second one would be an entry of its own
+    detail = kept_command(core.redact(core.strip_private(f'cd {shlex.quote(folder)} && ')) + said if folder else said)  # the same command in another folder is another check
     if code:
-        detail = ' '.join(core.command_text(command).splitlines())[:160]  # one line: a second one would be an entry of its own
         failure = f'{core.CHECK_FAILURE}{code}: {detail}'
         own = note_values.get('Failures', '').strip()  # the caller's own note stays, above the automatic entry
         if own.lower().rstrip('.') in ('none', 'none yet'): own = ''
         note_values['Failures'] = f'{own}\n{failure}' if own else failure
         own_lines = failure  # a command may hold the word; its result is saved all the same
     try:
-        detail = " ".join(core.command_text(command).splitlines())[:core.CHECK_COMMAND_CHARS]
         head = core._task_git(root, task_id, 'rev-parse', 'HEAD').strip()
         stamp = core.now().replace('+00:00', 'Z')
         if code == 0:
@@ -441,7 +454,8 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
                 raise core.WsError(core.conflict_hint(root, task_id))
             if not given: next_action = _saved_step(after)  # also one saved in another terminal while the check ran
             result_only = not next_action
-            note_values['Evidence'] = _with_line(after['sections']['Evidence'], line)
+            evidence = after['sections']['Evidence']
+            note_values['Evidence'] = _with_line(evidence if text_given is None else core.with_checks(core.plain_text(text_given), evidence), line, snapshot['sections']['Evidence'].splitlines())
             finished = after['meta'].get('status') == 'done'
             if result_only: status = after['meta'].get('status') or ''  # no checkpoint: a pass finishes nothing, and a finished task stays finished
             elif code == 0: status = 'done' if finished else 'review'
