@@ -15,32 +15,39 @@ From your Git checkout, on your cart feature branch, preview and review setup.
 This example selects Codex; connect the assistant you actually use.
 
 ```sh
-ws start --assistants codex --dry-run
+ws start --dry-run --assistants codex
 ws start --assistants codex
-ws remember "Store cart totals in cents."
-ws checkpoint --status in_progress --next "Add cart subtotal check." --note "Do not redo=Do not use rounded floats for cart totals."
+```
+
+Review the preview and approve only this demo. Continue below only after the
+setup succeeds. Your first explicit save in a terminal will say
+`See it with ws brief`; piped JSON omits that hint.
+
+```sh
+ws remember "Store cart totals in cents." &&
+ws checkpoint --status in_progress --next "Add cart subtotal check." --note "Do not redo=Do not use rounded floats for cart totals." &&
 ws check -- python3 -m unittest -q
 ```
 
 The check command above is for an example Python project with unit tests;
 use your project's real test command. A decision is not a passing check.
-The checkpoint names the next step; the separate check records what ran.
+The checkpoint names the next step; the separate check records what ran. Passing a check does not replace your previously saved next step. If it has changed, save the real new step with the checkpoint command the check prints.
 
 ## Tuesday: work on another task
 
 Switch to your refund branch (these are fictional branch names; use yours).
 
 ```sh
-git switch feature/refunds
-ws remember "Refunds use positive cents."
-ws checkpoint --status in_progress --next "Check refund amount."
+git switch feature/refunds &&
+ws remember "Refunds use positive cents." &&
+ws checkpoint --status in_progress --next "Check refund amount." &&
 ws check -- python3 -m unittest -q
 ```
 
 ## Wednesday: return to the cart
 
 ```sh
-git switch feature/cart
+git switch feature/cart &&
 ws brief
 ```
 
@@ -59,10 +66,20 @@ record; it does not prove that a live assistant loaded it.
 | Sunday | Cart feature | Decision: keep subtotal separate from tax; next: check combined cart total. |
 
 Use the same remember, checkpoint and check commands with your own actual
-facts. At the end, inspect the current task and the list:
+facts. If the refund task is waiting for product input, save that explicitly:
 
 ```sh
+git switch feature/refunds &&
+ws checkpoint --status blocked --next "Confirm expected refund amount." --note "Blockers=Waiting for product answer." &&
 ws brief
+```
+
+The brief's save-place command keeps a blocked task blocked. Change to
+in progress only when you can continue. At the end, inspect the current task
+and the list:
+
+```sh
+ws brief &&
 ws task list
 ```
 
