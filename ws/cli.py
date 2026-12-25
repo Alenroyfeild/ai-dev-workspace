@@ -688,7 +688,7 @@ def _main(argv=None):
     s = k.add_parser('list', help='list knowledge entries'); s.add_argument('--category', default='', help='only this category'); s.add_argument('--layer', choices=('all', 'private', 'team'), default='all')
     s = k.add_parser('show', help='print one knowledge entry'); s.add_argument('id', help='ID from ws know list')
 
-    s = sub.add_parser('search', help='ranked vault search (snippets, not whole files)'); s.add_argument('query', help='words to look for (3+ letters)'); s.add_argument('--category', default='', help='only knowledge in this category')
+    s = sub.add_parser('search', help='ranked vault search (snippets, not whole files)'); s.add_argument('query', help='words to look for (3+ letters)'); s.add_argument('--category', default='', help='only knowledge in this category'); s.add_argument('--full', action='store_true', help='show all returned snippets in the terminal')
     sessions = sub.add_parser('sessions', help='search local assistant transcripts').add_subparsers(dest='action', required=True)
     s = sessions.add_parser('search', help='search transcripts of earlier assistant sessions'); s.add_argument('query')
     s.add_argument('--root', action='append', metavar='CLIENT=DIR', help='search explicit transcript directories instead of defaults')
@@ -1444,7 +1444,20 @@ def _main(argv=None):
                 from . import claude_mem
                 out(claude_mem.import_store(root, a.db, a.project, a.apply))
             else: out(native.import_native(root, a.client, a.task, a.yes))
-        elif a.cmd == 'search': out(core.search(root, a.query, category=a.category))
+        elif a.cmd == 'search':
+            hits = core.search(root, a.query, category=a.category)
+            if (human() and not a.full and not a.category and hits
+                    and all(set(hit) == {'path', 'score', 'lines'} for hit in hits)):
+                selected = hits[:5]
+                lines = [f'{len(selected)} of {len(hits)} returned hits (ranked):']
+                for hit in selected:
+                    lines.append(f"- {hit['path']}")
+                    if hit['lines']: lines.append(f"  {hit['lines'][0]}")
+                if len(hits) > len(selected):
+                    lines.append(f'{len(hits) - len(selected)} more returned hits.')
+                lines.append('Repeat ws search with --full to see all returned snippets (up to 20 hits).')
+                out('\n'.join(lines))
+            else: out(hits)
         elif a.cmd == 'lesson':
             if a.action == 'list':
                 from . import user_standing

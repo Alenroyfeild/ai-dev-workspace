@@ -112,7 +112,7 @@ Details:
 
 | Command | What it does |
 |---|---|
-| `ws search "<words>" [--category C]` | Ranked snippets from the vault notes. Team entries are included, private hits first. |
+| `ws search "<words>" [--category C] [--full]` | Ranked snippets from vault notes. For ordinary local hits, terminal output shows the best five with one snippet each; `--full` shows all returned hits (up to 20). JSON and categorized or mixed-source results keep their full existing format. Team entries are included, private hits first. |
 | `ws lesson add "<what happened -> rule>" [--tag T] [--path GLOB] [--area A] [--team] [--yes] [--author A] [--always]` | Save a lesson. `--tag` and `--path` are repeatable. `--always` makes it a standing rule: shown in full near the top of every brief, whatever the task (at most 8 rules, 40 words each and 60 words in total, so the brief keeps the next action; CLI only). `--yes` and `--author` only apply with `--team`, as for `ws know add`. |
 | `ws lesson search ["<words>"]` | Search lessons. Without words, lists all of them. |
 | `ws lesson add --always --user "<rule>"` | Save a local user rule for every workspace. `ws lesson list --user` lists numbered rules; `ws lesson remove --user N` removes one. User rules are shown first, within the shared standing-rule budget. MCP `search_lessons` can read them with `scope: user`; MCP cannot add or remove them. |
