@@ -72,8 +72,11 @@ class PrivateReadingTests(Base):
                 for page in self.said():
                     self.assertEqual(page.count(line), 1, page); self.assertIn(self.path.name, page.split(line)[1].splitlines()[0])
                     for word in ('hiddenword', 'hiddenreason', 'Own', 'private>'): self.assertNotIn(word, page)
-                saved = self.cli('checkpoint', 'T-1', '--status', 'in_progress', '--next', 'Write the import')  # the end of a part that stood in the old step goes with it, see "Known limits"
-                self.assertIn(ways['without an end'][1], saved.stdout + saved.stderr)
+                saved = self.cli('checkpoint', 'T-1', '--status', 'in_progress', '--next', 'Write the import')
+                if name == 'without an end': self.assertIn(line, saved.stdout + saved.stderr)
+                else:  # the save closes the part before the heading, so the new step can be read
+                    self.assertNotIn('A private part', saved.stdout + saved.stderr)
+                    for page in self.said(): self.assertIn('Write the import', page); self.assertNotIn('hidden', page.replace('hidden by private markers', ''))
                 self.assertNotIn('Run `ws task show', saved.stdout + saved.stderr)
 
     def test_it_names_the_place_where_the_part_begins(self):

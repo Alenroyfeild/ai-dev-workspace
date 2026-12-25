@@ -1,0 +1,1 @@
+Fixed: When a `<private>` part in a task file runs over a heading, a save into the section below no longer takes its end away, which hid everything after it. The part is closed before the heading and opened again below it: your private words stay private and in the file, and the new text can be read.

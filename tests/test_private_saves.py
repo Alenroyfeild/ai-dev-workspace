@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import re
 import subprocess
 import sys
 import unittest
@@ -114,7 +115,7 @@ class PrivateSavesTests(unittest.TestCase):
         self.started(); clean = core.read_exact(self.path); new = 'Annual report has 1500 rows'
         forms = {'numbered': '1. Wait\n2. <private>SECRET costs 500</private>\n3. Go', 'checkbox': '- [ ] Wait\n- [ ] <private>SECRET first</private>', 'quote': '> <private>SECRET said no</private>',
                  'two on a line': 'Wait\n<private>SECRET one</private> <private>SECRET two</private>', 'after a long one': '<private>SECRET a\nb</private> <private>SECRET c</private>',
-                 'short lines': 'Wait\n<private>\nSECRET at most:\n500\n\nAnn\n</private>', 'the same line': f'<private>\nSECRET\n{new}\n</private>', 'behind text': 'Wait <private>SECRET\nb</private>', 'no end': 'Wait\n<private>\nSECRET pays\n500', 'no end in a sentence': 'Ask <private>SECRET first'}
+                 'short lines': 'Wait\n<private>\nSECRET at most:\n500\n\nAnn\n</private>', 'the same line': f'<private>\nSECRET\n{new}\n</private>', 'behind text': 'Wait <private>SECRET\nb</private>', 'no end': 'Wait\n<private>\nSECRET pays\n500', 'a mark without its last sign': 'Wait\n<private\nSECRET is ill\n</private>', 'no end in a sentence': 'Ask <private>SECRET first'}
         words = lambda text: [word for start, end in core._private_parts(text) for word in core._open_text(text[start:end]).split()]
         for form, body in forms.items():
             for name in ('Next action', 'Blockers', 'Handoff', 'Evidence', 'Risks'):
@@ -125,6 +126,31 @@ class PrivateSavesTests(unittest.TestCase):
                         code, _, err = self.run_ws('checkpoint', '--status', 'in_progress', '--next', step, *note); self.assertEqual(code, 0, err)
                         text = core.read_exact(self.path); self.assertEqual(words(core.section(text, name)), before); self.assertNotIn('SECRET', core.strip_private(text))
                         self.assertEqual(core.section(core.strip_private(text), name).strip(), new); self.assertEqual(core._left_open(text), form.startswith('no end'))
+
+    def test_a_part_from_the_section_above_is_closed_before_the_heading_that_gets_a_text(self):
+        """The new text can be read, every private word stays private and in the file, and what stands below stays in sight."""
+        self.started(); clean = core.read_exact(self.path); order = re.findall(r'(?m)^## (.+)$', clean); new = 'Annual report'
+        words = lambda text: sorted(word for start, end in core._private_parts(text) for word in core._open_text(text[start:end]).split() if word.startswith('SECRET'))
+        forms = {'ends there': ('- open\n<private>\nSECRET1', 'SECRET2 b\n</private>\n- seen', 'low'), 'inside a line': ('Waiting <private>for SECRET1', 'and SECRET2</private> seen', 'low'),
+                 'goes on': ('- open\n<private>\nSECRET1', '- SECRET2 b', 'SECRET3\n</private>\nlow'), 'begins at its end': ('- open\n<private>', 'SECRET2</private>', 'low'),
+                 'ends at its start': ('- open <private>SECRET1', '</private>\n- seen', 'low'), 'two in one': ('- open\n<private>SECRET1 <private>SECRET1b', 'SECRET2</private> SECRET2b\n</private>\n- seen', 'low')}
+        for name in ('Next action', 'Blockers', 'Handoff', 'Evidence', 'Findings'):
+            at = order.index(name); above, below = order[at - 1], order[at + 1]
+            saves = [('checkpoint', '--status', 'in_progress', '--next', new)] if name == 'Next action' else [('checkpoint', '--status', 'in_progress', '--next', 'Go on', '--note', f'{name}={new}')]
+            if name == 'Handoff': saves.append(('remember', new))
+            if name == 'Evidence': saves += [('check', '--next', 'Go on', '--', sys.executable, '-c', 'pass'), ('check', '--', sys.executable, '-c', 'pass')]
+            for form, bodies in forms.items():
+                for save in saves:
+                    with self.subTest(form, section=name, save=save[0]):
+                        text = clean
+                        for each, body in zip((above, name, below), bodies): text = core.set_section(text, each, body)
+                        core.atomic_write(self.path, text); before = words(text); self.assertTrue(before)
+                        for _ in range(2):  # the second time nothing is added
+                            code, out, err = self.run_ws(*save); self.assertEqual(code, 0, err); text = core.read_exact(self.path); seen = core.strip_private(text)
+                            self.assertEqual(words(text), before); self.assertNotIn('SECRET', seen + out + err); self.assertFalse(core._left_open(text))
+                            self.assertIn(new if save[0] != 'check' else 'Check passed', core.section(seen, name))
+                            if below != 'Next action': self.assertIn('low', seen)  # else the save replaces it
+                            self.assertEqual(re.findall(r'(?m)^## (.+)$', text), order)
 
     def test_a_check_refuses_before_it_runs_and_keeps_a_command_with_the_word(self):
         self.started()

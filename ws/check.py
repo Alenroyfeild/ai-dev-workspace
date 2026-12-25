@@ -398,7 +398,7 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         core._adopt_branch_task(root, lambda record: core.refuse_private_notes(next_action or '', notes, record))
     task_id = core.claimed_task_id(
         root, task_id, 'pass the ID: `ws check --task <id> --next "<exact next action>" -- <command>`')
-    snapshot = core.task_read(root, task_id, ['Next action', 'Evidence'])
+    snapshot = core.task_read(root, task_id, ['Next action', 'Evidence'], apart=True)
     if snapshot.get('conflicted'):
         raise core.WsError(core.conflict_hint(root, task_id))
     if not given:  # only to refuse early; what is saved is read again after the run
@@ -463,7 +463,7 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         if log_ref: line += f' (full output: {log_ref})'
         end = time.monotonic() + SAVE_SECONDS
         while True:
-            after = core.task_read(root, task_id, ['Next action', 'Evidence'])  # the check may have run long: use the task as it is now
+            after = core.task_read(root, task_id, ['Next action', 'Evidence'], apart=True)  # the check may have run long: use the task as it is now
             if after.get('conflicted'):
                 raise core.WsError(core.conflict_hint(root, task_id))
             if not given: next_action = _saved_step(after)  # also one saved in another terminal while the check ran

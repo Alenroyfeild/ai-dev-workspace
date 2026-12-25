@@ -622,9 +622,12 @@ def private_reach(text, path):
     return ''
 
 
+_MARK_ONLY_RE = re.compile(r'</?\s*private\b(?:[^<>\n]*>)?', re.I)  # without its `>` only the word: the text behind it is no part of the mark
+
+
 def _open_text(text):
     """The text with the words inside <private>, without the tags."""
-    return re.sub(r'(?i)</?\s*private\b[^>]*>', '', text).strip('\n')
+    return _MARK_ONLY_RE.sub('', text).strip('\n')
 
 
 def _pieces(text, close=True):
@@ -1794,6 +1797,21 @@ def set_section(text, name, body):
     return text.rstrip('\n') + f'\n\n## {name}\n{body}\n'
 
 
+def _apart(text, name):
+    """The text with a private part that goes over the heading of this section closed before it and opened again below it. Without that a save there
+    takes the end of the part away, or cannot be read. Only the heading comes into sight; a part without its end stays as it is."""
+    head = re.search(rf'^## {re.escape(name)}[ \t]*\n(.*?)(?=^## |\Z)', text, re.M | re.S)
+    start, end = next(((start, end) for start, end in _private_parts(text + '\n') if head and start < head.start() < end <= len(text)), (0, 0))
+    if not end: return text
+    first, *inner, _ = PRIVATE_TAG_RE.finditer(text, start, end)
+    if inner: return _apart(text[:first.end()] + _MARK_ONLY_RE.sub('', text[first.end():inner[-1].end()]) + text[inner[-1].end():], name)  # a mark inside a part says nothing of its own
+    last = min(end, head.end()); on = end > last; part = lambda piece, close: '<private>\n' + piece.strip('\n') + '\n</private>' * close if _open_text(piece).strip() else ''
+    above = text[:head.start()].rstrip('\n') + '\n</private>' if _open_text(text[start:head.start()]).strip() else text[:start].rstrip()
+    below = '\n\n<private>\n' * on + text[last:].lstrip('\n' * on)
+    made = lambda title: f'{above}\n\n{title}{part(text[head.start(1):last], on)}{below}'
+    return made(text[head.start():head.start(1)]) if strip_private(made('')).split() == strip_private(text).split() else text
+
+
 def _put_section(text, name, body):
     """set_section, with two rules for <private>. A part that stands alone on its line, also behind the sign of a list, or goes over several
     lines stays: nobody who saves can see it, so only the file is the place to take it out. Private words inside a sentence go with the
@@ -2387,8 +2405,9 @@ def existing_task_path(root, task_id):
     return path
 
 
-def task_read(root, task_id, sections=None, shown=False):
-    """The record, or some of its sections. `shown`: for whoever reads along, a person or an assistant: without what stands in <private> or in a marked line."""
+def task_read(root, task_id, sections=None, shown=False, apart=False):
+    """The record, or some of its sections. `shown`: for whoever reads along, a person or an assistant: without what stands in <private> or in a marked line.
+    `apart`: for whoever saves them again: a private part that comes from the section above has its marks here too."""
     path = task_path(root, task_id)
     if not path.is_file():
         raise no_task(task_id)
@@ -2398,6 +2417,7 @@ def task_read(root, task_id, sections=None, shown=False):
         return {'task': task_id, 'sha': digest_text(text), 'text': without_marked(strip_private(text)) if shown else text, **bad}
     sha, text = digest_text(text), keep_ours(text) if bad else text
     if shown: text = without_marked(strip_private(text))
+    for name in sections if apart else (): text = _apart(text, name)
     meta = parse_meta(text)
     return {'task': task_id, 'sha': sha, 'meta': meta, 'claim': '' if bad else claim_note(root, task_id, meta),
             'sections': {s: section(text, s) for s in sections}, **bad}
@@ -2649,6 +2669,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
         if 'checkpoint_commit' in values:  # uncommitted edits at checkpoint, so brief can tell when they vanish
             values['checkpoint_dirty'] = json.dumps([n for n in _task_git(root, task_id, 'diff', '--name-only', '-z', 'HEAD', '--').split('\0') if n][:20])
         text = set_meta(text, {'updated': values['updated'], **about} if notes_only else values)
+        for name in (*(() if notes_only else ('Next action',)), *(notes or {})): text = _apart(text, name)
         step = section(text, 'Next action')  # the same step: the record keeps it with its private words, which the caller never had
         if not notes_only and not (PRIVATE_TAG_RE.search(step) and plain_text(step).split() == next_action.split()): text = _put_section(text, 'Next action', next_action)
         if step_given and next_action.strip() and not notes_only:  # a check moves checkpoint_at, so the step has a time of its own
@@ -2975,7 +2996,7 @@ def remember(root, text, task_id=None, replaces=None):
         worker, token = _claim_defaults(root, task_id, None, None)
         if meta.get('claimed_by') and (worker != meta['claimed_by'] or token != meta.get('claim_token')):
             raise claimed_by_other(task_id, meta)
-        head, tail = _split_handoff(original)
+        original = _apart(original, 'Handoff'); head, tail = _split_handoff(original)
         old = None
         body = head + ('\n\n' + tail if tail else '')
         if replaces and replaces.strip():

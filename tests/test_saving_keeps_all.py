@@ -278,7 +278,7 @@ class SavingKeepsAllTests(Base):
             for command in (check, (*save, seen)):
                 with self.subTest(step, command=command[0]):
                     self.fill(Next_action=step); self.ws(*command); self.assertEqual(self.section('Next action'), step)
-            self.ws(*save, 'Another step'); self.assertEqual(self.section('Next action'), 'Another step' + '\n<private>ask hush</private>' * ('\n' in step))  # a part on lines of its own is a note, not a word of the old step
+            self.ws(*save, 'Another step'); self.assertEqual(self.section('Next action'), 'Another step' + '\n<private>\nask hush\n</private>' * ('\n' in step))  # a part on lines of its own is a note, not a word of the old step
 
     def test_every_page_says_that_a_private_step_is_there(self):
         self.fill(Next_action='<private>ask hush</private>')
@@ -299,8 +299,10 @@ class SavingKeepsAllTests(Base):
                     self.tearDown(); self.setUp(); self.fill(**{first.replace(' ', '_'): '- plain\n<private>\n- hush one', second.replace(' ', '_'): '- hush two\n</private>\n- open'})
                     for _ in range(2): self.ws(*command)
                     text = core.read_exact(core.existing_task_path(self.root, 'T-1')); self.assertNotIn('hush', core.strip_private(text))
-                    if second != 'Next action': self.assertIn('- open', core.strip_private(text)); self.assertIn('hush two', text); self.assertEqual(text.count('<private>'), 1)
-                    elif '--note' in command: self.assertIn('Go on.', core.strip_private(text)); self.assertNotIn('<private>', text)  # its end is replaced too: a mark would hide the rest of the record
+                    for words in ('hush one', 'hush two'): self.assertIn(words, text)
+                    self.assertFalse(core._left_open(text))
+                    if first != 'Next action': self.assertIn('Go on.', core.section(core.strip_private(text), 'Next action'))  # else a note takes its place
+                    if second != 'Next action': self.assertIn('- open', core.strip_private(text))
 
     def test_a_note_brings_no_private_words_and_keeps_the_marks_of_a_session(self):
         block = '<!-- ws:captured:0123456789abcdef -->\n### Captured 2026-01-05 (unverified transcript)\nseen\n<!-- /ws:captured -->'
