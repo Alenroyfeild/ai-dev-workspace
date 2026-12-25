@@ -96,7 +96,7 @@ Check that the corrected decision appears in the brief and the old one does not.
 | `ws task depend <ID> --on <OTHER>` | Make `<ID>` wait for `<OTHER>`. |
 | `ws task import <file> [--prefix SPEC] [--yes]` | Create tasks from a Task Master `tasks.json` or a Spec Kit style `tasks.md`. Previews unless you pass `--yes`. |
 | `ws next [--json]` | List open tasks that are ready to work on. |
-| `ws pr-notes [ID] [--no-link] [--json]` | Print the task as Markdown for a pull request, for example `gh pr create --body "$(ws pr-notes)"`. |
+| `ws pr-notes [ID] [--no-link] [--recorded-check] [--json]` | Print the task as Markdown for a pull request, for example `gh pr create --body "$(ws pr-notes)"`. |
 | `ws recap [--since 7d\|YYYY-MM-DD] [--json]` | Summarise tasks changed in a period (default `7d`), for standups and handoffs. |
 | `ws validate` | Check task records, links and secrets. Warns when a task record is over 20 KB (set `task_record_max_kb` in `workspace.json`); the warning names `ws task split-log <ID>`. |
 
@@ -108,7 +108,7 @@ Details:
 - `ws task import` reads Task Master files as `tasks` or `{"master": {"tasks": [...]}}` (subtasks are not imported), or Spec Kit lines like `- [ ] T001 ...` (`- [x]` = done, optional `(depends on T001, T002)`). IDs become `SPEC-1` or `SPEC-T001`. Existing IDs are skipped and reported, never overwritten; unknown dependencies or cycles block the write.
 - Task Master status mapping: `done` to done, `in-progress` to in_progress, `review` and `blocked` unchanged, `deferred` and `cancelled` to backlog, anything else to ready.
 - The claim is remembered locally, so later commands need no token. `ws release` also accepts `--worker` and `--token`; `ws checkpoint` accepts `--worker`, `--token` and `--expected-sha` (refuse if the record changed since you read it).
-- `ws pr-notes` includes goal, saved decisions with reasons, tried-and-rejected approaches (`Failures` without the runs `ws check` noted, `Do not redo`), acceptance criteria, checks and open items. It leaves out unverified captures, template placeholders, secrets, `<private>` text and home paths, and adds a one-line credit link unless `--no-link`. It only prints; it never edits the task or calls GitHub.
+- `ws pr-notes` includes goal, saved decisions with reasons, tried-and-rejected approaches (`Failures` without the runs `ws check` noted, `Do not redo`), acceptance criteria, checks and open items. It leaves out unverified captures, template placeholders, secrets, `<private>` text and home paths, and adds a one-line credit link unless `--no-link`. It only prints; it never edits the task or calls GitHub. Add `--recorded-check` for a separate section with the last recorded command, exit result and whether the saved project file snapshot differs from the task branch now (the open files for a task without a branch). It also repeats the brief's line about earlier unresolved checks. If a snapshot cannot be compared (including failed checks), the answer is unknown. It does not run the check, infer coverage or replace the handwritten Checks section.
 - `ws recap` lists done tasks first, then review, in progress and blocked, with saved decisions, next action and whether the last recorded check is older than the code or failed, plus teammates' shared notes and status when a team is linked. It is read-only and leaves out unverified captures, secrets, `<private>` text and home paths.
 
 ### Search and lessons

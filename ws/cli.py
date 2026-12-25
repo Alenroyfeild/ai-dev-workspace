@@ -706,6 +706,7 @@ def _main(argv=None):
     s = sub.add_parser('pr-notes', help="print the task's decisions and checks as a PR-description block")
     s.add_argument('id', nargs='?', help='task (default: your only claimed task or the current branch task)')
     s.add_argument('--no-link', action='store_true', help='omit the one-line ai-dev-workspace credit')
+    s.add_argument('--recorded-check', action='store_true', help='include the last recorded check result and file comparison')
     s.add_argument('--json', action='store_true', help='print JSON instead of Markdown')
     s = sub.add_parser('recap', help='tasks, decisions and team notes since a date (for standups and handoffs)')
     s.add_argument('--since', default='7d', help='7d (days back) or YYYY-MM-DD; default 7d')
@@ -1473,7 +1474,7 @@ def _main(argv=None):
                 from . import sharing
                 with saved_locally(): share_gate(sharing.standalone(root, 'decision', a.text))
         elif a.cmd == 'pr-notes':
-            result = core.pr_notes(root, a.id, link=not a.no_link)
+            result = core.pr_notes(root, a.id, link=not a.no_link, recorded_check=a.recorded_check)
             print(json.dumps(core.printable_tree(result), indent=2, ensure_ascii=False) if a.json else core.printable(result['markdown']), end='' if not a.json else '\n')
         elif a.cmd == 'recap':
             result = core.recap(root, a.since)

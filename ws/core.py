@@ -2946,7 +2946,7 @@ def _drop_captured(text):
     return ''.join(parts) + text[at:]
 
 
-def pr_notes(root, task_id=None, link=True):
+def pr_notes(root, task_id=None, link=True, recorded_check=False):
     """A PR-description block from one task: goal, explicit decisions, tried-and-rejected approaches, acceptance criteria, checks, open items."""
     task_id = task_id or sole_local_claim(root) or (current_task(root)[0] or {}).get('id')
     if not task_id:
@@ -2975,7 +2975,12 @@ def pr_notes(root, task_id=None, link=True):
     for heading, value in (('Decisions', '\n'.join(decisions)), ('Tried and rejected', '\n'.join(rejected)), ('Acceptance criteria', body('Acceptance criteria')),
                            ('Checks', body('Checks')), ('Open items', body('Blockers'))):
         if value: parts.append(f'#### {heading}\n{value}')
-    if not decisions and not body('Checks'):
+    summary = ''
+    if recorded_check:
+        from .check_age import recorded_check_summary
+        summary = recorded_check_summary(root, task_id, strip_private(body('Evidence'), ''), parse_meta(text))
+        parts.append('#### Recorded check\n' + (summary or 'No check result recorded.'))
+    if not decisions and not body('Checks') and not summary:
         parts.append('No decisions or checks saved yet. Save one with `ws remember "<decision>"`.')
     if link: parts.append(f'<sub>Decisions recorded with [ai-dev-workspace]({PROJECT_URL}).</sub>')
     markdown = localize_paths(redact(strip_private('\n\n'.join(parts), '')), root)
