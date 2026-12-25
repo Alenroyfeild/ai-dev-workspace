@@ -4528,7 +4528,8 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False, suggest=Fa
             return unknown('git could not compare')
         if not head:
             return unknown('git could not compare')
-        known = sha not in ('no repo', 'no-git') and git_read(repo, 'rev-parse', '--verify', '--quiet', sha + '^{commit}').strip()
+        if sha in ('no repo', 'no-git'): return unknown('no commit was recorded with it')  # it ran before the first commit, or outside a repo: none is missing
+        known = git_read(repo, 'rev-parse', '--verify', '--quiet', sha + '^{commit}').strip()
         if not known: return f"{CHECK_FRESH}'s commit is not in this repo; {'not verified' if suggest else 'rerun it'}{tail}"
         short = git_read(repo, 'rev-parse', '--short', known).strip() or sha[:7]
         count = git_read(repo, 'rev-list', '--count', f'{known}..{head}').strip()
