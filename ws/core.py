@@ -5393,13 +5393,13 @@ def _spoken_decisions(blocks, explicit, replaced=()):
     return found
 
 
-def _summary_line(task_id, count, next_action, saved_context=False, unverified_count=0, age=''):
+def _summary_line(task_id, count, next_action, saved_context=False, unverified_count=0, age='', context_words=''):
     _BRIEF_GIT.task = task_id  # both task paths of the brief end here; kept for the hand-over record
     lead, noun = 'Remembered: ', f"{count} decision{'s' * (count != 1)}" if count else ''
     if unverified_count and noun: noun += f' ({unverified_count} unverified)'
     next_text = ' '.join(redact(next_action).split())
     if not noun and not next_text:
-        return 'Remembered: saved context' + (f' · {age}' if age else '') if saved_context else f'No saved memory yet for {task_id} · next: ws remember "<decision>" or /handoff'
+        return f'Remembered: {context_words or "saved context"} · next not saved' + (f' · {age}' if age else '') if saved_context else f'No saved memory yet for {task_id} · next: ws remember "<decision>" or /handoff'
     if age: noun = ' · '.join(filter(None, (noun, age)))
     if not next_text: return lead + noun
     sep = ' · ' if noun else ''
@@ -5853,7 +5853,15 @@ def _brief_once(root, task_id=None, hint=False, state=None):
             if all(now >= before for now, before in zip(kept(other), kept(text))): text = other; break
     # Decisions of the branches a new one was made from: only in the room that is left, and never counted as its own.
     from . import earlier_branch
-    summary = _summary_line(task['id'], remembered, shown_next if saved_next or hidden_next else '', saved_context, unverified_count, age)
+    saved_parts = ', '.join(part for part, exists in (('handoff', explicit), ('blockers', blockers and blockers != template_blockers),
+                            ('rejected approach', captured and (sections['Do not redo'].strip() or sections['Failures'].strip())),
+                            ('evidence', captured and sections['Evidence'].strip())) if exists)
+    context_words = ', '.join(filter(None, (f'saved {saved_parts}' if saved_parts else '', 'unverified chat' if captured else '')))
+    # If several sources plus the age need more room, keep the provenance and
+    # the missing-next fact rather than overloading the startup notification.
+    if len(f'Remembered: {context_words} · next not saved{f" · {age}" if age else ""}'.split()) > 15:
+        context_words = ', '.join(filter(None, ('saved notes' if saved_parts else '', 'unverified chat' if captured else '')))
+    summary = _summary_line(task['id'], remembered, shown_next if saved_next or hidden_next else '', saved_context, unverified_count, age, context_words)
     if found := earlier_branch.for_task(root, task['id'], raw, meta):
         longer = earlier_branch.add(text, found, most - 1, answers.LIMIT)
         if shown := longer.count('\nFrom branch ') - text.count('\nFrom branch '):
