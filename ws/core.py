@@ -2791,6 +2791,16 @@ def _split_handoff(original):
     return ('' if head == placeholder else head), tail
 
 
+def _name_commit(root, task_id, meta):
+    """Add the commit to our claim when it names none, because `ws start` ran before the first one: a moved project is known by it."""
+    path = _local_claim_path(root, task_id)
+    try: local = json.loads(read_text(path, [root]))
+    except (OSError, ValueError, RecursionError, WsError): return
+    if not isinstance(local, dict) or local.get('git_head') or not local.get('token') or local['token'] != meta.get('claim_token'): return
+    head = _task_git(root, task_id, 'rev-parse', 'HEAD').strip()
+    if re.fullmatch(r'[0-9a-f]{40,64}', head): atomic_write(path, json.dumps({**local, 'git_head': head, 'repo': meta.get('repo', '')}) + '\n')
+
+
 def remember(root, text, task_id=None, replaces=None):
     """Save one explicit decision in the task's Handoff, where the brief lists decisions (before captured blocks)."""
     if marked_private(text) or text.lstrip().lower().startswith('/private'):
@@ -2823,7 +2833,7 @@ def remember(root, text, task_id=None, replaces=None):
         saved = new == body
         if old is not None or not saved:
             text = set_section(original, 'Handoff', new)
-            atomic_write(path, set_meta(text, {'updated': now(), 'remembered_at': now()}))
+            atomic_write(path, set_meta(text, {'updated': now(), 'remembered_at': now()})); _name_commit(root, task_id, meta)
         refresh_native(root, locked=True)  # also when unchanged: it repairs a stale client file and writes only differences
     return {'task': task_id, 'remembered': decision, **({'replaced': old} if old is not None else {}), **({'already_saved': True} if saved and old is None else {})}
 

@@ -189,6 +189,19 @@ class NothingOpenTests(unittest.TestCase):
         self.go(renamed); self.good('start', '--yes', '--no-import'); self.assertIn('amounts are cents', self.good('brief'))
         self.go(app); self.assertEqual(self.start('--no-import', '--assistants', 'claude')[0], 2); self.assertEqual(self.open_files(), []); self.go(renamed); self.assertIn('amounts are cents', self.good('brief'))
 
+    def test_a_decision_saved_after_the_first_commit_names_it(self):
+        """`ws start` ran before that commit, so its claim names none; a renamed project is known by the commits in its notes."""
+        for later in (True, False):
+            with self.subTest(saved_after_the_commit=later):
+                app = self.repo.parent / f'app-{later}'; app.mkdir(); self.go(app); self.git('init', '-q'); self.good('start', '--yes', '--no-import', '--assistants', 'claude'); self.good('remember', 'amounts are cents')
+                claim = next((Path.home() / '.ai-dev-workspace' / app.name / '.ws/claims').glob('*.json')); self.assertNotIn('git_head', json.loads(claim.read_text(encoding='utf-8')))
+                (app / 'one.txt').write_text('1\n'); self.git('add', 'one.txt', cwd=app); self.git('commit', '-qm', 'one', cwd=app); first = self.git('rev-parse', 'HEAD', cwd=app).strip()
+                if later:
+                    self.good('remember', 'the export is CSV'); self.assertEqual(json.loads(claim.read_text(encoding='utf-8'))['git_head'], first)
+                    self.git('commit', '-q', '--allow-empty', '-m', 'two', cwd=app); self.good('remember', 'dates are UTC'); self.assertEqual(json.loads(claim.read_text(encoding='utf-8'))['git_head'], first)  # the one of the claim stays
+                os.chdir(self.repo); renamed = app.rename(app.with_name(app.name + '-renamed')); app.mkdir(); self.git('init', '-q', cwd=app); (app / 'x.txt').write_text('x\n'); self.git('add', 'x.txt', cwd=app); self.git('commit', '-qm', 'another project', cwd=app)
+                self.go(renamed); self.good('start', '--yes', '--no-import'); (self.assertIn if later else self.assertNotIn)('amounts are cents', self.good('brief'))
+
     def test_a_clone_at_the_old_place_that_was_connected_first_keeps_the_notes(self):
         source = self.repo.parent / 'source'; self.git('clone', '-q', str(self.repo), str(source)); app = self.repo.parent / 'app'
         with mock.patch.dict(os.environ, GIT_COMMITTER_DATE='2026-01-05T10:00:00+0000'): self.git('clone', '-q', str(source), str(app))

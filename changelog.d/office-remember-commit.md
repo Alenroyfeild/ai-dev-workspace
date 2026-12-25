@@ -1,0 +1,1 @@
+Fixed: `ws remember` also notes the commit when `ws start` ran before the first commit of the project. After a rename such a project gets its notes back, also when another project lies at the old place by then.
