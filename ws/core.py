@@ -2098,21 +2098,24 @@ def _fence_mask(lines):
 
 
 def _checkpoint_blocks(lines):
-    """(start, end) line ranges of checkpoint entries in a section's lines: `### Checkpoint`/`### Captured` blocks and ws:captured markers."""
-    blocks, i, fenced = [], 0, _fence_mask(lines)
+    """(start, end) line ranges of checkpoint entries in a section's lines: `### Checkpoint`/`### Captured` blocks and ws:captured markers.
+    None begins or ends inside a private part."""
+    blocks, i, fenced, inside = [], 0, _fence_mask(lines), _inside_private('\n'.join(lines))
     while i < len(lines):
-        if fenced[i] or not _CHECKPOINT_START.match(lines[i]): i += 1; continue
+        if fenced[i] or i in inside or not _CHECKPOINT_START.match(lines[i]): i += 1; continue
         j = i + 1
         if lines[i].startswith('<!-- ws:captured:'):
             while j < len(lines) and not lines[j - 1].startswith('<!-- /ws:captured'): j += 1
         else:
             while j < len(lines) and (fenced[j] or not re.match(r'^(?:##? |### |<!-- ws:captured:)', lines[j])): j += 1
+        while j in inside: j += 1
         blocks.append((i, j)); i = j
     return blocks
 
 
 def _checks_that_count(lines):
-    """Numbers of the check lines that the brief still speaks of: the newest run, the newest pass and every open failure."""
+    """Numbers of the check lines that the brief still speaks of: the newest run, the newest pass and every open failure. It never speaks of a private one."""
+    lines = _private_as_spaces('\n'.join(lines)).split('\n')
     runs = [(n, m) for n, m in enumerate(_CHECK_EVIDENCE_RE.match(l.strip()) for l in lines) if m]
     return {n for n, _ in runs[-1:] + [run for run in runs if run[1]['kind'] == 'passed'][-1:]} | open_failures(lines)
 
@@ -2123,6 +2126,8 @@ def _split_plan(text, task_id, link):
     fenced = _fence_mask(lines)
     heads = [i for i, l in enumerate(lines) if l.startswith('## ') and not fenced[i]]
     if not heads: return text, '', []
+    inside = _inside_private(text); over = next((lines[i] for i in heads if i in inside), '')
+    if over: raise WsError(f'split-log refused: a <private> part goes over the heading "{over[:60]}". Nothing was written: add </private> before that heading, then run it again.')
     pre, parts = lines[:heads[0]], [(lines[h][3:].strip(), lines[h:e]) for h, e in zip(heads, heads[1:] + [len(lines)])]
     stub = f'(older entries moved to {link})'
     kept, moved, names = [], [], []  # moved: (section position, line offset, lines)
@@ -2133,7 +2138,8 @@ def _split_plan(text, task_id, link):
             content = [i for i in range(1, len(body)) if body[i].strip() and body[i] != stub]
             if len(content) <= SPLIT_TRIM_LINES: kept.append([pos, name, body]); continue
             cut = content[-SPLIT_TRIM_LINES]
-            while cut > 1 and body_fenced[cut] and body_fenced[cut - 1]: cut -= 1  # never cut inside a fence
+            inside = _inside_private('\n'.join(body))
+            while cut > 1 and (body_fenced[cut] and body_fenced[cut - 1] or cut in inside): cut -= 1  # never cut inside a fence or a private part
             counts = _checks_that_count(body)
             older = [l for i, l in enumerate(body[1:cut], 1) if l != stub and i not in counts]
             if not [l for l in older if l.strip()]: kept.append([pos, name, body]); continue
@@ -2142,12 +2148,13 @@ def _split_plan(text, task_id, link):
         moved.append((pos, -1, ['<!-- split-log: from section ' + name + ' -->'] + body)); names.append(name)
     kept.sort(key=lambda item: item[0])
     found = [(k, a, b) for k, (_, _, body) in enumerate(kept) for a, b in _checkpoint_blocks(body)]
-    old = found[:-SPLIT_KEEP_NEWEST]
-    for k, a, b in old:
-        pos, name, body = kept[k]
-        moved.append((pos, a, ['<!-- split-log: from section ' + name + ' -->'] + body[a:b]))
+    old = []
+    for k, a, b in found[:-SPLIT_KEEP_NEWEST]:
+        pos, name, body = kept[k]; counts = _checks_that_count(body) if name in SPLIT_TRIM else ()
+        old.append((k, a, b, [body[i] for i in range(a, b) if i in counts]))
+        moved.append((pos, a, ['<!-- split-log: from section ' + name + ' -->'] + [body[i] for i in range(a, b) if i not in counts]))
         if name not in names: names.append(name)
-    for k, a, b in sorted(old, key=lambda f: (f[0], -f[1])): del kept[k][2][a:b]
+    for k, a, b, stay in sorted(old, key=lambda f: (f[0], -f[1])): kept[k][2][a:b] = stay
     moved.sort(key=lambda m: m[:2])
     moved = [lines for _, _, lines in moved]
     if not moved: return text, '', []
@@ -4518,7 +4525,7 @@ def open_failures(lines):
     """Numbers of the lines with the last run of each command that `failed_earlier` names."""
     unsettled = set(failed_earlier('\n'.join(lines)))
     last = {m['cmd']: n for n, m in enumerate(_CHECK_EVIDENCE_RE.match(l.strip()) for l in lines) if m}
-    return {last[command] for command in unsettled}
+    return {last[command] for command in unsettled if command in last}
 
 
 _RUNS_ALL = {'pytest', 'py.test', 'jest', 'vitest', 'mocha', 'phpunit', 'rspec'}  # without a name they run everything; `unittest` finds nothing in a folder that is no package

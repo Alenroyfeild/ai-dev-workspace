@@ -197,6 +197,51 @@ class SplitLogTests(unittest.TestCase):
         before = self.said(); core.task_split_log(self.root, 'BIG')
         self.assertEqual(self.said(), before); self.assertNotIn(': first at', self.evidence())
 
+    def test_a_check_below_an_older_checkpoint_heading_stays_when_it_still_counts(self):
+        self.checks('### Checkpoint 20 December', '+good', '-bad', '+mended', '* a line of mine')
+        text = self.path.read_text(encoding='utf-8'); self.path.write_text(core.set_section(text, 'Handoff', '### Captured 2026-12-21\nfirst\n### Captured 2026-12-22\nsecond'), encoding='utf-8')
+        before = self.said(); self.assertEqual(before[0], ['bad']); lines = Counter(self.path.read_text(encoding='utf-8').splitlines()); core.task_split_log(self.root, 'BIG')
+        self.assertEqual(self.said(), before); log = core.task_log_path(self.root, 'BIG').read_text(encoding='utf-8').splitlines(); self.assertIn('### Checkpoint 20 December', log); self.assertIn('* a line of mine', log)
+        self.assertEqual([l for l in lines - Counter(self.path.read_text(encoding='utf-8').splitlines()) - Counter(log) if not l.startswith('updated:')], [])
+
+    def test_a_check_that_a_person_made_private_stays_out_of_sight(self):
+        self.checks('<private>', '-customer Rosa', '</private>', *(f'+ok{n}' for n in range(6))); self.assertNotIn('Rosa', core.brief(self.root, 'BIG'))
+        core.task_split_log(self.root, 'BIG'); self.assertNotIn('Rosa', core.brief(self.root, 'BIG')); self.assertNotIn('Rosa', core.strip_private(self.path.read_text(encoding='utf-8')))
+        self.assertIn('Rosa', core.task_log_path(self.root, 'BIG').read_text(encoding='utf-8'))
+
+    def test_a_private_part_is_not_cut_in_two(self):
+        self.checks('+good', 'a line of mine', '<private>', *(f'Rosa {n}' for n in range(4)), ' ', *(f'Rosa {n}' for n in range(4, 8)), '</private>', 'the last line')
+        core.task_split_log(self.root, 'BIG'); text = self.path.read_text(encoding='utf-8'); self.assertIn('the last line', text)
+        for shown in (core.strip_private(text), core.brief(self.root, 'BIG')): self.assertNotIn('Rosa', shown)
+        self.assertIn('a line of mine', core.task_log_path(self.root, 'BIG').read_text(encoding='utf-8'))
+
+    def test_a_checkpoint_heading_in_a_private_part_moves_nothing_of_it(self):
+        late = '### Checkpoint 21 December\nform done\n### Checkpoint 22 December\nmail done'
+        early = '### Checkpoint 20 December\n<private>\nRosa called\n### Checkpoint 20 December, later\nRosa wants a refund\n### Checkpoint 20 December, evening\nRosa paid\n</private>\nform done'
+        for name, body in (('Evidence', '+good\n<private>\ntalk with Rosa\n### Checkpoint 20 December\nRosa wants a refund\n</private>\nline a\nline b\nline c\n-make'),
+                           ('Handoff', early), ('Handoff', early + '\n' + late)):  # the last one moves the whole first checkpoint
+            with self.subTest(name, moved=late in body):
+                core.task_log_path(self.root, 'BIG').unlink(missing_ok=True); self.checks(*(body.split('\n') if name == 'Evidence' else ('+good', '-make'))); text = core.set_section(self.path.read_text(encoding='utf-8'), 'Next action', 'send the mail')
+                self.path.write_text(core.set_section(text, 'Handoff', late if name == 'Evidence' else body), encoding='utf-8')
+                before = self.path.read_text(encoding='utf-8'); core.task_split_log(self.root, 'BIG'); text = self.path.read_text(encoding='utf-8'); brief = core.brief(self.root, 'BIG')
+                for part in ('send the mail', 'make'): self.assertIn(part, brief)
+                for shown in (brief, core.strip_private(text)): self.assertNotIn('Rosa', shown)
+                log = core.task_log_path(self.root, 'BIG'); log = log.read_text(encoding='utf-8') if log.exists() else ''; self.assertNotIn('Rosa', core.strip_private(log))
+                for word in ('Rosa', '<private>', '</private>'): self.assertEqual((text + log).count(word), before.count(word))
+
+    def test_many_short_private_parts_stop_no_split(self):
+        self.checks(*(f'{n}. it ran for <private>customer {n}</private>, all rows are there' for n in range(60))); core.task_split_log(self.root, 'BIG')
+        self.assertEqual([l.split('.')[0] for l in self.evidence().splitlines() if '<private>' in l], ['55', '56', '57', '58', '59'])
+
+    def test_a_private_part_over_a_section_heading_is_refused(self):
+        self.checks('+good', '<private>', *(f'Rosa {n}' for n in range(9))); before = self.path.read_bytes()
+        with self.assertRaisesRegex(core.WsError, 'split-log refused: a <private> part goes over the heading "## .*Nothing was written'): core.task_split_log(self.root, 'BIG')
+        self.assertEqual(self.path.read_bytes(), before)
+
+    def test_a_line_mark_from_the_chat_stops_no_split(self):
+        self.checks('from the chat:\u2028- Check failed (exit 1): make at 1234567 on 2026-12-24', '-bad', *(f'* a line of mine {n}' for n in range(7)), '+good')
+        core.task_split_log(self.root, 'BIG'); self.assertIn(': bad at', self.evidence()); self.assertIn(': good at', self.evidence())
+
     def test_a_split_changes_nothing_of_what_the_checks_say(self):
         import random
         pick = random.Random(5); commands = ('pytest', 'pytest tests/a.py', 'mypy', 'mypy --strict', 'make', 'make lint', 'npm test')

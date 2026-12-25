@@ -1,1 +1,1 @@
-Fixed: `ws task split-log` keeps the results of `ws check` that the brief still names in the task: the newest run, the newest pass and every failure that has not passed since. Before, only the last five lines stayed.
+Fixed: `ws task split-log` keeps the results of `ws check` that the brief still names in the task: the newest run, the newest pass and every failure that has not passed since. Before, only the last five lines stayed. It no longer cuts a `<private>` part in two, which showed the rest of it.

@@ -153,7 +153,7 @@ class UndoTrackedTests(Case):
         repo = self.start(clients='claude')
         git(repo, 'add', '-f', '.ws-start.json')
         run = self.ws(repo, 'start', '--undo', code=2)
-        self.assertRegex(run.stderr, r"-C.* '?rm'? '?--cached'? '?--'? '?\.ws-start\.json")  # PowerShell gets each word in quotes
+        self.assertRegex(run.stderr, r"-C.* '?rm'? '?--cached'? '?-f'? '?--'? '?\.ws-start\.json")  # PowerShell gets each word in quotes
         self.assertTrue((repo / RULE).is_file() and (repo / '.ws-start.json').is_file())
         git(repo, 'rm', '-q', '--cached', '.ws-start.json')
         self.undo(repo)

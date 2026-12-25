@@ -2,6 +2,7 @@
 import base64
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -136,6 +137,21 @@ class GitReplacedTests(Setup):
         self.assertTrue(all((self.repo / name).is_file() for name in tracked))
         self.git('commit', '-qm', 'without them')
         self.assertNotIn('--cached', self.start()[2])
+
+    def test_the_printed_command_works_when_they_are_staged_and_git_data_lies_elsewhere(self):
+        """Then `ws start` itself writes its record again, and without `-f` Git takes nothing out that differs from the file and the commit."""
+        for name, change in self.git_data_elsewhere():
+            with self.subTest(name):
+                self.assertEqual(self.start('--assistants', 'claude')[0], 0); change(); self.git('add', '-A'); self.assertIn('.ws-start.json', self.git('ls-files'))
+                code, out, err = self.start(); self.assertEqual(code, 0, out + err); mine = {p: p.read_bytes() for p in self.repo.rglob('*') if p.is_file() and '.git' not in p.parts}
+                subprocess.run(self.printed(err), check=True, capture_output=True)
+                self.assertEqual((self.git('ls-files', '.ws-start.json', '.mcp.json', '.claude'), self.open_files()), ('', [])); self.assertEqual({p: p.read_bytes() for p in mine}, mine)
+                self.assertEqual(self.run_ws('start', '--undo', '--yes')[0], 0)
+
+    def test_the_command_that_undo_prints_works_there_too(self):
+        name, change = next(self.git_data_elsewhere()); self.assertEqual(self.start('--assistants', 'claude')[0], 0); change(); self.git('add', '-A'); self.assertEqual(self.start()[0], 0)
+        code, out, err = self.run_ws('start', '--undo', '--yes'); self.assertNotEqual(code, 0); subprocess.run(shlex.split(re.search('`(git .*?)`', err)[1]), check=True, capture_output=True)
+        code, out, err = self.run_ws('start', '--undo', '--yes'); self.assertEqual(code, 0, out + err)
 
     def test_a_file_you_had_before_is_named_too_because_our_entry_is_in_it(self):
         (self.repo / '.mcp.json').write_text('{"mcpServers": {"mine": {"command": "mine"}}}\n', encoding='utf-8')
