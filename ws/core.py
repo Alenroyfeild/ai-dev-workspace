@@ -2218,15 +2218,17 @@ def existing_task_path(root, task_id):
     return path
 
 
-def task_read(root, task_id, sections=None):
+def task_read(root, task_id, sections=None, shown=False):
+    """The record, or some of its sections. `shown`: for whoever reads along, a person or an assistant: without what stands in <private>."""
     path = task_path(root, task_id)
     if not path.is_file():
         raise no_task(task_id)
     text = read_lenient(path)
     bad = {'conflicted': True} if conflicted(text) else {}
     if not sections:
-        return {'task': task_id, 'sha': digest_text(text), 'text': text, **bad}
+        return {'task': task_id, 'sha': digest_text(text), 'text': strip_private(text) if shown else text, **bad}
     sha, text = digest_text(text), keep_ours(text) if bad else text
+    if shown: text = strip_private(text)
     meta = parse_meta(text)
     return {'task': task_id, 'sha': sha, 'meta': meta, 'claim': '' if bad else claim_note(root, task_id, meta),
             'sections': {s: section(text, s) for s in sections}, **bad}
@@ -2918,7 +2920,7 @@ def search(root, query, limit=20, category=''):
         except WsError: continue
         if path.name == 'INDEX.md' or path.name.endswith('.index.md'):
             contents = re.sub(r'<!-- ws:cards -->.*?<!-- /ws:cards -->', lambda m: '\n' * m[0].count('\n'), contents, flags=re.S)
-        with io.StringIO(contents) as source:
+        with io.StringIO(_private_as_spaces(contents)) as source:
             for i, line in enumerate(source, 1):
                 low = line.lower()
                 n = sum(low.count(w) for w in words)

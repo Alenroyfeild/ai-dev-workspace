@@ -13,7 +13,7 @@ These ten commands are the core of the handoff loop. Flag variations, including 
 | `ws check -- <test command>` | Run a test and save its result. If files change later, the brief says so and names the command to run again. Only files of the project are compared: not ignored files, Python's cache, settings outside it, or another version of Python or a package. Works without a saved next step too; `--next "<exact next action>"` before `--` saves one with it. [All options and limits](#tasks-and-checkpoints). |
 | `ws task new <ID> "<title>" [--objective T] [--branch B] [--repo R]` | Create a task record. |
 | `ws task list` | List task IDs and their saved state before choosing work. |
-| `ws task show <ID> --section "Next action"` | Read saved task text. Repeat `--section` for the evidence, blockers or full handoff. `--item N` prints the numbered decision or captured block exactly as saved, with its indented lines; MCP `read_task` accepts `item: N`. |
+| `ws task show <ID> --section "Next action"` | Read saved task text. Repeat `--section` for the evidence, blockers or full handoff. What stands in `<private>` is left out; open the file to read it. `--item N` prints the numbered decision or captured block exactly as saved, with its indented lines; MCP `read_task` accepts `item: N`. |
 | `ws claim <ID> [--worker W]` | Take a task as `$USER`, or as `--worker`. |
 | `ws release <ID> [--worker W] [--token T]` | Give the task back. `--worker` and `--token` default to the claim saved by `ws claim`. To recover a claim whose owner has stopped, pass the owner and the token you observed; a changed token refuses the release and nothing changes. |
 

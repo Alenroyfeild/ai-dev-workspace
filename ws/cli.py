@@ -1372,7 +1372,7 @@ def _main(argv=None):
             else:
                 for name in a.section or ():
                     if name not in core.NOTE_SECTIONS: raise core.WsError(f'Unknown section {name}. Valid sections: {", ".join(core.NOTE_SECTIONS)}.')
-                res = core.task_read(root, a.id, a.section)
+                res = core.task_read(root, a.id, a.section, shown=True)
                 out(res['text'] if 'text' in res else res)
         elif a.cmd == 'next':
             res = core.task_next(root)
