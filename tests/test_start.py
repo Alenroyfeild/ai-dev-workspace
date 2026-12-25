@@ -193,7 +193,7 @@ class StartTests(unittest.TestCase):
         err = io.StringIO()
         with contextlib.redirect_stderr(err), mock.patch.dict(os.environ, {'WS_ROOT': ''}):
             self.assertEqual(cli.main(['status']), 2)
-        self.assertIn('In a git repo run `ws start`', err.getvalue())
+        self.assertIn('for a new one, run `ws start`', err.getvalue())
 
     def test_preview_explains_why_assistant_files_are_selected(self):
         code, _, preview = self.start('--dry-run')
