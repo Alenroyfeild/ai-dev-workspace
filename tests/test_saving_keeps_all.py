@@ -272,6 +272,20 @@ class SavingKeepsAllTests(Base):
         self.fill(Do_not_redo='- Cron is late <private>says hush</private>\n- Kafka'); self.save('dead end')
         self.assertEqual(self.section('Do not redo'), '- Kafka\n- Cron is late <private>says hush</private>')
 
+    def test_the_private_words_of_the_next_step_stay_until_the_step_changes(self):
+        check, save = ('check', '--task', 'T-1', '--', 'git', '--version'), ('checkpoint', 'T-1', '--status', 'in_progress', '--next')
+        for step, seen in (('Write the export <private>for hush</private> weekly', 'Write the export weekly'), ('Write it\n<private>\nask hush\n</private>\nthen test', 'Write it then test')):
+            for command in (check, (*save, seen)):
+                with self.subTest(step, command=command[0]):
+                    self.fill(Next_action=step); self.ws(*command); self.assertEqual(self.section('Next action'), step)
+            self.ws(*save, 'Another step'); self.assertEqual(self.section('Next action'), 'Another step')
+
+    def test_a_check_beside_a_wholly_private_step_is_saved(self):
+        self.fill(Next_action='<private>ask hush</private>')
+        for command in (('git', '--version'), ('git', 'no-such-command')):
+            done = run_ws('--workspace-root', self.root, 'check', '--task', 'T-1', '--', *command, cwd=self.root); self.assertNotIn('hush', done.stdout + done.stderr); self.assertIn('Next step: private, it stays as it is.', done.stderr); self.assertNotIn('Save it with', done.stderr)
+            self.assertIn(' '.join(command), self.section('Evidence')); self.assertEqual(self.section('Next action'), '<private>ask hush</private>')
+
     def test_a_private_part_over_two_sections_stays_private_in_the_second(self):
         names = [name for name in ('Evidence', 'Findings', 'Checks', 'Blockers', 'Next action', 'Handoff', 'Do not redo', 'Failures')]
         for first, second in zip(names, names[1:]):

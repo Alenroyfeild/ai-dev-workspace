@@ -2501,7 +2501,8 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
         if 'checkpoint_commit' in values:  # uncommitted edits at checkpoint, so brief can tell when they vanish
             values['checkpoint_dirty'] = json.dumps([n for n in _task_git(root, task_id, 'diff', '--name-only', '-z', 'HEAD', '--').split('\0') if n][:20])
         text = set_meta(text, {'updated': values['updated']} if notes_only else values)
-        if not notes_only: text = _put_section(text, 'Next action', next_action)
+        step = section(text, 'Next action')  # the same step: the record keeps it with its private words, which the caller never had
+        if not notes_only and not (PRIVATE_TAG_RE.search(step) and plain_text(step).split() == next_action.split()): text = _put_section(text, 'Next action', next_action)
         for name, body in (notes or {}).items():
             if name not in NOTE_SECTIONS:
                 raise WsError(f'Unknown section {name}; use one of the valid note sections as a key in notes (CLI: --note "<section>=text"). Valid note sections: {", ".join(NOTE_SECTIONS)}.')

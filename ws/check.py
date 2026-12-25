@@ -379,7 +379,9 @@ def _changed_note(first, last):
 
 
 def _saved_step(record):
-    return core.saved_next_action(record['sections']['Next action'], record['meta'])
+    """The step that a check without `--next` saves again; '' when there is none or all of it is private: then only the result is saved."""
+    step = core.saved_next_action(record['sections']['Next action'], record['meta'])
+    return step if core.strip_private(step).strip() else ''
 
 
 def run(root, task_id, command, next_action=None, expected_sha=None, worker=None, token=None, notes=None, tail=None):
@@ -480,7 +482,8 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
             try: core.save_check_reason(root, task_id, line, why[0])
             except OSError: pass  # the check is saved; freshness then just names no reason
         if result_only:
-            step = '' if finished else f' Next step: not saved. Save it with: ws checkpoint {task_id} --status in_progress --next "<exact next step>"'
+            hidden = core.saved_next_action(after['sections']['Next action'], after['meta'])  # a step is there, all of it private
+            step = '' if finished else ' Next step: private, it stays as it is.' if hidden else f' Next step: not saved. Save it with: ws checkpoint {task_id} --status in_progress --next "<exact next step>"'
             print(f'ws check: {f"failed (exit {code})" if code else "passed"} and recorded.{step}', file=sys.stderr)
         else: print(f'ws check: checkpoint saved with status {status}.', file=sys.stderr)
         if code == 0 and tag.startswith(' [files-v1 changed '):
