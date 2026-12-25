@@ -3243,6 +3243,15 @@ def memo_git(on):
     _BRIEF_GIT.memo = {} if on else None
 
 
+@contextlib.contextmanager
+def _one_git_state():
+    """One answer of Git for each question while something only reads; asked again afterwards. Inside another one it changes nothing."""
+    if getattr(_BRIEF_GIT, 'memo', None) is not None: yield; return
+    _BRIEF_GIT.memo = {}
+    try: yield
+    finally: _BRIEF_GIT.memo = None
+
+
 CALLER_GIT = {}  # the names below, as the caller set them; the command of `ws check` gets them back
 CALLER_TREE = {}  # 'named': see _caller_tree; 'kept' or 'unclear': see drop_caller_git
 
@@ -3943,6 +3952,7 @@ def _on_current_branch(root, task, elsewhere=None, meta=None, unsure=None):
     return False
 
 
+@_one_git_state()
 def unread_hint(root, how=''):
     """Why an unfinished task was left out although it may be this folder's: neither Git nor ws could tell its branch.
     '' when there is none, or when the branch here is known and a save goes to its own task."""
@@ -5284,6 +5294,7 @@ def _summary_line(task_id, count, next_action, saved_context=False, unverified_c
     return f"{lead}{noun}{sep}next: {next_text if len(next_text) <= room else next_text[:room - 1].rstrip() + '…'}"
 
 
+@_one_git_state()
 def current_task(root):
     metas, elsewhere = {}, _Elsewhere(root)
     tasks = task_list(root, metas)
@@ -5381,10 +5392,7 @@ def _brief(root, task_id=None, hint=False):
             firsts = [w for w in whole if w.startswith(CHECK_AGAIN)]
             cut = '\n'.join(l for l in cut.split('\n') if l in whole or not any(w.startswith(l) for w in firsts))
         return cut, summary
-    if getattr(_BRIEF_GIT, 'memo', None) is not None: return answer()
-    _BRIEF_GIT.memo = {}  # one git state per brief: the same command on the same repo runs once
-    try: return answer()
-    finally: _BRIEF_GIT.memo = None
+    with _one_git_state(): return answer()  # per brief: the same command on the same repo runs once
 
 
 def _brief_once(root, task_id=None, hint=False, state=None):
@@ -6023,6 +6031,7 @@ def capture_health(root):
         return {'outcome': 'unknown', 'reason': 'unreadable_health'}
 
 
+@_one_git_state()  # many claims, one branch
 def _local_claims_here(root):
     """IDs of unfinished local claims on this branch; tasks bound to the branch win over branchless ones."""
     metas, elsewhere = {}, _Elsewhere(root)
