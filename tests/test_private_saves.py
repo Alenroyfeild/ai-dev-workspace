@@ -96,6 +96,19 @@ class PrivateSavesTests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn(check.CHECK_LINE, core.read_exact(self.path))
 
+    def test_what_is_private_stays_when_its_section_gets_a_new_text(self):
+        """Nobody who saves can see it, so nobody decided to drop it. The file is the place to take it out."""
+        self.started(); text = core.read_exact(self.path); names = ('Next action', 'Blockers', 'Handoff', 'Evidence')
+        for name in names: text = core.set_section(text, name, f'Old words <private>SECRET in it</private> here\n<private>SECRET of {name}</private>')
+        core.atomic_write(self.path, text)
+        for _ in range(2):  # the second time nothing is added
+            code, _, err = self.run_ws('checkpoint', '--status', 'in_progress', '--next', 'New step', '--note', 'Blockers=New blocker', '--note', 'Handoff=New note', '--note', 'Evidence=New proof')
+            self.assertEqual(code, 0, err); text = core.read_exact(self.path)
+            for name, new in zip(names, ('New step', 'New blocker', 'New note', 'New proof')):
+                with self.subTest(name):
+                    body = core.section(text, name); self.assertEqual(body.count(f'<private>SECRET of {name}</private>'), 1, body); self.assertNotIn('Old words', body); self.assertNotIn('SECRET in it', body)  # part of the replaced sentence
+                    self.assertEqual(core.section(core.strip_private(text), name).strip(), new)
+
     def test_a_check_refuses_before_it_runs_and_keeps_a_command_with_the_word(self):
         self.started()
         self.run_ws('checkpoint', '--status', 'in_progress', '--next', 'Go on')

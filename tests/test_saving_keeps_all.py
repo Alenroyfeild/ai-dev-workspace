@@ -278,7 +278,7 @@ class SavingKeepsAllTests(Base):
             for command in (check, (*save, seen)):
                 with self.subTest(step, command=command[0]):
                     self.fill(Next_action=step); self.ws(*command); self.assertEqual(self.section('Next action'), step)
-            self.ws(*save, 'Another step'); self.assertEqual(self.section('Next action'), 'Another step')
+            self.ws(*save, 'Another step'); self.assertEqual(self.section('Next action'), 'Another step' + '\n<private>ask hush</private>' * ('\n' in step))  # a part on lines of its own is a note, not a word of the old step
 
     def test_every_page_says_that_a_private_step_is_there(self):
         self.fill(Next_action='<private>ask hush</private>')

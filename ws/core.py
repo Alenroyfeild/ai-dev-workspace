@@ -1763,9 +1763,17 @@ def set_section(text, name, body):
 
 
 def _put_section(text, name, body):
-    """set_section; a private part that begins in the old section and ends in a later one still begins here, else its rest could be read."""
+    """set_section, with two rules for <private>. A part on lines of its own stays: nobody who saves can see it, so only the file is the place
+    to take it out; private words inside a sentence go with the sentence. And a part that begins in the old section and ends in a later one
+    still begins here, else its rest could be read."""
+    old, own, said = section(text, name), [], ' '.join(_open_text(body).split())
+    for start, end in _private_parts(old + '\n'):
+        if end > len(old) or re.search(r'[^\s*-]', old[old.rfind('\n', 0, start) + 1:start] + old[end:].split('\n')[0]): continue
+        left = [line for line in _open_text(old[start:end]).split('\n') if line.strip() and ' '.join(line.split()) not in said]  # a Handoff note has kept its decisions
+        if left: own.append('<private>' + '\n'.join(left) + '</private>')
+    body = '\n'.join([body, *own]).strip('\n')
     marked = set_section(text, name, body + '\n<private>')
-    return marked if _left_open(section(text, name)) and not _left_open(body) and not _left_open(marked) else set_section(text, name, body)
+    return marked if _left_open(old) and not _left_open(body) and not _left_open(marked) else set_section(text, name, body)
 
 
 SPACES_REMOVED_WARNING = 'this text looks like its spaces were removed; check what you pasted'

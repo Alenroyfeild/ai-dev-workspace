@@ -1,0 +1,1 @@
+Fixed: What you write between `<private>` and `</private>` in a task file stays there when a save replaces the text around it. Before, a new next step, blocker, handoff or evidence text deleted it without a word.
