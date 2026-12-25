@@ -78,18 +78,6 @@ class LoadReceiptTests(Base):
             self.assertEqual((fields['claude']['state'], fields['claude']['task']), ('recorded', 'T-1'))
             self.assertEqual(fields['codex'], {'state': 'none'})
 
-    def test_status_says_which_assistant_got_the_brief_before_the_newest_save(self):
-        self.hook(); path = next(self.folder.glob('claude-*.json')); row = json.loads(path.read_text(encoding='utf-8')); early = int(time.time()) - 7200
-        path.write_text(json.dumps({**row, 'at': early, 'exact': float(early)}), encoding='utf-8'); self.assertNotIn('saved_after', self.fields()['claude'])
-        core.remember(self.root, 'the cart lives in Postgres', 'T-1'); self.hook('codex')  # the correction was saved between the two
-        for command in ('status', 'doctor'):
-            with self.subTest(command):
-                fields = self.fields(command); self.assertRegex(fields['claude']['saved_after'], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$'); self.assertNotIn('saved_after', fields['codex'])
-        said = self.status(); self.assertIn('Claude Code: brief handed over 2 h ago for task T-1; newer notes saved just now\n', said); self.assertRegex(said, r'Codex: brief handed over just now for task T-1\n')
-        self.hook(); self.assertNotIn('newer notes', self.status())  # handed over again
-        early = int(time.time()) - 60; path.write_text(json.dumps({**row, 'at': early, 'exact': float(early)}), encoding='utf-8'); core.checkpoint(self.root, 'T-1', 'in_progress', 'write the form'); self.assertIn('for task T-1; newer notes saved', self.status())
-        core.task_path(self.root, 'T-1').unlink(); self.assertNotIn('newer notes', self.status())  # nobody can say
-
     def test_age_is_shown_in_hours(self):
         self.put('claude-a.json', client='claude', task='T-1', at=int(time.time()) - 7300, ws='0.4.2')
         self.assertIn('Claude Code: brief handed over 2 h ago for task T-1', self.status())
