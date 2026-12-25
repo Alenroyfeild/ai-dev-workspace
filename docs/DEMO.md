@@ -1,4 +1,6 @@
-# Reproducible demo
+# Reproducible advanced demo
+
+New to Workspace? Run `ws demo` for the short offline first-use exercise, then follow the [tutorial](TUTORIAL.md). This page is the advanced maintainer flow.
 
 Run `scripts/demo.sh` from the kit checkout in a POSIX shell (Git Bash or WSL on Windows). It creates and removes a synthetic fixture and workspace under a temporary directory, sets both `HOME` and `USERPROFILE` to a temporary directory, and prepares (but never runs) the read-only delegate command. The demo needs a `python3` command on `PATH`. The output below is illustrative from a successful run; temporary paths and the generated brief ID are shortened. The brief excerpt was refreshed separately with an isolated local task.
 

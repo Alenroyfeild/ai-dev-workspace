@@ -26,3 +26,5 @@ Claims prevent overlapping edits to one task record. A checkpoint gives the next
 Lesson paths are optional relative repo globs; repeat `--path` for multiple patterns. Briefs prefer lessons matching files changed from the task repo's commit at claim time (`git diff --name-only`), then title/area words, with at most three bounded lessons. The diff includes committed and tracked working changes, including any pre-existing edits; untracked files are not included. Old claims or unavailable Git fall back to title/area matching. Resuming a claim keeps its original commit.
 
 Agent terms such as harness, subagent, skill and hook are in the [Glossary](GLOSSARY.md). How this repo's own Claude subagents work together is in [Agent team](AGENT-TEAM.md).
+
+To find work, use `ws task list` for saved tasks and their status, and `ws task find <branch-or-ID>` to locate a particular task. `ws needs-you` lists reviews, blockers and pending worker requests, not every unfinished task.

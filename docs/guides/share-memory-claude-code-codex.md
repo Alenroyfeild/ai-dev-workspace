@@ -12,10 +12,10 @@ Install the package and initialize your repository:
 pipx install ai-dev-workspace
 cd ~/code/myproject &&
 git switch -c fix-auth-refresh &&
-ws start
+ws start --assistants claude,codex --no-import
 ```
 
-The branch is the task. If the branch already exists, leave out `-c`.
+`ws start` shows a preview for exactly these two assistants and asks before it writes; Enter declines. The branch is the task. If the branch already exists, leave out `-c`.
 
 *Without pipx:* create a private environment in `~/.ws`. This stops without changing anything if `~/.ws` already exists. Add `~/.ws/bin` to your `PATH` after the command succeeds.
 
@@ -33,11 +33,11 @@ fi
 
 If you made `~/.ws` with this command before, upgrade it with `~/.ws/bin/pip install --upgrade ai-dev-workspace`; if it is something else, use another folder name in the command.
 
-`ws start` previews changes and prompts before writing. It creates a private memory vault outside your repo at `~/.ai-dev-workspace/<repo-name>` and configures non-invasive hooks for detected assistants. It modifies no git-tracked files in your repo.
+After your yes, `ws start` creates a private memory vault outside your repo at `~/.ai-dev-workspace/<repo-name>` and configures the chosen assistants. `--no-import` skips existing memory files, not local transcript reading by hooks; the provider of the assistant receives the brief when it runs.
 
 ## 1. Save a decision and set the next action
 
-`ws start` claims a task named after your current git branch (or create one with `ws task new T-1 "Fix authentication timeout"`). Record project decisions and save your next step:
+`ws start` claims a task for your current Git branch. Its ID may differ from the branch name. Optional: `ws task new T-1 "Fix authentication timeout"` creates a task but does not claim it. To work on that named task, first run `ws claim T-1` and name `T-1` explicitly in your saves. For the ordinary branch task, record project decisions and save your next step:
 
 ```sh
 ws remember "Session tokens expire in 15m; renew via /v1/auth/refresh"
