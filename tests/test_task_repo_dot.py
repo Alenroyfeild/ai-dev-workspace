@@ -73,7 +73,7 @@ class RepoDotTests(unittest.TestCase):
         said = self.start(place); self.assertIn('Next: task pay (pay);', said); self.assertNotIn('several', said)  # setup's own one is still open, and a save goes there
         self.ok(place, 'checkpoint', '--status', 'in_progress', '--next', 'Go on'); self.assertEqual(core.task_read(self.notes, 'pay', ['Next action'])['sections']['Next action'].strip(), 'Go on')
         self.ok(place, 'checkpoint', 'pay', '--status', 'done', '--note', 'Evidence=read it again'); said = self.start(place)
-        self.assertIn('Next: all tasks saved for branch pay are done;', said); self.assertNotIn('several', said); self.assertNotIn('no saved task', said)
+        self.assertIn('Next: all tasks found for branch pay are done; `ws task list` shows every task.', said); self.assertNotIn('several', said); self.assertNotIn('no saved task', said)
         self.assertIn('`ws task new <id> "<title>" --branch pay`, then `ws claim <id>`', said); self.ok(place, 'task', 'new', 'PAY-2', 'The next one', '--branch', 'pay'); self.ok(place, 'claim', 'PAY-2'); self.ok(place, 'checkpoint', '--status', 'in_progress', '--next', 'Begin'); self.assertIn('Begin', self.ok(place, 'brief'))  # as that line says
         self.assertIn('Next: task PAY-2 (pay); work normally', self.start(place))
 
