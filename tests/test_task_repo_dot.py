@@ -72,8 +72,15 @@ class RepoDotTests(unittest.TestCase):
         said = self.start(place); self.assertIn('Next: task pay (pay);', said); self.assertNotIn('several', said)  # setup's own one is still open, and a save goes there
         self.ok(place, 'checkpoint', '--status', 'in_progress', '--next', 'Go on'); self.assertEqual(core.task_read(self.notes, 'pay', ['Next action'])['sections']['Next action'].strip(), 'Go on')
         self.ok(place, 'checkpoint', 'pay', '--status', 'done', '--note', 'Evidence=read it again'); said = self.start(place)
-        self.assertIn('Next: no open task (pay), all are done;', said); self.assertNotIn('several', said); self.assertNotIn('no saved task', said)
+        self.assertIn('Next: all tasks saved for branch pay are done;', said); self.assertNotIn('several', said); self.assertNotIn('no saved task', said)
         self.ok(place, 'task', 'new', 'PAY-2', 'The next one'); self.ok(place, 'claim', 'PAY-2'); self.ok(place, 'checkpoint', '--status', 'in_progress', '--next', 'Begin'); self.assertIn('Begin', self.ok(place, 'brief'))  # as that line says
+
+    def test_beside_a_finished_task_the_brief_promises_no_save_that_is_refused(self):
+        self.folders(); place = self.repository('chat'); self.start(place, '--workspace', str(self.notes)); test_same_place.git(place, 'switch', '-q', '-c', 'pay')
+        self.ok(place, 'task', 'new', 'PAY-1', 'First part', '--branch', 'pay'); self.ok(place, 'claim', 'PAY-1'); self.ok(place, 'checkpoint', 'PAY-1', '--status', 'done', '--note', 'Evidence=read it again')
+        self.ok(place, 'task', 'new', 'PAY-2', 'Second part', '--branch', 'pay'); self.assertIn('Next: task PAY-2 (pay); run `ws claim PAY-2` before you save.', self.start(place)); said = self.ok(place, 'brief')
+        self.assertIn('Branch pay has task PAY-2: run ws claim PAY-2.', said); self.assertNotIn('the next ws remember', said)  # with two tasks a save claims none by itself
+        self.ok(place, 'claim', 'PAY-2'); self.ok(place, 'remember', SAID); self.assertIn(SAID, self.ok(place, 'brief')); self.assertIn('Next: task PAY-2 (pay); work normally and save', self.start(place))
 
     def test_with_two_worktrees_set_up_a_task_for_a_branch_belongs_to_the_one_you_stand_in(self):
         place = self.project(); tree = self.worktree(place, self.base / 'tree', 'pay'); self.start(tree, '--workspace', str(self.notes))

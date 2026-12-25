@@ -5322,6 +5322,12 @@ def _done_branch_task_text(task, name):
     return f'Task {task} for branch {name} is done. To reopen it: ws checkpoint {task} --status in_progress --next "<next step>"; for new work, create a branch.'
 
 
+def save_needs_claim(root, repo, branch, task_id):
+    """True when a save without an ID would be refused: beside another task of the branch, also a finished one, it claims none by itself."""
+    root = Path(root)
+    return len(branch_matches(root, Path(repo), branch, task_list(root))) > 1 and not session_local_claim(root, task_id)
+
+
 def _branch_hint(root):
     """What the next save does for this repo's branch task; '' when the repo is unknown or detached."""
     target = _branch_task_target(root)
@@ -5332,7 +5338,7 @@ def _branch_hint(root):
         record = task_read(root, task, ['Next action'])
         if record.get('conflicted'): return conflict_hint(root, task)
         if record['meta'].get('status') == 'done': return _done_branch_task_text(task, name)
-        if not capture: return f'Branch {name} has task {task}: run ws claim {task}.'
+        if not capture or save_needs_claim(root, here, name, task): return f'Branch {name} has task {task}: run ws claim {task}.'
         return f'Branch {name} has task {task}: the next ws remember or ws checkpoint claims it, or run ws claim {task}.'
     if not capture:
         return f'Branch {name} has no task yet: run ws task new {shlex.quote(task)} {shlex.quote(name)} --branch {shlex.quote(name)} --repo {shlex.quote(str(here))}, then ws claim {shlex.quote(task)}.'
