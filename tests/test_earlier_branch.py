@@ -153,6 +153,13 @@ class EarlierBranchTests(unittest.TestCase):
         self.git(self.repo, 'switch', '-q', 'feat'); self.git(self.repo, 'merge', '-q', '--no-ff', '-m', 'm', 'one'); self.git(self.repo, 'branch', '-d', 'one'); self.new()
         self.assertEqual(self.shown(), [f'From branch one: {HALF}'])
 
+    def test_a_later_branch_with_the_name_of_the_one_it_was_made_from_is_not_shown(self):
+        self.branch('one', CENTS); self.new(); self.assertEqual(self.shown(), [f'From branch one: {CENTS}']); self.git(self.repo, 'switch', '-q', 'feat'); self.git(self.repo, 'branch', '-D', 'one')
+        time.sleep(2.1); self.git(self.repo, 'switch', '-qc', 'one'); self.git(self.repo, 'switch', '-q', 'two')
+        self.assertEqual(self.shown(), [f'From branch one: {CENTS}'])  # nobody saved on the later one: these are still the notes of the first
+        self.git(self.repo, 'switch', '-q', 'one'); self.remember(HALF); self.git(self.repo, 'switch', '-q', 'two')
+        self.assertEqual(self.shown(), [])
+
     def test_a_used_branch_name_goes_by_its_newest_start(self):
         self.branch('one', CENTS); self.new(); self.git(self.repo, 'switch', '-q', 'feat'); self.git(self.repo, 'branch', '-D', 'two')
         start = self.git(self.repo, 'rev-parse', 'feat')

@@ -58,7 +58,7 @@ class BranchNameAgainTests(unittest.TestCase):
         """The brief, the page and the user's line say `line` ('' for nothing), and show the notes with it."""
         text, summary = core.brief_and_summary(self.root)
         for said in (text, resume.build(self.root)):
-            self.assertIn(decision, said); self.assertIn(STEP, said); self.assertIn(f'Task {old}:' if said is text else f'Task: {old} ', said)
+            self.assertIn(decision, said); self.assertIn(STEP, said); self.assertRegex(said, rf'Task {old}(?::|\n)' if said is text else f'Task: {old} ')
         for said in (text, summary, resume.build(self.root)):
             for each in (AGAIN, MAYBE): self.assertEqual(said.count(each), int(each == line), said)
         self.assertIn('next: Ask', summary)
@@ -146,7 +146,8 @@ class BranchNameAgainTests(unittest.TestCase):
         self.ways(old, MAYBE, {
             'commit': [*away, ('switch', '-qc', 'fix', tip)], 'short commit': [*away, ('branch', 'fix', tip[:8]), ('switch', '-q', 'fix')], 'log': [*away, ('switch', '-qc', 'fix', 'HEAD@{1}')],
             'detached': [*away, ('switch', '-q', '--detach', tip), ('switch', '-qc', 'fix')], 'copy': [*away, ('branch', '-c', 'spare', 'fix'), ('switch', '-q', 'fix')],
-            'a tool': [*away, ('update-ref', 'refs/heads/fix', tip), ('switch', '-q', 'fix')]})
+            'a tool': [*away, ('update-ref', 'refs/heads/fix', tip), ('switch', '-q', 'fix')],
+            'detached, opened later': [*away, ('switch', '-q', '--detach', tip), ('branch', 'fix'), ('switch', '-q', 'fix')]})
         self.ws('checkpoint', '--status', 'in_progress', '--next', STEP); self.assertSays('', old)  # somebody went on with it here
 
     def test_a_task_written_before_its_branch_was_made(self):
@@ -277,6 +278,16 @@ class BranchNameAgainTests(unittest.TestCase):
                 self.git('switch', '-q', bad); self.assertEqual(self.current(), second); said = core.brief(self.root); self.assertIn('Second try', said); self.assertNotIn('Its earlier notes are in', said)
                 if away == '-m': self.git('switch', '-q', name); self.assertEqual(self.current(), first); self.assertIn(OLD, core.brief(self.root))
 
+    def test_a_name_that_only_gets_other_capitals_keeps_its_notes(self):
+        old = self.notes('Fix'); self.git('branch', '-M', 'Fix', 'fix')  # on a Mac or Windows Git finds the log of `fix` under `Fix` too
+        self.assertNotIn('Its earlier notes are in', core.brief(self.root)); self.assertEqual(self.current(), old); self.assertSays('', old)
+
+    def test_after_a_rename_the_line_does_not_say_that_this_name_was_used_before(self):
+        old = self.notes(); self.remove(); self.git('switch', '-qc', 'fix'); self.ws('remember', 'Second try'); self.assertIn(AGAIN, core.brief(self.root))
+        self.git('branch', '-m', 'fix', 'rounding'); self.assertEqual(self.current(), old); self.ws('remember', 'Third try')
+        for said in (*core.brief_and_summary(self.root), resume.build(self.root)):
+            self.assertNotIn(AGAIN, said); self.assertEqual(said.count('holds notes from an earlier branch with the old name of this one'), 1, said)
+
     def test_notes_saved_on_the_new_branch_do_not_follow_the_renamed_one(self):
         task = self.notes(); self.git('branch', '-m', 'fix', 'fix-old'); self.git('switch', '-q', self.main)
         self.git('switch', '-qc', 'fix'); self.ws('remember', 'Second try'); self.ws('checkpoint', '--status', 'in_progress', '--next', 'Drill the holes')
@@ -286,6 +297,16 @@ class BranchNameAgainTests(unittest.TestCase):
         self.ws('remember', 'The glue did not hold'); self.assertNotIn('Its earlier notes are in', core.brief(self.root))
         self.git('switch', '-q', 'fix'); self.assertEqual(self.current(), task)
         for text in ('Second try', 'Drill the holes'): self.assertIn(text, core.brief(self.root))
+
+    def test_a_renamed_branch_is_sent_to_the_new_one_only_for_notes_that_are_there(self):
+        for name, first in (('nothing-saved', ()), ('finished', ('done',))):
+            with self.subTest(name):
+                self.git('switch', '-q', self.main); self.git('switch', '-qc', name); self.current()
+                if first: self.ws('remember', OLD); self.ws('checkpoint', '--status', 'done')
+                self.git('branch', '-m', name, f'{name}-old'); self.git('switch', '-q', self.main); self.git('switch', '-qc', name); self.git('status'); self.current()  # a session start, a minute later
+                if not first: self.ws('remember', 'Second try')
+                self.git('switch', '-q', f'{name}-old')
+                for said in (core.brief(self.root), (self.current(), core.brief(self.root))[1], resume.build(self.root)): self.assertNotIn('Its earlier notes are in', said)
 
     def test_the_name_of_a_renamed_branch_can_be_used_again(self):
         old = self.notes(); self.git('branch', '-m', 'fix', 'other'); self.assertEqual(self.current(), old)

@@ -10,7 +10,7 @@ import re
 import shlex
 import subprocess
 
-from . import core
+from . import branch_start, core
 
 HEADING = 'No decision is saved on this branch yet. These were saved on the branches it was made from; check that they still hold here:'
 MOST, WORDS, CHARS = 3, 60, 450  # decisions, and the room for all of them: a longer one is counted, never cut
@@ -88,7 +88,9 @@ def sources(root, repo, branch):
             if sum(t['branch'] == task['branch'] for t in tasks) > 1:  # a name that was used again: only the one whose work is in this branch
                 commit = metas[task['id']].get('checkpoint_commit')
                 if not commit or core.git_read(repo, 'merge-base', commit, start).strip() != commit: continue
-            if (name := task['branch']) != parent:
+            if (name := task['branch']) == parent:  # deleted and made anew since: what was saved then is about other work
+                if branch_start.came_later([row[1:] for row in logs[f'refs/heads/{name}']], name, born, stamp(task, 'remembered_at')): continue
+            else:
                 own = logs[f'refs/heads/{name}']  # gone with the branch; while it is there it knows every worktree
                 last = _last_commits(own, name).get(name) if own else max((m[name] for m in made if name in m), default=None)
                 if not last or core.git_read(repo, 'merge-base', last[1], start).strip() != last[1]: continue

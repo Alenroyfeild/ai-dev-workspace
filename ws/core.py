@@ -4211,7 +4211,9 @@ def _follow_rename(root, task, old, current):
         line = f'Branch renamed {old} to {current} ({now()[:10]}).'
         text = set_section(original, 'Handoff', '\n'.join(filter(None, (head, line))) + ('\n\n' + tail if tail else ''))
         text = re.sub(rf'^# {re.escape(old)}$', lambda _: f'# {current}', text, count=1, flags=re.M)  # a title that was the branch name follows it
-        atomic_write(path, set_meta(text, {'branch': current, 'updated': now()}))
+        from . import branch_start
+        kept = {branch_start.KEY: branch_start.RENAMED} if parse_meta(original).get(branch_start.KEY) else {}
+        atomic_write(path, set_meta(text, {'branch': current, 'updated': now(), **kept}))
         refresh_native(root, locked=True)
 
 

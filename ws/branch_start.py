@@ -10,9 +10,10 @@ import subprocess
 
 from . import core
 
-EARLIER, UNSURE = 'earlier', 'unsure'
-ABOUT = {EARLIER: 'holds notes from an earlier branch with this name', UNSURE: 'saved before this branch was made; may be from an earlier one', '': ''}
-KEY = 'earlier_branch'  # in the task's header once somebody saved on the new branch: `kept`, the notes of both stand there; `closed`, it was finished first
+EARLIER, UNSURE, RENAMED = 'earlier', 'unsure', 'renamed'
+ABOUT = {EARLIER: 'holds notes from an earlier branch with this name', UNSURE: 'saved before this branch was made; may be from an earlier one',
+         RENAMED: 'holds notes from an earlier branch with the old name of this one', '': ''}
+KEY = 'earlier_branch'  # in the task's header once somebody saved on the new branch: `kept`, the notes of both stand there (`renamed` once the new one got another name); `closed`, it was finished first
 _ROW = re.compile(r'[^\t]*@\{(\d+)\}\t(.*)')
 _NAMED = re.compile(r'Branch: (?:renamed|copied) refs/heads/(.+) to refs/heads/(.+)')
 _CREATED = re.compile(r'branch: Created from (.+)')
@@ -37,6 +38,12 @@ def _name_at(names, when):
     return next((name for at, name in reversed(names) if at < when), '')
 
 
+def _without_branch(repo, when):
+    """Whether no branch was checked out at that time: the last move before it went to a commit, or to a branch that is gone."""
+    moves = [m[1] for at, note in _log(repo, 'HEAD') if at <= when and (m := re.fullmatch(r'checkout: moving from \S+ to (\S+)', note))]
+    return bool(moves) and not core.git_read(repo, 'rev-parse', '--verify', '--quiet', f'refs/heads/{moves[-1]}')
+
+
 def begun(repo, branch, saved):
     """(when `branch` got its name; whether it was made as a new branch then). (0, False): Git does not say, it is the server's branch of that name, or the last save (`saved`) came later."""
     rows, name = _log(repo, f'refs/heads/{branch}'), branch
@@ -51,7 +58,8 @@ def begun(repo, branch, saved):
     if source == 'HEAD':  # without a branch checked out, that was a commit
         source = next((m[1] for when, moved in _log(repo, '-F', f'--grep-reflog= to {first}', 'HEAD') if abs(when - made) <= 2
                        and (m := re.fullmatch(rf'checkout: moving from (\S+) to {re.escape(first)}', moved))), source)
-    back = (_COMMIT_ID.match(source) or '@{' in source or source.endswith('_HEAD') or source == name
+    lost = source == 'HEAD' and _without_branch(repo, made)
+    back = (lost or _COMMIT_ID.match(source) or '@{' in source or source.endswith('_HEAD') or source == name
             or any(note.startswith('Branch: copied ') for _, note in rows))
     return at, not back
 
@@ -61,7 +69,15 @@ def made_again(repo, branch, meta):
     saved = core._last_save(meta, ('remembered_at', 'checkpoint_at'))
     try: rows = _log(repo, f'refs/heads/{branch}')
     except (OSError, ValueError, subprocess.SubprocessError): return False  # no branch of this name
-    return bool(rows and saved) and _name_at(_names(rows, branch)[0], saved.timestamp()) == branch
+    if not rows or not saved: return False
+    names = _names(rows, branch)[0]  # where capitals do not count, `Fix` finds the log of the branch that is called `fix` now
+    return names[-1][1] == branch and _name_at(names, saved.timestamp()) == branch
+
+
+def came_later(rows, branch, born, saved):
+    """Whether the branch with this log got its name after `born`, and `saved` is a save since then."""
+    since = next((at for at, name in reversed(_names(rows, branch)[0]) if name == branch), 0) if rows else 0
+    return born < since <= saved
 
 
 def _was_on(root, task_id, repo, branch, saved, before):
@@ -74,8 +90,9 @@ def _was_on(root, task_id, repo, branch, saved, before):
 
 
 def verdict(root, task_id, meta):
-    """EARLIER: the task holds notes from an earlier branch with this name. UNSURE: they are older than the branch, and Git cannot tell. '': its own."""
-    return EARLIER if meta.get(KEY) and meta.get('branch') else older(root, task_id, meta)
+    """EARLIER, RENAMED: the task holds notes from an earlier branch with this name, or with the one before a rename. UNSURE: they are older than the branch, and Git cannot tell. '': its own."""
+    if meta.get(KEY) and meta.get('branch'): return RENAMED if meta[KEY] == RENAMED else EARLIER
+    return older(root, task_id, meta)
 
 
 def at_save(root, task_id, meta, done=False, again=False):
@@ -107,7 +124,8 @@ def pointer(root, mcp=False):
         tasks = [t['id'] for t in core.task_list(root, metas) if branch and t['branch'] == branch and t['status'] == 'done' and t['id'] in metas
                  and not core._another_project(root, t['id'], here, metas[t['id']]) and finished(root, t['id'], metas[t['id']], here)]
         newest = max(tasks, key=lambda i: metas[i].get('checkpoint_at', ''), default='')
-        if not newest and branch and (kept := core._rename_candidate(root, here, branch, again=True)):
+        kept = core._rename_candidate(root, here, branch, again=True) if branch and not newest else None
+        if kept and metas.get(kept[1], {}).get(KEY):  # the save on the new branch found notes of an earlier one there
             return f'This branch was renamed from {kept[0]}. Its earlier notes are in the task of the new {kept[0]}: {f"read_task tool, {kept[1]}" if mcp else f"ws resume {shlex.quote(kept[1])}"}'
         return newest and f'Finished on an earlier branch with this name: {f"read_task tool, {newest}" if mcp else f"ws task show {shlex.quote(newest)}"}'
     except (core.WsError, OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError): return ''
