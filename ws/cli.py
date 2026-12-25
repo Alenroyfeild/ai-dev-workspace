@@ -963,6 +963,9 @@ def _main(argv=None):
             from . import claude_settings, rules_audit
             report['claude_settings'] = claude_settings.observe(Path.cwd())
             report['broad_allows'] = rules_audit.broad_allows()  # user-level allows apply to every project; advice only, the verdict stays
+            # Keep the optional product catalog opt-in through ws tools in both output modes.
+            report = {key: value for key, value in report.items()
+                      if key not in ('recommended', 'toolbox', 'tools')}
             if a.json and not a.text: print(json.dumps(core.printable_tree(report), indent=2, ensure_ascii=False))
             elif a.text or human():
                 if not report.get('workspace') and not report.get('workspace_error') and report.get('core', {}).get('git'):
