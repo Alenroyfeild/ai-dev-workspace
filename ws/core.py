@@ -7154,13 +7154,13 @@ def notes_in_git(folder):
         ignored = _git(top, 'check-ignore', '--', inside + '/workspace.json', inside + '/note.md')  # a rule for *.json alone does not cover the notes
         if not tracked and (ignored.returncode not in (0, 1) or len(ignored.stdout.splitlines()) == 2): return None
         exclude = _git(top, 'rev-parse', '--git-path', 'info/exclude').stdout.rstrip('\n')
+        rule = _git(top, 'check-ignore', '-v', '--', *map(str, [Path(inside), *Path(inside).parents][:-1]), inside + '/note.md').stdout  # a folder that is not there yet counts as a file
     except (OSError, subprocess.SubprocessError):
         return None
     parts = inside.split('/')
     if '.ai-dev-workspace' in parts: parts = parts[:parts.index('.ai-dev-workspace') + 1]  # one line for all repos
     line, exclude = '/' + re.sub(r'([\\*?\[])', r'\\\1', '/'.join(parts)) + '/', Path(top) / exclude
-    try: overruled = line in exclude.read_text(encoding='utf-8', errors='replace').splitlines()  # it stands there, a .gitignore takes the notes in again
-    except OSError: overruled = False
+    overruled = re.search(r'(?m)^[^\t\n]*\.gitignore:\d+:!', rule)  # a .gitignore takes the notes in again: it is stronger than info/exclude
     return dict(repository=str(Path(top)), exclude=str(Path(top) / '.gitignore' if overruled and not tracked else exclude), line=line, folder=inside, tracked=tracked)
 
 
