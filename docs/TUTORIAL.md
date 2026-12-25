@@ -1,6 +1,6 @@
 # Your first handoff
 
-Installed and tried the demo? [Make a demo repo](#make-a-demo-repo). Otherwise install first. Save a decision, next step and rejected approach, then verify recovery in a fresh session. Codex alone is enough; no real project needed.
+Save a decision, next step and rejected approach, then recover them in a fresh Codex session. No Claude Code or real project needed. Already installed? [Make a demo repo](#make-a-demo-repo).
 
 ## 1. Install and make a demo repo
 
@@ -10,7 +10,7 @@ pipx install ai-dev-workspace
 
 Already installed? Skip reinstalling.
 
-*No pipx?* Follow [pipx installation instructions](https://pipx.pypa.io/stable/how-to/install-pipx.html) for your OS, or use the private Python environment below. pipx 1.22 needs Python 3.11 or newer; with Python 3.9 or 3.10 use `uv`, the pipx of your system, or that environment. If `python3 -m venv` fails, use pipx, or install the venv package of your system (on Debian and Ubuntu `python3-venv`, or for example `python3.13-venv`). The command stops without changing anything if `~/.ws` already exists. After the command succeeds, type `~/.ws/bin/ws` instead of `ws`, or add this line to `~/.zshrc` (bash: `~/.bashrc`) and open a new terminal: `export PATH="$HOME/.ws/bin:$PATH"`. For your own repository, go on with `ws start` in the [README](../README.md#quick-start); the rest of this page uses a demo.
+*No pipx?* [Install pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html) (pipx 1.22 requires Python 3.11+). Python 3.9/3.10: use `uv`, your system pipx or the private environment below. If venv is missing, install your OS’s venv package (Debian/Ubuntu: `python3-venv`). This stops if `~/.ws` exists. After success, use `~/.ws/bin/ws` or add `export PATH="$HOME/.ws/bin:$PATH"` to `~/.zshrc` (bash: `~/.bashrc`) and reopen the terminal. For a real repo see the [README](../README.md#quick-start).
 
 ```sh
 if [ -e ~/.ws ] || [ -L ~/.ws ]; then echo "Stop: ~/.ws already exists, so nothing was changed." >&2; false
@@ -34,7 +34,7 @@ Look for “Store totals as integer cents.” and “Write the storage tests.”
 
 ### Make a demo repo
 
-Now make a fresh demo repo in a new, unique folder (it never reuses or touches an existing one). The first line clears every inherited `GIT_` variable and `WS_ROOT`, in this terminal only; open a new terminal afterwards to get them back. The demo repo is created without your Git template, and the check after `git init` stops if the demo is not its own Git repo. The demo lives in your temp directory (`$TMPDIR`, else `/tmp`). That directory must be outside your Git projects, or the demo shows up in one of them as an untracked folder:
+Now make a fresh demo repo in a unique folder outside any Git project (`$TMPDIR`, else `/tmp`). This terminal only: clears inherited `GIT_` variables and `WS_ROOT`; reopen it afterwards to restore your environment. Uses no Git template and checks that the new repo is its own.
 
 ```sh
 unset WS_ROOT $(command env | LC_ALL=C command sed -n "s/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p") &&
@@ -52,13 +52,13 @@ printf 'Demo ready: %s\n' "$PWD"
 Demo ready: /var/folders/.../ws-tutorial.AbCd1234/demo-app
 ```
 
-Stop unless `Demo ready:` prints. Keep using this same shell (it holds `$demo_dir`), and point your assistant at this folder. The commit uses a one-time identity on the command line, so nothing is saved in your Git config.
+Stop unless `Demo ready:` prints. Keep this shell (`$demo_dir`), and point Codex at that folder. The one-time commit identity does not change your Git config.
 
-The branch name becomes the task name. The marker in the demo's local Git metadata lets the next block reject an unrelated repo; nothing is added to your Git commit.
+The branch name becomes the task name. The local marker identifies this demo without adding anything to a commit.
 
 ## 2. Connect the repo
 
-Choose Codex below (or substitute `claude`); use the same shell and repo from step 1. `--no-import` skips existing memory files, not local transcript reading by hooks; the provider receives the brief ([privacy and capture settings](../README.md#privacy--safety)).
+Use the same shell and demo repo. `--no-import` skips existing memory files, not transcript reading by hooks; the assistant provider receives the brief ([privacy and capture settings](../README.md#privacy--safety)).
 
 ```bash
 cd "${demo_dir:?do step 1 in this terminal first}" &&
@@ -66,9 +66,9 @@ cd "${demo_dir:?do step 1 in this terminal first}" &&
 ws start --assistants codex --no-import
 ```
 
-Review the preview; Enter declines. The `Set up:` line must name your intended workspace and assistant. For changed lines use `ws start --diff --assistants codex --no-import`; for the plan only add `--dry-run`. Configuration is not proof of automatic recovery.
+Review the preview; Enter declines. Check workspace and assistant in `Set up:`. For changed lines use `ws start --diff --assistants codex --no-import`; add `--dry-run` for the plan only. Configuration does not prove automatic recovery.
 
-If setup reports `configured (CLI not found)` for an assistant, its repo files are in place but its executable was not found on PATH, so continue with the manual `ws` commands below.
+`configured (CLI not found)`? The repo files are in place, but the executable is not on PATH; continue with the manual `ws` commands below.
 
 `ws` names the private workspace after the repo folder, so it is `~/.ai-dev-workspace/demo-app` here. If you ran this tutorial before and that folder still exists, `ws start` may report `Workspace belongs elsewhere or is not a workspace` or `Existing notes found`. Leave the earlier notes as they are and follow the printed command for a new project. The `Set up:` line then names your folder; wherever later steps show `~/.ai-dev-workspace/demo-app`, use the folder it printed.
 
@@ -129,7 +129,7 @@ The "Do not redo" section is saved in the task, and the session-start brief belo
 
 ## 4. Session 2: what the next assistant sees
 
-In Codex, open the demo repo, trust the folder, type `/hooks`, review and approve the entries. In either assistant, start a fresh session on the same branch. Ask for the task name `my-first-task` and the three saved facts. If missing, run `ws doctor` then `ws brief` and share relevant lines. Manual recovery is not proof the hook ran.
+Open the demo in Codex, trust the folder, type `/hooks`, review and approve the entries, then reopen on the same branch. Ask for `my-first-task` and the three saved facts. Missing? Run `ws doctor`, then `ws brief`; share only relevant lines. Manual recovery does not prove the hook ran.
 
 ```bash
 ws brief
@@ -197,7 +197,7 @@ ws recap
 
 ## 6. Switch assistants
 
-To try a second assistant after the one-client exercise, preview and explicitly approve `ws start --assistants claude,codex --no-import` in the same repo. Open a fresh session of the other assistant on the same branch, review and trust its hooks when prompted, then check the saved decision and next step again. If they are missing, run `ws doctor` and use `ws brief` manually. Measured result for Claude to Codex on one synthetic task: 5/5 runs followed all decisions with the workspace, 0/5 without. Method and limits: [MEASUREMENTS.md](MEASUREMENTS.md).
+Optional after the Codex-only exercise: preview and approve `ws start --assistants claude,codex --no-import` in this repo. Reopen the other assistant on the same branch, review and trust its hooks, then ask for the saved decision and next step. Missing? Use `ws doctor` and `ws brief`. One synthetic Claude-to-Codex task: 5/5 runs followed all decisions with ws, 0/5 without ([method and limits](MEASUREMENTS.md)).
 
 ## 7. Clean up
 

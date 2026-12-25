@@ -15,29 +15,29 @@ First: run the last check again, the code changed since: ws check -- python3 -m 
 [![PyPI version](https://img.shields.io/badge/pypi-v0.5.0-blue)](https://pypi.org/project/ai-dev-workspace/) [![CI](https://github.com/Alenroyfeild/ai-dev-workspace/actions/workflows/test.yml/badge.svg)](https://github.com/Alenroyfeild/ai-dev-workspace/actions) [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) <!-- Demo GIF -->
 
 ## Quick start
-**Look first.** On macOS/Linux: `uvx --from ai-dev-workspace ws demo` ([uv](https://docs.astral.sh/uv/getting-started/installation/)), or `pipx run --spec ai-dev-workspace ws demo`. No permanent install or assistant; it saves and removes an example, not your tests.
+**Look first (optional, macOS/Linux).** `uvx --from ai-dev-workspace ws demo` ([uv](https://docs.astral.sh/uv/getting-started/installation/)) or `pipx run --spec ai-dev-workspace ws demo`. Runs a disposable example; no assistant or permanent install.
 
 **1. Set up your repository.** Python 3.9+ and Git. Install once: [pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html) (Python 3.11+), `uv tool install ai-dev-workspace` or [Python alone](docs/TUTORIAL.md#1-install-and-make-a-demo-repo):
 ```bash
 pipx install ai-dev-workspace
 ```
-`command not found: ws`? Run `pipx ensurepath` (uv: `uv tool update-shell`), open a new terminal. Choose Codex below; use `--assistants claude` for Claude Code or `--assistants claude,codex` for both. Review the preview; Enter declines. Hooks read local session transcripts even with `--no-import`; the provider receives the brief ([privacy](#privacy--safety)).
+`command not found: ws`? Run `pipx ensurepath` (uv: `uv tool update-shell`) and reopen the terminal. Codex alone is enough. Review the preview; Enter declines. Hooks read local session transcripts even with `--no-import`; the assistant provider receives the brief ([privacy](#privacy--safety)).
 ```bash
 cd path/to/your/repository &&
 ws start --assistants codex
 ```
-Use your repo path; generated files stay out of commits. **configured (CLI not found)** means that this assistant is not installed here yet; your notes work without it. If it finds notes that do not seem to belong to this project, it stops and prints both ways on.
+Use your repo path. **configured (CLI not found)** means that this assistant is not installed here yet; your notes work without it. If setup finds notes that do not seem to belong to this project, it stops and prints both ways on. Generated files stay out of commits.
 
-**2. Save where you stop.** Only after setup confirms the intended repository, save a decision and next step yourself (an open chat may not carry over):
+**2. Save where you stop.** Only after setup confirms the intended repository, save your decision and next step (an open chat may not carry over):
 ```bash
 ws remember "<your actual decision>" &&
 ws checkpoint --status in_progress --next "<your actual next step>" && ws brief
 ```
-Run tests: `ws check -- <your test command>`. A test that passes sets the task to `review`: it says that the test ran, not that your work is finished. Update a completed next step explicitly.
+Run tests with `ws check -- <your test command>`. A test that passes sets the task to `review`: it says that the test ran, not that your work is finished. Update the next step when it changes.
 
-**3. Verify recovery.** To see it work without an assistant, open a new terminal in the project and run `ws brief`. In Codex, trust the folder, type `/hooks`, review and approve `.codex/hooks.json` entries, then reopen the session. Until approved, the Codex startup hook does not deliver the brief. In either assistant, open a fresh session on the same branch and ask for your decision and next step. Missing? Run `ws brief` ([diagnosis](docs/TUTORIAL.md#4-session-2-what-the-next-assistant-sees)). [Tell us](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) how recovery went (public form; no private names or session text).
+**3. Verify recovery.** To see it work without an assistant, open a new terminal in the project and run `ws brief`. In Codex, trust the folder, type `/hooks`, review and approve `.codex/hooks.json` entries; reopen Codex and ask for your decision and next step. Until approved, the startup hook does not deliver the brief. If missing, use `ws brief` manually ([diagnosis](docs/TUTORIAL.md#4-session-2-what-the-next-assistant-sees)); this does not prove automatic recovery. [Tell us](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) how it went (public form; no private names or session text).
 
-[Claude-assisted setup](#let-claude-code-set-it-up); Codex needs no Claude install. Preview only: `ws start --dry-run`.
+Using Claude Code instead? `--assistants claude`; both: `--assistants claude,codex`. [Claude-assisted setup](#let-claude-code-set-it-up). Preview only: `ws start --dry-run`.
 
 ![Offline simulation, no live assistant: a decision saved under Claude Code shows up in the brief that Codex starts from (animation)](https://raw.githubusercontent.com/Alenroyfeild/ai-dev-workspace/main/docs/demo.gif)
 
@@ -66,13 +66,13 @@ Method, costs and limits: [handoff vs plain Markdown](docs/MEASUREMENTS.md#hando
 | Claude Code | supported, tested live on macOS | CI-tested; [live sessions](docs/MEASUREMENTS.md#claude-and-cross-assistant-runs-2026-10-09) |
 | Codex | supported, tested live on macOS | CI-tested; [live sessions](docs/MEASUREMENTS.md#claude-and-cross-assistant-runs-2026-10-09) |
 
-Cursor (now called Grok Build), Copilot (older Local sessions in VS Code), Gemini CLI (company licenses and paid API keys) and Antigravity are fixture-tested: CI checks the hook and config files `ws` writes for them, but no live session is on record yet. Linux and Windows: CI only. Tried one of them? Tell us through [How did it go?](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml), even when it worked. Details: [Experimental features](docs/EXPERIMENTAL.md) and [client verification](docs/CLIENT-VERIFICATION.md).
+Cursor (Grok Build), Copilot (older VS Code Local sessions), Gemini CLI (company licenses/paid API keys) and Antigravity: fixture-tested hook/config files, no live sessions on record. Linux and Windows: CI only. [Feedback](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) · [Experimental features](docs/EXPERIMENTAL.md) · [Client verification](docs/CLIENT-VERIFICATION.md).
 
 Other installs: [Setup guide](docs/SETUP.md).
 
 ## Let Claude Code set it up
 
-Paste into Claude Code in your repository. Review each step and approve hooks yourself. Tested only with Claude Code.
+Optional Claude Code setup (tested with Claude only). Review each step and approve hooks yourself.
 ```text
 Set up ws (the PyPI package ai-dev-workspace) in this repository. It saves my decisions and my next step for a new session. Keep this order, and do not go on without my yes:
 1. Run `ws --version`. If it is missing, show me `pipx install ai-dev-workspace` and wait for my yes before you run it.
@@ -98,16 +98,16 @@ Set up ws (the PyPI package ai-dev-workspace) in this repository. It saves my de
 
 ## How it works
 
-Local Git branch task → saved Markdown → bounded brief, on demand or via reviewed startup hooks. Keep project rules in their native files; verify actual recovery in a new session. [Architecture and storage](docs/OVERVIEW.md#how-it-works).
+Git branch task → local Markdown → bounded brief on demand or via reviewed hooks. Keep native project rules; verify fresh-session recovery. [Architecture and storage](docs/OVERVIEW.md#how-it-works).
 
 ## Compared with
 
 | Alongside | What it gives you | What `ws` adds |
 |---|---|---|
-| Built-in automatic memory (Claude Code auto memory, Codex memories) | Each assistant can keep its own notes and chooses what goes in; you can read and edit them (Codex: off until you turn it on) | One brief per Git branch for both: next action, decisions, blockers and `Do not redo:`. The [native import](docs/COMMANDS.md#import-existing-memory) reads existing memory files |
-| Built-in memory files (CLAUDE.md, AGENTS.md) | Rules that always hold; Claude Code and Codex can share one `AGENTS.md` | The state of one task on one branch |
-| A plain HANDOFF.md | Manual notes; it did well in earlier runs ([bench/README.md](bench/README.md)) | The note of this branch when a session starts, and whether your last recorded check still counts |
-| [claude-mem](https://github.com/thedotmack/claude-mem) | Records work through hooks, summarizes it with AI and makes it searchable in SQLite; it can also save a note on purpose | Markdown files you own, no background model calls for memory, next steps and dead ends per branch ([guide](docs/guides/keep-decisions-without-background-ai.md)) |
+| Built-in automatic memory (Claude Code auto memory, Codex memories) | Assistant-specific editable notes (Codex: off until enabled) | One branch brief: next action, decisions, blockers, `Do not redo:`. [Import existing memory](docs/COMMANDS.md#import-existing-memory) |
+| Built-in memory files (CLAUDE.md, AGENTS.md) | Shared project rules (including `AGENTS.md`) | The state of one task on one branch |
+| A plain HANDOFF.md | Manual notes; it did well in earlier runs ([bench/README.md](bench/README.md)) | The brief of this branch, and whether your last recorded check still counts |
+| [claude-mem](https://github.com/thedotmack/claude-mem) | Hook-based AI summaries, searchable SQLite, intentional notes | Your Markdown, no background memory model calls, branch next steps and dead ends ([guide](docs/guides/keep-decisions-without-background-ai.md)) |
 
 ## Known limits
 
@@ -137,7 +137,7 @@ Local Git branch task → saved Markdown → bounded brief, on demand or via rev
 
 ## Status & contributing
 
-`ai-dev-workspace` is pre-1.0 (v0.5.0 on PyPI). We publish reproducible results, even when `ws` does not win ([principles](docs/PRINCIPLES.md)). [Roadmap](docs/ROADMAP.md) and [changelog](CHANGELOG.md).
+Pre-1.0 (v0.5.0 on PyPI). Reproducible results, even when `ws` does not win ([principles](docs/PRINCIPLES.md)). [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md).
 
 Bugs: [Something broke](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=bug.yml). Feedback: [How did it go?](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml). Contributions: [CONTRIBUTING.md](CONTRIBUTING.md). If `ws` saved you from re-explaining a task, a star helps other developers find it.
 
