@@ -78,6 +78,26 @@ def readable(value, indent=''):
     return f'{indent}{value}'
 
 
+def save_line(value):
+    """A one-line preview of saved text, never the raw CLI argument."""
+    return ' '.join(core.shown(value, 160).split())
+
+
+def checkpoint_reply(root, result):
+    """Only add a saved next step for the simple terminal confirmation."""
+    if not human(): return result
+    original = {k: v for k, v in result.items() if k != 'sha'}
+    if set(result) != {'task', 'status', 'sha'} or result['status'] == 'done': return original
+    try:
+        record = core.task_read(root, result['task'], ['Next action'], shown=True)
+    except (core.WsError, OSError, ValueError):
+        return original
+    if record.get('sha') != result['sha'] or record.get('conflicted'): return original
+    step = save_line(record['sections']['Next action'])
+    if not step: return original
+    return f"Saved to task: {result['task']}\nStatus: {result['status']}\nNext: {step}\nSee saved notes: ws brief"
+
+
 def out(value):
     """The one place printed text passes through: raw terminal controls are removed (JSON text is cleaned value by value, so its structure stays)."""
     if isinstance(value, str): print(_stdout_text(core.printable(value)))
@@ -1410,7 +1430,7 @@ def _main(argv=None):
                 raise core.WsError(f'--note needs SECTION=TEXT, e.g. --note "Handoff=Decision: use Postgres"; got "{bad[0]}".')
             notes = _notes(a.note)
             result = core.checkpoint(root, a.id, a.status, a.next, a.expected_sha, a.worker, a.token, notes)
-            out({k: v for k, v in result.items() if k != 'sha'} if human() else result)  # `ws task sha` prints it for a person
+            out(checkpoint_reply(root, result))  # `ws task sha` prints it for a person
             if not a.id and (note := core.other_task_note(root, result['task'], 'ws checkpoint {id} --status in_progress --next "<exact next step>"')): print(note, file=sys.stderr)
             if warning := checkpoint_warning.done_next_warning(result, a.next): print(warning, file=sys.stderr)
             if result['status'] == 'done' and (hint := native.goal_hint(root, a.id)): print(hint, file=sys.stderr)  # stderr keeps stdout JSON clean
@@ -1419,7 +1439,10 @@ def _main(argv=None):
             result = core.remember(root, a.text, a.task, a.replaces)
             said = ('Already saved in' if 'already_saved' in result else 'Remembered in') + f" {result['task']}: {result['remembered']}"
             said += f" (replaced: {result['replaced']})" if 'replaced' in result else ' (nothing changed)' if 'already_saved' in result else ''
-            out(said if human() else result)
+            if human() and not a.team and set(result) == {'task', 'remembered'}:
+                out(f"Saved to task: {result['task']}\nDecision: {save_line(result['remembered'])}\nSee saved notes: ws brief")
+            else:
+                out(said if human() else result)
             if not a.task and (note := core.other_task_note(root, result['task'], 'ws remember "<decision>" --task {id}')): print(note, file=sys.stderr)
             if 'already_saved' not in result: say_left_out(result['task'], result['remembered'], typed=[a.text])
             if a.team:
