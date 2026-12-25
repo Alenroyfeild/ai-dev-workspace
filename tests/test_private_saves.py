@@ -109,6 +109,23 @@ class PrivateSavesTests(unittest.TestCase):
                     body = core.section(text, name); self.assertEqual(body.count(f'<private>SECRET of {name}</private>'), 1, body); self.assertNotIn('Old words', body); self.assertNotIn('SECRET in it', body)  # part of the replaced sentence
                     self.assertEqual(core.section(core.strip_private(text), name).strip(), new)
 
+    def test_a_private_part_stays_whole_in_every_form_somebody_writes(self):
+        """Behind the signs of a list, beside another one, with lines that the new text happens to hold too, and without its end."""
+        self.started(); clean = core.read_exact(self.path); new = 'Annual report has 1500 rows'
+        forms = {'numbered': '1. Wait\n2. <private>SECRET costs 500</private>\n3. Go', 'checkbox': '- [ ] Wait\n- [ ] <private>SECRET first</private>', 'quote': '> <private>SECRET said no</private>',
+                 'two on a line': 'Wait\n<private>SECRET one</private> <private>SECRET two</private>', 'after a long one': '<private>SECRET a\nb</private> <private>SECRET c</private>',
+                 'short lines': 'Wait\n<private>\nSECRET at most:\n500\n\nAnn\n</private>', 'the same line': f'<private>\nSECRET\n{new}\n</private>', 'behind text': 'Wait <private>SECRET\nb</private>', 'no end': 'Wait\n<private>\nSECRET pays\n500', 'no end in a sentence': 'Ask <private>SECRET first'}
+        words = lambda text: [word for start, end in core._private_parts(text) for word in core._open_text(text[start:end]).split()]
+        for form, body in forms.items():
+            for name in ('Next action', 'Blockers', 'Handoff', 'Evidence', 'Risks'):
+                with self.subTest(form, section=name):
+                    text = core.set_section(clean, name, body); core.atomic_write(self.path, text); before = words(core.section(text, name)); self.assertIn('SECRET', before)
+                    for _ in range(2):  # the second time nothing is added
+                        step, note = (new, []) if name == 'Next action' else ('Go on', ['--note', f'{name}={new}'])
+                        code, _, err = self.run_ws('checkpoint', '--status', 'in_progress', '--next', step, *note); self.assertEqual(code, 0, err)
+                        text = core.read_exact(self.path); self.assertEqual(words(core.section(text, name)), before); self.assertNotIn('SECRET', core.strip_private(text))
+                        self.assertEqual(core.section(core.strip_private(text), name).strip(), new); self.assertEqual(core._left_open(text), form.startswith('no end'))
+
     def test_a_check_refuses_before_it_runs_and_keeps_a_command_with_the_word(self):
         self.started()
         self.run_ws('checkpoint', '--status', 'in_progress', '--next', 'Go on')

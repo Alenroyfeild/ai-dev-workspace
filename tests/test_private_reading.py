@@ -76,6 +76,23 @@ class PrivateReadingTests(Base):
                 self.assertIn(ways['without an end'][1], saved.stdout + saved.stderr)
                 self.assertNotIn('Run `ws task show', saved.stdout + saved.stderr)
 
+    def test_it_names_the_place_where_the_part_begins(self):
+        self.fill(Risks='The key may expire', Failures='Floats lost a cent'); clean = self.path.read_text(encoding='utf-8'); self.assertLess(clean.index('## Risks'), clean.index('## Failures'))
+        for heading, place in (('## Risks\n', 'under "Risks"'), ('## Customer hiddenname\n', 'under another heading'), ('## Risks\n<private>\n## Own hiddenname\n</private>\n', 'under "Risks"')):
+            with self.subTest(place):
+                self.path.write_text(clean.replace('## Risks\n', heading + '<private>hiddenword\n', 1), encoding='utf-8')
+                for page in self.said():
+                    self.assertIn(f'A private part {place} has no end and hides ', page)
+                    for word in ('hiddenword', 'hiddenname'): self.assertNotIn(word, page)
+
+    def test_every_command_that_saves_says_it(self):
+        core.claim(self.root, 'T-1', 'local'); self.fill(Next_action='Write the export', Blockers='<private>hiddenword')
+        for args in (('remember', 'Use whole cents'), ('check', '--task', 'T-1', '--next', 'Go on', '--', sys.executable, '-c', 'pass'), ('check', '--task', 'T-1', '--', sys.executable, '-c', 'pass'), ('check', '--task', 'T-1', '--', sys.executable, '-c', 'raise SystemExit(1)'),
+                     ('task', 'criteria', 'T-1', 'add', 'The export opens in a sheet'), ('task', 'criteria', 'T-1', 'pass', '1', '--evidence', 'opened it'), ('checkpoint', 'T-1', '--status', 'in_progress', '--next', 'Go on'), ('checkpoint', 'T-1', '--status', 'done')):
+            with self.subTest(args[:5]):
+                said = self.cli(*args); self.assertEqual((said.stdout + said.stderr).count('A private part under "Blockers" has no end and hides '), 1, said.stdout + said.stderr); self.assertNotIn('hiddenword', said.stdout + said.stderr)
+        listed = self.cli('task', 'criteria', 'T-1'); self.assertNotIn('A private part', listed.stdout + listed.stderr)  # that saves nothing
+
     def test_a_private_part_inside_one_section_says_nothing(self):
         for body in ('None yet. <private>hiddenword</private>', '<private>\nhiddenword\n## Own heading\n</private>\nNone yet.'):
             self.fill(Next_action='Write the export', Handoff='Decision: Use cents'); text = self.path.read_text(encoding='utf-8')

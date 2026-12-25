@@ -368,11 +368,12 @@ def left_out(root, task_id, saved, typed=None):
                 if list(map(flat, before)) != list(map(flat, after))]
         cut = f"Saved, but a part was {' and a part was '.join(gone)}." if gone else ''
         alone = f'{cut} Run `ws task show {shlex.quote(task_id)}` to see what is saved.' if cut else ''
-        if not parts: return alone
-        raw = core.task_read(root, task_id)['text']; safe = core.strip_private(raw); record = flat(safe)
+        raw = core.task_read(root, task_id)['text']; reach = core.private_reach(raw, core.task_path(root, task_id))
+        if not parts: return f'{cut} {reach}'.strip() if reach else alone  # a check, a finished task or a criterion
+        safe = core.strip_private(raw); record = flat(safe)
         whole = all(flat(re.sub(r'^\s*[-*]\s+', '', line)).replace('<!--', '&lt;!--') in record for text in saved for line in (text or '').splitlines())
         lead = cut or ('Saved in full.' if whole else 'Saved.')
-        if reach := core.private_reach(raw, core.task_path(root, task_id)): return f'{lead} {reach}'
+        if reach: return f'{lead} {reach}'
         ran = re.findall(r'(?m)^- Check (?:passed|failed) \([^)]*\): (.*?) at \S+ on ', core.section(safe, 'Evidence'))
         state = f'{core.CHECK_INFO} {core._clean_command(ran[-1])} at 0000000, 1 commit and 1 file changed since; not verified now.' if ran else ''
         brief = flat(brief_with_commands(root, core._brief_once(root, task_id, state=state)[0]))

@@ -606,11 +606,11 @@ def _left_open(text):
 
 def private_reach(text, path):
     """A sentence when a private part of a task record goes over a heading of the template: what stands there is hidden too, and nothing
-    else says why. It names only those headings, never a word from inside."""
-    known = (*REQUIRED, 'Findings', 'Do not redo', 'Failures'); heads = lambda piece: [h for h in re.findall(r'(?m)^## (.+?)[ \t]*$', piece) if h in known]
+    else says why. It names only those headings, never a word from inside or from a heading that somebody added."""
+    heads = lambda piece: re.findall(r'(?m)^## (.+?)[ \t]*$', piece)
     for start, end in _private_parts(text):
-        if not (hidden := [f'"{name}"' for name in heads(text[start:end])]): continue
-        above = heads(text[:start]); part = 'A private part' + (f' under "{above[-1]}"' if above else ''); names = ' and '.join(filter(None, (', '.join(hidden[:-1]), hidden[-1])))
+        if not (hidden := [f'"{name}"' for name in heads(text[start:end]) if name in NOTE_SECTIONS]): continue
+        above = heads(strip_private(text[:start]))[-1:]; part = 'A private part' + ''.join(f' under "{name}"' if name in NOTE_SECTIONS else ' under another heading' for name in above); names = ' and '.join(filter(None, (', '.join(hidden[:-1]), hidden[-1])))
         from .start_line import shown
         if end == len(text) and _left_open(text): return f'{part} has no end and hides {names}. Ask the user to close it in {shown(path)}.'  # without the mark itself: copied into the notes it could end a part too early
         return f'{part} also hides {names}. If that is not meant, ask the user to close it before {"those headings" if hidden[1:] else "that heading"}, in {shown(path)}.'
@@ -1790,17 +1790,18 @@ def set_section(text, name, body):
 
 
 def _put_section(text, name, body):
-    """set_section, with two rules for <private>. A part on lines of its own stays: nobody who saves can see it, so only the file is the place
-    to take it out; private words inside a sentence go with the sentence. And a part that begins in the old section and ends in a later one
-    still begins here, else its rest could be read."""
-    old, own, said = section(text, name), [], ' '.join(_open_text(body).split())
+    """set_section, with two rules for <private>. A part that stands alone on its line, also behind the sign of a list, or goes over several
+    lines stays: nobody who saves can see it, so only the file is the place to take it out. Private words inside a sentence go with the
+    sentence. A part without an end in this section stays open, with its words, else what follows could be read."""
+    old, own = section(text, name), []; masked = _private_as_spaces(old).replace('\r', '\n')
+    lines = lambda piece: [line for line in _open_text(piece).split('\n') if line.strip()]; flat = lambda line: ' '.join(line.split())
+    carried = {flat(line) for start, end in _private_parts(body) for line in lines(body[start:end])}  # a Handoff note has kept its decisions
     for start, end in _private_parts(old + '\n'):
-        if end > len(old) or re.search(r'[^\s*-]', old[old.rfind('\n', 0, start) + 1:start] + old[end:].split('\n')[0]): continue
-        left = [line for line in _open_text(old[start:end]).split('\n') if line.strip() and ' '.join(line.split()) not in said]  # a Handoff note has kept its decisions
-        if left: own.append('<private>' + '\n'.join(left) + '</private>')
-    body = '\n'.join([body, *own]).strip('\n')
-    marked = set_section(text, name, body + '\n<private>')
-    return marked if _left_open(old) and not _left_open(body) and not _left_open(marked) else set_section(text, name, body)
+        around = masked[masked.rfind('\n', 0, start) + 1:start] + masked[end:].split('\n')[0]; no_end = end > len(old)
+        if no_end and _left_open(body) or not no_end and '\n' not in old[start:end] and re.search(r'\w', around[_LINE_LEAD_RE.match(around).end():]): continue
+        left = [line for line in lines(old[start:end]) if flat(line) not in carried]
+        if left or no_end: own.append((old[start:end] if left == lines(old[start:end]) else '<private>' + '\n'.join(left) + '</private>' * (not no_end)).rstrip('\n'))
+    return set_section(text, name, '\n'.join([body, *own]).strip('\n'))
 
 
 SPACES_REMOVED_WARNING = 'this text looks like its spaces were removed; check what you pasted'

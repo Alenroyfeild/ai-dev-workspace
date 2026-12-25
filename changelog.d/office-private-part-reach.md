@@ -1,1 +1,1 @@
-Added: When a `<private>` part in a task file has no end, or goes over a heading, the brief, `ws resume` and every save say which sections it hides and in which file to close it. Before, those notes were missing without a word.
+Added: When a `<private>` part in a task file has no end, or goes over a heading, the brief, `ws resume` and every command that saves into that task say which sections it hides and in which file to close it. Before, those notes were missing without a word.

@@ -1438,7 +1438,9 @@ def _main(argv=None):
                 out(read_result([core.shown_task(t, human()) for t in core.task_find(root, a.ref)], 'ws task show <ID> --section "Next action"'))
             elif a.action == 'depend': out(core.task_depend(root, a.id, a.on))
             elif a.action == 'sha': out(core.task_read(root, a.id)['sha'])
-            elif a.action == 'criteria': out(core.task_criteria(root, a.id, a.step, a.value, a.evidence))
+            elif a.action == 'criteria':
+                out(core.task_criteria(root, a.id, a.step, a.value, a.evidence))
+                if a.step != 'list': say_left_out(a.id)
             elif a.action == 'split-log': out(core.task_split_log(root, a.id, a.dry_run, a.worker, a.token))
             elif a.action == 'fix-status': out(core.task_fix_status(root, a.yes))
             elif a.action == 'import':
