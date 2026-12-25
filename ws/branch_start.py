@@ -25,19 +25,24 @@ def _log(repo, *what):
     return [(int(row[1]), row[2]) for row in rows if row][::-1]
 
 
-def _named(rows, branch):
-    """(when the branch of this log got the name `branch`, the name it was made with). A rename takes the log along, so its first line can be older than the name."""
-    names = [(at, m[1], m[2]) for at, note in rows if (m := _NAMED.fullmatch(note))]
-    first = names[0][1] if names else branch
-    return rows[0][0] if first == branch else next((at for at, _, new in names if new == branch), 0), first
+def _names(rows, branch):
+    """([(since when, name)] of the branch with this log, the oldest first; the name it was made with). A rename takes the log along, and what
+    stands before a copy belongs to the branch that was copied."""
+    moves = [(at, m[2], m[1]) for at, note in rows if (m := _NAMED.fullmatch(note))]; made = moves[0][2] if moves else branch
+    copies = [at for at, note in rows if note.startswith('Branch: copied ')]
+    return [(at, name) for at, name in [(rows[0][0], made), *(move[:2] for move in moves)] if not copies or at >= copies[-1]], made
+
+
+def _name_at(names, when):
+    return next((name for at, name in reversed(names) if at < when), '')
 
 
 def begun(repo, branch, saved):
     """(when `branch` got its name; whether it was made as a new branch then). (0, False): Git does not say, it is the server's branch of that name, or the last save (`saved`) came later."""
     rows, name = _log(repo, f'refs/heads/{branch}'), branch
     if not rows: return 0, False
-    at, first = _named(rows, branch)
-    if saved > at: return 0, False
+    names, first = _names(rows, branch); at = next((at for at, name in reversed(names) if name == branch), 0)
+    if not at or _name_at(names, saved) == branch: return 0, False
     made, note = rows[0]
     created = _CREATED.fullmatch(note)
     if not created: return (at, False) if not note else (0, False)  # a tool that says nothing; fetched, a first commit, a clone or the rest of an expired log
@@ -52,11 +57,11 @@ def begun(repo, branch, saved):
 
 
 def made_again(repo, branch, meta):
-    """Whether another branch has this name since and the task was saved after that."""
+    """Whether another branch has this name now and had it when the task was saved."""
     saved = core._last_save(meta, ('remembered_at', 'checkpoint_at'))
     try: rows = _log(repo, f'refs/heads/{branch}')
     except (OSError, ValueError, subprocess.SubprocessError): return False  # no branch of this name
-    return bool(rows and saved) and saved.timestamp() > _named(rows, branch)[0]
+    return bool(rows and saved) and _name_at(_names(rows, branch)[0], saved.timestamp()) == branch
 
 
 def _was_on(root, task_id, repo, branch, saved, before):

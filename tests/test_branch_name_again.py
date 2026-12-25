@@ -265,6 +265,18 @@ class BranchNameAgainTests(unittest.TestCase):
         self.git('switch', '-q', 'fix-old'); self.assertEqual(self.current(), first); said = core.brief(self.root); self.assertIn(OLD, said); self.assertNotIn('Its earlier notes are in', said)
         self.git('switch', '-q', 'fix'); self.assertEqual(self.current(), second); self.assertIn('Second try', core.brief(self.root))
 
+    def test_a_name_that_was_given_away_and_comes_back_brings_its_own_notes(self):
+        for name, away in (('swapped', '-m'), ('copied', '-c')):  # a second try under the old name, or the work goes on beside a backup; then the first one takes its name back
+            with self.subTest(name):
+                old, bad = f'{name}-old', f'{name}-bad'
+                first = self.notes(name); self.git('branch', away, name, old); self.git('switch', '-q', old)
+                if away == '-m': self.assertEqual(self.current(), first); self.git('switch', '-q', self.main); self.git('switch', '-qc', name)
+                else: self.git('switch', '-q', name)
+                self.ws('remember', 'Second try'); second = self.current(); self.assertEqual(first != second, away == '-m')
+                self.git('branch', '-m', name, bad); self.git('branch', '-m', old, name)
+                self.git('switch', '-q', bad); self.assertEqual(self.current(), second); said = core.brief(self.root); self.assertIn('Second try', said); self.assertNotIn('Its earlier notes are in', said)
+                if away == '-m': self.git('switch', '-q', name); self.assertEqual(self.current(), first); self.assertIn(OLD, core.brief(self.root))
+
     def test_notes_saved_on_the_new_branch_do_not_follow_the_renamed_one(self):
         task = self.notes(); self.git('branch', '-m', 'fix', 'fix-old'); self.git('switch', '-q', self.main)
         self.git('switch', '-qc', 'fix'); self.ws('remember', 'Second try'); self.ws('checkpoint', '--status', 'in_progress', '--next', 'Drill the holes')
