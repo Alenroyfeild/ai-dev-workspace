@@ -1925,8 +1925,8 @@ def _idle_days(meta):
     return int(seconds // 86400) if seconds >= 86400 else 0
 
 
-def task_list(root, metas=None):
-    """Summaries of all tasks; `metas`, when given, receives each record's frontmatter so callers need not reread it."""
+def task_list(root, metas=None, saves=None):
+    """Summaries of all tasks; optional metas and saves receive frontmatter and meaningful save times."""
     out = []
     directory = inside(vault(root) / 'Tasks', [root])
     for path in sorted(directory.glob('*.md')):
@@ -1939,6 +1939,10 @@ def task_list(root, metas=None):
         if not ID_RE.fullmatch(tid) or not ID_RE.fullmatch(meta.get('id', tid)): continue  # a stray or hand-edited file must not break every brief
         text = strip_private(text); title = re.search(r'^# (.+)$', text, re.M)  # these rows are printed, also by `ws needs-you` and `find_task`
         if metas is not None and meta.get('id', tid) == tid: metas[tid] = meta
+        if saves is not None:
+            automatic = section(text, 'Next action').strip() == BRANCH_NEXT and meta.get('checkpoint_count') == '1'
+            stamp = _last_save(meta, ('remembered_at',) if automatic else ('remembered_at', 'checkpoint_at'))
+            saves[tid] = stamp.astimezone(datetime.timezone.utc).isoformat() if stamp else None
         out.append({'id': tid, 'title': title.group(1) if title else path.stem,
                     'status': 'conflicted' if bad else meta.get('status', 'unknown'),
                     'claimed_by': '' if bad else meta.get('claimed_by', ''),
@@ -1948,6 +1952,22 @@ def task_list(root, metas=None):
                     **({'format_warning': newer_format_message(f'Task {tid}', task_format(meta)) + ' Shown read-only.'}
                        if task_format(meta) > TASK_FORMAT else {})})
     return out
+
+
+def unfinished_tasks(root, order='oldest'):
+    """Rows, omitted unfinished count, unknown status count. Conflicts come first, unknown dates last."""
+    saves = {}
+    all_tasks = task_list(root, saves=saves)
+    tasks = [t for t in all_tasks if t['status'] in STATUSES and t['status'] != 'done']
+    conflicts = [t for t in all_tasks if t['status'] == 'conflicted']
+    unknown = sum(t['status'] not in STATUSES and t['status'] != 'conflicted' for t in all_tasks)
+    # task_list is ordered by ID. Stable sort preserves that tie-breaker even for newest first.
+    dated = sorted((t for t in tasks if saves[t['id']]), key=lambda t: saves[t['id']], reverse=order == 'newest')
+    undated = [t for t in tasks if not saves[t['id']]]
+    rows = [{'id': t['id'], 'branch': '', 'status': 'conflicted', 'last_saved': None, 'next': ''} for t in conflicts]
+    rows += [{'id': t['id'], 'branch': t['branch'], 'status': t['status'],
+              'last_saved': saves[t['id']], 'next': t['next']} for t in dated + undated]
+    return [shown_tree(row, limit=200) for row in rows[:20]], max(0, len(rows) - 20), unknown
 
 
 def _deps(meta):

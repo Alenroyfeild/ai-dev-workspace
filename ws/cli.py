@@ -649,7 +649,9 @@ def _main(argv=None):
                             '  ws checkpoint RETRY-1 --status in_progress --next "<exact next step>"')
     s.add_argument('id', help='short ID such as JIRA-123 or fix-login'); s.add_argument('title')
     s.add_argument('--objective', default='', help='one-line goal'); s.add_argument('--branch', default='', help='Git branch the task belongs to'); s.add_argument('--repo', default='', help='repo path the task belongs to')
-    t.add_parser('list', help='list tasks with status, claim and next action')
+    s = t.add_parser('list', help='list tasks with status, claim and next action')
+    s.add_argument('--unfinished', action='store_true', help='show up to 20 unfinished tasks, oldest saved first')
+    s.add_argument('--sort', choices=('oldest', 'newest'), help='order by last recorded save (with --unfinished)')
     s = t.add_parser('next', help='select and claim the next eligible task',
                      description='Select and claim under the workspace lock. Claims do not expire automatically. '
                      'After confirming an owner has stopped, recover with ws release ID --worker OWNER --token OBSERVED_TOKEN; '
@@ -1373,7 +1375,24 @@ def _main(argv=None):
                     summary = readable({key: value for key, value in result.items() if key != 'next'})
                     out(summary + '\nnext:\n' + '\n'.join('  ' + command for command in result['next']))
                 else: out(result)
-            elif a.action == 'list': out([core.shown_task(t, human()) for t in core.task_list(root)])
+            elif a.action == 'list':
+                if a.sort and not a.unfinished: raise core.WsError('--sort requires --unfinished.')
+                if a.unfinished:
+                    rows, omitted, unknown = core.unfinished_tasks(root, a.sort or 'oldest')
+                    notices = []
+                    if omitted: notices.append(f"+{omitted} more unfinished task{'s' if omitted != 1 else ''}")
+                    if unknown: notices.append(f"{unknown} task{'s' if unknown != 1 else ''} with unknown status")
+                    notice = '; '.join(notices) + ': ws task list' if notices else ''
+                    if human():
+                        def flat(value): return ' '.join(value.split())
+                        out('\n'.join(f"{r['id']} | {r['status']} | branch: {flat(r['branch']) or 'none'} | "
+                                      f"last saved: {r['last_saved'] or 'not recorded'} | next: {flat(r['next']) or 'not recorded'}"
+                                      for r in rows) or ('No known unfinished tasks.' if unknown else 'No unfinished tasks.'))
+                        if notice: out(notice)
+                    else:
+                        out(rows)
+                        if notice: print(notice, file=sys.stderr)
+                else: out([core.shown_task(t, human()) for t in core.task_list(root)])
             elif a.action == 'next':
                 worker = a.worker or os.environ.get('USER') or os.environ.get('USERNAME')
                 if not worker: raise core.WsError('No user name is set. To select the next task, run `ws task next --worker local`.')
