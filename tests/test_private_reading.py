@@ -142,6 +142,28 @@ class PrivateReadingTests(Base):
             with self.subTest(name): self.assertClean(json.dumps(self.ask('tools/call', {'name': name, 'arguments': {'id': 'T-1'}})), 'The copy runs on', 'db/x now')
         self.assertIn('hiddenword', self.path.read_text(encoding='utf-8'))
 
+    def test_a_private_next_step_is_told_the_same_way_on_every_page(self):
+        for name, sections in {'the whole step': {'Next_action': '<private>ask hiddenclient</private>'}, 'a part without its end above it': {'Next_action': 'Ask hiddenclient', 'Blockers': '<private>hiddenword'}}.items():
+            with self.subTest(name):
+                self.fill(**sections); brief, *pages = self.said()
+                for page in (brief, *pages): self.assertClean(page, 'Next action: Saved text hidden by private markers.'); self.assertNotIn('Not saved yet', page); self.assertNotIn('no next action saved yet', page)
+                for page in pages: self.assertIn('Checkpoint: exact command unavailable; review the saved next action first.', page)
+
+    def test_a_section_with_only_private_text_is_not_called_none(self):
+        hidden = 'Saved text hidden by private markers.'; must = 'hiddenclient must sign'
+        ways = {'Blockers': {f'<private>{must}</private>': hidden, f'- <private>{must}</private>\n- <private>hiddenword</private>': hidden, f'None yet. <private>{must}</private>': hidden, 'None yet.': 'None yet.', '': 'None', 'The key is missing <private>hiddenword</private>': 'The key is missing'},
+                'Handoff': {'<private>\nDecision: pay hiddenword\n</private>': hidden, '- <private>hiddenreason</private>': hidden, '': 'None', 'Decision: Use cents <private>for hiddenclient</private>': 'Decision: Use cents'},
+                'Evidence': {'<private>hiddenclient saw it</private>': hidden, '': 'None', 'The export ran <private>for hiddenclient</private>': 'The export ran'}}
+        for name, bodies in ways.items():
+            for body, said in bodies.items():
+                with self.subTest(name, body=body):
+                    self.fill(**{name: body})
+                    for page in self.said()[1:]: self.assertClean(page, f'\n{name}: {said}\n')
+        for handoff, said in (('Decision: Use cents', hidden), ('', 'None')):  # a part without its end hides what stands below it, and nothing where nothing stands
+            with self.subTest('a part without its end', handoff=handoff):
+                self.fill(Blockers='<private>hiddenword', Handoff=handoff)
+                for page in self.said()[1:]: self.assertClean(page, f'\nBlockers: {hidden}\n', f'\nHandoff: {said}\n')
+
     def test_the_list_of_criteria_leaves_them_out_and_keeps_the_numbers(self):
         self.fill(Acceptance_criteria='- [ ] It runs\n<private>\nlate\u2028now\u2028soon\n- [ ] ask hiddenclient\n</private>\n- [x] Export <private>hiddenword</private> weekly')
         told = json.loads(self.cli('task', 'criteria', 'T-1').stdout); self.assertClean(json.dumps(told), 'It runs', 'weekly'); self.assertEqual([item['text'] for item in told['criteria']], ['It runs', '(private)', 'Export   weekly']); self.assertEqual((told['met'], told['total']), (1, 3))

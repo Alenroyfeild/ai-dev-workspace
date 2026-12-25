@@ -76,6 +76,17 @@ def _saved_action(action, meta):
             and (count > 0 or action != core.section(template, 'Next action')))
 
 
+HIDDEN = 'Saved text hidden by private markers.'  # as the brief says it
+
+
+def _private_only(raw, safe, name):
+    """Whether a section of the record holds text of which nothing can be read: `raw` has it, `safe`, without the private parts, does not.
+    The words of the template, the sign of a list and what `ws check` noted under Failures are no text."""
+    template = core.section((core.KIT / 'template/vault/Templates/Task.md').read_text(encoding='utf-8'), name)
+    text = lambda value: value != template and core._list_items(core.rejected_only(value, name))
+    return bool(text(core.section(raw, name)) and not text(core.section(safe, name)))
+
+
 OFFER_NEXT = ('ready', 'in_progress')  # a done, review or blocked task is not asked for a next action
 
 
@@ -256,22 +267,25 @@ def build(root, task_id=None, *, notices=None, mcp=False, state=None):
     team = _team_context(root, safe_title, action, handoff)
     rejected, rejected_less, rejected_short = _rejected(safe, task['id'], mcp)
     where = 'read_task tool, section Handoff' if mcp else f'ws task show {task["id"]} --section Handoff'
+    private = [name for name in ('Blockers', 'Handoff', 'Evidence') if _private_only(raw, safe, name)]
+    told = lambda name, text: HIDDEN if name in private else text or 'None'
     def handoff_line(room):
         own, said = core._drop_captured(handoff).strip(), '\n'.join(block for _, block in core._CAPTURED_RE.findall(handoff))
         shown = _latest(handoff, room)
         if said and own and shown.startswith('… '):  # not all of it: first what somebody saved, then what was only said in sessions
             shown = _latest(own, room); rest = room - len(shown) - 2
             if rest > 60: shown += '; ' + _latest(said, rest)
-        return f'Handoff: {"[includes unverified capture] " if "<!-- ws:captured:" in handoff else ""}{shown or "None"}{_left_out(handoff, shown, where)}'
-    unsaved = 'Saved text hidden by private markers.' if not action and _saved_action(original_action, meta) else 'Not saved yet'
+        return f'Handoff: {"[includes unverified capture] " if "<!-- ws:captured:" in handoff else ""}{told("Handoff", shown)}{_left_out(handoff, shown, where)}'
+    hidden_action = not action and _saved_action(original_action, meta)
+    unsaved = HIDDEN if hidden_action else 'Not saved yet'
     next_line = lambda room: f'Next action: {_clean(action, room) if saved_action else unsaved}'
-    blockers_line = lambda room: f'Blockers: {_clean(core.section(safe, "Blockers"), room) or "None"}'
+    blockers_line = lambda room: f'Blockers: {told("Blockers", _clean(core.section(safe, "Blockers"), room))}'
     def evidence_line(room):
         """The newest entries, and where the others are. The fingerprint of the tested files tells a reader nothing."""
         said = '\n'.join(core._display_check_evidence(line) for line in evidence.splitlines())
         newest = next((l for l in reversed(said.splitlines()) if l.strip()), '')
         shown = _latest(said, room) if len(_clean(newest, 10 ** 6)) <= room - 2 else _clean(newest, room)  # a long one from its start: there it says passed or failed
-        if len(shown.removeprefix('… ')) >= len(_clean(said, 10 ** 6)): return f'Evidence: {shown or "None"}'
+        if len(shown.removeprefix('… ')) >= len(_clean(said, 10 ** 6)): return f'Evidence: {told("Evidence", shown)}'
         return f'Evidence: {shown}' + (' (all: read_task tool, section Evidence)' if mcp else f' (all: ws task show {task["id"]} --section Evidence)')
     from . import closed_followup
     closed = closed_followup.recent(root, ignore_task=task['id']) if closed_followup.empty_branch(root, task, include_start=True) else None
@@ -300,7 +314,7 @@ def build(root, task_id=None, *, notices=None, mcp=False, state=None):
     if not eligible:
         lines.append('Checkpoint: unavailable until the task conflict or claim is resolved.')
     elif meta.get('status') == 'done': pass  # a done task needs no in_progress command; the done line stands alone
-    elif not saved_action and (len(commands) < 2 or meta.get('status') in OFFER_NEXT and not _saved_action(original_action, meta)):
+    elif not saved_action and not hidden_action and (len(commands) < 2 or meta.get('status') in OFFER_NEXT and not _saved_action(original_action, meta)):
         save_status = 'blocked' if status == 'blocked' else 'in_progress'
         lines.append(f'Checkpoint: no next action saved yet; checkpoint status {save_status} with the real next step before stopping.')
     elif len(commands) < 2:
