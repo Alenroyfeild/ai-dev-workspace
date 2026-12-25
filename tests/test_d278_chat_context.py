@@ -25,11 +25,11 @@ class ChatContextTests(Base):
         self.assertEqual(core.task_path(self.root, 'T-1').read_bytes(), before)
         return text
 
-    def test_only_chat_and_no_check_are_named(self):
+    def test_only_chat_is_named_without_extra_check_line(self):
         self.capture()
         text = self.brief()
         self.assertIn('Chat context only (unverified)', text)
-        self.assertIn('No check result recorded.', text)
+        self.assertNotIn('No check result recorded.', text)
         self.assertNotIn('See the task Handoff for captured constraint details.', text)
         self.assertIn('write totals test', text)
 
@@ -38,7 +38,7 @@ class ChatContextTests(Base):
         text = self.brief()
         self.assertIn('refunds use integer cents', text)
         self.assertIn('Chat context only (unverified)', text)
-        self.assertIn('No check result recorded.', text)
+        self.assertNotIn('No check result recorded.', text)
 
     def test_explicit_next_decision_and_evidence_do_not_say_chat_only(self):
         self.capture()
@@ -49,9 +49,9 @@ class ChatContextTests(Base):
         for fact in ('Write totals test.', 'Reviewed three invoices.', 'Keep integer cents.'):
             self.assertIn(fact, text)
         self.assertNotIn('Chat context only (unverified)', text)
-        self.assertIn('No check result recorded.', text)
+        self.assertNotIn('No check result recorded.', text)
 
-    def test_real_recorded_failure_prevents_no_check_line(self):
+    def test_real_recorded_failure_remains_visible_and_not_chat_only(self):
         self.capture()
         path = core.task_path(self.root, 'T-1')
         path.write_text(core.set_section(path.read_text(), 'Evidence',
@@ -66,7 +66,7 @@ class ChatContextTests(Base):
             self.capture(f'We decided: line {n} uses integer cents.', n=n)
         text = self.brief()
         self.assertIn('Chat context only (unverified)', text)
-        self.assertIn('No check result recorded.', text)
+        self.assertNotIn('No check result recorded.', text)
         self.assertIn('line 5 uses integer cents', text)
         self.assertIn('From chat (unverified)', text)
 

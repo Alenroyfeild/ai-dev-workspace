@@ -5873,11 +5873,9 @@ def _brief_once(root, task_id=None, hint=False, state=None):
         chat_only = not (explicit or saved_next or hidden_next or (blockers and blockers != template_blockers)
                          or any(sections[name].strip() for name in ('Evidence', 'Do not redo', 'Failures', 'Imported memory'))
                          or native_lines or any(line.startswith('From branch ') for line in text.splitlines()))
-        no_check = not fresh and not still and not any(runs)
-        for line in (('Chat context only (unverified)' if chat_only else ''),
-                     ('No check result recorded.' if no_check else '')):
-            if line and len(f'{text} {line}'.split()) <= most - 1 and len(text) + len(line) + 1 < answers.LIMIT:
-                text += '\n' + line
+        line = 'Chat context only (unverified)'
+        if chat_only and len(f'{text} {line}'.split()) <= most - 1 and len(text) + len(line) + 1 < answers.LIMIT:
+            text += '\n' + line
     return text, summary
 
 
