@@ -356,8 +356,8 @@ def _with_line(evidence, line, since=None):
     stays: after many failures in a row it is still what the files are compared with. So does the last run of a command that has
     not passed since. Every other line stays as written. A pass goes before a failure that is not in `since`, the lines from
     when it started: it tested the files as they were then, so it does not answer for that failure."""
-    lines = evidence.splitlines()
-    at = next((n for n, i in enumerate(lines) if i.startswith(FAIL_LINE) and i not in since), len(lines)) if since is not None and line.startswith(CHECK_LINE) else len(lines)
+    lines = core._pieces(evidence.replace('\r\n', '\n'), close=False); last = len(lines) - core._left_open(evidence)  # below a private part without its end it would be hidden too
+    at = next((n for n, i in enumerate(lines) if i.startswith(FAIL_LINE) and i not in since), last) if since is not None and line.startswith(CHECK_LINE) else last
     lines.insert(at, line)
     ours = [n for n, i in enumerate(lines) if i.startswith((CHECK_LINE, FAIL_LINE))]
     passed = [n for n in ours if lines[n].startswith(CHECK_LINE)][-1:]

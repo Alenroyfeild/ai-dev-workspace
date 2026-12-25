@@ -546,13 +546,23 @@ def _inside_private(text):
     return inside
 
 
-def _pieces(text):
+def _left_open(text):
+    """Whether a private part of the text has no end."""
+    return any(end > len(text) for _, end in _private_parts(text + '\n'))
+
+
+def _open_text(text):
+    """The text with the words inside <private>, without the tags."""
+    return re.sub(r'(?i)</?\s*private\b[^>]*>', '', text).strip('\n')
+
+
+def _pieces(text, close=True):
     """The lines of a text; the lines that one private part spans stay together, and a part without its end gets one."""
     parts, inside, pieces = _private_parts(text), _inside_private(text), []
     for n, line in enumerate(text.split('\n')):
         if n in inside: pieces[-1] += '\n' + line
         else: pieces.append(line)
-    if parts and _private_parts(text + '\n')[-1][1] > len(text): pieces[-1] += '\n' + '</private>' * sum(1 if not tag[1] else -1 for tag in PRIVATE_TAG_RE.finditer(text[parts[-1][0]:]))
+    if close and _left_open(text): pieces[-1] += '\n' + '</private>' * sum(1 if not tag[1] else -1 for tag in PRIVATE_TAG_RE.finditer(text[parts[-1][0]:]))
     return pieces
 
 
@@ -561,6 +571,13 @@ def plain_text(text, keep_capture=False):
     Section notes keep capture markers: a read-edit-save of a Handoff must not turn unverified captures into plain text."""
     text = redact(strip_private(text))
     return re.sub(r'<!--(?!\s*/?ws:captured)', '&lt;!--', text) if keep_capture else text.replace('<!--', '&lt;!--')
+
+
+def _plain_beside_private(text):
+    """plain_text for what stands outside <private>; a private part of the record stays as somebody wrote it."""
+    done, at = '', 0
+    for start, end in _private_parts(text): done += plain_text(text[at:start], keep_capture=True) + text[start:end]; at = end
+    return done + plain_text(text[at:], keep_capture=True)
 
 
 def redacted_line(value, field):
@@ -2414,9 +2431,30 @@ def _replaced_next(before, after):
 
 def with_checks(body, evidence):
     """The results of `ws check` that stand in Evidence, then the new text: an open failure outlives what somebody writes about it, and
-    the brief, which shows the last lines, shows that text."""
-    checks = [line for line in evidence.splitlines() if _CHECK_EVIDENCE_RE.match(line.strip())]
+    the brief, which shows the last lines, shows that text. A check inside <private> stays there."""
+    checks = [piece for piece in _pieces(evidence.replace('\r\n', '\n')) if any(_CHECK_EVIDENCE_RE.match(line.strip()) for line in _open_text(piece).split('\n'))]
     return '\n'.join(checks + [line for line in body.strip().splitlines() if line not in checks]) if checks else body
+
+
+def _with_dead_ends(saved, note, name):
+    """Failures or Do not redo after a note: the earlier entries that it does not repeat, then the note. An entry with private words stays
+    as somebody wrote it; the note never had them. What follows a private part without its end is hidden too, so that one stays last."""
+    template = section((KIT / 'template/vault/Templates/Task.md').read_text(encoding='utf-8'), name)
+    present = {i.lower() for i in _list_items(_drop_captured(strip_private(note)))}
+    saved, entries, kept, last = _drop_captured(saved.replace('\r\n', '\n')), [], [], []
+    public = strip_private(saved).strip(); empty = public == template or public.lower().rstrip('.') in ('none', 'none yet')
+    for piece in filter(str.strip, _pieces(saved, close=False)):
+        if entries and _open_text(piece).startswith((' ', '\t')): entries[-1] += '\n' + piece
+        else: entries.append(piece)
+    new = _dead_end_bullets(note).split('\n')
+    for entry in entries:
+        items = _list_items(strip_private(entry)); words = ' '.join(items).lower().split()
+        if not PRIVATE_TAG_RE.search(entry): kept += ['- ' + i for i in items if not empty and i.lower() not in present]
+        elif entry is entries[-1] and _left_open(saved): last = [entry]
+        elif at := next((n for n, line in enumerate(new, 1) if words and line[2:].lower().split() == words), 0): new[at - 1] = entry
+        else: kept.append(entry)
+    if (kept or last) and '\n'.join(new).lower().rstrip('.') in ('none', 'none yet'): new = []
+    return '\n'.join([*kept, *new, *last]).strip()
 
 
 def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=None, token=None, notes=None, *, own_lines='', notes_only=False):
@@ -2462,21 +2500,13 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
             if name not in NOTE_SECTIONS:
                 raise WsError(f'Unknown section {name}; use one of the valid note sections as a key in notes (CLI: --note "<section>=text"). Valid note sections: {", ".join(NOTE_SECTIONS)}.')
             if name in ('Do not redo', 'Failures'):
-                # Dead ends only accumulate: earlier ones the new text does not repeat are kept (edit the file to drop one).
-                present = {i.lower() for i in _list_items(_drop_captured(strip_private(body)))}
-                old = _drop_captured(strip_private(section(text, name)))
-                kept = []
-                if old.strip() != section((KIT / 'template/vault/Templates/Task.md').read_text(encoding='utf-8'), name) and old.strip().lower().rstrip('.') not in ('none', 'none yet'):
-                    kept = [i for i in _list_items(old) if i.lower() not in present]
-                new = _dead_end_bullets(body)
-                if kept and new.lower().rstrip('.') in ('none', 'none yet'): new = ''
-                body = '\n'.join(['- ' + i for i in kept] + [new]).strip()
+                body = _with_dead_ends(section(text, name), body, name)  # they only accumulate (edit the file to drop one)
             if name == 'Evidence' and not own_lines: body = with_checks(plain_text(body), section(text, name))  # `ws check` has done that itself
             if name == 'Handoff':
                 warn_if_spaces_look_removed(body)
                 # Decisions saved with `ws remember` outlive Handoff rewrites; editing the file is how to drop one.
                 body = _handoff_note(section(text, name), body)
-            else: body = plain_text(body, keep_capture=True)
+            else: body = _plain_beside_private(body) if name in ('Do not redo', 'Failures', 'Evidence') else plain_text(body, keep_capture=True)
             text = set_section(text, name, body)
         atomic_write(path, text)
         if not notes_only:
@@ -2651,9 +2681,8 @@ def _handoff_note(saved, note):
     """The Handoff after a note: the note, below the decisions with their indented lines and reasons, above what was imported and what a
     person said in sessions. What the note brings itself stands there once; a decision that it only repeats keeps its other lines.
     A private part stays private, and the reader of the note never had it: a decision in it stays, whatever the note says."""
-    def open_text(piece): return re.sub(r'(?i)</?\s*private\b[^>]*>', '', piece).strip('\n')
     def key(line): line = ' '.join(strip_private(line).split()); return 'Decision: ' + _ITEM_RE.sub('', line, count=1).strip() if _ITEM_RE.match(line) else line
-    def below(line): return open_text(line).startswith((' ', '\t', 'Reason:'))
+    def below(line): return _open_text(line).startswith((' ', '\t', 'Reason:'))
     parts = _private_parts(saved)
     def within(at): return any(start < at < end for start, end in parts)
     def gap(block): return '' if within(block.start()) == within(block.end()) else '</private>' if within(block.start()) else '<private>'
@@ -2661,14 +2690,14 @@ def _handoff_note(saved, note):
     blocks = {block[0]: '<private>\n' * within(block.start()) + block[0] + '\n</private>' * within(block.end()) for block in _BLOCK_RE.finditer(saved)}  # with the ends of a private part around it
     for block in blocks: note = note.replace(plain_text(block, keep_capture=True), block)  # sent back as it was read
     for line in filter(str.strip, _pieces(_BLOCK_RE.sub(gap, saved).replace('\r\n', '\n'))):
-        if any(_ITEM_RE.match(l) or l.startswith('Replaced ') for l in open_text(line).split('\n')): entries.append([line])
+        if any(_ITEM_RE.match(l) or l.startswith('Replaced ') for l in _open_text(line).split('\n')): entries.append([line])
         elif not below(line): entries.append([])  # a note: the new one takes its place
         elif entries and entries[-1]: entries[-1].append(line)
     lines = note.split('\n'); outside = _BLOCK_RE.sub(lambda block: '\n' * block[0].count('\n'), note).split('\n')  # the same lines without the blocks
     for first, *rest in filter(None, entries):
         at = next((n for n, line in enumerate(outside, 1) if key(line) == key(first)), 0) if key(first) else 0
         if not at: kept += [first, *rest]; continue
-        if open_text(first) != first: lines[at - 1] = first  # with its private words
+        if _open_text(first) != first: lines[at - 1] = first  # with its private words
         own = list(itertools.takewhile(below, outside[at:])); cut = next((n for n, line in enumerate(rest) if line.startswith('Reason:')), len(rest))
         reason = [] if any(line.startswith('Reason:') for line in own) else rest[cut:]; indented = [] if own and not own[0].startswith('Reason:') else rest[:cut]
         for text in (lines, outside): text[at:at + len(own)] = [*indented, *text[at:at + len(own)], *reason]

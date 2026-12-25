@@ -9,6 +9,9 @@ from ws import core, resume
 
 
 EARLIER, LATER = '2026-01-05T10:00:00.123Z', '2099-01-05T10:00:00.123Z'
+SAVES = {'dead end': ('checkpoint', 'T-1', '--status', 'in_progress', '--next', 'Go on.', '--note', 'Do not redo=Cron is late'),
+         'failure': ('checkpoint', 'T-1', '--status', 'in_progress', '--next', 'Go on.', '--note', 'Failures=Cron is late'),
+         'pass': ('check', '--task', 'T-1', '--next', 'Go on.', '--', 'git', '--version'), 'fail': ('check', '--task', 'T-1', '--next', 'Go on.', '--', 'git', 'no-such-command')}
 
 
 class SavingKeepsAllTests(Base):
@@ -242,6 +245,58 @@ class SavingKeepsAllTests(Base):
 
     def test_none_and_then_a_text_is_the_text(self):
         self.ws('checkpoint', 'T-1', '--status', 'in_progress', '--next', 'Go on.', '--note', 'Do not redo=None', '--note', 'Do not redo=Redis was too slow'); self.assertEqual(self.section('Do not redo'), '- Redis was too slow')
+
+    # ---- what somebody wrote into <private> by hand
+    def fill(self, **sections):
+        path = core.existing_task_path(self.root, 'T-1'); text = path.read_text(encoding='utf-8')
+        for name, body in sections.items(): text = core.set_section(text, name.replace('_', ' '), body)
+        path.write_bytes(text.encode('utf-8'))
+
+    def save(self, name):
+        """One of SAVES, twice; nothing private in what it says or in a page."""
+        for _ in range(2):
+            done = run_ws('--workspace-root', self.root, *SAVES[name], cwd=self.root); self.assertEqual(done.returncode != 0, name == 'fail', done.stderr)
+            for text in (done.stdout, done.stderr, *self.pages()): self.assertNotIn('hush', text)
+
+    def test_a_save_keeps_the_private_entries_of_the_record(self):
+        private = ['- <private>hush one</private>', '- Kafka <private>for hush two</private> lost messages', '- Redis was slow\n  <private>\n  hush three\n  </private>\n  with many keys', '<private>\n- hush four\n\n- hush five\n</private>']
+        body = '\n'.join(['- plain one', *private, '- plain two'])
+        for name, sections in (('dead end', ('Do not redo',)), ('failure', ('Failures',)), ('pass', ('Evidence',)), ('fail', ('Evidence', 'Failures'))):
+            with self.subTest(name):
+                self.tearDown(); self.setUp(); self.fill(Do_not_redo=body, Failures=body, Evidence=body); self.save(name)
+                for section in ('Do not redo', 'Failures', 'Evidence'):
+                    now = self.section(section); self.assertEqual([now.count(part) for part in ['- plain one', *private, '- plain two']], [1] * 6, now)
+                    self.assertEqual(now == body, section not in sections, now); self.assertEqual(now.count('<private>'), 4)
+
+    def test_an_entry_that_the_note_repeats_stays_once_with_its_private_words(self):
+        self.fill(Do_not_redo='- Cron is late <private>says hush</private>\n- Kafka'); self.save('dead end')
+        self.assertEqual(self.section('Do not redo'), '- Kafka\n- Cron is late <private>says hush</private>')
+
+    def test_a_note_brings_no_private_words_and_keeps_the_marks_of_a_session(self):
+        block = '<!-- ws:captured:0123456789abcdef -->\n### Captured 2026-01-05 (unverified transcript)\nseen\n<!-- /ws:captured -->'
+        for name in ('Do not redo', 'Failures', 'Evidence', 'Findings', 'Blockers', 'Handoff'):
+            for own in ('- mine', '- <private>hush</private>'):
+                with self.subTest(name, own=own):
+                    self.tearDown(); self.setUp(); self.fill(**{name.replace(' ', '_'): own})
+                    core.checkpoint(self.root, 'T-1', 'in_progress', 'Go on.', notes={name: f'- new <private>secret word</private> one <!-- x -->\n{block}'}); now = self.section(name)
+                    self.assertNotIn('secret word', now); self.assertIn('&lt;!-- x', now); self.assertEqual('<!-- ws:captured:0' in now, name != 'Evidence', now)
+
+    def test_private_words_beside_none_yet_stay(self):
+        self.fill(Do_not_redo='None yet.\n<private>hush</private>'); self.save('dead end'); self.assertEqual(self.section('Do not redo'), '<private>hush</private>\n- Cron is late')
+
+    def test_a_private_part_without_its_end_stays_below_what_is_saved(self):
+        for name, sections in (('dead end', ('Do not redo',)), ('pass', ('Evidence',)), ('fail', ('Evidence', 'Failures'))):
+            with self.subTest(name):
+                self.tearDown(); self.setUp(); self.fill(**{section.replace(' ', '_'): '- plain one\n- hidden from <private> here\n- hush' for section in sections}); self.save(name)
+                for section in sections:
+                    now = self.section(section); self.assertTrue(now.endswith('- hidden from <private> here\n- hush'), now); self.assertIn('Cron is late' if name == 'dead end' else 'git', core.strip_private(now)); self.assertIn('- plain one', now)
+
+    def test_a_private_check_stays_private_when_evidence_is_written_anew(self):
+        failed = '- Check failed (exit 1): hush test at 1234567 on 2026-01-05T10:00:00Z'
+        for command in (('checkpoint', 'T-1', '--status', 'in_progress', '--next', 'Go on.', '--note', 'Evidence=Seen by hand'), ('check', '--task', 'T-1', '--next', 'Go on.', '--note', 'Evidence=Seen by hand', '--', 'git', '--version')):
+            for body in (f'<private>\n{failed}\n</private>', f'- <private>older</private>\n{failed.replace("hush test", "<private>hush test</private>")}'):
+                with self.subTest(command[0], body=body):
+                    self.tearDown(); self.setUp(); self.fill(Evidence=body); self.ws(*command); now = self.section('Evidence'); self.assertIn('Seen by hand', now); self.assertNotIn('hush', core.strip_private(now)); self.assertIn('hush test', now)
 
     # ---- what the hooks take from a session
     def test_a_message_with_a_private_line_is_not_kept(self):

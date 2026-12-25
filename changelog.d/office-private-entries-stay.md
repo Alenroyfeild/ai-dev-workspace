@@ -1,0 +1,1 @@
+Fixed: A note under "Do not redo" or "Failures", and every `ws check`, keep what you wrote between `<private>` and `</private>` in these sections and in "Evidence". Before, such a save removed it from the file. A `<private>` without its end in "Evidence" no longer swallows the results of later checks.
