@@ -84,6 +84,8 @@ Sources: [Claude local memory](https://code.claude.com/docs/en/memory),
 ## Another project in the same folder
 
 After you rename or move a project, run `ws start` in its new place to connect its notes again.
+Did it get a new `.git` too? Then run `ws start --workspace <folder of the old notes>` in a
+terminal. `ws` shows what these notes are and asks whether it is the same project.
 
 Notes stay when you delete or rename a project. If you then set up another project in the
 same folder, `ws start` finds them. When they name commits and none of those is in your

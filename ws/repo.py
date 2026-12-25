@@ -238,15 +238,16 @@ def open_to_git(root):
     return [str(p) for p in core.read_roots(root)[1:] if (p / LINK).is_file() and core._git_at(p, 'rev-parse', '--show-prefix') == [''] and _lines_missing(p)]  # [''] = the top of a repository
 
 
-def hide_again(repo, root, state, yes, dry_run):
-    """Put the block back when `.git` was replaced or lies elsewhere; one that somebody changed stays as it is. False: the answer was no."""
+def hide_again(repo, root, state, yes, dry_run, same=False):
+    """Put the block back when `.git` was replaced or lies elsewhere; one that somebody changed stays as it is. False: the answer was no.
+    `same`: a person has just said that the notes belong here."""
     if state.get('complete') is False: return True
     if not _lines_missing(repo, state):
         if core._git_at(repo, 'ls-files', '--', LINK): _take_out(repo, state)  # nobody tracks the record on purpose
         return True
     exclude = own_exclude(repo)
     print(f'The lines that hide the setup files of ws are missing from {exclude}. They go back in.', file=sys.stderr)
-    if _earlier_notes(root, repo)[1] is False and core._git_at(repo, 'rev-parse', '--is-shallow-repository') == ['false']:  # a fresh history of the same project looks alike
+    if not same and _earlier_notes(root, repo)[1] is False and core._git_at(repo, 'rev-parse', '--is-shallow-repository') == ['false']:  # a fresh history of the same project looks alike
         print('This repository has none of the commits that your notes name. If it is another project, run `ws start --undo`, then `ws start`: it shows the command for notes of its own.', file=sys.stderr)
     agreed = confirm(yes, dry_run); state['exclude'] = str(exclude)
     if not agreed: return dry_run
@@ -1027,14 +1028,16 @@ def _notes_of_its_own(repo, assistants, memory_dir, no_import):
     return _rerun(assistants, None if free else _free_workspace(usual, repo), memory_dir, no_import)
 
 
-def rehome(repo, root, state, yes, dry_run, options=(None, None, False)):
-    """The repo folder was moved or copied: link this path to its workspace (memory and hooks stay as they are)."""
+def rehome(repo, root, state, yes, dry_run, options=(None, None, False), same=False):
+    """The repo folder was moved or copied: link this path to its workspace (memory and hooks stay as they are).
+    `same`: a person said that it is the same project with a new `.git`."""
     if not (root / 'workspace.json').is_file(): raise core.WsError('Linked workspace is missing; restore the recorded workspace before retrying ws start.')
     old = moved(repo, state)  # '' when a retry finds the repo already listed
-    if old and state.get('complete') is not False and _block_gone(repo, state):
+    if old and not same and state.get('complete') is not False and _block_gone(repo, state):
         raise core.WsError(f'Nothing was changed. This folder was moved or copied, and the lines that hide the setup files of ws are missing from {own_exclude(repo)}; it may be another project. The old notes stay in {root}. '
-                           'Next: for notes of its own, run\n  ws start --undo\n  ' + _notes_of_its_own(repo, *options))
-    exclude, _ = exclusions(repo, dict(state, exclude=str(own_exclude(repo))))
+                           'Next: for notes of its own, run\n  ws start --undo\n  ' + _notes_of_its_own(repo, *options)
+                           + (f'\nor, if it is the same project, go on with the old notes:\n  {setup_command(["ws", "start", "--workspace", str(root)])}' if _place_gone(old) and (repo / '.git').is_dir() else ''))
+    exclude, _ = exclusions(repo, dict(state, exclude=str(own_exclude(repo))), gone_ok=same)
     print(f'This repo was moved or copied. Link {repo} to private workspace {root}:', file=sys.stderr)
     print('  ' + str(root / 'workspace.json') + ' (repo list)', file=sys.stderr)
     print('  ' + str(repo / LINK) + ' (exclude path)', file=sys.stderr)
@@ -1842,20 +1845,23 @@ def _saved_at(root, task_id, meta):
     return claim.get('common') or '', {c for c in named if isinstance(c, str) and re.fullmatch(r'[0-9a-f]{7,64}', c)}
 
 
-def _earlier_notes(root, repo):
-    """(what the notes for this place are, in words; whether this repository has a commit they name) before a first setup takes them over.
+def _earlier_notes(root, repo, place=None):
+    """(what the notes for this place, or for `place`, are, in words; whether this repository has a commit they name) before a first setup takes them over.
 
     '' when nothing was saved. True: at least one commit is here. False: they name commits, and none is here, so another project
     may have been at this place. None: they name no commit, or Git gives no answer."""
     metas, saved, commits = {}, [], set()
     for task in core.task_list(root, metas):
         meta = metas.get(task['id'], {})
-        place, (common, named) = meta.get('repo'), _saved_at(root, task['id'], meta)
-        if place and core.repo_path(root, place).resolve() != repo and not core._same_dir(common, core._common_dir(repo)): continue
+        saved_for, (common, named) = meta.get('repo'), _saved_at(root, task['id'], meta)
+        if saved_for and core.repo_path(root, saved_for).resolve() != (place or repo) and not core._same_dir(common, core._common_dir(repo)): continue
         commits |= named
         if not closed_followup.empty_branch(root, task, include_start=True): saved.append((meta.get('updated', '')[:10], task['id']))
     more = len(core.lesson_search(root, '')) + sum(p.name != 'INDEX.md' for p in (core.vault(root) / 'Knowledge').glob('*.md'))
     words = [f'{len(saved)} task{"s" * (len(saved) != 1)}, the newest {max(saved)[1]} of {max(saved)[0]}'] if saved else []
+    if saved and place:  # a person has to recognise the project
+        read = core.task_read(root, max(saved)[1], ['Next action']); step = core.printable(core.redact(' '.join(core.strip_private(core.saved_next_action(read['sections']['Next action'], read['meta'])).split())))
+        if step: words[0] += f', next step "{step if len(step) <= 100 else step[:99] + "…"}"'
     if more: words.append(f'{more} other note{"s" * (more != 1)}')
     if not words: return '', None
     try:  # one call for all; a short commit that several objects begin with counts as here
@@ -1864,6 +1870,38 @@ def _earlier_notes(root, repo):
         lines = run.stdout.splitlines() if run and run.returncode == 0 else []
     except (OSError, subprocess.SubprocessError): lines = []
     return '; '.join(words), None if not commits or len(lines) != len(commits) else not all(line.endswith(' missing') for line in lines)
+
+
+def _place_gone(old):
+    """Whether a listed folder was renamed or deleted: nothing is there, and the folder above it is. Without that one a disk may be missing."""
+    return not os.path.lexists(old) and os.path.isdir(Path(old).parent)
+
+
+def _renamed_from(root, repo, repos):
+    """(the one listed folder that is gone, so that this one may be it; else what the refusal says about the listed one)."""
+    away = [name for name in repos if not os.path.lexists(core.repo_path(root, name))]
+    if len(away) == 1 and _place_gone(core.repo_path(root, away[0])) and os.path.isabs(away[0]) and (repo / '.git').is_dir(): return away[0], ''
+    if len(repos) != 1: return '', ''
+    place = start_line.shown(core.repo_path(root, repos[0]))
+    if not away: return '', f'These notes belong to {place}, which is still there. '
+    return '', f'These notes were saved for {place}, and {start_line.shown(core.repo_path(root, repos[0]).parent)} is not there; is its disk connected? ' if (repo / '.git').is_dir() else ''
+
+
+def _same_project(repo, root, old, yes, dry_run):
+    """Ask whether the project that was at `old` is the one in `repo` now: with a new `.git` nothing proves it, so a person answers. False: no, or a dry run."""
+    words, known = _earlier_notes(root, repo, Path(old))
+    said = (f'These notes were saved for {start_line.shown(old)}, which is no longer there: {words or "no task yet"}. '
+            + {True: 'This repository has a commit that they name.', False: 'This repository has none of the commits they name.', None: 'They name no commit that ws could look for here.'}[known])
+    if yes and not dry_run:
+        raise core.WsError(f'{said} Nothing was changed. If it is the same project, run `{setup_command(["ws", "start", "--workspace", str(root)])}` in a terminal and answer the question. --yes does not answer it.')
+    print(f'{said} Use them for {start_line.shown(repo)}? Answer yes only if it is the same project.', file=sys.stderr)
+    if dry_run: return False
+    still = _unmoved(old, root); print('Use these notes? [y/N] ', end='', file=sys.stderr)
+    try: agreed = _answer('nothing was changed') in ('y', 'yes')
+    except EOFError: print(file=sys.stderr); raise core.WsError('No answer; nothing was changed. Run the command in a terminal and answer the question.') from None
+    if agreed: still()
+    else: print('Nothing was changed.', file=sys.stderr)
+    return agreed
 
 
 def _one_move_at_a_time(why, found, old):
@@ -1968,14 +2006,18 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
         elif not os.path.lexists(root):
             raise core.WsError(start_line.gone(root))
         own_workspace_note(repo, root.resolve())
-        listed = str(repo) in core.config(root).get('repos', [])
+        listed = str(repo) in core.config(root).get('repos', []); same = False
         # Listed but the record still names another exclude file: an interrupted relink; finish it (rehome only ever writes this repo's own path).
         if not listed or Path(state['exclude']).resolve() != own_exclude(repo).resolve():
             if not listed and not moved(repo, state): raise core.WsError(_belongs_elsewhere(repo, root, state))
             if not listed or state.get('complete') is False or not _block_gone(repo, state):  # else only the lines are missing, see below
-                if not rehome(repo, root, state, yes, dry_run, (selected, memory_dir, no_import)): return None
+                old = '' if listed else moved(repo, state)
+                if workspace and old and _place_gone(old) and (repo / '.git').is_dir() and state.get('complete') is not False and _block_gone(repo, state):
+                    if not _same_project(repo, root, old, yes, dry_run): return None
+                    same = True
+                if not rehome(repo, root, state, yes or same, dry_run, (selected, memory_dir, no_import), same): return None
                 state = load(repo)
-        if not hide_again(repo, root, state, yes, dry_run): return None
+        if not hide_again(repo, root, state, yes or same, dry_run, same): return None
         if not dry_run: clear_temporary(repo, FILES, 60)
         previous_clients = state.get('assistants', ['claude', 'codex'])
         if state.get('complete') is False and not core._vtuple(state.get('kit_version') or '0.0.0') > core._vtuple(core.kit_meta()['version']):
@@ -2071,6 +2113,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
     root = workspace_path(workspace or Path.home() / '.ai-dev-workspace' / repo.name)
     shared = None  # the checkout whose workspace this worktree joins
     older = False  # this worktree keeps its own workspace; say so once the answer and the setup record are known
+    renamed = ''  # the folder that the notes were saved for, when a person says that it is this one now
     found, problem = core.repository_setups(repo)
     if workspace:
         shared = next((other for used, other in found if used == root), None)
@@ -2098,9 +2141,11 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
                     'or choose an unused location with `ws start --workspace "NEW-WORKSPACE-PATH"`.') from exc
         else:
             repos = []
-        if str(repo) not in repos and not shared:
+        renamed, why = _renamed_from(root, repo, repos) if workspace and not shared and not found and str(repo) not in repos else ('', '')
+        if renamed and not _same_project(repo, root, renamed, yes, dry_run): return None
+        if str(repo) not in repos and not shared and not renamed:
             raise core.WsError(
-                f'Workspace belongs elsewhere or is not a workspace: {root}. Leave it unchanged. Next: use an unused folder:\n  '
+                f'Workspace belongs elsewhere or is not a workspace: {root}. {why}Leave it unchanged. Next: use an unused folder:\n  '
                 + _rerun(selected, _free_workspace(root, repo), memory_dir, no_import))
     earlier, known = _earlier_notes(root, repo) if not fresh and not workspace and not shared else ('', None)  # who names the folder has answered
     if earlier and known is False:
@@ -2109,7 +2154,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
             f"Existing notes found in {start_line.shown(root)}: {earlier}. They remain unchanged, and nothing was set up. We can't confirm that they belong "
             'to this repository: it has none of the commits they name. Next: for a new project, run\n  ' + _rerun(selected, new, memory_dir, no_import)
             + '\nor, if it is the same project, go on with these notes:\n  ' + _rerun(selected, root, memory_dir, no_import))
-    task = branch_task(root, repo, current)
+    task = branch_task(root, Path(renamed) if renamed else repo, current)
     if not fresh and core.task_path(root, task).is_file() and (saved := core.saved_by_another(root, task, repo)):
         raise core.WsError(_saved_by_original(repo, root, task, Path(saved[0]), selected, memory_dir, no_import))
     detected = [d['assistant'] for d in setup.detect() if d['cli_available'] or d['apps']]
@@ -2198,6 +2243,12 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
             if str(repo) not in cfg['repos']:
                 cfg['repos'].append(str(repo))
                 core.atomic_write(root / 'workspace.json', json.dumps(cfg, indent=2) + '\n')
+    if renamed:
+        with core.lock(root):
+            cfg = core.config(root)
+            if not _place_gone(renamed) or renamed not in cfg['repos']: raise core.WsError('Workspace changed during setup; review it before retrying ws start.')
+            cfg['repos'] = [str(repo) if name == renamed else name for name in cfg['repos']]
+            core.atomic_write(root / 'workspace.json', json.dumps(cfg, indent=2) + '\n'); relink_tasks(root, renamed, str(repo))
     registration = safe_delete.guard(root) if os.name == 'nt' else core.lock(root)
     with registration:
         if not (root / 'workspace.json').is_file() or str(repo) not in core.config(root).get('repos', []):

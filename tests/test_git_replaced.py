@@ -428,7 +428,7 @@ class GitReplacedTests(Setup):
         code, out, err = self.start()
         self.assertEqual(code, 2, out + err)
         self.assertNotIn('restore the recorded block', err)
-        self.assertTrue(err.endswith('\n  ws start --undo\n  ws start\n'), err)
+        self.assertIn('\n  ws start --undo\n  ws start\nor, if it is the same project, go on with the old notes:\n  ws start --workspace ', err)
         self.assertIn(str(root.resolve()), err)
         self.assertEqual(self.run_ws('start', '--undo', '--yes')[0], 0)
         self.assertEqual((self.start('--assistants', 'claude')[0], self.open_files()), (0, []))
