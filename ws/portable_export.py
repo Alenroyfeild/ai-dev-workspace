@@ -129,7 +129,7 @@ def _render(root, task_id, goal=None):
     else:
         add('Next action', 'No saved next step.')
     add('Blockers', section('Blockers') or 'None recorded.', quoted=True)
-    rejected = '\n\n'.join(filter(None, (section('Do not redo'), section('Failures'))))
+    rejected = '\n\n'.join(filter(None, (section('Do not redo'), core.rejected_only(section('Failures')))))
     add('Do not redo', core._shown_dead_ends(rejected) or 'None recorded.', quoted=True)
     add('Last evidence', section('Evidence'), quoted=True)
     handoff = _handoff_parts(section('Handoff'))

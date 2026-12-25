@@ -98,7 +98,7 @@ TOOLS = {
                   lambda r, a: core.task_find(r, a['ref'])),
     'read_task': ('Read-only bounded task sections or an item; use after finding its ID.',
                   S(id=string('Task ID.'), sections={'description': 'Task sections to read.', 'type': 'array', 'items': {'type': 'string'}, 'optional': True}, item={'description': 'Captured item number.', 'type': 'integer', 'optional': True}),
-                  lambda r, a: core.task_item(r, a['id'], a['item']) if 'item' in a else core.task_read(r, a['id'], a.get('sections', ['Next action', 'Blockers', 'Handoff']))),
+                  lambda r, a: core.task_item(r, a['id'], a['item']) if 'item' in a else core.task_read(r, a['id'], a.get('sections', ['Next action', 'Blockers', 'Handoff']), shown=True)),
     'new_task': ('Create a task; use when work needs a new record.',
                  S(id=string('Task ID.'), title=string('Task title.'), objective=string('Task objective.', True), branch=string('Task branch.', True)),
                  lambda r, a: core.task_new(r, a['id'], a['title'], a.get('objective', ''), a.get('branch', ''))),
@@ -236,7 +236,7 @@ def _dispatch(root, msg, root_capable=False):
                 resource = next((r for r in listed if r['uri'] == params['uri']), None)
                 if resource is None:
                     return rpc_error(mid, -32002, 'Resource not found')
-                text = core.brief(root) if resource['name'] == 'brief' else core.task_read(root, resource['name'])['text']
+                text = core.brief(root) if resource['name'] == 'brief' else core.task_read(root, resource['name'], shown=True)['text']
                 result = {'contents': [{'uri': resource['uri'], 'mimeType': resource['mimeType'], 'text': core.redact(text)}]}
         except ValueError as exc:
             return rpc_error(mid, -32602, str(exc))
@@ -422,6 +422,7 @@ def main():
     p.add_argument('--root', '--workspace-root', help='workspace directory (default: WS_ROOT or current directory)')
     p.add_argument('--plugin', action='store_true', help='optional plugin mode: inactive outside ws-started repos')
     args = p.parse_args()
+    core.drop_caller_git()
     if args.plugin:
         from ws import plugin_runtime
         try: root = plugin_runtime.workspace(args.root)

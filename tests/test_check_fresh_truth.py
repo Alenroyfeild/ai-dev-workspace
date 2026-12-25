@@ -59,7 +59,9 @@ class CheckFreshTruthTests(Base):
 
     def lines(self):
         """The freshness line as brief, resume and the hook-style brief each show it: all must agree."""
-        brief = [l for l in core.brief(self.root).splitlines() if l.startswith((FAKE, "Last passing check's"))]
+        real = core._check_freshness
+        with mock.patch.object(core, '_check_freshness', lambda *a, suggest=False, **k: real(*a, **k)):  # the brief's own wording: test_brief_first_check
+            brief = [l for l in core.brief(self.root).splitlines() if l.startswith((FAKE, "Last passing check's"))]
         full = [l for l in resume.build(self.root).splitlines() if l.startswith((FAKE, "Last passing check's"))]
         self.assertEqual(brief, full)
         return brief
@@ -120,7 +122,7 @@ class CheckFreshTruthTests(Base):
         self.check(*self.reads('old'))
         self.check(*self.reads('missing'), code=1)
         line = self.one()
-        self.assertIn('a later check failed', line)
+        self.assertIn('the last recorded check failed', line)
         self.assertIn('Rerun it', line)
 
     def test_pass_after_failure_is_not_flagged(self):
@@ -133,7 +135,7 @@ class CheckFreshTruthTests(Base):
         self.git('worktree', 'add', '-q', '--detach', str(other))
         self.check(*self.reads('old'), cwd=other)  # the command did not run in the task's checkout
         line = self.one()
-        self.assertIn('freshness unknown', line)
+        self.assertIn('cannot tell whether it still matches these files', line)
         self.assertNotIn('still current', line)
 
     def test_record_with_another_checkout_id_is_unknown(self):
@@ -143,14 +145,14 @@ class CheckFreshTruthTests(Base):
         marker = ' checkout '
         start = text.index(marker) + len(marker)
         path.write_text(text[:start] + '0' * 12 + text[start + 12:], encoding='utf-8')
-        self.assertIn('freshness unknown (it ran in another checkout)', self.one())
+        self.assertIn('cannot tell whether it still matches these files (it ran in another checkout)', self.one())
 
     def test_old_format_record_is_unknown_never_current(self):
         head = self.git('rev-parse', 'HEAD')
         old = f'- Check passed (exit 0): python -m unittest at {head[:7]} on 2026-12-15T10:00:00Z'
         core.checkpoint(self.root, 'CF-1', 'in_progress', 'Finish state.txt output.', notes={'Evidence': old})
         line = self.one()
-        self.assertIn('freshness unknown', line)
+        self.assertIn('cannot tell whether it still matches these files', line)
         self.assertIn('rerun before relying on it', line)
         self.assertNotIn('still current', line)
 
@@ -158,20 +160,125 @@ class CheckFreshTruthTests(Base):
         head = self.git('rev-parse', 'HEAD')
         old = f'- Check passed (exit 0): python -m unittest at {head[:7]} on 2026-12-15T10:00:00Z (full output: vault/Tasks/logs/x.txt)'
         core.checkpoint(self.root, 'CF-1', 'in_progress', 'Finish state.txt output.', notes={'Evidence': old})
-        self.assertIn('freshness unknown', self.one())
+        self.assertIn('cannot tell whether it still matches these files', self.one())
 
     def test_command_that_edits_a_tracked_file_is_unknown(self):
         edit = "open('state.txt', 'w').write('mutated\\n')"
         self.check(sys.executable, '-c', edit)
         self.git('checkout', '--', 'state.txt')
         line = self.one()
-        self.assertIn('freshness unknown (files changed while it ran)', line)
+        self.assertIn('cannot tell whether it still matches these files (files changed while it ran)', line)
         self.assertNotIn('still current', line)
+
+    WRITES = "import pathlib, sys, time; d = pathlib.Path('made'); d.mkdir(exist_ok=True); (d / 'a.bin').write_text(str(time.time_ns())); sys.exit(int(sys.argv[1]))"
+
+    def test_a_passing_run_that_changed_files_says_so_at_once(self):
+        result = self.check(sys.executable, '-c', self.WRITES, '0')
+        self.assertEqual(result.stderr.count('files changed while this command ran'), 1, result.stderr)
+        self.assertIn('.gitignore', result.stderr)
+        self.assertNotIn('files changed', result.stdout + self.evidence())
+        self.write('.gitignore', 'made/\n')  # what the sentence asks for
+        result = self.check(sys.executable, '-c', self.WRITES, '0')
+        self.assertNotIn('files changed', result.stderr)
+        self.assertIn('still current', self.one())
+
+    CACHE = "import pathlib, sys, time; d = pathlib.Path(sys.argv[1]); d.mkdir(parents=True, exist_ok=True); (d / sys.argv[2]).write_text(str(time.time_ns()))"
+
+    def test_the_cache_that_python_writes_is_not_code_that_changed(self):
+        for folder, name in (('__pycache__', 'state.cpython-314.pyc'), ('pkg/sub/__pycache__', 'a.cpython-39-pytest-8.4.1.pyc'), ('__pycache__', 'b.cpython-314.pyc.4373120')):
+            with self.subTest(folder=folder, name=name):
+                self.assertNotIn('files changed', self.check(sys.executable, '-c', self.CACHE, folder, name).stderr)
+                self.assertIn('still current', self.one())
+                (self.repo / folder / name).write_text('made again by another Python')
+                self.assertIn('still current', self.one())
+        self.write('state.txt', 'new\n')
+        self.assertIn('the files now differ from the ones it tested', self.assert_not_current(self.one()))
+
+    def test_what_only_looks_like_that_cache_still_counts(self):
+        for folder, name in (('.', 'state.pyc'), ('made', 'a.pyc'), ('__pycache__', 'fixture.json'), ('__pycache__/deep', 'a.pyc'), ('my__pycache__', 'a.pyc'), ('__pycache__', 'a.pyc.txt')):
+            with self.subTest(folder=folder, name=name):
+                self.assertIn('files changed', self.check(sys.executable, '-c', self.CACHE, folder, name).stderr)
+        (self.repo / '__pycache__/kept.pyc').write_text('1'); self.git('add', '-f', '__pycache__/kept.pyc'); self.git('commit', '-qm', 'a cache file that Git tracks')
+        self.check(*self.reads('old')); self.assertIn('still current', self.one())
+        (self.repo / '__pycache__/kept.pyc').write_text('2')
+        self.assert_not_current(self.one())
+
+    # Imports `totals` as a test does and writes the cache beside it, also with Apple's Python or PYTHONDONTWRITEBYTECODE.
+    IMPORTS = 'import sys; sys.dont_write_bytecode = False; sys.pycache_prefix = None; sys.path.insert(0, "."); import totals'
+
+    def test_a_changed_source_is_seen_although_its_cache_is_left_out(self):
+        source = self.repo / 'totals.py'
+        def same_size_and_time():  # Python itself would load the old cache here
+            then = source.stat(); source.write_text('TOTAL = 9\n'); os.utime(source, ns=(then.st_atime_ns, then.st_mtime_ns))
+        for tracked in (False, True):
+            for label, change in (('edited', lambda: source.write_text('TOTAL = 10\n')), ('same size and time', same_size_and_time), ('removed', source.unlink)):
+                with self.subTest(tracked=tracked, change=label):
+                    source.write_text('TOTAL = 1\n')
+                    if tracked: self.git('add', 'totals.py'); self.git('commit', '-q', '--allow-empty', '-m', 'totals')
+                    self.assertNotIn('files changed', self.check(sys.executable, '-c', self.IMPORTS).stderr)
+                    self.assertTrue(list((self.repo / '__pycache__').glob('totals.*.pyc')))
+                    self.assertIn('still current', self.one())
+                    change()
+                    self.assertIn('the files now differ from the ones it tested', self.assert_not_current(self.one()))
+
+    def changed_afterwards(self, name, track=False):
+        file = self.repo / name; file.parent.mkdir(parents=True, exist_ok=True); file.write_text('1')
+        if track: self.git('add', '-f', name); self.git('commit', '-qm', 'tracked')
+        self.check(*self.reads('old')); self.assertIn('still current', self.one())
+        file.write_text('2')
+        self.assertIn('the files now differ from the ones it tested', self.assert_not_current(self.one()))
+
+    def test_a_cache_file_that_git_tracks_still_counts(self):
+        self.changed_afterwards('__pycache__/kept.cpython-314.pyc', track=True)
+
+    def test_a_pyc_outside_the_cache_folder_still_counts(self):  # Python can load this one without a source
+        self.changed_afterwards('plugin.pyc')
+        self.changed_afterwards('lib/plugin.cpython-314.pyc')
+
+    def test_another_file_in_the_cache_folder_still_counts(self):
+        self.changed_afterwards('__pycache__/fixture.json')
+        self.changed_afterwards('__pycache__/deep/a.pyc')
+
+    def test_a_record_that_still_counted_the_cache_asks_for_one_more_run(self):
+        (self.repo / '__pycache__').mkdir(); (self.repo / '__pycache__/state.cpython-314.pyc').write_text('1')
+        with mock.patch('ws.core._python_cache', return_value=False): self.check_here('old')  # as 0.4.2 recorded it
+        self.assert_not_current(self.one())
+        self.check(*self.reads('old'))
+        self.assertIn('still current', self.one())
+
+    def changed_note(self, code):
+        """The sentence after a passing run whose command executed `code`."""
+        lines = [l for l in self.check(sys.executable, '-c', 'import pathlib; P = pathlib.Path; ' + code).stderr.splitlines() if 'files changed' in l]
+        self.assertEqual(len(lines), 1, lines)
+        return lines[0]
+
+    def test_the_sentence_names_a_new_file_and_gitignore(self):
+        note = self.changed_note("P('report.xml').write_text('1')")
+        self.assertIn('`report.xml`', note)
+        self.assertIn('.gitignore', note)
+
+    def test_the_sentence_names_a_tracked_file_without_advising_gitignore(self):
+        for code in ("P('state.txt').write_text('mutated')", "P('state.txt').unlink()"):
+            with self.subTest(code=code):
+                note = self.changed_note(code)
+                self.git('checkout', '--', 'state.txt')
+                self.assertIn('`state.txt`', note)
+                self.assertIn('.gitignore does not help', note)  # it does nothing for a tracked file
+                self.assertNotIn('to .gitignore', note)
+
+    def test_the_sentence_counts_what_it_does_not_name(self):
+        note = self.changed_note("[P(f'out{n}.txt').write_text('1') for n in range(5)]")
+        self.assertIn('`out0.txt`, `out1.txt`, `out2.txt` and 2 more', note)
+        self.assertNotIn('out3', note)
+
+    def test_a_failed_run_or_unchanged_files_get_no_such_sentence(self):
+        for command, code in (((sys.executable, '-c', self.WRITES, '1'), 1), (self.reads('old'), 0)):
+            self.assertNotIn('files changed', self.check(*command, code=code).stderr)
 
     def test_git_failure_is_unknown_not_a_crash(self):
         self.check(*self.reads('old'))
         with mock.patch('ws.core.tree_fingerprint', return_value=None):
-            self.assertIn('freshness unknown (git could not compare)', self.one())
+            self.assertIn('cannot tell whether it still matches these files (git could not compare)', self.one())
 
     def test_moved_head_still_counts_commits_and_files(self):
         self.check(*self.reads('old'))
@@ -212,7 +319,7 @@ class CheckFreshTruthTests(Base):
         self.check(*self.reads('old'))
         self.assertIn('[files-v1 unrecorded]', self.evidence())
         with mock.patch('ws.core.tree_fingerprint', return_value=None) as fingerprint:
-            self.assertIn('freshness unknown (the tested files could not be recorded: nested repo or submodule)', self.one())
+            self.assertIn('cannot tell whether it still matches these files (the tested files could not be recorded: nested repo or submodule)', self.one())
         fingerprint.assert_not_called()
 
     def test_unreadable_tracked_file_is_not_reported_as_git_error(self):
@@ -260,9 +367,9 @@ class CheckFreshTruthTests(Base):
         self.git('commit', '-qm', 'add submodule')
         result = self.check(*self.reads('old'))
         self.assertIn('the tested files cannot be recorded (nested repo or submodule)', result.stderr)
-        self.assertIn('freshness unknown (the tested files could not be recorded: nested repo or submodule)', self.assert_not_current(self.one()))
+        self.assertIn('cannot tell whether it still matches these files (the tested files could not be recorded: nested repo or submodule)', self.assert_not_current(self.one()))
         (self.repo / 'sub' / 'lib.txt').write_bytes(b'two\n')
-        self.assertIn('freshness unknown', self.assert_not_current(self.one()))
+        self.assertIn('cannot tell whether it still matches these files', self.assert_not_current(self.one()))
 
     def test_nested_repo_edit_is_unknown(self):
         nest = self.repo / 'nest'
@@ -272,9 +379,9 @@ class CheckFreshTruthTests(Base):
         self.git('add', '.', cwd=nest); self.git('commit', '-qm', 'n', cwd=nest)
         result = self.check(*self.reads('old'))
         self.assertIn('the tested files cannot be recorded (nested repo or submodule)', result.stderr)
-        self.assertIn('freshness unknown (the tested files could not be recorded: nested repo or submodule)', self.assert_not_current(self.one()))
+        self.assertIn('cannot tell whether it still matches these files (the tested files could not be recorded: nested repo or submodule)', self.assert_not_current(self.one()))
         (nest / 'n.txt').write_bytes(b'two\n')
-        self.assertIn('freshness unknown', self.assert_not_current(self.one()))
+        self.assertIn('cannot tell whether it still matches these files', self.assert_not_current(self.one()))
 
     def windows_fstat(self, **override):
         """os.fstat as Windows with Python 3.12 reports it: another st_ino, st_dev and ctime for the same unchanged file."""
@@ -298,7 +405,7 @@ class CheckFreshTruthTests(Base):
         for change in ({'st_size': 999}, {'st_mtime_ns': 1}):
             with self.windows_fstat(**change):
                 line = self.assert_not_current(self.one())
-                self.assertIn('freshness unknown (could not read the files now: changed while reading)', line)
+                self.assertIn('cannot tell whether it still matches these files (could not read the files now: changed while reading)', line)
 
     def test_directory_replaced_by_a_symlink_is_unknown_and_named(self):
         (self.repo / 'sub').mkdir()
@@ -312,7 +419,7 @@ class CheckFreshTruthTests(Base):
         import shutil
         shutil.rmtree(self.repo / 'sub')
         os.symlink(outside, self.repo / 'sub')
-        self.assertIn('freshness unknown (could not read the files now: symlinked parent)', self.assert_not_current(self.one()))
+        self.assertIn('cannot tell whether it still matches these files (could not read the files now: symlinked parent)', self.assert_not_current(self.one()))
 
     def test_eol_filtered_rewrite_is_changed(self):
         self.write('.gitattributes', '* text eol=lf\n')
@@ -332,7 +439,7 @@ class CheckFreshTruthTests(Base):
         self.check(*self.reads('old'))
         os.chdir(other)  # the reader runs in another checkout at the same commit
         line = self.assert_not_current(self.one())
-        self.assertIn('freshness unknown (another checkout)', line)
+        self.assertIn('cannot tell whether it still matches these files (another checkout)', line)
 
     def test_reading_never_writes_to_the_repo(self):
         self.write('loose.txt', 'untracked\n')
@@ -354,7 +461,7 @@ class CheckFreshTruthTests(Base):
     def test_the_saved_reason_belongs_to_one_check_and_is_never_free_text(self):
         real = core.tree_fingerprint
 
-        def too_large(root, repo, budget=4, why=None):
+        def too_large(root, repo, budget=4, why=None, seen=None):
             why.append('too large')
         with mock.patch('ws.check.core.tree_fingerprint', too_large):
             self.check_here('old')

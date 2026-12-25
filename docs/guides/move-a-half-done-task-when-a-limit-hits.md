@@ -1,4 +1,4 @@
-# Move a half-done task to another assistant when a limit hits
+# Claude Code usage limit reached: how to continue the task in Codex or another assistant
 
 Write a short file: the goal, what is done, the next step and what failed. Ask the other assistant to read it and check it against Git.
 That works with any assistant and needs no tool. You can write the file yourself, so it works after the limit too.
@@ -38,7 +38,7 @@ ws start --assistants claude,codex
 Save as you go, not only at the limit:
 
 ```sh
-ws remember "Store totals as integer cents."
+ws remember "The token is renewed in client.py, not by each caller."
 ws checkpoint --status in_progress --next "Renew the token in client.py" --note "Do not redo=A longer timeout only hides the bug"
 ws brief
 ```

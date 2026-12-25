@@ -134,13 +134,13 @@ class CheckFuseTests(Base):
     def test_passing_check_with_failed_save_exits_3(self):
         result = self._check('--expected-sha', 'stale', '--', sys.executable, '-c', 'print("ok")')
         self.assertEqual(result.returncode, 3)
-        self.assertIn('checkpoint not saved', result.stderr)
+        self.assertIn('but its result and the next step are not saved: Your update was not saved: ', result.stderr)
         self.assertEqual(core.task_read(self.root, 'T-1', ['Next action'])['meta']['status'], 'in_progress')
 
     def test_failing_check_with_failed_save_keeps_child_code(self):
         result = self._check('--expected-sha', 'stale', '--', sys.executable, '-c', 'raise SystemExit(5)')
         self.assertEqual(result.returncode, 5)
-        self.assertIn('checkpoint not saved', result.stderr)
+        self.assertIn('but its result and the next step are not saved: Your update was not saved: ', result.stderr)
 
     def test_next_after_double_dash_belongs_to_child(self):
         result = self._check('--', sys.executable, '-c', 'import sys; print(sys.argv[1:])', '--next', 'x')
@@ -154,14 +154,16 @@ class CheckFuseTests(Base):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(core.task_read(self.root, 'T-1', ['Next action'])['meta']['status'], 'done')
 
-    def test_refuses_without_saved_or_given_next_action(self):
+    def test_runs_and_records_without_saved_or_given_next_action(self):  # it refused until 0.5.0; more in test_check_without_next.py
         core.checkpoint(self.root, 'T-1', 'done')
         marker = self.root / 'ran.txt'
         code = f'open({str(marker)!r}, "w").write("x")'
         result = self._check('--', sys.executable, '-c', code)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('No saved next action', result.stderr + result.stdout)
-        self.assertFalse(marker.exists())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(marker.exists())
+        saved = core.task_read(self.root, 'T-1', ['Next action', 'Evidence'])
+        self.assertEqual((saved['meta']['status'], saved['sections']['Next action']), ('done', ''))
+        self.assertIn('- Check passed (exit 0): ', saved['sections']['Evidence'])
 
     def test_output_cap_cuts_on_utf8_boundary(self):
         result = self._check('--', sys.executable, '-c',

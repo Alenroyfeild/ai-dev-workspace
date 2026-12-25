@@ -10,6 +10,9 @@ skill links require permission to create symlinks (for example Developer Mode).
 The full suite runs on windows-latest with Python 3.9 and 3.12. Client-specific
 desktop flows still need live validation.
 
+One private memory folder shared between Windows and WSL is not tested: for each
+repository, set up and use `ws` on one side only.
+
 Junctions (`mklink /J`) count as links wherever ws refuses symlinks. A team folder
 on a mapped or `subst` drive is accepted and stored under its real path. Worker
 runs through npm `.cmd` shims (`codex.cmd`) refuse `& | < > ^ % !` in the repo

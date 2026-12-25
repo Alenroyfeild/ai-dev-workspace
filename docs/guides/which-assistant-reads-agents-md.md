@@ -1,6 +1,6 @@
-# Which assistant reads AGENTS.md and CLAUDE.md, and how to keep one source
+# Does Claude Code read AGENTS.md? One rules file for Claude Code, Codex and others
 
-Keep shared rules in `AGENTS.md`. Claude Code reads it when there is no `CLAUDE.md` or `CLAUDE.local.md` in your folder or above it.
+Yes, when there is no `CLAUDE.md` or `CLAUDE.local.md` in your folder or above it. So keep shared rules in `AGENTS.md`.
 If you have a `CLAUDE.md`, add the line `@AGENTS.md` to it. Gemini CLI needs a setting.
 You do not need `ws` (AI Dev Workspace) for any of this: it does not load instruction files.
 

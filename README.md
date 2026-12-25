@@ -1,50 +1,62 @@
 # AI Dev Workspace
-**Lost a decision or your next step after compaction or a new session?** Save it once with `ws`: the next session on that Git branch starts with it, and with what not to retry. Local Markdown, for Claude Code and Codex.
+**Lost a decision or your next step after compaction or a new session?** Save it once with `ws`: a new session on that Git branch can start with it, and with what not to retry. If it does not, `ws brief` shows it. Local Markdown, for Claude Code and Codex.
 
-Saving makes no background model calls. It also helps with switching assistants and usage limits. If native resume or a maintained `HANDOFF.md` already works for you, keep doing that. [Compare options](#compared-with).
+**For you if** you switch between Claude Code and Codex, or come back to unfinished branches. **Not for you if** native resume or a `HANDOFF.md` that you keep up to date already gives you what you need. [Compare options](#compared-with). Saving makes no background model calls.
 
-[![PyPI version](https://img.shields.io/badge/pypi-v0.4.2-blue)](https://pypi.org/project/ai-dev-workspace/) [![CI](https://github.com/Alenroyfeild/ai-dev-workspace/actions/workflows/test.yml/badge.svg)](https://github.com/Alenroyfeild/ai-dev-workspace/actions) [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) <!-- Demo GIF -->
+**Did your tests pass before or after the last edit?** Run them with `ws check -- <your test command>`. If files change later, `ws brief` says so:
+
+```text
+Next action: Write the refund test
+First: run the last check again, the code changed since: ws check -- python3 -m unittest -q
+```
+
+`ws` compares files. Only running the test again shows whether it still passes.
+
+[![PyPI version](https://img.shields.io/badge/pypi-v0.5.0-blue)](https://pypi.org/project/ai-dev-workspace/) [![CI](https://github.com/Alenroyfeild/ai-dev-workspace/actions/workflows/test.yml/badge.svg)](https://github.com/Alenroyfeild/ai-dev-workspace/actions) [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) <!-- Demo GIF -->
 
 ## Quick start
-**1. Look first, install nothing.** On macOS or Linux, with Python 3.9+, Git and [uv](https://docs.astral.sh/uv/getting-started/installation/):
-```bash
-uvx --from ai-dev-workspace ws demo
-```
-You have [pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html) instead? `pipx run --spec ai-dev-workspace ws demo`. Look for “Store totals as integer cents.” and “Write the storage tests.” A fresh process reads both back, then the demo removes its workspace. No assistant starts. The download needs internet, and only the cache of uv or pipx keeps a copy. You can stop here.
+**Look first.** On macOS/Linux: `uvx --from ai-dev-workspace ws demo` ([uv](https://docs.astral.sh/uv/getting-started/installation/)), or `pipx run --spec ai-dev-workspace ws demo`. No permanent install or assistant; it saves and removes an example, not your tests.
 
-![Offline simulation, no live assistant: a decision saved under Claude Code shows up in the brief that Codex starts from (animation)](https://raw.githubusercontent.com/Alenroyfeild/ai-dev-workspace/main/docs/demo.gif)
-
-**2. Use it in your own repository.** Install it once, with pipx or with `uv tool install ai-dev-workspace`:
+**1. Set up your repository.** Python 3.9+ and Git. Install once: [pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html) (Python 3.11+), `uv tool install ai-dev-workspace` or [Python alone](docs/TUTORIAL.md#1-install-and-make-a-demo-repo):
 ```bash
 pipx install ai-dev-workspace
 ```
-`command not found: ws`? Run `pipx ensurepath` (uv: `uv tool update-shell`) and open a new terminal. Then put your own path into the first line:
+`command not found: ws`? Run `pipx ensurepath` (uv: `uv tool update-shell`), open a new terminal. Choose Codex below; use `--assistants claude` for Claude Code or `--assistants claude,codex` for both. Review the preview; Enter declines. Hooks read local session transcripts even with `--no-import`; the provider receives the brief ([privacy](#privacy--safety)).
 ```bash
 cd path/to/your/repository &&
-ws start &&
-ws remember "Totals are stored in integer cents" &&
-ws brief
+ws start --assistants codex
 ```
-`ws start` lists the files it will write and asks; Enter declines. They stay out of your commits. `ws start --dry-run` only shows the plan, `--assistants claude` or `--assistants codex` picks one assistant, `--no-import` leaves your existing memory files alone, `WS_OFFLINE=1` stops the network checks, and `--undo` removes the wiring but keeps saved memory. The hooks also read local session transcripts, even with `--no-import`, and the brief becomes part of your assistant session ([privacy](#privacy--safety)).
+Use your repo path; generated files stay out of commits. **configured (CLI not found)** means that this assistant is not installed here yet; your notes work without it. If it finds notes that do not seem to belong to this project, it stops and prints both ways on.
 
-**3. Restart and check.** Save where you stop: `ws checkpoint --status in_progress --next "Write the storage tests"`. Then open a fresh session of your assistant on the same branch and ask what was decided and what comes next. In Codex, trust the folder first, type `/hooks` and approve the entries from `.codex/hooks.json`; until then nothing loads by itself. Trust only reviewed hooks; loading is best-effort. If the answer is missing, run `ws brief`, share only the relevant lines and follow the [startup diagnosis](docs/TUTORIAL.md#4-session-2-what-the-next-assistant-sees). A manual brief is recovery, not proof of automatic startup. **Did your first restart recover the decision and next step?** [Tell us](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) in one sentence, even if it worked. The form is public: leave out private repo names and session text.
+**2. Save where you stop.** Only after setup confirms the intended repository, save a decision and next step yourself (an open chat may not carry over):
+```bash
+ws remember "<your actual decision>" &&
+ws checkpoint --status in_progress --next "<your actual next step>" && ws brief
+```
+Run tests: `ws check -- <your test command>`. A test that passes sets the task to `review`: it says that the test ran, not that your work is finished. Update a completed next step explicitly.
 
-A throwaway repository first, or neither pipx nor uv? The [tutorial](docs/TUTORIAL.md#1-install-and-make-a-demo-repo) has both. Other installs and supported systems: [Setup guide](docs/SETUP.md) and [client support](#compatibility).
-More: [5-minute tutorial](docs/TUTORIAL.md) · [CLI commands](docs/COMMANDS.md) · [Advanced usage](docs/ADVANCED.md).
+**3. Verify recovery.** To see it work without an assistant, open a new terminal in the project and run `ws brief`. In Codex, trust the folder, type `/hooks`, review and approve `.codex/hooks.json` entries, then reopen the session. Until approved, the Codex startup hook does not deliver the brief. In either assistant, open a fresh session on the same branch and ask for your decision and next step. Missing? Run `ws brief` ([diagnosis](docs/TUTORIAL.md#4-session-2-what-the-next-assistant-sees)). [Tell us](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) how recovery went (public form; no private names or session text).
 
-## The 5 commands
+[Claude-assisted setup](#let-claude-code-set-it-up); Codex needs no Claude install. Preview only: `ws start --dry-run`.
+
+![Offline simulation, no live assistant: a decision saved under Claude Code shows up in the brief that Codex starts from (animation)](https://raw.githubusercontent.com/Alenroyfeild/ai-dev-workspace/main/docs/demo.gif)
+
+More: [Tutorial](docs/TUTORIAL.md) · [CLI commands](docs/COMMANDS.md) · [Advanced usage](docs/ADVANCED.md).
+
+## Everyday commands
 
 | Command | What it does |
 |---|---|
-| `ws start` | Connect this repo to private memory outside the checkout; previews first |
-| `ws remember "<decision>"` | Save one decision or correction in your claimed task |
-| `ws checkpoint --status in_progress --next "<exact next step>"` | Save status and the exact next step |
-| `ws brief` | Print the saved decisions, next action, blockers and `Do not redo:` on demand |
-| `ws start --undo` | Remove the repo wiring again; private memory is kept |
+| `ws start` | Set `ws` up in this repository; shows the plan and asks first |
+| `ws remember "<decision>"` | Save one decision or correction for this branch |
+| `ws checkpoint --status in_progress --next "<exact next step>"` | Save status and the exact next step. Add `--note "Do not redo=<what failed, and why>"` to save what not to retry |
+| `ws check -- <your test command>` | Run a test and save its result; if files change later, `ws brief` says so. `--next "<exact next step>"` before the `--` saves your next step with it |
+| `ws brief` | Compact saved decisions, next action, blockers and rejected approaches; see `ws task show <ID>` for full notes (the brief names the ID) |
+| `ws start --undo` | Remove the setup again; your notes are kept |
 
 ## Results
 
-An agent resuming from the `ws` handoff passed 30 of 30 isolated paired trials, against 27 of 30 for a plain Markdown handoff (the pass-difference interval, 0.00 to 0.23, includes 0, so not a clear win), at 1.33x its total tokens (2026-12-09; one synthetic task, one model, one Mac). With no saved memory, a fresh Claude Code session met all six earlier decisions in 0 of 5 runs; with `ws`, in 5 of 5 (2026-10-06, synthetic repo).
+With no saved memory, a fresh Claude Code session met all six earlier decisions in 0 of 5 runs; with `ws`, in 5 of 5 (2026-10-06, synthetic repo). Against a plain Markdown handoff there is no clear win: 30 of 30 isolated paired trials passed with `ws`, 27 of 30 with the plain handoff (the interval of the difference, 0.00 to 0.23, includes 0), at 1.33x its total tokens (2026-12-09; one synthetic task, one model, one Mac).
 Method, costs and limits: [handoff vs plain Markdown](docs/MEASUREMENTS.md#handoff-as-written-vs-plain-markdown-2026-12-09) · [decisions across sessions](docs/MEASUREMENTS.md#decisions-made-in-conversation-survive-into-the-next-session-2026-10-06) · [bench/README.md](bench/README.md), which also keeps the earlier runs where a plain handoff did better.
 
 ## Compatibility
@@ -54,7 +66,21 @@ Method, costs and limits: [handoff vs plain Markdown](docs/MEASUREMENTS.md#hando
 | Claude Code | supported, tested live on macOS | CI-tested; [live sessions](docs/MEASUREMENTS.md#claude-and-cross-assistant-runs-2026-10-09) |
 | Codex | supported, tested live on macOS | CI-tested; [live sessions](docs/MEASUREMENTS.md#claude-and-cross-assistant-runs-2026-10-09) |
 
-Cursor, Copilot (VS Code), Gemini CLI and Antigravity are fixture-tested: CI checks the hook and config files `ws` writes for them, but no live session is on record yet. Linux and Windows: CI only. Tried one of them? Tell us through [How did it go?](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml), even when it worked. Details: [Experimental features](docs/EXPERIMENTAL.md) and [client verification](docs/CLIENT-VERIFICATION.md).
+Cursor (now called Grok Build), Copilot (older Local sessions in VS Code), Gemini CLI (company licenses and paid API keys) and Antigravity are fixture-tested: CI checks the hook and config files `ws` writes for them, but no live session is on record yet. Linux and Windows: CI only. Tried one of them? Tell us through [How did it go?](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml), even when it worked. Details: [Experimental features](docs/EXPERIMENTAL.md) and [client verification](docs/CLIENT-VERIFICATION.md).
+
+Other installs: [Setup guide](docs/SETUP.md).
+
+## Let Claude Code set it up
+
+Paste into Claude Code in your repository. Review each step and approve hooks yourself. Tested only with Claude Code.
+```text
+Set up ws (the PyPI package ai-dev-workspace) in this repository. It saves my decisions and my next step for a new session. Keep this order, and do not go on without my yes:
+1. Run `ws --version`. If it is missing, show me `pipx install ai-dev-workspace` and wait for my yes before you run it.
+2. Run `ws start --dry-run --no-import`. Tell me the repository, the files it would write and the private folder, and that its hooks read local session transcripts. Then wait for my yes.
+3. Only after that yes run `ws start --yes --no-import`. After a no, change nothing.
+4. Ask me for one decision and my next step. Save my words with `ws remember "..."` and `ws checkpoint --status in_progress --next "..."`, then show me `ws brief`.
+5. Tell me to open a new session in this folder and to ask it what was decided. Never approve hooks or permissions for me.
+```
 
 ## Plugin and videos
 
@@ -62,21 +88,13 @@ Cursor, Copilot (VS Code), Gemini CLI and Antigravity are fixture-tested: CI che
 
 ## Example
 
-Illustration of the same exercise after verified recovery (not a live assistant recording):
-
-```text
-Session 1 — You: “Use the retry wrapper, not raw requests. Save that decision.”
-You: “Add the retry test next, then stop.”
-
-Session 2 — You: “What did we decide, and which test comes next?”
-Assistant: “The saved note says use the retry wrapper and add the retry test.”
-```
+[Tutorial: one task, two sessions](docs/TUTORIAL.md).
 
 - **Switch Claude Code ↔ Codex mid-task:** save a checkpoint, then continue with a bounded brief from the saved task memory; client context can differ ([guide](docs/guides/share-memory-claude-code-codex.md)).
 
 ## Features
 
-[Feature reference and architecture](docs/OVERVIEW.md#feature-reference) · [Experimental features and limits](docs/EXPERIMENTAL.md). Keep the simple handoff first.
+[Feature reference and architecture](docs/OVERVIEW.md#feature-reference) · [Experimental features and limits](docs/EXPERIMENTAL.md).
 
 ## How it works
 
@@ -86,17 +104,17 @@ Local Git branch task → saved Markdown → bounded brief, on demand or via rev
 
 | Alongside | What it gives you | What `ws` adds |
 |---|---|---|
-| Built-in automatic memory (Claude Code auto memory, Codex memories) | Each assistant keeps its own notes and chooses what goes in | One brief per Git branch for both: next action, decisions, blockers and `Do not redo:`. The [native import](docs/COMMANDS.md#import-existing-memory) reads existing memory files |
-| Built-in memory files (CLAUDE.md, AGENTS.md) | Plain instructions per assistant | Cross-assistant handoffs, active task state and `Do not redo:` constraints |
-| A plain HANDOFF.md | Manual notes; it did well in earlier runs ([bench/README.md](bench/README.md)) | Cross-assistant automation, structured brief injection and staleness warnings |
-| [claude-mem](https://github.com/thedotmack/claude-mem) | Captures tool use through hooks and compresses it with AI into SQLite + vector search, with no explicit commands | Explicit Markdown you own, no background model calls for memory, durable handoffs with next steps and dead ends ([guide](docs/guides/keep-decisions-without-background-ai.md)) |
-| When to skip `ws` | A HANDOFF.md you reliably keep, or one assistant's own memory, may be enough if you switch assistants or sessions rarely | The measured gain over plain Markdown is not clear: the pass-difference interval includes 0, at 1.33x the tokens ([measurements](docs/MEASUREMENTS.md#handoff-as-written-vs-plain-markdown-2026-12-09)). `ws` earns its place when the handoff keeps getting skipped or stale |
+| Built-in automatic memory (Claude Code auto memory, Codex memories) | Each assistant can keep its own notes and chooses what goes in; you can read and edit them (Codex: off until you turn it on) | One brief per Git branch for both: next action, decisions, blockers and `Do not redo:`. The [native import](docs/COMMANDS.md#import-existing-memory) reads existing memory files |
+| Built-in memory files (CLAUDE.md, AGENTS.md) | Rules that always hold; Claude Code and Codex can share one `AGENTS.md` | The state of one task on one branch |
+| A plain HANDOFF.md | Manual notes; it did well in earlier runs ([bench/README.md](bench/README.md)) | The note of this branch when a session starts, and whether your last recorded check still counts |
+| [claude-mem](https://github.com/thedotmack/claude-mem) | Records work through hooks, summarizes it with AI and makes it searchable in SQLite; it can also save a note on purpose | Markdown files you own, no background model calls for memory, next steps and dead ends per branch ([guide](docs/guides/keep-decisions-without-background-ai.md)) |
 
 ## Known limits
 
 - **Capture is best-effort:** Explicit CLI commands (`ws remember`, `ws checkpoint`) are deterministic; automatic capture looks for cue words, misses most everyday-worded decisions and is unverified.
-- **Which folder may use a task:** without a task ID, `ws` picks none in a Git repository the workspace does not list, in a new clone or with a broken link where `ws start` ran, on a detached HEAD, or with several claims on the branch. This prevents mix-ups; it is not access control. A repository listed by hand and never connected with `ws start` is recognised by its path alone.
-- **Removed worktrees:** after `ws release`, `ws start` in a new folder does not mention the old task. Find it with `ws task list` and read it with `ws task show <ID>`.
+- **What `ws check` compares:** the files of the project. Ignored files, settings outside the project and another version of Python or of a package are not noticed; only a new run shows them.
+- **Which folder may use a task:** without a task ID, `ws` picks none in a Git repository the workspace does not list (also a submodule or repository inside a connected project), in a new clone or with a broken link where `ws start` ran, on a detached HEAD, or with several claims on the branch. This prevents mix-ups; it is not access control. A repository listed by hand and never connected with `ws start` is recognised by its path alone.
+- **Removed worktrees:** once a task is released, `ws start` in a new folder does not mention it. Find it with `ws task list` and read it with `ws task show <ID>`.
 - **Guards are a safety net:** Pattern matching blocks common risky commands and secrets in commands or written files, but is not an unbypassable security boundary.
 
 ## Privacy & safety
@@ -108,23 +126,19 @@ Local Git branch task → saved Markdown → bounded brief, on demand or via rev
 
 ## Experimental
 
-[Optional tools, previews and their limits](docs/EXPERIMENTAL.md). **Updating?** Upgrade the CLI with your original install method, preview `ws upgrade --dry-run` and approve, then refresh each connected repo with `ws start`. [Updating and checking versions](docs/UPGRADE-CHECK.md). Running assistants need a new session or reloaded MCP after changes.
-
-## Coming next
-
-Not available yet: one plugin manifest shared by all assistants (PLG3) and an MCP server inside the Codex plugin (PLG5). Both are parked; see the [roadmap](docs/ROADMAP.md) and [why](docs/INSTALL-BY-CLIENT.md#parked-plugin-experiments).
+[Optional tools, previews and their limits](docs/EXPERIMENTAL.md). **Updating?** Upgrade the CLI with your original install method. Then in each connected repo preview `ws upgrade --dry-run`, apply it with `ws upgrade --yes`, and run `ws start`. [Updating and checking versions](docs/UPGRADE-CHECK.md). Running assistants need a new session or reloaded MCP after changes.
 
 ## Documentation
 
-- **Start:** [5-minute tutorial](docs/TUTORIAL.md) · [Setup guide](docs/SETUP.md) · [Demo walkthrough](docs/DEMO.md) · [Cross-client guide](docs/guides/share-memory-claude-code-codex.md)
+- **Start:** [Tutorial](docs/TUTORIAL.md) · [Setup guide](docs/SETUP.md) · [Demo walkthrough](docs/DEMO.md) · [Cross-client guide](docs/guides/share-memory-claude-code-codex.md)
 - **Use:** [CLI commands](docs/COMMANDS.md) · [Packs catalog](docs/PACKS.md) · [Skills distribution](docs/SKILLS.md) · [MCP server](docs/MCP.md) · [Advanced usage](docs/ADVANCED.md)
-- **Guides:** [Keep decisions without background AI](docs/guides/keep-decisions-without-background-ai.md) · [Stop retrying dead ends](docs/guides/stop-retrying-failed-approaches.md) · [Keep the next step through compaction](docs/guides/keep-the-next-step-through-compaction.md) · [Ten habits for clear briefs](docs/guides/get-better-results-with-fewer-tokens.md)
+- **Guides:** [Claude Code forgot what we decided after /compact](docs/guides/claude-code-forgot-after-compact.md) · [Keep decisions without background AI](docs/guides/keep-decisions-without-background-ai.md) · [Stop retrying dead ends](docs/guides/stop-retrying-failed-approaches.md) · [Keep the next step through compaction](docs/guides/keep-the-next-step-through-compaction.md) · [Ten habits for clear briefs](docs/guides/get-better-results-with-fewer-tokens.md)
 - **Reference:** [Overview](docs/OVERVIEW.md) · [Architecture](docs/ARCHITECTURE.md) · [Benchmark measurements](docs/MEASUREMENTS.md) · [Client verification](docs/CLIENT-VERIFICATION.md) · [Windows support](docs/WINDOWS.md) · [Roadmap](docs/ROADMAP.md)
 
 ## Status & contributing
 
-`ai-dev-workspace` is pre-1.0 (v0.4.2 on PyPI). The results above link to reproducible runs, and results are published even when `ws` does not win ([principles](docs/PRINCIPLES.md)). Planned work is in the [Roadmap](docs/ROADMAP.md) and the [changelog](CHANGELOG.md).
+`ai-dev-workspace` is pre-1.0 (v0.5.0 on PyPI). We publish reproducible results, even when `ws` does not win ([principles](docs/PRINCIPLES.md)). [Roadmap](docs/ROADMAP.md) and [changelog](CHANGELOG.md).
 
-Bugs: [Something broke](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=bug.yml). Tried it, it worked, or something confused you: [How did it go?](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml). Code and docs changes through [CONTRIBUTING.md](CONTRIBUTING.md). If `ws` saved you from re-explaining a task, a star helps other developers find it.
+Bugs: [Something broke](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=bug.yml). Feedback: [How did it go?](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml). Contributions: [CONTRIBUTING.md](CONTRIBUTING.md). If `ws` saved you from re-explaining a task, a star helps other developers find it.
 
 Released under the [MIT License](LICENSE). <!-- mcp-name: io.github.Alenroyfeild/ai-dev-workspace mcp-name: io.github.alenroyfeild/ai-dev-workspace -->

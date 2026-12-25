@@ -133,11 +133,13 @@ class FinishNudgeTests(Base):
         with mock.patch.object(core, 'repeat_guard', return_value='Task T-1: stop: two failed attempts'), \
                 mock.patch.object(core, 'capture_decisions') as capture, \
                 mock.patch.object(core, 'saved_recently', return_value=True), \
-                mock.patch.object(core, 'stdin_json', return_value={'hook_event_name': 'Stop', 'session_id': 's', **task}), \
+                mock.patch.object(core, 'stdin_json', return_value={'hook_event_name': 'Stop', 'session_id': 's',
+                                                                  'last_assistant_message': 'Next step: review the summary.', **task}), \
                 mock.patch('sys.stdout', new_callable=io.StringIO) as stdout:
             self.assertEqual(cli.main(['--workspace-root', str(self.root), 'nudge', '--hook']), 0)
         self.assertEqual(json.loads(stdout.getvalue()), {'decision': 'block', 'reason': 'Task T-1: stop: two failed attempts'})
         capture.assert_called_once()
+        self.assertEqual(capture.call_args.kwargs['last_assistant_message'], 'Next step: review the summary.')
 
     def test_session_end_still_uses_json_system_message(self):
         with mock.patch.object(core, 'nudge', return_value='synthetic reminder'):
@@ -226,7 +228,7 @@ class FinishNudgeTests(Base):
                 self.assertEqual(cli.unrecorded_work(self.root, uses), '')
 
     def test_only_executed_ws_check_or_checkpoint_suppresses_reminder(self):
-        core.claim(self.root, 'T-1', 'synthetic')
+        core.claim(self.root, 'T-1', 'synthetic'); core.checkpoint(self.root, 'T-1', 'in_progress', 'Go on')  # without a step a check is not enough
         for command in ('ws check -- x', 'ws check --next "y" -- x',
                         'ws --workspace-root /tmp/memory check -- x', 'ws --workspace-root=/tmp/memory check -- x',
                         'ws check -- pytest --help', 'ws checkpoint T-1 --status done',

@@ -13,6 +13,28 @@ class RefreshTests(unittest.TestCase):
     start = test_start.StartTests.start
     age_setup = test_start.StartTests.age_setup
 
+    def test_already_set_up_names_the_assistant_left_on_old_wiring(self):
+        self.assertEqual(self.start('--yes', '--assistants', 'claude,codex')[0], 0)
+        record = self.repo / '.ws-start.json'
+
+        def older():
+            state = json.loads(record.read_text(encoding='utf-8'))
+            record.write_text(json.dumps(dict(state, kit_version='0.4.1')), encoding='utf-8')
+
+        line = 'Not yet refreshed for this version: codex.'
+        older()
+        code, out, err = self.start('--yes', '--assistants', 'claude')
+        self.assertEqual(code, 0, out + err)
+        self.assertIn('Already set up', out)
+        self.assertIn(line + ' Run ws start without --assistants to refresh it.', out)
+        for args in (('--yes',), ('--yes', '--assistants', 'claude'), ('--yes', '--assistants', 'claude,codex')):
+            older()
+            if args != ('--yes', '--assistants', 'claude,codex'): self.assertEqual(self.start('--yes')[0], 0)
+            out = self.start(*args)[1]
+            self.assertNotIn('Not yet refreshed', out, args)
+        self.assertEqual(json.loads(record.read_text(encoding='utf-8'))['kit_version'], core.kit_meta()['version'])  # every assistant was named
+        self.assertNotIn('Not yet refreshed', self.start('--yes', '--assistants', 'claude')[1])
+
     def test_replaced_hooks_are_named_in_preview(self):
         self.start('--yes')
         target = self.repo / '.codex/hooks.json'
@@ -46,7 +68,7 @@ class RefreshTests(unittest.TestCase):
         self.age_setup('.claude/rules/ai-dev-workspace.md', b'old fixture instruction\n')
         target = self.repo / '.claude/rules/ai-dev-workspace.md'
         before = target.read_bytes()
-        code, _, preview = self.start('--dry-run')
+        code, _, preview = self.start('--dry-run', '--diff')
         self.assertEqual(code, 0)
         self.assertIn('-old fixture instruction', preview)
         self.assertIn('+++ .claude/rules/ai-dev-workspace.md', preview)
@@ -63,7 +85,7 @@ class RefreshTests(unittest.TestCase):
         old = target.read_bytes().replace(json.dumps(str(root))[1:-1].encode(), json.dumps(str(alias))[1:-1].encode())
         self.assertNotEqual(old, target.read_bytes(), 'fixture did not contain the workspace path')
         self.age_setup('.codex/config.toml', old)
-        code, _, preview = self.start('--dry-run')
+        code, _, preview = self.start('--dry-run', '--diff')
         self.assertEqual(code, 0)
         self.assertIn('symlink-only path resolution', preview)
         self.assertEqual(target.read_bytes(), old)
@@ -158,7 +180,7 @@ class PreviewRedactionTests(unittest.TestCase):
                         endings += bare != command
                         shown, before = repo._owned_value(command), repo._owned_value(bare)
                         self.assertTrue(shown.startswith(before), shown)
-                        hidden_path = kit == '/my-token/k' and bare != command  # hidden in the command, so in its ending too
+                        hidden_path = kit == '/my-token/k' and '[ -f ' in command  # hidden in the command, so in its ending too
                         self.assertEqual(shown.count('[user-edited]'), before.count('[user-edited]') + hidden_path, shown)
         self.assertGreater(endings, 10)
 
@@ -176,6 +198,30 @@ class PreviewRedactionTests(unittest.TestCase):
                 self.assertIn('[user-edited]', diff, changed)
             for changed in (ours[:-1], ours + ' ', ours.replace('|| {', '||  {'), ours.replace('/k/bin/ws ]', '/other/ws ]')):
                 self.assertIn('[user-edited]', repo._owned_value(changed), changed)
+
+    def test_only_the_exact_ending_of_the_other_clients_shows(self):
+        from ws import repo
+        with unittest.mock.patch.object(core, 'WINDOWS', False), unittest.mock.patch.dict('os.environ', SHELL='/bin/zsh'):
+            for client, sub in (('codex', 'brief'), ('codex', 'nudge'), ('gemini', 'paste')):
+                ours = core.hook_command(['/k/python3', '/k/bin/ws', '--workspace-root', '/r'], [sub, '--hook'], client)
+                self.assertIn(' || ', ours); self.assertEqual(repo._owned_value(ours), ours)
+                for changed in (ours + ' OWN1', ours + '; OWN1', ours + '\nOWN1', ours.replace(' || ', ' || OWN1 || '), ours.replace(sub, sub + ' -u me:OWN1'), ours.replace(' || e', ' || OWN1; e')):
+                    diff = repo.wiring_diff('h.json', json.dumps({'hooks': {'S': [{'hooks': [{'type': 'command', 'command': changed}]}]}}).encode(), b'{}')
+                    self.assertNotIn('OWN1', diff, changed); self.assertIn('[user-edited]', diff, changed)
+
+    def test_our_own_server_arguments_show_whole_with_a_space_in_the_path(self):
+        from ws import repo
+        with tempfile.TemporaryDirectory() as folder:
+            root = (Path(folder) / 'termin leser').resolve(); root.mkdir()
+            own = core.mcp_command(root)['args']
+            for args, hidden in ((own, False), ([*own, 'x OWN1'], True), ([own[0], '--root', str(root) + ' OWN1'], True)):
+                toml = '[mcp_servers.ai-dev-workspace]\ncommand = "python3"\nargs = ' + json.dumps(args) + '\n'
+                js = json.dumps({'mcpServers': {'ai-dev-workspace': {'command': 'python3', 'args': args}, 'other': {'command': 'x', 'args': [str(root)]}}})
+                for name, text in (('.codex/config.toml', toml), ('.mcp.json', js)):
+                    diff = repo.wiring_diff(name, b'', text.encode(), root)
+                    self.assertNotIn('OWN1', diff)
+                    self.assertEqual('[user-edited]' in diff, hidden, diff)
+                    if args == own: self.assertEqual(diff.count(json.dumps(str(root))), 1, diff)  # not in the entry of another server
 
     def test_ws_entries_show_only_tokens_ws_writes(self):
         from ws import repo

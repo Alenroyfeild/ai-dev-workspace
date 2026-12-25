@@ -1080,6 +1080,39 @@ class InterfaceTests(Base):
         self.assertIn('Captured last session (unverified):', core.brief(self.root))
         self.assertIn('use violet', core.brief(self.root))
 
+    def test_claude_capture_considers_the_latest_explicit_next_step(self):
+        core.claim(self.root, 'T-1', 'synthetic')
+        core.checkpoint(self.root, 'T-1', 'in_progress', 'Confirmed plan',
+                        notes={'Evidence': 'Confirmed evidence.'})
+        sid = '12345678-1234-1234-1234-123456789abc'
+        transcript = Path.home() / '.claude' / 'projects' / 'synthetic' / (sid + '.jsonl')
+        transcript.parent.mkdir(parents=True)
+        records = [
+            {'type': 'user', 'message': {'content': 'We decided: keep the display row.'}},
+            {'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'name': 'Read'}]}},
+            {'type': 'assistant', 'message': {'content': 'Next step: inspect the earlier display.'}},
+        ]
+        transcript.write_text('\n'.join(map(json.dumps, records)))
+        self.assertTrue(core.capture_decisions(self.root, str(transcript), task_id='T-1', session_id=sid,
+                                               last_assistant_message='Next step: update the summary labels.'))
+        record = core.task_read(self.root, 'T-1', ['Handoff', 'Evidence', 'Next action'])['sections']
+        self.assertIn('keep the display row', record['Handoff'])
+        self.assertIn('update the summary labels', record['Handoff'])
+        self.assertIn('unverified transcript', record['Handoff'])
+        self.assertEqual(record['Evidence'], 'Confirmed evidence.')
+        self.assertEqual(record['Next action'], 'Confirmed plan')
+        # Optional callback text cannot replace saved user facts or become confirmed evidence.
+        for optional in (None, 42, 'All done.', '#private Next step: review the private note.',
+                         'Next step: <private>review the private note</private>', 'x' * 16385):
+            with self.subTest(optional_type=type(optional).__name__):
+                core.capture_decisions(self.root, str(transcript), task_id='T-1', session_id=sid,
+                                       last_assistant_message=optional)
+                current = core.task_read(self.root, 'T-1', ['Handoff', 'Evidence', 'Next action'])['sections']
+                self.assertIn('inspect the earlier display', current['Handoff'])
+                self.assertNotIn('review the private note', current['Handoff'])
+                self.assertEqual(current['Evidence'], 'Confirmed evidence.')
+                self.assertEqual(current['Next action'], 'Confirmed plan')
+
     def test_decision_capture_skips_idle_missing_foreign_and_nonclaude(self):
         transcript = self.root / 'skip.jsonl'
         task = core.task_path(self.root, 'T-1')

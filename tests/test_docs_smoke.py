@@ -82,14 +82,17 @@ os.execv({shutil.which('git')!r}, [{shutil.which('git')!r}, *args])
             for document, heading, cwd in commands:
                 block = code_block(document, heading)
                 if document.name == 'TUTORIAL.md':  # the real install needs the network; ws is already on PATH here
-                    block = (code_block(document, 'Now make a fresh demo repo') + block + 'ws remember "Use the retry wrapper, not raw requests"\n'
-                             + code_block(document, 'Before you stop, save where you are') + 'ws brief\n')
+                    block = (code_block(document, 'Run the offline demo:') + code_block(document, 'Now make a fresh demo repo') + block
+                             + code_block(document, '## 3. Session 1: save a decision and a next step')
+                             + code_block(document, 'Before you stop, save where you are')
+                             + code_block(document, '## 4. Session 2: what the next assistant sees'))
                 result = subprocess.run(['/bin/bash', '-e', '-c', block], cwd=cwd,
                                         env=env, input='y\n', text=True, capture_output=True, timeout=30)
                 self.assertEqual(result.returncode, 0, f'{document.name} {heading}: {result.stderr}')
                 if document.name == 'TUTORIAL.md':  # the new session's brief shows what the first session saved
                     self.assertIn('retry wrapper', result.stdout)
                     self.assertIn('retry test', result.stdout)
+                    self.assertIn('Raw requests were tried; they duplicate writes', result.stdout)
             workspace = base / 'my-workspace'
             core.init(workspace, 'team-smoke')
             core.task_new(workspace, 'T-1', 'Synthetic task')
@@ -106,12 +109,18 @@ os.execv({shutil.which('git')!r}, [{shutil.which('git')!r}, *args])
             self.assertEqual(result.returncode, 0, f'TEAM.md claim: {result.stderr}')
 
     def test_the_block_for_your_own_repository(self):
-        """Pasted in the reader's shell: it saves and shows the note, Enter declines, and a wrong path never sets up the folder one is in."""
+        """Setup and saving are separate; the second block is run only after confirmed setup."""
         quick = (KIT / 'README.md').read_text(encoding='utf-8').split('## Quick start', 1)[1].split('\n## ', 1)[0]
         for block in re.findall(r'```bash\n(.*?)```', quick, re.S):
             self.assertNotIn('#', block)  # an interactive zsh passes "# text" on as words, it is no comment there
         block = code_block(KIT / 'README.md', '`command not found: ws`')
         self.assertLessEqual(len(block.strip().splitlines()), 5)
+        self.assertNotIn('ws remember', block)
+        self.assertNotIn('ws brief', block)
+        save = code_block(KIT / 'README.md', '**2. Save where you stop.** Only after setup confirms')
+        self.assertIn('<your actual decision>', save)
+        self.assertIn('<your actual next step>', save)
+        self.assertIn('ws brief', save)
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp).resolve()
             fakebin = base / 'bin'; fakebin.mkdir(); (fakebin / 'ws').symlink_to(KIT / 'bin/ws')
@@ -126,13 +135,21 @@ os.execv({shutil.which('git')!r}, [{shutil.which('git')!r}, *args])
                         typed = block if path else block.replace('path/to/your/repository', '"' + str(repo) + '"')
                         result = subprocess.run([shell, '-c', typed], cwd=repo, env=env, input=answer, text=True, capture_output=True, timeout=60)
                         if path or answer == '\n':
-                            self.assertNotEqual(result.returncode, 0, result.stdout)
+                            if path:
+                                self.assertNotEqual(result.returncode, 0, result.stdout)
                             self.assertFalse((home / '.ai-dev-workspace').exists())
                             self.assertFalse((repo / '.ws-start.json').exists())
                         else:
                             self.assertEqual(result.returncode, 0, result.stderr)
-                            self.assertIn('Decision: Totals are stored in integer cents', result.stdout)
-                            self.assertIn('Task ' + branch, result.stdout)
+                            self.assertIn('Set up:', result.stdout)
+                            self.assertTrue((repo / '.ws-start.json').exists())
+                            real_save = save.replace('<your actual decision>', 'Keep the totals row fixed').replace('<your actual next step>', 'Test the empty table')
+                            saved = subprocess.run([shell, '-c', real_save], cwd=repo, env=env,
+                                                   text=True, capture_output=True, timeout=60)
+                            self.assertEqual(saved.returncode, 0, saved.stderr)
+                            self.assertIn('Decision: Keep the totals row fixed', saved.stdout)
+                            self.assertIn('Next action: Test the empty table', saved.stdout)
+                            self.assertIn('Task ' + branch, saved.stdout)
 
     def test_demo_blocks_require_step_one_marker(self):
         tutorial = code_block(KIT / 'docs/TUTORIAL.md', '## 2. Connect the repo')
@@ -173,6 +190,44 @@ os.execv({shutil.which('git')!r}, [{shutil.which('git')!r}, *args])
                         demo = next(line.removeprefix('Demo ready: ') for line in result.stdout.splitlines()
                                     if line.startswith('Demo ready: '))
                         self.assertTrue((Path(demo) / '.git/ws-tutorial-ready').is_file())
+
+    def test_the_text_for_the_assistant_previews_and_asks_before_it_writes(self):
+        """The text gives an assistant the commands; the order is the safety: plan, yes, then the same setup."""
+        text = (KIT / 'README.md').read_text(encoding='utf-8').split('```text\nSet up ws', 1)[1].split('```', 1)[0]
+        steps = re.findall(r'(?m)^\d\. (.*)$', text)
+        self.assertEqual(len(steps), 5)
+        self.assertRegex(steps[0], r'show me `pipx install ai-dev-workspace` and wait for my yes')
+        self.assertIn('Then wait for my yes', steps[1])
+        plan, write = (re.search(r'`(ws start [^`]*)`', step)[1] for step in steps[1:3])
+        self.assertEqual(plan.replace('--dry-run', '--yes'), write)  # what was shown is what is written
+        self.assertRegex(steps[2], '^Only after that yes run')
+        self.assertIn('Never approve hooks or permissions for me', steps[4])
+
+    def test_save_blocks_stop_when_setup_not_completed(self):
+        tutorial = KIT / 'docs/TUTORIAL.md'
+        blocks = [code_block(tutorial, '## 3. Session 1: save a decision and a next step'),
+                  code_block(tutorial, 'Before you stop, save where you are')]
+        with tempfile.TemporaryDirectory() as temp:
+            base = Path(temp).resolve()
+            (base / '.git').mkdir()
+            (base / '.git/ws-tutorial-ready').touch()
+            calls = base / 'calls'
+            ws = base / 'ws'
+            ws.write_text('#!/bin/sh\nprintf "called" >> "$WS_TEST_CALLS"\n')
+            ws.chmod(0o755)
+            env = dict(os.environ, demo_dir=str(base), WS_TEST_CALLS=str(calls),
+                       PATH=str(base) + os.pathsep + os.environ['PATH'])
+            for block in blocks:
+                denied = subprocess.run(['/bin/bash', '-e', '-c', block], env=env,
+                                        cwd=base, text=True, capture_output=True)
+                self.assertNotEqual(denied.returncode, 0)
+                self.assertFalse(calls.exists())
+            (base / '.ws-start.json').write_text('{}')
+            for block in blocks:
+                approved = subprocess.run(['/bin/bash', '-e', '-c', block], env=env,
+                                          cwd=base, text=True, capture_output=True)
+                self.assertEqual(approved.returncode, 0, approved.stderr)
+            self.assertEqual(calls.read_text(), 'calledcalled')
 
     def test_checkpoint_help_and_errors_list_valid_note_sections(self):
         expected = ', '.join(core.REQUIRED + ('Findings', 'Failures', 'Risks', 'Do not redo'))

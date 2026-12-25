@@ -37,7 +37,7 @@ Expect changes and gaps. Decision recorded 2026-11-12. Each line gives the label
 
 ## Other assistants
 
-No live session is on record for these, so they are fixture-tested only. Reports are welcome through [Something broke](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=bug.yml).
+No live session is on record for these, so they are fixture-tested only. Cursor is now called Grok Build; `ws` commands keep the name `cursor`. Reports are welcome through [Something broke](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=bug.yml).
 
 | Assistant | Status until now | Test proof |
 |---|---|---|

@@ -1,6 +1,6 @@
-# Share task memory between Claude Code and Codex
+# How to share memory between Claude Code and Codex
 
-When you switch between Claude Code and Codex on the same project, each assistant starts fresh. Decisions made in one session get lost in the other, leading to repeated questions, conflicting approaches, or discarded conventions.
+Claude Code and Codex do not share a memory. A decision made in one reaches the other only through something both read. For rules that always hold, one `AGENTS.md` is enough ([who reads what](which-assistant-reads-agents-md.md)). For the state of one task, such as what was decided, what comes next and what failed, use a notes file or `ws`.
 
 `ai-dev-workspace` connects both tools to a shared, local Markdown memory vault. Both clients can read the same saved note: the task, saved decisions, the next action and what not to retry. Loading at startup is best-effort. If a session misses the note, check the branch and run `ws brief`.
 
@@ -63,8 +63,8 @@ Repo: ~/code/myproject
 Explicit Handoff (saved task record): Decision: Session tokens expire in 15m; renew via /v1/auth/refresh
 Next action: Add unit test for refresh failure in tests/test_auth.py
 Blockers: None yet.
-Checkpoint: ws checkpoint fix-auth-refresh --status in_progress --next 'Add unit test for refresh failure in tests/test_auth.py'
-Checkpoint: ws checkpoint fix-auth-refresh --status done
+To save your place: ws checkpoint fix-auth-refresh --status in_progress --next 'Add unit test for refresh failure in tests/test_auth.py'
+When finished: ws checkpoint fix-auth-refresh --status done
 ```
 
 Work as normal. When pausing work, update the next step:

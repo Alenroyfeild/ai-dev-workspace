@@ -92,7 +92,9 @@ class PluginRuntimeTests(unittest.TestCase):
     def test_invalid_repo_link_fails_closed(self):
         cfg = core.config(self.root); cfg['repos'] = []
         (self.root / 'workspace.json').write_text(json.dumps(cfg))
-        self.assertEqual(self.hook({'cwd': str(self.repo), 'hook_event_name': 'SessionStart'}), {})
+        reply = self.hook({'cwd': str(self.repo), 'hook_event_name': 'SessionStart'})
+        self.assertTrue(reply['systemMessage'].startswith('Memory NOT loaded: Repo memory link does not match this repo'))
+        self.assertNotIn('integer cents', json.dumps(reply))
         self.assertTrue(self.wire(self.repo)[2]['isError'])
 
     def test_codex_pretooluse_runs_guard_only_when_the_guards_pack_is_on(self):

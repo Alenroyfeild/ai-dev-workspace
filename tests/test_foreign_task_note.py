@@ -33,6 +33,23 @@ class ForeignTaskNoteTests(Base):
         path = self.root / 'workspace.json'
         config = json.loads(path.read_text()); config['repos'] = [str(r) for r in repos]; path.write_text(json.dumps(config))
 
+    def test_a_git_folder_that_git_does_not_accept_is_not_called_a_repository(self):
+        above = self.root.parent / f'{self.root.name}-above'; (above / '.git').mkdir(parents=True); self.addCleanup(shutil.rmtree, above, True)
+        for folder in (above, above / 'sub'):
+            folder.mkdir(exist_ok=True)
+            with self.subTest(folder=folder.name):
+                before = self.saved()
+                code, out, err = self.ws(folder, 'remember', 'Totals are cents')
+                self.assertEqual(code, 2, out + err)
+                self.assertIn(f'Git does not accept the `.git` in {above.resolve()}', err)
+                self.assertIn('no task was picked and nothing was read or saved', err)
+                self.assertNotIn('This Git repository', err)
+                self.assertNotIn('ws start', err)  # it would stop here too
+                self.assertEqual(self.saved(), before)
+        with mock.patch.dict(os.environ, PATH=str(above)):  # without Git nobody can tell: the sentence of before
+            os.chdir(self.z)
+            self.assertIn('This Git repository is not in the workspace', core.unlisted_hint(self.root))
+
     def setUp(self):
         super().setUp()
         self.addCleanup(os.chdir, os.getcwd())
@@ -235,19 +252,22 @@ class ForeignTaskNoteTests(Base):
         self.assertNotIn(b'Zeta', self.record())
 
     def test_long_record_keeps_its_lines_inside_the_limits(self):
-        self.listed(self.a, self.a.with_name('gone'))  # z looks like the moved one: still picked there, with the note
+        self.listed(self.a, self.a.with_name('gone'))  # z looks like the moved one
         (self.z / '.ws-start.json').write_text(json.dumps({'workspace': str(self.root)}))
         words = ' '.join(f'w{i:02d}' for i in range(40))
         core.checkpoint(self.root, 'FT-1', 'in_progress', 'Alpha next step ' + words[:200],
                         notes={'Blockers': 'Alpha blocker ' + words[:100], 'Do not redo': 'Alpha dead end', 'Objective': words,
                                'Evidence': '- Check passed (exit 0): true at 0000000 on 2026-12-15T10:00:00Z'})
+        # No longer picked in z (test_unknown_branch); this test is about the lines and the limits when the note is there.
+        picked = mock.patch.object(core._Elsewhere, '__call__', return_value=False); picked.start(); self.addCleanup(picked.stop)
+        decided = mock.patch.object(core, '_checkout_here', return_value=None); decided.start(); self.addCleanup(decided.stop)
         for form, decisions in (('short', 1), ('long', 8)):
             for n in range(decisions): core.remember(self.root, f'{form} rule {n}: {words}', 'FT-1')
             os.chdir(self.z)
             brief = core.brief_and_summary(self.root, hint=True)[0]
             self.assertEqual('older items' in brief, form == 'long', brief)
             hooked = self.hook(self.z).split('\n\nWorkspace rules')[0]
-            for text, limit in ((brief, core.BRIEF_WORDS if form == 'short' else 194), (hooked, core.BRIEF_TOTAL_WORDS)):
+            for text, limit in ((brief, core.BRIEF_TOTAL_WORDS - 20), (hooked, core.BRIEF_TOTAL_WORDS)):
                 with self.subTest(form=form, limit=limit):
                     for part in (NOTE, 'Alpha next step', 'Alpha blocker', 'Alpha dead end', 'passing check'): self.assertIn(part, text)
                     self.assertLessEqual(len(text.replace('[truncated: see task record]', '').split()), limit, text)

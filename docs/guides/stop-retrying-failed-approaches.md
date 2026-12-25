@@ -1,6 +1,6 @@
-# Stop your AI assistant retrying a failed approach
+# Claude Code keeps trying the same failed fix: how to stop it
 
-An assistant that does not remember a dead end will try it again next session. `ai-dev-workspace` keeps dead ends in the task record and shows them in every session's start-up brief.
+In the same session, say what failed and why, and ask for a different approach. A new session does not know that unless it is written down, so it can try the dead end again. A line in a notes file that you ask it to read is enough. `ai-dev-workspace` keeps such lines in the task record and shows them in the start-up brief; when not all fit, it says how many more there are.
 
 ## Record a dead end
 

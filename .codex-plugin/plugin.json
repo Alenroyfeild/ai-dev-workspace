@@ -1,6 +1,6 @@
 {
   "name": "ai-dev-workspace",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "description": "Recover decisions, the next step, and rejected approaches when you reopen a Git task in Codex. Local marketplace Preview; install the ws CLI, run ws start, and review hooks. Use repo setup for MCP.",
   "author": {
     "name": "Alenroyfeild"
@@ -13,7 +13,7 @@
   "interface": {
     "displayName": "AI Dev Workspace",
     "shortDescription": "Resume the right Git task",
-    "longDescription": "Recover decisions, the next step, and rejected approaches when you reopen a Git task in Codex. Local marketplace Preview; install the ws CLI, run ws start, and review hooks. Use repo setup for MCP.",
+    "longDescription": "Recover decisions, the next step, and rejected approaches when you reopen a Git task in Codex. Local marketplace Preview; install the ws CLI, run ws start, and review hooks. Use repo setup for MCP. The brief contains saved decisions and next steps, not full chat history.",
     "developerName": "Alenroyfeild",
     "category": "Productivity",
     "capabilities": [],

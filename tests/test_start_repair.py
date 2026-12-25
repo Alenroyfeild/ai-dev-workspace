@@ -77,6 +77,39 @@ class StartRepairTests(unittest.TestCase):
                     (self.repo / name).write_bytes(original)
         self.assertEqual(self.verdict(), 'OK: workspace valid; Claude configured; Codex configured')
 
+    def test_doctor_and_status_versions_name_an_unfinished_undo(self):
+        self.full()
+        rule = self.repo / '.claude/rules/ai-dev-workspace.md'
+        ours = rule.read_bytes()
+        rule.write_bytes(ours + b'my own note\n')
+        self.assertEqual(self.run_ws('start', '--undo', '--yes')[0], 2)
+        row = json.loads(self.run_ws('status', '--versions', '--json')[1])['repos'][0]
+        self.assertEqual((row['state'], row['next']), ('undo_unfinished', 'ws start --undo'))
+        self.assertIn('undo unfinished', self.run_ws('status', '--versions', '--text')[1])
+        line = self.verdict()
+        self.assertIn('undo is unfinished', line); self.assertIn('`ws start --undo`', line); self.assertNotIn('--no-import', line)
+        self.assertIn('Undo unfinished', self.run_ws('doctor', '--text')[1])
+        rule.write_bytes(ours)
+        self.assertEqual(self.run_ws('start', '--undo', '--yes')[0], 0)
+        self.assertNotIn('unfinished', self.verdict())
+
+    def test_doctor_names_an_interrupted_setup_like_status_versions(self):
+        self.full()
+        record = self.repo / '.ws-start.json'
+        state = json.loads(record.read_text(encoding='utf-8'))
+        state['complete'] = False  # killed between the last file and the finished mark
+        record.write_text(json.dumps(state), encoding='utf-8')
+        row = json.loads(self.run_ws('status', '--versions', '--json')[1])['repos'][0]
+        self.assertEqual(row['state'], 'interrupted')
+        line = self.verdict()
+        self.assertTrue(line.startswith('Needs attention:'), line)
+        self.assertIn('interrupted', line); self.assertIn(row['next'], line)
+        (self.repo / CODEX).unlink()  # the interruption explains the missing file, so it is still named first
+        self.assertIn('interrupted', self.verdict())
+        self.assertIn(row['next'], self.run_ws('doctor', '--text')[1])
+        self.assertEqual(self.run_ws('start', '--yes', '--no-import')[0], 0)
+        self.assertEqual(self.verdict(), 'OK: workspace valid; Claude configured; Codex configured')
+
     def test_doctor_next_step_restores_the_file(self):
         self.full()
         (self.repo / CODEX).unlink()
@@ -232,7 +265,8 @@ class StartRepairTests(unittest.TestCase):
 
     def test_doctor_retry_preserves_custom_workspace_and_handoff(self):
         root = self.interrupted_custom_workspace()
-        self.assertIn('ws start --yes --assistants claude', self.verdict())
+        self.assertIn('setup was interrupted', self.verdict())  # interrupted comes first, with the step status --versions gives
+        self.assertIn('Next: run `ws start` in that repo.', self.verdict())
         self.assertEqual(self.start('--assistants', 'claude')[0], 0)
         self.assertEqual(Path(json.loads((self.repo / '.ws-start.json').read_text())['workspace']), root)
         self.assertFalse((self.home / '.ai-dev-workspace' / self.repo.name).exists())
@@ -321,9 +355,10 @@ class StartRepairTests(unittest.TestCase):
         self.broken_setup()
         (self.repo / CODEX).unlink()
         before = self.snapshot()
-        code, out, err = self.run_ws('start', '--dry-run')
-        self.assertEqual((code, self.snapshot()), (0, before), out + err)
-        self.assertIn(CODEX, err); self.assertIn('+++ ', err)
+        for args in ((), ('--diff',)):
+            code, out, err = self.run_ws('start', '--dry-run', *args)
+            self.assertEqual((code, self.snapshot()), (0, before), out + err)
+            self.assertIn(CODEX, err); self.assertEqual('+++ ' in err, bool(args))
         code, output, seen = self.answer('n', args=('--diff',))
         self.assertEqual(self.snapshot(), before, output)
         self.assertEqual(len(seen), 1); self.assertIn('+++ ', seen[0]); self.assertIn(CODEX, seen[0])

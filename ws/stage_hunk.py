@@ -1,9 +1,10 @@
 """Experimental: stage one text hunk of a tracked file, leaving the working tree alone."""
 import os
+import re
 import subprocess
 import tempfile
 
-from .core import WsError
+from .core import WsError, command_line
 
 
 def _git(repo, *args, data=None):
@@ -12,6 +13,14 @@ def _git(repo, *args, data=None):
                               input=data, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise WsError(f'git could not run ({exc}); install git or check the --repo path and retry.')
+
+
+def _add_command(repo, file):
+    """The `git add` for the whole file, safe to paste: a file name may be someone else's text, and Git reads `*` as a pattern."""
+    literal = ['--literal-pathspecs'] if re.search(r'[*?\[\\]|^:', file) else []
+    where = [] if str(repo) == '.' else ['-C', str(repo)]
+    before = command_line(where + literal)
+    return f"git {before + ' ' if before else ''}add -- {command_line([file])}"
 
 
 def _text(raw):
@@ -47,7 +56,7 @@ def stage_hunk(repo, file, match):
         raise WsError(f'{repo} is not a git repository; pass --repo <path> or run from inside one.')
     if _git(repo, 'ls-files', '--error-unmatch', '--', file).returncode:
         raise WsError(f'{file} is untracked (or not in this repo); stage-hunk only splits changes to tracked files. '
-                      f'Run git add -- {file} to stage it whole.')
+                      f'Run `{_add_command(repo, file)}` to stage it whole.')
     if _git(repo, 'rev-parse', '--verify', '--quiet', 'HEAD').returncode == 0:
         for row in _text(_git(repo, 'diff', '--cached', '-M', '--name-status', 'HEAD').stdout).splitlines():
             parts = row.split('\t')
@@ -56,7 +65,7 @@ def stage_hunk(repo, file, match):
                               'Commit the rename first, then retry.')
     stat = _git(repo, 'diff', '--no-ext-diff', '--numstat', '--', file).stdout.split(b'\n')[0]
     if stat.startswith(b'-\t-\t'):
-        raise WsError(f'{file} is binary; stage-hunk only works on text. Use git add -- {file} to stage it whole.')
+        raise WsError(f'{file} is binary; stage-hunk only works on text. Use `{_add_command(repo, file)}` to stage it whole.')
     diff = _git(repo, 'diff', '--no-ext-diff', '-U3', '--', file)
     if diff.returncode:
         raise WsError(f'git diff failed for {file}: {_text(diff.stderr)}. Check the path and retry.')

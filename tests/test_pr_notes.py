@@ -1,4 +1,5 @@
 import json
+import sys
 
 from test_ws import Base
 from ws import core
@@ -30,7 +31,11 @@ class PrNotesTests(Base):
         self.assertNotIn('guessed by capture', md)
         self.assertNotIn('Open items', md)  # template "None yet." is not an open item
         self.assertNotIn('ai-dev-workspace', md)
-        self.assertIn('No decisions or checks saved yet', md)
+        self.assertIn('No decisions saved yet.', md)
+
+    def test_a_saved_check_is_not_denied(self):
+        done = run_ws('--workspace-root', self.root, 'check', '--task', 'T-1', '--', sys.executable, '-c', 'pass'); self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn('checks saved yet', core.pr_notes(self.root, 'T-1', link=False)['markdown'])
 
     def test_secrets_private_text_and_home_paths_are_redacted(self):
         core.checkpoint(self.root, 'T-1', 'in_progress', 'x', notes={

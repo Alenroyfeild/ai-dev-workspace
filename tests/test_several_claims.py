@@ -21,6 +21,7 @@ class SeveralClaimsTests(unittest.TestCase):
         self.root = core.find_root(None)
         first = core.sole_local_claim(self.root)
         self.assertTrue(first)
+        self.assertEqual(self.run_ws('remember', 'The first task is in use')[0], 0)  # an untouched setup task is no second claim
         core.task_new(self.root, 'by-hand', 'By hand', branch='feature/synthetic', repo=str(self.repo))
         self.assertEqual(self.run_ws('claim', 'by-hand', '--worker', 'fixture')[0], 0)
         return first

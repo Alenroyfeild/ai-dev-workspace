@@ -55,6 +55,7 @@ def main(argv=None):
         if cwd is not None and (not isinstance(cwd, str) or not cwd): raise ValueError('Invalid cwd')
         event = payload.get('hook_event_name')
         command = EVENTS.get(event)
+        core.drop_caller_git()
         if command == 'guard' and args.client not in GUARDED: command = None
         repo = linked_repo(cwd) if command else None
         root = core.find_root(repo) if repo else None
@@ -64,6 +65,9 @@ def main(argv=None):
     except (core.WsError, OSError, ValueError, TypeError, KeyError, RecursionError) as exc:
         print(f'ws: hook skipped ({type(exc).__name__}: {str(exc)[:200]})', file=sys.stderr)  # fail open, like the other hooks
         root = None
+        if EVENTS.get(event) == 'brief':
+            from . import start_line
+            print(json.dumps(start_line.failed(args.client, exc))); return 0
     if root is None:
         # Cursor treats unreadable or empty preToolUse output as a block, so a skipped guard still has to say allow.
         print(json.dumps({'permission': 'allow'} if args.client == 'cursor' and event in (None, 'preToolUse') else {})); return 0

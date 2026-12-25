@@ -171,7 +171,7 @@ def records(stream, client):
                 requests = data.get('toolRequests')
                 if entry['type'] == 'assistant.message' and isinstance(requests, list) and any(isinstance(r, dict) and isinstance(r.get('name'), str) and r['name'] for r in requests):
                     blocks.append({'type': 'tool_use'})
-                yield {'type': 'user' if entry['type'] == 'user.message' else 'assistant', 'message': {'content': blocks}}
+                yield {'type': 'user' if entry['type'] == 'user.message' else 'assistant', 'timestamp': entry.get('timestamp'), 'message': {'content': blocks}}
         elif client == 'codex' and entry.get('type') == 'response_item':
             item = entry.get('payload', {})
             if item.get('type') in ('function_call', 'custom_tool_call') and isinstance(item.get('name'), str):
@@ -181,7 +181,7 @@ def records(stream, client):
                 content = [{'type': 'text', 'text': part['text']} for i, part in enumerate(item.get('content', []))
                            if isinstance(part, dict) and part.get('type') in ('input_text', 'output_text') and isinstance(part.get('text'), str)
                            and (item['role'] != 'user' or not kinds or i < len(kinds) and kinds[i] == 'user.text')]
-                yield {'type': item['role'], 'message': {'content': content}}
+                yield {'type': item['role'], 'timestamp': entry.get('timestamp'), 'message': {'content': content}}
         elif client == 'gemini':
             content = entry.get('content', '')
             # Only plain text parts: tool calls/results (functionCall, functionResponse) and typed non-text blocks stay out.

@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# After the preparation: the tag on the remote, the draft and the commit of this run must agree; then write the receipt.
+set -euo pipefail
+
+tag=${1:?usage: release-receipt TAG COMMIT}
+commit=$(git rev-parse --verify "${2:?usage: release-receipt TAG COMMIT}^{commit}")
+
+# The last line is the commit itself: for an annotated tag the remote lists the tag first, then the commit behind it.
+found=$(git ls-remote origin "refs/tags/$tag" "refs/tags/$tag^{}" | tail -n 1 | cut -f 1)
+[ -n "$found" ] || { echo "Tag $tag is not on the remote. Nothing is prepared." >&2; exit 1; }
+[ "$found" = "$commit" ] || { echo "Tag $tag is on $found, this run tested $commit. Stop, and ask the owner." >&2; exit 1; }
+
+draft=$(gh release view "$tag" --json isDraft --jq .isDraft) || { echo "There is no draft for $tag. Start this workflow again with the same tag." >&2; exit 1; }
+[ "$draft" = true ] || { echo "The release $tag is public already. Compare the files on PyPI before anything else." >&2; exit 1; }
+
+cat << EOF | tee -a "${GITHUB_STEP_SUMMARY:-/dev/null}"
+### Prepared: $tag
+
+| | |
+|---|---|
+| Commit, tested and tagged | \`$commit\` |
+| GitHub release | draft, not public |
+| Run | ${GITHUB_SERVER_URL:-}/${GITHUB_REPOSITORY:-}/actions/runs/${GITHUB_RUN_ID:-} |
+
+Next: "Publish to PyPI" with the same tag.
+EOF

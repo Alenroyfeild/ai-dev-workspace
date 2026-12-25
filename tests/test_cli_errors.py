@@ -19,7 +19,7 @@ class CliErrorTests(Base):
         for args in (('checkpoint', 'nosuch', '--status', 'done', '--next', 'x'), ('claim', 'nosuch', '--worker', 'fixture'), ('release', 'nosuch')):
             code, err = self.ws(*args)
             self.assertEqual(code, 2)
-            self.assertIn('No task nosuch. Create it with `ws task new nosuch "<title>"`.', err)
+            self.assertIn('No task nosuch. See your tasks with `ws task list`, or create it with `ws task new nosuch "<title>"`.', err)
             self.assertNotIn('Errno', err); self.assertNotIn(str(self.root), err)
 
     def test_claim_defaults_the_worker_from_windows_username(self):  # Windows sets USERNAME, not USER

@@ -4,7 +4,10 @@ import base64
 import io
 import json
 import os
+import re
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -97,7 +100,10 @@ class StartTests(unittest.TestCase):
     def test_default_preview_matches_explicit_detected_clients(self):
         default = self.start('--dry-run')
         explicit = self.start('--dry-run', '--assistants', 'claude,codex')
-        self.assertEqual(default, explicit)
+        chosen = repo_module.setup_command(['ws', 'start', '--assistants', 'claude,codex'])[len(repo_module.setup_command(['ws', 'start'])):]
+        def plan(result): return result[0], result[1], [line.replace(chosen, '') for line in result[2].splitlines() if not line.startswith('Assistant files: ')]
+        self.assertEqual(plan(default), plan(explicit))  # all but how the assistants were chosen: its own line, and the option in the printed commands
+        self.assertIn(repo_module.setup_command(['ws', 'start', '--dry-run', '--diff', '--assistants', 'claude,codex']), explicit[2])
         self.start_ok('--yes')
         state = json.loads((self.repo / '.ws-start.json').read_text())
         files = {name: (self.repo / name).read_bytes() for name in state['files']}
@@ -194,16 +200,73 @@ class StartTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn('Claude and Codex', preview)
         self.assertIn('detected assistants', preview)
-        self.assertIn('ws start --assistants', preview)
+        self.assertIn(repo_module.setup_command(['ws', 'start', '--assistants']), preview)
 
-    def test_confirmed_start_summarizes_private_files_and_dry_run_lists_them(self):
-        listed = self.start('--dry-run')[2]
-        self.assertIn('vault/Templates/Task.md', listed)
+    def test_the_preview_names_the_assistants_and_how_to_take_only_one(self):
+        """Nobody learns only after the setup that files for an assistant were written that is not on this computer."""
+        found = [dict(assistant='claude', cli_available=False, apps=[]), dict(assistant='codex', cli_available=True, apps=[]),
+                 dict(assistant='cursor', cli_available=False, apps=['Cursor']), dict(assistant='gemini', cli_available=False, apps=[])]
+        def line(text): return next(row for row in text.splitlines() if row.startswith('Assistant files: '))
+        with mock.patch('ws.setup.detect', return_value=found):
+            preview = self.start_ok('--dry-run', '--no-import')[2]
+            self.assertIn('Assistant files: for claude, codex, cursor (Claude and Codex always, plus detected assistants). Not found on this computer: claude. For one only: ', line(preview))
+            again = line(preview).split('For one only: ')[1]  # the printed command keeps the other choices of this run
+            self.assertEqual(again, repo_module.setup_command(['ws', 'start', '--assistants', 'codex', '--no-import']))
+            seen = []
+            def answer(): seen.append(sys.stderr.getvalue()); return 'y'
+            with mock.patch('builtins.input', side_effect=answer) as ask: self.start_ok('--assistants', 'claude')
+        ask.assert_called_once()
+        self.assertEqual(line(seen[0]), 'Assistant files: only for claude, as chosen with --assistants. Not found on this computer: claude.')
+        self.assertIn('read the local session transcript', seen[0].split('Apply this setup')[0])  # before the question, not after it
+        self.assertTrue((self.repo / '.claude/settings.local.json').is_file()); self.assertFalse((self.repo / '.codex/hooks.json').exists())
+
+    def test_a_dry_run_shows_the_plan_and_the_changed_lines_only_with_diff(self):
+        """Three of three new people met 12 KB of changed lines where the README promises "only shows the plan"."""
+        code, _, plan = self.start('--dry-run', '--no-import')
+        self.assertEqual(code, 0, plan)
+        self.assertIn('.claude/settings.local.json: +', plan)  # one summary line for each file
+        self.assertIn(repo_module.setup_command(['ws', 'start', '--dry-run', '--diff', '--no-import']), plan)  # how to see the lines without setting anything up
+        self.assertNotRegex(plan, r'(?m)^(@@ |\+\+\+ |\+\s*")')
+        code, _, full = self.start('--dry-run', '--diff', '--no-import')
+        self.assertEqual(code, 0, full)
+        self.assertRegex(full, r'(?m)^\+\s*"')
+        self.assertFalse((self.repo / '.ws-start.json').exists())
+
+    def test_the_plan_names_each_file_once_and_only_diff_lists_the_private_files(self):
+        """The list of about 30 long paths was the worst point of a new person: the repo files twice, then every private file."""
+        listed = self.start('--dry-run', '--diff')[2]
+        self.assertIn('vault/Templates/Task.md', listed)  # forward slashes on Windows too
+        plan = self.start('--dry-run')[2]
         code, _, preview = self.start('--yes')
         self.assertEqual(code, 0)
-        self.assertNotIn('vault/Templates/Task.md', preview)
-        self.assertRegex(preview, r'plus \d+ private workspace files')
+        for text in (plan, preview):
+            self.assertNotIn('Task.md', text)
+            self.assertRegex(text, r'plus \d+ private workspace files \(' + re.escape(repo_module.setup_command(['ws', 'start', '--dry-run', '--diff'])) + r' lists them\)')
+            self.assertIn(f'Preview: files in {self.repo.resolve().as_posix()} ', text)  # a wrong folder must be seen before the answer
+            for name in ('.ws-start.json', '.mcp.json', '.claude/settings.local.json'):
+                self.assertEqual(sum(name in row for row in text.splitlines()), 1, name)
         self.assertIn('.claude/rules/ai-dev-workspace.md', preview)
+
+    def test_the_full_list_names_every_file_that_setup_writes(self):
+        files = lambda *tops: {p: p.read_bytes() for top in tops if top.exists() for p in top.rglob('*') if p.is_file()}
+        memory = self.home / '.ai-dev-workspace/repo'
+        for workspace in ('new', 'existing'):
+            with self.subTest(workspace=workspace):
+                if workspace == 'existing':  # a second worktree joins the workspace of the first one
+                    second = Path(self.tmp.name) / 'second'
+                    subprocess.run(['git', 'worktree', 'add', '-q', '-b', 'feature/second', str(second)], cwd=self.repo, check=True)
+                    self.repo = second; os.chdir(second)
+                options = ('--no-import', '--workspace', str(memory))
+                before = files(self.repo, memory)
+                listed = self.start_ok('--dry-run', '--diff', *options)[2]
+                self.assertEqual(files(self.repo, memory), before)
+                self.start_ok('--yes', *options)
+                after = files(self.repo, memory)
+                written = [p for p in after if before.get(p) != after[p]]
+                self.assertIn(memory / core.LINKED, written)
+                names = [p.relative_to(memory if p.is_relative_to(memory) else self.repo).as_posix() for p in written]
+                self.assertEqual([n for n in names if f'/{n}' not in listed], [])
+
     def age_setup(self, name, old):
         """Pretend an older kit wrote `old` into name: file bytes and recorded sha agree, kit_version is old."""
         link = self.repo / '.ws-start.json'
@@ -642,12 +705,17 @@ class StartTests(unittest.TestCase):
     def test_start_ends_with_a_recovery_line_naming_the_task(self):
         first = self.start('--yes')[1]; again = self.start('--yes')[1]
         task = core.task_list(core.find_root())[0]['id']
-        line = f'trust local hooks/MCP when asked; if a new session does not mention task {task}, run ws brief here and paste only the lines the assistant needs.'
+        recover = f'; if a new session does not mention task {task}, run ws brief here and paste only the lines the assistant needs.'
+        codex = 'trust the folder, type /hooks once, look at the entries and approve only the ones that start ws, then open a new session'  # two new people opened Codex and nothing had loaded
+        line = f'Open this repo in Claude as usual and trust local hooks/MCP when asked. In Codex, {codex}{recover}'
         self.assertEqual(task, 'feature-synthetic')
         for output in (first, again):
             self.assertIn(line, output.splitlines()[-2])
             self.assertTrue(output.splitlines()[-1].startswith(f'Next: task {task} '))
         self.assertIn('Already set up', again)
+        for client, expected in (('codex', f'Open this repo in Codex, {codex}{recover}'),
+                                 ('claude', f'Open this repo in Claude as usual and trust local hooks/MCP when asked{recover}')):
+            self.start_ok('--undo'); self.assertEqual(self.start('--yes', '--assistants', client)[1].splitlines()[-2], expected)
 
     def test_partial_setup_names_the_failed_assistant_before_the_next_steps(self):
         self.start_ok('--yes')
@@ -695,7 +763,7 @@ class StartTests(unittest.TestCase):
         subprocess.run(['git', 'checkout', '-q', '--detach'], check=True)
         self.assertEqual(self.start('--yes')[0], 2); self.assertFalse((self.repo / '.ws-start.json').exists())
         subprocess.run(['git', 'checkout', '-q', 'feature/synthetic'], check=True)
-        (self.repo / '.mcp.json').write_text('{}'); subprocess.run(['git', 'add', '.mcp.json'], check=True)
+        (self.repo / '.claude').mkdir(); (self.repo / '.claude/settings.local.json').write_text('{}'); subprocess.run(['git', 'add', '-f', '.claude/settings.local.json'], check=True)
         self.assertEqual(self.start('--yes')[0], 2); self.assertFalse((self.repo / '.ws-start.json').exists())
         self.assertFalse((self.home / '.ai-dev-workspace').exists())
         workspace = self.home / '.ai-dev-workspace/repo'; core.init(workspace, 'other', clients=[])
@@ -735,6 +803,27 @@ class StartTests(unittest.TestCase):
         self.assertEqual(core.find_root(self.repo), alternative.resolve())
         self.assertEqual(sentinel.read_bytes(), b'Existing data!')
         self.assertEqual(sorted(p.name for p in old.iterdir()), ['keep.txt'])
+
+    def test_powershell_command_doubles_every_quotation_mark_that_powershell_reads(self):
+        with mock.patch.object(core, 'WINDOWS', True):
+            for mark in "'\u2018\u2019\u201a\u201b":
+                with self.subTest(mark=ascii(mark)):
+                    self.assertEqual(repo_module.setup_command(['ws', 'start', '--workspace', f'x{mark}; calc; {mark}']),
+                                     f"ws start --workspace 'x{mark * 2}; calc; {mark * 2}'")
+
+    @unittest.skipUnless(shutil.which('powershell') or shutil.which('pwsh'), 'needs PowerShell')
+    def test_powershell_itself_names_the_same_quotation_marks_and_reads_the_name_back(self):
+        name = "x'\u2018\u2019\u201a\u201b; calc; '\u2019"
+        with mock.patch.object(core, 'WINDOWS', True): quoted = repo_module.setup_command(['ws', 'start', '--workspace', name]).split(' --workspace ', 1)[1]
+        script = ("$g = [Management.Automation.Language.CodeGeneration]; $found = foreach ($i in 1..65535) "
+                  "{ if ($g::EscapeSingleQuotedStringContent([string][char]$i).Length -gt 1) { $i } }; "
+                  f"'marks=' + ($found -join ','); $name = {quoted}; 'name=' + (([char[]]$name | ForEach-Object {{ [int]$_ }}) -join ',')")
+        shell = shutil.which('powershell') or shutil.which('pwsh')
+        run = subprocess.run([shell, '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', base64.b64encode(script.encode('utf-16-le')).decode()],
+                             capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn('marks=39,8216,8217,8218,8219', run.stdout.split())
+        self.assertIn('name=' + ','.join(str(ord(c)) for c in name), run.stdout.split())
 
     def test_workspace_override_and_undo_preserves_modified_local_file(self):
         workspace = self.home / 'private memory'

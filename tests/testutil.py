@@ -2,6 +2,7 @@
 import atexit
 import contextlib
 import io
+import json
 import os
 import shutil
 import stat
@@ -12,6 +13,36 @@ import traceback
 import unittest
 from pathlib import Path
 from unittest import mock
+
+# After a commit Git starts its own maintenance in the background. It holds .git/objects/maintenance.lock for a moment, so a test
+# that compares or copies a folder with .git in it sees a file that is gone a moment later. No Git command of a test starts it.
+QUIET_GIT = ('-c', 'maintenance.auto=false', '-c', 'gc.auto=0')  # for a test that builds an environment of its own
+
+
+def quiet_git_file(computer):
+    """A Git file for GIT_CONFIG_SYSTEM: everything the file of this computer says, and no maintenance."""
+    handle, name = tempfile.mkstemp(prefix='ws-test-git-')
+    with os.fdopen(handle, 'w', encoding='utf-8') as out:
+        out.write(f'[include]\n\tpath = {json.dumps(Path(computer).as_posix(), ensure_ascii=False)}\n[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n')
+    return name
+
+
+def _quiet_git():
+    """For every process that loads this module, and for all that it starts."""
+    computer = os.environ.get('GIT_CONFIG_SYSTEM', '')
+    if Path(computer).name.startswith('ws-test-git-'): return
+    ask = lambda *args: subprocess.run(['git', *args], capture_output=True, encoding='utf-8', errors='replace')
+    try:
+        if not computer: computer = ask('var', 'GIT_CONFIG_SYSTEM').stdout.partition('\n')[0].strip()
+        if not computer:  # an older Git: the file named beside the first setting
+            computer = ask('config', '--system', '--show-origin', '--list').stdout.partition('\t')[0].removeprefix('file:').strip('"')
+    except OSError: return
+    if not computer and os.name == 'nt': return  # unknown file: its rule for line ends must not get lost
+    made = quiet_git_file(computer or '/etc/gitconfig'); os.environ['GIT_CONFIG_SYSTEM'] = made
+    atexit.register(Path(made).unlink, missing_ok=True)
+
+
+_quiet_git()
 
 
 def isolate_home(case, tmp):
@@ -109,8 +140,7 @@ def seeded_repo(dest, branch, files, message='fixture'):
     if key not in _REPO_TEMPLATES:
         template = Path(tempfile.mkdtemp(prefix='ws-test-repo-'))
         atexit.register(_drop_template, template)
-        # No background maintenance: it can still hold .git/objects/maintenance.lock while the template is copied.
-        git = lambda *a: subprocess.run(['git', '-c', 'maintenance.auto=false', '-c', 'gc.auto=0', *a], cwd=template, check=True, capture_output=True)
+        git = lambda *a: subprocess.run(['git', *QUIET_GIT, *a], cwd=template, check=True, capture_output=True)
         git('init', '-q', '-b', branch)
         for name, text in files.items():
             (template / name).write_text(text)

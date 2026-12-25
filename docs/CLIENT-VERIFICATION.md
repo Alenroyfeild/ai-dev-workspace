@@ -10,6 +10,8 @@ Which mechanism each client gets, or the recorded gap, is in [Client parity](CLI
 
 Other clients (Grok Build, Copilot, Gemini CLI, Antigravity, Kiro, Devin) are tabled in [Other clients](OTHER-CLIENTS.md).
 
+The VS Code rows below are about the older *Local* sessions, which VS Code removes in February 2027. The Copilot runtime that replaces them is not verified. Google keeps Gemini CLI only for company licenses and paid API keys ([who can still use it](OTHER-CLIENTS.md#gemini-cli)).
+
 | Item | Our behaviour | Official doc says (URL) | Status |
 |---|---|---|---|
 | Cursor rule file | `.cursor/rules/ws-current-task.mdc`, front matter `description` + `alwaysApply: true` (no `globs`) | Project rules live in `.cursor/rules` as `.mdc` with `description`, `globs`, `alwaysApply`; `alwaysApply: true` ignores the other two (https://cursor.com/docs/context/rules) | matches |
@@ -26,11 +28,11 @@ Other clients (Grok Build, Copilot, Gemini CLI, Antigravity, Kiro, Devin) are ta
 | Gemini prompt guard | `{"decision": "deny", "reason": ...}` | `BeforeAgent` `decision: "deny"` blocks the turn, `reason` required (https://geminicli.com/docs/hooks/reference/) | matches |
 | Gemini memory store (`ws import native`) | Reads `## Gemini Added Memories` in `~/.gemini/GEMINI.md` | The memory tool page now says the agent edits Markdown files directly: repo `GEMINI.md`, a private per-project memory folder, or global `~/.gemini/GEMINI.md`; `/memory` documents only `show`, `refresh`/`reload`, `list`, no `add` (https://geminicli.com/docs/tools/memory, https://geminicli.com/docs/reference/commands). The upstream `memoryTool.ts` on `main` no longer contains the section heading; per-project dir is `~/.gemini/tmp/<project-id>/memory` (https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/config/storage.ts) | unclear: kept the reader for files written by older versions; format of the new per-project memory is undocumented. Wording in `docs/COMMANDS.md` updated |
 | Copilot instructions | `.github/copilot-instructions.md` | Repository-wide instructions file; `AGENTS.md` also supported (https://docs.github.com/en/copilot/how-tos/configure-custom-instructions/add-repository-instructions) | matches |
-| VS Code MCP | `.vscode/mcp.json`, top-level `servers` | Top-level `servers` object (https://code.visualstudio.com/docs/copilot/customization/mcp-servers) | matches |
-| VS Code hook file and shape | `.github/hooks/ai-dev-workspace.json`, flat `{type, command, timeout}` entries | Workspace hooks in `.github/hooks/*.json`; flat entries (https://code.visualstudio.com/docs/agent-customization/hooks) | matches |
-| VS Code events, timeout | `SessionStart`, `PreCompact`, `Stop`; timeout `10` | Same PascalCase events; `timeout` in seconds, default 30 (https://code.visualstudio.com/docs/agents/reference/hooks-reference) | matches |
-| VS Code SessionStart output | `hookSpecificOutput.additionalContext` | Same, with `hookEventName: "SessionStart"` (hooks reference above) | matches |
-| VS Code Stop output | We never block on Stop (capture only) | Stop blocking is `decision: "block"` nested under `hookSpecificOutput`, not top-level. Irrelevant today because we emit `{}`; remember it if a VS Code Stop nudge is added | matches (note) |
+| VS Code (Local) MCP | `.vscode/mcp.json`, top-level `servers` | Top-level `servers` object (https://code.visualstudio.com/docs/copilot/customization/mcp-servers) | matches |
+| VS Code (Local) hook file and shape | `.github/hooks/ai-dev-workspace.json`, flat `{type, command, timeout}` entries | Workspace hooks in `.github/hooks/*.json`; flat entries (https://code.visualstudio.com/docs/agent-customization/hooks) | matches |
+| VS Code (Local) events, timeout | `SessionStart`, `PreCompact`, `Stop`; timeout `10` | Same PascalCase events; `timeout` in seconds, default 30 (https://code.visualstudio.com/docs/agents/reference/hooks-reference) | matches |
+| VS Code (Local) SessionStart output | `hookSpecificOutput.additionalContext` | Same, with `hookEventName: "SessionStart"` (hooks reference above) | matches |
+| VS Code (Local) Stop output | We never block on Stop (capture only) | Stop blocking is `decision: "block"` nested under `hookSpecificOutput`, not top-level. Irrelevant today because we emit `{}`; remember it if a VS Code Stop nudge is added | matches (note) |
 | Claude Code SessionStart | `hookSpecificOutput.additionalContext` (plain stdout also accepted) | Same, plus optional `sessionTitle` (https://code.claude.com/docs/en/hooks) | matches |
 | Claude Code Stop | `{"decision": "block", "reason": ...}` once, skipped when `stop_hook_active` | `decision: "block"` + `reason`; `stop_hook_active` input; cap of 8 continuations (https://code.claude.com/docs/en/hooks) | matches |
 | Claude Code UserPromptSubmit | Prompt guard exits 2 with reason on stderr | Exit 2 blocks the prompt; `decision: "block"` also accepted (https://code.claude.com/docs/en/hooks) | matches |
@@ -39,9 +41,10 @@ Other clients (Grok Build, Copilot, Gemini CLI, Antigravity, Kiro, Devin) are ta
 | Codex hook output | SessionStart `additionalContext`; prompt guard `{"decision": "block", "reason": ...}` | SessionStart `hookSpecificOutput.additionalContext` (plain stdout also context); UserPromptSubmit `decision: "block"` or exit 2 (same page) | matches |
 | Codex memories / goals (report only) | Reads `memories_1.sqlite` `stage1_outputs` | Memories are off by default, enabled with `[features] memories = true`; files under `~/.codex/memories/`, "generated state" (https://developers.openai.com/codex/memories). Goals: `/goal`, `features.goals` (https://developers.openai.com/codex/use-cases/follow-goals/). Upstream feature table: `memories` stable and off by default, `goals` stable and on by default (openai/codex `codex-rs/features/src/lib.rs`). The docs do not describe the `memories_1.sqlite` schema we read | unclear for the sqlite reader; not changed |
 
-## 0.4.2 release coverage
+## 0.5.0 release coverage
 
-These labels describe the released integrations, not new live-session evidence. The Claude Code live check below dates from beta.7 and was not repeated for 0.4.2.
+These labels describe the released integrations, not new live-session evidence. The Claude Code live check below dates from beta.7 and was not repeated for 0.5.0.
+The repo setup (`ws start`, no plugin) was tried live on macOS with earlier builds of 0.5.0 on 2026-12-23: a new session named the saved decision, the ruled-out approach and the next step in 10 of 10 Claude Code sessions in a second worktree, in 10 of 10 after `/compact` (Claude Code 2.1.354), and in 10 of 10 Codex sessions (Codex CLI 0.167.0, folder and hooks trusted by hand). These were small invented projects with one model for each client. On 2026-12-24, sessions with Claude Code 2.1.355 ran on macOS with a later build of 0.5.0 (13012748).
 The Codex rules file and the Gemini CLI guard hook added in 0.4.0 are fixture-tested only; neither was run in a live session.
 All plugin paths require the CLI and `ws start` in the target repo.
 

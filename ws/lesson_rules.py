@@ -21,7 +21,7 @@ def candidates(root):
         if total > 262144: break
         raw = core.strip_private(core.read_lenient(path))
         if kind == 'task':
-            bodies = [core.section(raw, name) for name in ('Do not redo', 'Failures')
+            bodies = [core.rejected_only(core.section(raw, name), name) for name in ('Do not redo', 'Failures')
                       if core.section(raw, name).strip() != core.section(template, name).strip()]
             lines = list(dict.fromkeys('\n'.join(bodies).splitlines()))
         elif kind == 'log': lines = [l for l in reversed(raw.splitlines()) if l.startswith('- ')]

@@ -127,7 +127,7 @@ def _dead_ends(root):
         except (core.WsError, OSError): continue
         for name in ('Do not redo', 'Failures'):
             body = core.strip_private(re.sub(r'<!-- ws:captured:.*?<!-- /ws:captured -->', '', sections[name], flags=re.S))
-            for item in core._list_items(body):
+            for item in core._list_items(core.rejected_only(body, name)):
                 if item in skip or item.lower().rstrip('.') in ('none', 'none yet') or re.search(r'#private\b', item, re.I): continue
                 out.append({'task': task['id'], 'text': item})
     return out

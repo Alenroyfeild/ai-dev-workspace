@@ -85,7 +85,7 @@ def _pull(clone, head):
         names=sorted(dirty&set(_git(clone,'diff','--name-only','-z',head,'FETCH_HEAD').split('\0')))
         if not names: raise
         raise core.WsError(f'Resolve manually: the pull would overwrite local changes to {", ".join(names)} in {clone}. Keep a copy if you need it, then run '
-                           f'`git -C {clone} checkout -- {" ".join(names)}` (untracked files: move them away) and `ws sync --pull-only`; never reset/force-push.') from None
+                           f'`git {core.command_line(["-C", str(clone), "--literal-pathspecs", "checkout", "--", *names])}` (untracked files: move them away) and `ws sync --pull-only`; never reset/force-push.') from None
     return dropped
 
 
