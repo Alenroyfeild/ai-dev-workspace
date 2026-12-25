@@ -1863,7 +1863,7 @@ def task_new(root, task_id, title, objective='', branch='', repo=''):
             _refuse_private_identifiers(candidate)  # the fallback is validated too
             normalized = redacted_line(candidate, 'Repo')
             repo = normalized if normalized == candidate else ''
-    elif not repo and branch and (here := _branch_here(root)):  # several are listed: a branch is one of the checkout they stand in
+    elif not repo and branch and not several_repositories(root) and (here := _branch_here(root)):  # worktrees of one repository are listed: the branch is one of the checkout they stand in. With another repository listed it may be meant for that one
         _refuse_private_identifiers(str(here)); repo = str(here) if redacted_line(str(here), 'Repo') == str(here) else ''
     path = task_path(root, task_id)
     if RESERVED_RE.fullmatch(task_id):  # only new tasks: existing aux.md etc. must stay readable
@@ -4198,9 +4198,10 @@ def _memory_check(root, task_id, meta, next_action, handoff=''):
     if not re.fullmatch(r'[0-9a-f]{40,64}', saved) or not head: return ''
     if head != saved and _task_git(root, task_id, 'rev-list', '-n1', saved, '^' + head).strip():  # saved is not an ancestor of HEAD
         if _task_git(root, task_id, 'rev-list', '-n1', head, '^' + saved).strip():  # HEAD has commits of its own: not only taken back
-            if len(set(_task_git(root, task_id, 'rev-parse', saved + '^{tree}', head + '^{tree}').split())) == 1: return ''  # the same files, for example another message
-            return f'Memory check: the commit of the saved checkpoint ({saved[:7]}) is not in this branch any more: amended, rebased or undone.'
-        return f'Memory check: code is behind the saved checkpoint ({saved[:7]}); the work it describes may be undone.'
+            if len(set(_task_git(root, task_id, 'rev-parse', saved + '^{tree}', head + '^{tree}').split())) > 1:
+                return f'Memory check: the commit of the saved checkpoint ({saved[:7]}) is not in this branch any more: amended, rebased or undone.'
+            saved = head  # the same files, for example another message: go on as if it were the saved commit, a file can be gone since
+        else: return f'Memory check: code is behind the saved checkpoint ({saved[:7]}); the work it describes may be undone.'
     # Against the working tree, so an uncommitted delete counts; -M reports a rename as old -> new.
     out = _task_git(root, task_id, 'diff', '--no-ext-diff', '--no-textconv', '-M', '--name-status', '-z', saved, '--').split('\0')
     gone, changed, seen, i = {}, [], set(), 0

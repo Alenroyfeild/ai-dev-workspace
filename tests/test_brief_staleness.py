@@ -59,6 +59,8 @@ class BriefStalenessTests(Base):
     def test_an_amended_commit_is_not_undone_work(self):
         repo = self.repo(); saved = self.git(repo, 'rev-parse', '--short=7', 'HEAD')
         self.git(repo, 'commit', '-q', '--amend', '-m', 'a better message'); self.assertNotIn('Memory check', core.brief(self.root))  # the same files
+        (repo / 'export.py').rename(self.root / 'elsewhere.py'); gone = core.brief(self.root); self.assertRegex(gone, r'Memory check: .*gone since: export\.py'); self.assertNotIn('undone', gone)  # a file that is gone since then is still named
+        (self.root / 'elsewhere.py').rename(repo / 'export.py'); self.assertNotIn('Memory check', core.brief(self.root))
         (repo / 'other.py').write_text('v1\nmore\n', encoding='utf-8'); self.git(repo, 'commit', '-qa', '--amend', '-m', 'one line more'); brief = core.brief(self.root)
         self.assertIn(f'Memory check: the commit of the saved checkpoint ({saved}) is not in this branch any more: amended, rebased or undone.', brief); self.assertNotIn('code is behind', brief)
 

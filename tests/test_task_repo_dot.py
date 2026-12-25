@@ -62,7 +62,8 @@ class RepoDotTests(unittest.TestCase):
         self.ok(place, 'checkpoint', 'pay', '--status', 'in_progress', '--next', 'Something else')  # now both hold work: a connected project is renewed all the same
         record = place / '.ws-start.json'; state = json.loads(record.read_text(encoding='utf-8')); now = state['kit_version']; state['kit_version'] = '0.4.2'; record.write_text(json.dumps(state), encoding='utf-8')
         before = {task: core.task_path(self.notes, task).read_bytes() for task in self.tasks()}
-        self.start(place); self.assertEqual(json.loads(record.read_text(encoding='utf-8'))['kit_version'], now)
+        said = self.start(place); self.assertEqual(json.loads(record.read_text(encoding='utf-8'))['kit_version'], now)
+        self.assertIn('Next: several open tasks (pay); `ws task list` shows them.', said); self.assertNotIn('no saved task', said)
         self.assertEqual({task: core.task_path(self.notes, task).read_bytes() for task in self.tasks()}, before)
 
     def test_with_two_worktrees_set_up_a_task_for_a_branch_belongs_to_the_one_you_stand_in(self):
@@ -81,6 +82,15 @@ class RepoDotTests(unittest.TestCase):
     def test_a_workspace_that_is_the_project_itself_keeps_the_dot(self):
         self.folders(); place = self.repository('both'); self.ok(place, 'init', '.', '--name', 'both')
         self.ok(place, 'task', 'new', 'W-1', 'Here', '--repo', '.'); self.assertEqual(core.repo_path(place, '.'), place)
+
+    def test_a_task_for_the_other_listed_repository_is_found_there(self):
+        self.folders(); app, api = self.repository('app'), self.repository('api'); test_same_place.git(api, 'switch', '-q', '-c', 'login')
+        self.ok(self.base, 'init', str(self.notes), '--name', 'team', '--repo', str(app), '--repo', str(api)); here = ('--workspace-root', str(self.notes))
+        self.ok(app, *here, 'task', 'new', 'LOGIN-1', 'Login endpoint', '--branch', 'login'); self.ok(app, *here, 'claim', 'LOGIN-1')
+        self.ok(app, *here, 'remember', SAID, '--task', 'LOGIN-1')
+        self.assertEqual(core.task_read(self.notes, 'LOGIN-1', ['Handoff'])['meta']['repo'], '')  # nobody said for which of the two
+        brief = self.ok(api, *here, 'brief'); self.assertIn('Task LOGIN-1:', brief); self.assertIn(SAID, brief)
+        self.ok(api, *here, 'checkpoint', '--status', 'in_progress', '--next', 'Write the handler'); self.assertEqual(self.tasks(), ['LOGIN-1'])
 
 
 if __name__ == '__main__':

@@ -27,7 +27,7 @@ The default MCP profile lists seven tools: `brief`, `find_task`, `read_task`, `c
 
 The remaining command reference is [Experimental](EXPERIMENTAL.md) and may change or be removed.
 
-Most commands run from inside a workspace folder, or with `WS_ROOT` set. `ws demo`, `ws start`, `ws init`, `ws audit`, `ws trace-check` and `ws doctor` work without one. In a terminal, commands print plain lines. In a pipe, commands that report a state or a save (`ws status`, `ws needs-you`, `ws task list`, `ws remember`, `ws checkpoint`) print JSON, and `WS_JSON=1` forces that in a terminal too. Commands that print a text to read, such as `ws brief`, `ws resume`, `ws recap`, `ws search` and `ws pr-notes`, print the same text everywhere. `ws --workspace-root DIR <command>` points one command at a workspace explicitly (hooks use it), `ws --version` prints the version, and `ws help` or `ws help all` lists the daily or every command.
+Most commands run from inside a workspace folder, or with `WS_ROOT` set. `ws demo`, `ws start`, `ws init`, `ws audit`, `ws trace-check` and `ws doctor` work without one. In a terminal, commands print plain lines. In a pipe, commands that report a state or a save (`ws status`, `ws needs-you`, `ws task list`, `ws remember`, `ws checkpoint`) print JSON, and `WS_JSON=1` forces that in a terminal too. Commands that print a text to read, such as `ws brief`, `ws resume`, `ws recap` and `ws pr-notes`, print the same text everywhere. `ws --workspace-root DIR <command>` points one command at a workspace explicitly (hooks use it), `ws --version` prints the version, and `ws help` or `ws help all` lists the daily or every command.
 
 ### Daily use
 
