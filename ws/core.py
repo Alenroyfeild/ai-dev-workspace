@@ -3786,7 +3786,7 @@ class _Elsewhere:
 
     def __init__(self, root):
         self.root, self.here, self.seen, self.repos, self.moved = root, None, {}, [], None
-        self.top, self.replaced = None, {}
+        self.top, self.replaced, self.name = None, {}, None
         try: self.top = checkout_top(Path.cwd())
         except (OSError, RuntimeError): pass  # the folder one stood in is gone
         foreign = unlisted_repository(root)
@@ -3812,6 +3812,13 @@ class _Elsewhere:
         if self._at_another_place(task_id, meta): return True
         if task_id not in self.replaced: self.replaced[task_id] = _another_project(self.root, task_id, self.top, meta)
         return self.replaced[task_id]
+
+    def branch(self):
+        """The branch checked out in this folder, '' when there is none. Git is asked once for all tasks of a pass."""
+        if self.name is None:
+            here = _branch_here(self.root)
+            self.name = current_branch(here) if here else ''
+        return self.name
 
     def _at_another_place(self, task_id, meta):
         if self.here is None: return False
@@ -3899,7 +3906,8 @@ def _checkout_here(root, task, meta, unsure):
 def _on_current_branch(root, task, elsewhere=None, meta=None, unsure=None):
     """Whether a task belongs to the branch checked out here. When nobody can tell, the answer is no, never yes;
     the list `unsure` then gets the task's ID and folder, for `unread_hint`."""
-    if (elsewhere or _Elsewhere(root))(task['id'], meta): return False
+    elsewhere = elsewhere or _Elsewhere(root)
+    if elsewhere(task['id'], meta): return False
     if not task['branch']: return True
     try:  # cwd in another worktree of the task's repo: that checkout's branch is the one that counts
         repo = (meta if meta is not None else task_read(root, task['id'], ['Objective'])['meta']).get('repo')
@@ -3922,8 +3930,7 @@ def _on_current_branch(root, task, elsewhere=None, meta=None, unsure=None):
     try:
         repo = (meta if meta is not None else task_read(root, task['id'], ['Objective'])['meta']).get('repo')
         if not repo:  # it names a branch but no repository: the one checked out in this folder decides, when there is one
-            here = _branch_here(root); name = current_branch(here) if here else ''
-            return not name or name == task['branch']
+            return elsewhere.branch() in ('', task['branch'])
         folder = repo_path(root, repo)
         if _without_git(folder): return True
         name = _read_head(inside(folder, read_roots(root))) if folder.exists() else _branch_instead(root)

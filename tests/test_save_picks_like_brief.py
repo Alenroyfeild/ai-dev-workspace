@@ -2,7 +2,9 @@
 import json
 import sys
 import unittest
+from unittest import mock
 import test_task_proof as proof
+from ws import core
 
 
 class SavePicksLikeBriefTests(unittest.TestCase):
@@ -165,6 +167,14 @@ class SavePicksLikeBriefTests(unittest.TestCase):
         self.without_a_repository('FIX-1', 'fix')
         self.assertIn('Task FIX-1:', self.ok(self.ws(self.a, 'brief')))
         self.saved_into('FIX-1')
+
+    def test_the_branch_of_this_folder_is_asked_once_for_many_tasks(self):
+        self.without_a_repository('PAY-1', 'pay')
+        one = self.mem / 'vault/Tasks/PAY-1.md'
+        for n in range(2, 12): one.with_name(f'PAY-{n}.md').write_text(one.read_text(encoding='utf-8').replace('PAY-1', f'PAY-{n}'), encoding='utf-8')
+        with mock.patch.object(core.Path, 'cwd', return_value=self.a), mock.patch.object(core, '_branch_here', return_value=self.a) as asked:
+            core.current_task(self.mem)
+        self.assertLessEqual(asked.call_count, 2)
 
 
 if __name__ == '__main__':
