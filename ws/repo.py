@@ -379,6 +379,8 @@ def undo(repo, state, outside=False, redo=False):
     if kept:
         state['left'] = sorted(left)
         state['complete'] = False  # the files undo removed are gone: a later ws start must not say "Already set up"
+        if _lines_missing(repo, state):  # a new `.git` since: what stays here must not go into the next commit
+            core.atomic_write(exclude, (exclude.read_bytes() if exclude.is_file() else b'') + base64.b64decode(state['exclude_block'])); state['exclude'] = str(exclude)
         core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
         print('Kept edited local files: ' + ', '.join(kept) + '; restore or delete them, then run ws start --undo again.', file=sys.stderr)
     else:

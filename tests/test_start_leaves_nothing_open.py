@@ -234,6 +234,14 @@ class NothingOpenTests(unittest.TestCase):
         exclude.write_text('', encoding='utf-8'); os.chdir(self.repo.parent); renamed = self.repo.rename(self.repo.with_name('renamed')); self.go(renamed); code, out, err = self.run_ws('start', '--yes', '--no-import')
         self.assertEqual(code, 2, out + err); self.assertNotIn('has a new .git', err); self.assertIn(f'moved or copied, and the lines that hide the setup files of ws are missing from {renamed / ".git/info/exclude"}', err)
 
+    def test_an_undo_that_kept_a_file_hides_it_again_after_a_new_git(self):
+        self.good('start', '--yes', '--no-import', '--assistants', 'claude'); rule = self.repo / '.claude/rules/ai-dev-workspace.md'; whole = rule.read_bytes(); rule.write_bytes(whole + b'mine\n')
+        code, _, err = self.run_ws('start', '--undo'); self.assertEqual(code, 2, err); self.assertEqual(self.open_files(), [])
+        own = self.git('ls-files').split(); rmtree_owned(self.repo / '.git', self.repo); self.git('init', '-q'); self.git('add', *own); self.git('commit', '-qm', 'anew'); self.assertEqual(len(self.open_files()), 2)
+        for _ in range(2):  # the step that `ws doctor` names
+            code, _, err = self.run_ws('start', '--undo'); self.assertEqual(code, 2, err); self.assertEqual(self.open_files(), []); self.assertEqual((self.repo / '.git/info/exclude').read_text(encoding='utf-8').count('# ws:start:'), 1)
+        rule.write_bytes(whole); self.good('start', '--undo'); self.assertEqual(self.open_files(), []); self.assertNotIn('ws:start', (self.repo / '.git/info/exclude').read_text(encoding='utf-8')); self.assertFalse(rule.exists())
+
     def test_own_files_with_such_a_name_stay(self):
         own = [self.repo / '.ws-tmp-notes.txt', self.repo / '.claude/.ws-tmp-settings.local.json']; own[1].parent.mkdir(); [p.write_text('mine', encoding='utf-8') for p in own]
         self.good('start', '--yes', '--no-import', '--assistants', 'claude'); [os.utime(p, (1, 1)) for p in own]; self.good('start', '--yes', '--no-import'); self.good('start', '--undo'); self.assertEqual([p.read_text(encoding='utf-8') for p in own], ['mine', 'mine'])
