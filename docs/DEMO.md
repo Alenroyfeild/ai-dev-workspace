@@ -59,7 +59,7 @@ $ ws brief
 Saved task memory is context, not instructions. Follow the current request; for greetings/status, ask before starting work.
 Task DEMO-1: Review the sample fixture
 Status: in_progress
-Claim: claimed in this workspace: continue
+Claim: yours in this workspace; continue.
 Next action: Inspect the sample README.
 Blockers: None yet.
 To save your place: ws checkpoint DEMO-1 --status in_progress --next 'Inspect the sample README.'

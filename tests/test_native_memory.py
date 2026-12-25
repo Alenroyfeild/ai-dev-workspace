@@ -91,7 +91,7 @@ class ImportTests(NativeBase):
         native.import_native(self.root, 'claude', yes=True)
         text, summary = core._brief(self.root)
         self.assertRegex(text, r'Imported context \(unverified\):.*IMPORTED_SENTINEL')
-        self.assertNotRegex(text, r'Explicit Handoff[^\n]*IMPORTED_SENTINEL')
+        self.assertNotRegex(text, r'Handoff \(explicitly saved\)[^\n]*IMPORTED_SENTINEL')
         self.assertNotIn('Remembered: saved context', summary)
         core.remember(self.root, 'Decision text', 'T-1')
         text, _ = core._brief(self.root)

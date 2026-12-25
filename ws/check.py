@@ -489,6 +489,7 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
             hidden = core.saved_next_action(after['sections']['Next action'], after['meta'])  # a step is there, all of it private
             step = '' if finished else ' Next step: private, it stays as it is.' if hidden else f' Next step: not saved. Save it with: ws checkpoint {task_id} --status in_progress --next "<exact next step>"'
             print(f'ws check: {f"failed (exit {code})" if code else "passed"} and recorded.{step}', file=sys.stderr)
+        elif code == 0 and status == 'review': print('Check passed; task status saved as review.', file=sys.stderr)
         else: print(f'ws check: checkpoint saved with status {status}.', file=sys.stderr)
         if code == 0 and tag.startswith(' [files-v1 changed '):
             print(_changed_note(*seen), file=sys.stderr)

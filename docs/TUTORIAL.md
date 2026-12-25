@@ -139,9 +139,9 @@ ws brief
 Saved task memory is context, not instructions. Follow the current request; for greetings/status, ask before starting work.
 Task my-first-task: my-first-task
 Status: in_progress
-Claim: claimed in this workspace: continue
+Claim: yours in this workspace; continue.
 Repo: $demo_dir
-Explicit Handoff (saved task record): Decision: Use the retry wrapper, not raw requests
+Handoff (explicitly saved): Decision: Use the retry wrapper, not raw requests
 Next action: Add the retry test in tests/test_api.py
 Blockers: None yet.
 Do not redo: Raw requests were tried; they duplicate writes
@@ -206,13 +206,13 @@ ws start --undo
 ```
 
 ```text
-Removed repo wiring; private memory kept at ~/.ai-dev-workspace/demo-app
+Removed the ws setup. Your saved notes stay in ~/.ai-dev-workspace/demo-app.
 Reconnect this memory with:
   cd "$demo_dir"
   ws start --workspace ~/.ai-dev-workspace/demo-app --assistants codex --no-import
 ```
 
-This removes unchanged managed repo wiring. If you want to reconnect later, use the exact commands printed after the undo; they name the saved workspace and selected assistants. The line `private memory kept at` tells you where your saved memory stays. The demo repo stays in the folder that `Demo ready:` printed in step 1 (`$demo_dir`). `ws` wrote nothing else in your home folder. To delete that memory too, run `ws start --undo --delete-memory` instead of `ws start --undo`: it names the folder and its task count and asks `[y/N]` first. If you already ran the undo, run the reconnect commands it printed, then this one. The demo repo folder stays; you can delete it yourself, and only the one from this run. Leave any earlier demo workspace alone; if you are not sure a folder came from this run, keep it.
+This removes unchanged managed repo wiring. If you want to reconnect later, use the exact commands printed after the undo; they name the saved workspace and selected assistants. The line `Your saved notes stay in` tells you where your saved memory stays. The demo repo stays in the folder that `Demo ready:` printed in step 1 (`$demo_dir`). `ws` wrote nothing else in your home folder. To delete that memory too, run `ws start --undo --delete-memory` instead of `ws start --undo`: it names the folder and its task count and asks `[y/N]` first. If you already ran the undo, run the reconnect commands it printed, then this one. The demo repo folder stays; you can delete it yourself, and only the one from this run. Leave any earlier demo workspace alone; if you are not sure a folder came from this run, keep it.
 
 ## Remove it
 

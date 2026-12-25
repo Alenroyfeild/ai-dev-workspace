@@ -271,7 +271,7 @@ def build(root, task_id=None, *, notices=None, mcp=False, state=None):
     closed = closed_followup.recent(root, ignore_task=task['id']) if closed_followup.empty_branch(root, task, include_start=True) else None
     closed_lines = closed_followup.render(closed).splitlines()[1:] if closed else []  # drop its repeated safety line
     lines = [SAFETY, f'Task: {_clean(task["id"], 100)} — {_clean(safe_title, 120)}',
-             f'State: {_clean(status, 30)}; {_clean(claim, 120) or "unclaimed"}{age and f" · {age}"}'] + closed_lines + _standing(root, mcp=mcp) + [
+             f'State: {_clean(status, 30)}; {_clean(core.display_claim(claim), 120) or "unclaimed"}{age and f" · {age}"}'] + closed_lines + _standing(root, mcp=mcp) + [
              next_line(400),
              blockers_line(300),
              *([f'Do not redo: {rejected}'] if rejected else []),
@@ -406,7 +406,7 @@ def brief_with_commands(root, text):
         if captured is not None:
             lines.pop(captured); removed_context = True; continue
         # A whole optional Handoff field may be elided, never a partial line.
-        start = next((i for i, line in enumerate(lines) if line.startswith('Explicit Handoff (saved task record):')), None)
+        start = next((i for i, line in enumerate(lines) if line.startswith((core.EXPLICIT_HANDOFF_LABEL, 'Explicit Handoff (saved task record):'))), None)
         stop = next((i for i, line in enumerate(lines) if start is not None and i > start and line.startswith('Next action:')), None)
         if start is None or stop is None: return text  # Keep safety and saved task state rather than force an unsafe cut.
         del lines[start:stop]; removed_context = True

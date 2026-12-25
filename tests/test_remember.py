@@ -80,7 +80,7 @@ class RememberTests(Base):
         core.remember(self.root, 'use Postgres')
         text = self.handoff()
         self.assertLess(text.index('Decision: use Postgres'), text.index('ws:captured'))
-        self.assertIn('Explicit Handoff (saved task record): Decision: use Postgres', core.brief(self.root))
+        self.assertIn('Handoff (explicitly saved): Decision: use Postgres', core.brief(self.root))
 
     def test_split_handoff_helper(self):
         # Shared by remember and the branch-rename follow-up: text before the captured blocks, and the blocks.

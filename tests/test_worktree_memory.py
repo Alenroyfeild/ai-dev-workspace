@@ -613,7 +613,7 @@ class SharedWorkspaceOfTwoRepositories(unittest.TestCase):
             for word in ('ALPHA', self.a + ' '):
                 self.assertNotIn(word, out, args)
         self.assertIn(f'Branch {branch} has no task yet', self.in_b(b, 'brief')[1])
-        for args, said in (([], 'Next step: not saved.'), (['--next', 'x'], 'checkpoint saved with status review')):
+        for args, said in (([], 'Next step: not saved.'), (['--next', 'x'], 'Check passed; task status saved as review.')):
             code, out, err = self.in_b(b, 'check', *args, '--', sys.executable, '-c', 'pass')  # it makes this repository's own task
             self.assertEqual(code, 0, err)
             self.assertIn(said, err)

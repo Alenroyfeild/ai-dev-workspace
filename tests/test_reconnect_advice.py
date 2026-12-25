@@ -57,12 +57,23 @@ class ReconnectAdviceTests(unittest.TestCase):
         self.setup_custom()
         code, output, error = self.start('--undo')
         self.assertEqual(code, 0, output + error)
-        self.assertIn('private memory kept at', output)
+        self.assertIn(f'Removed the ws setup. Your saved notes stay in {self.memory}.', output)
         commands = [line.strip() for line in output.splitlines() if line.strip().startswith(('cd ', 'ws start'))]
         self.assertEqual(len(commands), 2, output)
         os.chdir(self.memory)
         self.follow(commands)
         self.assert_reconnected()
+
+    def test_clean_undo_wording_not_used_for_other_outcomes(self):
+        base = {'undone': True, 'root': 'synthetic-notes'}
+        for flags, expected in (({'partial': True}, 'Kept edited repo wiring'),
+                                ({'left': ['example.md']}, 'Removed repo wiring except'),
+                                ({'memory_deleted': True}, 'private memory deleted at'),
+                                ({'memory_gone': True}, 'private memory folder was already gone')):
+            with self.subTest(flags=flags), mock.patch.object(repo, 'start', return_value={**base, **flags}):
+                result = run_ws('start', '--undo')
+                self.assertIn(expected, result.stdout)
+                self.assertNotIn('Your saved notes stay in', result.stdout)
 
     def test_older_wiring_hint_from_workspace_names_origin_and_selection(self):
         self.setup_custom()

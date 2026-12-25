@@ -145,7 +145,7 @@ def client_state(name, found):
     return 'configured' + ('' if found is not False else ' (CLI not found)')
 
 
-def start_summary(result):
+def start_summary(result, *, preview=False):
     """One status line for ws start: only selected clients, and 'configured' until a client is seen working."""
     found = result.get('cli_found', {})
     selected = [c.split(' ')[0] for c in result['assistants']]
@@ -158,8 +158,11 @@ def start_summary(result):
         elif status == 'manual step pending': parts.append('Codex: manual step pending')
         else:
             note = ' via global config' if status == 'connected via global config' else ''
-            parts.append('Codex: ' + client_state('codex', found.get('codex')).replace('configured', 'configured' + note, 1))
-            if found.get('codex') is not False: parts[-1] += ' (open a new Codex session to verify)'
+            if not note and not preview and not result.get('partial') and found.get('codex') is not False:
+                parts.append('Codex: setup saved; verify in a fresh Codex session.')
+            else:
+                parts.append('Codex: ' + client_state('codex', found.get('codex')).replace('configured', 'configured' + note, 1))
+                if found.get('codex') is not False: parts[-1] += ' (open a new Codex session to verify)'
     return ''.join('; ' + p for p in parts)
 
 
@@ -834,7 +837,9 @@ def _main(argv=None):
                     message += 'the private memory folder was already gone (deleted, or its disk is not connected): '
                 else:
                     message += 'private memory deleted at ' if result.get('memory_deleted') else 'private memory kept at '
-                out(message + result['root'])
+                if not (result.get('partial') or left or result.get('memory_deleted') or result.get('memory_gone')):
+                    out(f"Removed the ws setup. Your saved notes stay in {result['root']}.")
+                else: out(message + result['root'])
                 if not result.get('memory_deleted') and not result.get('memory_gone'):
                     commands = result.get('reconnect', [])
                     if commands:
@@ -846,7 +851,7 @@ def _main(argv=None):
                 return 2 if result.get('partial') else 0
             if result:
                 pending = a.dry_run and result.get('refreshed')
-                out(('Partial setup: ' if result.get('partial') else 'Refresh pending (preview only, run ws start to apply it): ' if pending else 'Already set up: ' if result['already'] else 'Set up: ') + result['root'] + '; assistants: ' + (', '.join(result['assistants']) or 'none detected') + start_summary(result))
+                out(('Partial setup: ' if result.get('partial') else 'Refresh pending (preview only, run ws start to apply it): ' if pending else 'Already set up: ' if result['already'] else 'Set up: ') + result['root'] + '; assistants: ' + (', '.join(result['assistants']) or 'none detected') + start_summary(result, preview=a.dry_run))
                 if result.get('stale') and not result.get('partial'):
                     out(f"Not yet refreshed for this version: {', '.join(result['stale'])}. Run ws start without --assistants to refresh {'it' if len(result['stale']) == 1 else 'them'}.")
                 if result.get('new_memory'): out(f"{result['root']} was empty, so this is a NEW memory. {repo.EMPTY_CHECK}")

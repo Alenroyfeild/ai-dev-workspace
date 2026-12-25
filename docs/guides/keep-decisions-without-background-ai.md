@@ -28,7 +28,7 @@ ws checkpoint --status in_progress --next "Add the rate limit to /login" && ws b
 This uses a throwaway home and repo, clears inherited `GIT_` variables and `WS_ROOT`, and stops if a temp folder cannot be made. In your own repo run `ws start` (it previews first), then the `remember`, `checkpoint` and `brief` lines. The next session, in any connected assistant, starts with the brief:
 
 ```text
-Explicit Handoff (saved task record): Decision: Prices are integer cents
+Handoff (explicitly saved): Decision: Prices are integer cents
 Next action: Add the rate limit to /login
 ```
 

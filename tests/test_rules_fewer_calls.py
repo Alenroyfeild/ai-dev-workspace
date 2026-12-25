@@ -11,13 +11,13 @@ class RulesFewerCallsTests(Base):
         core.claim(self.root, 'T-1', 'fixture')
         core.checkpoint(self.root, 'T-1', 'in_progress', 'Inspect fixture')
         brief = core.brief(self.root)
-        self.assertIn('Claim: claimed in this workspace: continue\n', brief + '\n')
+        self.assertIn('Claim: yours in this workspace; continue.\n', brief + '\n')
         self.assertNotIn('ws claim', brief.split('Claim:', 1)[1].splitlines()[0])
         for mcp in (False, True):
             with self.subTest(mcp=mcp):
                 text = resume.build(self.root, 'T-1', mcp=mcp)
-                line = [l for l in text.splitlines() if 'claimed in this workspace' in l][0]
-                self.assertTrue(line.endswith('claimed in this workspace: continue'), line)
+                line = [l for l in text.splitlines() if 'yours in this workspace' in l][0]
+                self.assertTrue(line.endswith('yours in this workspace; continue.'), line)
         self.assertEqual(core.claim_note(self.root, 'T-1', core.parse_meta(core.task_read(self.root, 'T-1')['text'])),
                          'claimed in this workspace: continue')
 

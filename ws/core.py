@@ -1908,6 +1908,11 @@ def claim_note(root, task_id, meta):
     return f"claimed elsewhere by {shown}{age}: ask before taking over"
 
 
+def display_claim(note):
+    """Human-facing wording only; keep the existing claim value used by task and MCP readers."""
+    return 'yours in this workspace; continue.' if note == 'claimed in this workspace: continue' else note
+
+
 def _idle_days(meta):
     """Whole days since the newest timezone-aware claimed_at/checkpoint_at; 0 when under a day or unknown.
 
@@ -5004,7 +5009,8 @@ def _clip_chars(line, limit):
 
 STEP_CHARS = 413  # of the line with the next step
 DECISION_CHARS = 650  # of the line with the newest decision, its label included; a longer one is cut
-LINE_CHARS = {'Repo:': 200, 'Next action:': STEP_CHARS, 'Blockers:': 300, 'Last evidence (saved):': 350, 'Explicit Handoff (saved task record):': DECISION_CHARS}
+EXPLICIT_HANDOFF_LABEL = 'Handoff (explicitly saved):'
+LINE_CHARS = {'Repo:': 200, 'Next action:': STEP_CHARS, 'Blockers:': 300, 'Last evidence (saved):': 350, EXPLICIT_HANDOFF_LABEL: DECISION_CHARS}
 
 
 def _step_shown(value):
@@ -5520,7 +5526,7 @@ def _brief_once(root, task_id=None, hint=False, state=None):
         rules = _user_standing_fields(root, include_repo=False)
         if placeholder:
             rules = [(f"Task {task['id']}:", task['title'], 10),
-                     ('Status:', task['status'], 1), ('Claim:', task['claim'], 12)] + rules
+                     ('Status:', task['status'], 1), ('Claim:', display_claim(task['claim']), 12)] + rules
         note = foreign_task_note(root, closed[0]['id']) if hint else ''
         return closed_followup.render(closed, '\n'.join(filter(None, (note, _bounded_brief(rules, budget=120)))), next_hint=bool(placeholder) and not task['id'].startswith('BR-')), ''
     if not task:
@@ -5605,7 +5611,7 @@ def _brief_once(root, task_id=None, hint=False, state=None):
             if action and saved_next and normalized(action[1]) not in (normalized(next_action), normalized(planned)):  # without a saved step there is nothing to differ from
                 plan_warning = PLAN_WARNING
     from . import lesson_rules
-    handoff_label = 'Explicit Handoff (saved task record):'
+    handoff_label = EXPLICIT_HANDOFF_LABEL
     memory_check = _memory_check(root, task['id'], meta, '\n'.join([next_action, explicit, captured[-1] if captured else '']),
                                  '\n'.join([explicit, captured[-1] if captured else '']))
     fresh = _check_freshness(root, task['id'], sections['Evidence'], suggest=True) if state is None else state
@@ -5653,7 +5659,7 @@ def _brief_once(root, task_id=None, hint=False, state=None):
         fields.insert(3, ('Repo:', localize_paths(declared_repo, root), 8))
     if claim:
         status_at = next(i for i, field in enumerate(fields) if field[0] == 'Status:')
-        fields.insert(status_at + 1, ('Claim:', claim, 12))
+        fields.insert(status_at + 1, ('Claim:', display_claim(claim), 12))
     fields += [('', line, 18) for line in others_line(task['id'])]
     from . import knowledge
     blockers = sections['Blockers'].strip()

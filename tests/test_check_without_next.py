@@ -69,7 +69,7 @@ class CheckWithoutNextTests(Base):
         self.assertEqual(result.returncode, 0, result.stderr)
         after, now = self.record()
         self.assertEqual((now['Next action'], after['status']), ('Written meanwhile', 'review'))
-        self.assertIn('checkpoint saved with status review', result.stderr); self.assertNotIn('not saved', result.stderr)
+        self.assertIn('Check passed; task status saved as review.', result.stderr); self.assertNotIn('not saved', result.stderr)
 
     def test_a_change_between_reading_and_saving_loses_nothing(self):
         """Somebody saves in the moment after ws read the task again and before it writes."""
@@ -84,9 +84,11 @@ class CheckWithoutNextTests(Base):
         self.assertEqual(now['Evidence'].count('- Check passed'), 1)
 
     def test_a_given_or_saved_next_step_works_as_before(self):
-        self.assertIn('checkpoint saved with status review', self.check('pass', '--next', 'Ask for review.').stderr)
+        self.assertIn('Check passed; task status saved as review.', self.check('pass', '--next', 'Ask for review.').stderr)
         after, now = self.record(); self.assertEqual((now['Next action'], after['status'], after['checkpoint_count']), ('Ask for review.', 'review', '1'))
-        self.assertIn('checkpoint saved with status in_progress', self.check('raise SystemExit(1)').stderr)
+        failed = self.check('raise SystemExit(1)').stderr
+        self.assertIn('checkpoint saved with status in_progress', failed)
+        self.assertNotIn('Check passed; task status saved as review.', failed)
         self.assertEqual(self.record()[1]['Next action'], 'Ask for review.')
 
     def test_an_empty_next_is_refused_before_the_run(self):
