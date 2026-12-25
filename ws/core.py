@@ -2621,6 +2621,18 @@ def drop_replaced(text):
     return '\n'.join(kept)
 
 
+def current_handoff(text):
+    """The Handoff without what was replaced since: the saved decisions, and those that were only said in a session."""
+    replaced = _replaced_decisions(_drop_captured(text))
+    def still_true(found):
+        day, block = found.groups(); clauses, step = _captured_clauses(block)
+        kept = [clause for clause in clauses if not _was_replaced(day, clause, replaced)]
+        if kept == clauses: return found.group()
+        rest = ([CAPTURE_CONSTRAINT_LABEL, *('- ' + clause for clause in kept)] if kept else []) + (['Last assistant summary / next step: ' + step] if (step or '').strip() else [])
+        return found.group().replace(block, '\n'.join(rest)) if rest else ''
+    return drop_replaced(re.sub(r'(?:<!-- ws:captured:[^\n]* -->\n)?' + _CAPTURED_RE.pattern, still_true, text, flags=re.S))
+
+
 def _decision_texts(body):
     """Full text of each explicit `Decision:` entry: indented lines continue it, a `Reason:` line does not."""
     texts, continuing = [], False

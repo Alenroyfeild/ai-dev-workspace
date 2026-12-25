@@ -241,7 +241,7 @@ def build(root, task_id=None, *, notices=None, mcp=False, state=None):
     age = '' if record.get('conflicted') else core.saved_age(meta, original_action, core.section(safe, 'Handoff'))
     checkpoint = _clean(meta.get('checkpoint_at', ''), 70) or 'Not recorded'
     count = _clean(meta.get('checkpoint_count', '0'), 12)
-    handoff = core.drop_replaced(core.section(safe, 'Handoff'))
+    handoff = core.current_handoff(core.section(safe, 'Handoff'))
     evidence = core.section(safe, 'Evidence')
     lessons = _visible_lessons(root, safe_task)
     fresh = core._check_freshness(root, task['id'], evidence) if state is None else state

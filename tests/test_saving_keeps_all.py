@@ -204,6 +204,38 @@ class SavingKeepsAllTests(Base):
                 self.assertEqual(self.section('Handoff').count('said again'), 1)
                 core.remember(self.root, 'use Postgres and nothing else', 'T-1', replaces='MySQL'); self.assertNotIn('MySQL', core.brief(self.root, 'T-1'))
 
+    def pages(self):
+        """What an assistant gets: `ws brief`, `ws resume` and the tool `brief`."""
+        return core.brief(self.root, 'T-1'), resume.build(self.root, 'T-1'), resume.build(self.root, 'T-1', mcp=True)
+
+    def test_no_page_shows_a_replaced_decision_from_a_session(self):
+        for said in ('Decision: use MySQL for orders.', 'We decided to use MySQL for orders.', 'use MySQL for orders'):
+            for saved_too in (True, False) if 'ecide' in said or 'ecision' in said else (True,):
+                with self.subTest(said, saved_too=saved_too):
+                    self.tearDown(); self.setUp()
+                    if saved_too: core.remember(self.root, 'use MySQL for orders', 'T-1')
+                    self.session(said, 'Always run the linter.', answer='Next step: add the price test.'); self.session('We decided: the header is blue.', said)
+                    core.remember(self.root, 'use Postgres for orders', 'T-1', replaces='MySQL')
+                    for text in self.pages():
+                        self.assertNotIn('MySQL', text)
+                        for part in ('use Postgres for orders', 'the header is blue'): self.assertIn(part, text)
+                    for text in self.pages()[1:]: self.assertIn('Always run the linter.', text); self.assertIn('add the price test', text)
+                    self.assertIn('MySQL', self.section('Handoff'))  # the record keeps it
+                    self.session('We decided: use MySQL for orders.', at=LATER)
+                    for text in self.pages(): self.assertIn('use MySQL for orders', text)
+
+    def test_a_session_without_another_word_goes_with_its_replaced_decision(self):
+        self.session('Decision: use MySQL for orders.', answer='All tests pass.'); core.remember(self.root, 'use Postgres for orders', 'T-1', replaces='MySQL')
+        for text in self.pages()[1:]: self.assertNotIn('unverified capture', text); self.assertIn('Handoff: Decision: use Postgres for orders', text)
+
+    def test_a_block_of_an_older_version_loses_only_the_replaced_decision(self):
+        core.remember(self.root, 'use MySQL for orders', 'T-1'); path = core.existing_task_path(self.root, 'T-1'); text = path.read_text(encoding='utf-8')
+        old = '<!-- ws:captured:0123456789abcdef -->\n### Captured 2026-01-05 (unverified transcript)\nUser constraints:\n- We decided to use MySQL for orders.\n- Always run the linter.\nLast assistant summary / next step: Add the price test.\n<!-- /ws:captured -->\n'
+        path.write_text(core.set_section(text, 'Handoff', core.section(text, 'Handoff') + '\n\n' + old), encoding='utf-8'); core.remember(self.root, 'use Postgres for orders', 'T-1', replaces='MySQL')
+        for text in self.pages():
+            self.assertNotIn('MySQL', text)
+            for part in ('Always run the linter.', 'Add the price test.', 'use Postgres for orders'): self.assertIn(part, text)
+
     def test_every_way_to_save_says_what_was_left_out(self):
         note, said = ('--note', 'Findings=The key is <private>for Ann</private> here'), 'Saved, but a part was left out as private.'
         self.assertIn(said, self.ws('check', '--task', 'T-1', '--status', 'review', '--next', 'Go on.', *note).stderr); self.assertIn(said, self.ws('checkpoint', 'T-1', '--status', 'done', *note).stderr)
