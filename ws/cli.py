@@ -1353,8 +1353,7 @@ def _main(argv=None):
                 else: out(result)
             elif a.action == 'list': out([core.shown_task(t, human()) for t in core.task_list(root)])
             elif a.action == 'next':
-                worker = a.worker or os.environ.get('USER') or os.environ.get('USERNAME')
-                if not worker: raise core.WsError('No user name is set. To select the next task, run `ws task next --worker local`.')
+                worker = a.worker or os.environ.get('USER') or os.environ.get('USERNAME') or 'local'
                 out(core.claim_next(root, worker))
             elif a.action == 'find':
                 from .answers import read_result
@@ -1387,11 +1386,7 @@ def _main(argv=None):
                 if res['waiting']: lines.append(f"{res['waiting']} waiting on dependencies")
                 out('\n'.join(lines))
         elif a.cmd == 'claim':
-            worker = a.worker or os.environ.get('USER') or os.environ.get('USERNAME')
-            if not worker:
-                from . import repo as repo_setup
-                command = repo_setup.setup_command(['ws', 'claim', a.id, '--worker', 'local'])
-                raise core.WsError(f'No user name is set. To select this task, run `{command}`.')
+            worker = a.worker or os.environ.get('USER') or os.environ.get('USERNAME') or 'local'
             out(core.claim(root, a.id, worker))
         elif a.cmd == 'release': out(core.release(root, a.id, a.worker, a.token))
         elif a.cmd == 'check':
