@@ -15,6 +15,37 @@ class CliErrorTests(Base):
             code = cli.main(['--workspace-root', str(self.root), *args])
         return code, err.getvalue()
 
+    def test_single_unknown_option_names_the_option(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as raised:
+            cli.main(['--bogus'])
+        self.assertEqual(raised.exception.code, 2)
+        self.assertIn('unrecognized option: --bogus', err.getvalue())
+        self.assertIn('ws --help', err.getvalue())
+
+    def test_task_typo_has_copyable_help(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
+            cli.main(['task', 'lis'])
+        self.assertIn('ws task --help', err.getvalue())
+
+    def test_missing_title_explains_the_example_id(self):
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
+            cli.main(['task', 'new', 'NEXT'])
+        self.assertIn('replace T-1 and <title>', err.getvalue())
+
+    def test_missing_next_gives_a_cli_example(self):
+        core.claim(self.root, 'T-1', 'synthetic')
+        code, err = self.ws('checkpoint', '--status', 'in_progress')
+        self.assertEqual(code, 2)
+        self.assertIn('Example: --next "Add the refund test"', err)
+
+    def test_conflicting_check_status_has_example(self):
+        code, err = self.ws('check', '--status', 'review', '--', 'python', '-m', 'unittest')
+        self.assertEqual(code, 2)
+        self.assertIn('Example: `ws check -- python -m unittest`.', err)
+
     def test_unknown_task_is_named_not_a_file_error(self):
         for args in (('checkpoint', 'nosuch', '--status', 'done', '--next', 'x'), ('claim', 'nosuch', '--worker', 'fixture'), ('release', 'nosuch')):
             code, err = self.ws(*args)

@@ -31,7 +31,7 @@ class CliPolishTests(unittest.TestCase):
         short = self.run_ws('--help')
         self.assertEqual(short.returncode, 0, short.stderr)
         usage = next(line for line in short.stdout.splitlines() if line.startswith('usage:'))
-        self.assertIn('{start,remember,checkpoint,brief,check,demo,status,resume,task,claim,search,lesson,doctor}', usage)
+        self.assertEqual(usage, 'usage: ws [options] COMMAND ...')
         self.assertNotIn('init', usage)
         for command in ('start', 'status', 'task', 'claim', 'checkpoint', 'search', 'lesson', 'doctor'):
             self.assertIn('    ' + command, short.stdout)
@@ -140,7 +140,7 @@ class CliPolishTests(unittest.TestCase):
 
     def test_readme_is_short_and_points_to_extended_docs(self):
         readme = (ROOT / 'README.md').read_text()
-        experimental = (ROOT / 'docs/EXPERIMENTAL.md').read_text()
+        experimental = (ROOT / 'docs/ADVANCED.md').read_text().split('## Experimental features\n', 1)[1].split('\n## ', 1)[0]
         lines = readme.splitlines()
         self.assertLessEqual(len(lines), 180)
         first_17 = '\n'.join(lines[:17])  # who it is for and one real result, then the Quick start

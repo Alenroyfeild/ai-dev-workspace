@@ -63,7 +63,6 @@ Task DEMO-1: Review the sample fixture
 Status: in_progress
 Claim: yours in this workspace; continue.
 Next action: Inspect the sample README.
-Blockers: None yet.
 To save your place: ws checkpoint DEMO-1 --status in_progress --next 'Inspect the sample README.'
 When finished: ws checkpoint DEMO-1 --status done
 

@@ -10,10 +10,17 @@ Ten core commands: `ws start`, `ws remember`, `ws checkpoint`, `ws brief`, `ws c
 
 - Local Markdown task records, explicit `ws remember`, `ws checkpoint` and `ws brief`.
 - Seven core MCP tools by default; other tools remain callable by name.
-- Claude Code and Codex have historical [live sessions](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/MEASUREMENTS.md#claude-and-cross-assistant-runs-2026-10-09).
+- Claude Code and Codex have historical macOS [live sessions](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/MEASUREMENTS.md#claude-and-cross-assistant-runs-2026-10-09).
   Cursor (now called Grok Build), Copilot, Gemini CLI and Antigravity are fixture-tested (CI).
   Linux: CI only; no live session on record. Windows: CI only.
 - Only saved information is remembered; automatic transcript capture is best-effort.
+- A maintained HANDOFF.md or native resume may be sufficient; skip this tool if either already gives you what you need.
+- Memory saves make no background model calls. Approved hooks may read local transcripts for best-effort unverified capture (including with --no-import); the brief goes to your assistant provider. Set "capture": false in workspace.json to turn automatic capture off. Separate release/issue notices may check GitHub; WS_OFFLINE=1 disables those checks. Redaction is best-effort, not a promise that no data leaves the machine.
+- Explicitly save your decision and next action, then in a fresh terminal on the same branch run `ws brief` and compare those facts. Plain `ws start --undo` keeps private memory; uninstalling the CLI does not delete saved notes.
+- `ws check` compares project files, not ignored files, outside settings or versions of packages/interpreters. A saved pass is not a guarantee of correctness; rerun the test after relevant changes.
+- The December 9 synthetic paired comparison against a plain handoff passed 30/30 vs 27/30 at 1.33x total tokens; its difference interval 0.00–0.23 includes zero. No general productivity or token-savings promise.
+- Repository version labels describe the document's release edition, not proof that a package is currently available. Verify the published package separately and use `ws --version` for the installed version.
+
 - The optional guards pack is a safety net, not a security boundary.
 
 ## Stable workflow — published 0.5.0
@@ -22,6 +29,11 @@ Ten core commands: `ws start`, `ws remember`, `ws checkpoint`, `ws brief`, `ws c
 pipx install ai-dev-workspace
 cd path/to/your/git-repo
 ws start
+```
+
+Review and explicitly accept the intended setup first. If you decline or setup does not complete, stop here. Only after successful setup, save your own words:
+
+```sh
 ws remember "Prices are integer cents"
 ws checkpoint --status in_progress --next "Add the rate-limit check"
 ws brief

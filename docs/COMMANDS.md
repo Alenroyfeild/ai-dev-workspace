@@ -118,7 +118,7 @@ Details:
 
 | Command | What it does |
 |---|---|
-| `ws search "<words>" [--category C]` | Ranked snippets from the vault notes. A line that nobody saved begins with `From chat (unverified):`, or with `Imported (unverified):` if it comes from the memory of an assistant. Team entries are included, private hits first. |
+| `ws search "<words>" [--category C] [--full]` | Ranked snippets from the vault notes. In a terminal, local results show the best five with one line each; `--full` shows all (up to 20). JSON, a category and results from several sources are always shown in full. A line that nobody saved begins with `From chat (unverified):`, or with `Imported (unverified):` if it comes from the memory of an assistant. Team entries are included, private hits first. |
 | `ws lesson add "<what happened -> rule>" [--tag T] [--path GLOB] [--area A] [--team] [--yes] [--author A] [--always]` | Save a lesson. `--tag` and `--path` are repeatable. `--always` makes it a standing rule: shown in full near the top of every brief, whatever the task (at most 8 rules, 40 words each and 60 words in total, so the brief keeps the next action; CLI only). `--yes` and `--author` only apply with `--team`, as for `ws know add`. |
 | `ws lesson search ["<words>"]` | Search lessons. Without words, lists all of them. |
 | `ws lesson add --always --user "<rule>"` | Save a local user rule for every workspace. `ws lesson list --user` lists numbered rules; `ws lesson remove --user N` removes one. User rules are shown first, within the shared standing-rule budget. MCP `search_lessons` can read them with `scope: user`; MCP cannot add or remove them. |
@@ -143,6 +143,26 @@ Details:
 - `--yes` appends one `### Imported <date> (unverified, from <client>)` block per client to the task Handoff (`--task`, else the single in-progress task): redacted, at most 150 words, skipped if already there. Native stores are only read.
 - `ws digest` scans the first 4096 characters per line with a bounded regex. `--local-summary` needs the `local-llm` pack.
 - Prompt-size guard: `ws connect` installs a hook for Claude Code (`UserPromptSubmit`), Codex (`UserPromptSubmit`), Cursor (`beforeSubmitPrompt`) and Gemini CLI (`BeforeAgent`). Prompts over 150 lines or 12 KB are saved redacted in `.ws/inbox/` and blocked. Send a short question with the excerpt, or put `!raw` alone on the first line to bypass. Hook docs: [Claude Code](https://code.claude.com/docs/en/hooks), [Codex](https://learn.chatgpt.com/docs/hooks), [Cursor](https://cursor.com/docs/hooks), [Gemini CLI](https://github.com/google-gemini/gemini-cli/blob/main/docs/hooks/reference.md).
+
+#### Search more clients
+
+`ws sessions search "words"` searches Claude/Codex plus Gemini session JSON and
+JSONL under ~/.gemini/tmp, and Cursor JSONL transcripts under ~/.cursor/projects
+(including JSONL saved with a .txt extension). To use the directory supplied by
+a Cursor hook, run `ws sessions search "words" --root cursor="/path/to/transcripts"`.
+Repeat --root for multiple clients; explicit roots replace the default set.
+
+Gemini patches/rewinds are replayed by the capture adapter; removed/old message
+text is excluded. New clients return conversation text, excluding tool results
+and thoughts. Malformed, unreadable, symlinked and over-50-MB files are skipped.
+Results retain date/tool/session_file/snippet, redaction and the 20-hit limit.
+Cursor's JSONL shape is read by a fixture-tested adapter, not a guaranteed public schema;
+plain-text exports and editor databases are not supported. Live clients remain
+unverified; no sessions are created or modified by search.
+
+Official references: [Cursor hooks and transcript_path](https://cursor.com/docs/hooks),
+[Gemini session storage](https://geminicli.com/docs/cli/session-management/),
+[Gemini recording formats](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/services/chatRecordingService.ts).
 
 ### Team sharing
 
@@ -320,7 +340,13 @@ Details:
 | `ws trace <task>` | Print a read-only Markdown timeline with reported checks, verdicts and total tokens. Redirect stdout to save it. |
 | `ws assist review <id>` | Show quoted repeated-failure evidence and an editable, unsaved lesson draft. |
 
+#### Keep a workspace current
+
 `ws assist` offers up to two local workspace suggestions and asks before applying. Use `ws assist apply <id>` or `ws assist decide <id> accepted|declined|snoozed|always [--until YYYY-MM-DD]` to act on one. Tool installation suggestions come only from the explicit `ws tools` catalog.
+It checks for a newer kit version or pending .ws-new proposals, installed but unconnected Cursor/VS Code/Gemini clients, and routed read-only providers without an executed selftest. It reuses the long-session warning: hand off verified work before starting fresh.
+
+These are suggestions. Review and run the displayed command yourself; accepting one does not execute it. Decline/snooze hides it, and “always” remains restricted to map/trace. A Claude selftest command prepares a preview; execution needs its existing explicit --run flag. Provider selftests can incur model charges.
+
 Running `ws assist` records offered IDs in `.ws/assist.json`, so listing writes this local offer history. A proposal is recorded when listed: if that output is lost, it comes back only through `ws assist review <id>`.
 
 Lesson proposals: after two consecutive failures with the same normalized check command and exit code on the same step, `ws assist` may offer a local lesson draft. `ws assist review <id>` shows quoted evidence and the editable draft. Nothing is saved until you edit it and run `ws lesson add "<approved text>"` yourself. Declined proposal IDs stay suppressed; review is the explicit replay. The offer history is capped at 50 IDs; when full, new proposals stop until you clean `.ws/assist.json`. MCP clients review a proposal with the `assist` tool and its `id`.

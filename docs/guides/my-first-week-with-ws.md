@@ -20,8 +20,8 @@ ws start --assistants codex
 ```
 
 Review the preview and approve only this demo. Continue below only after the
-setup succeeds. Your first explicit save in a terminal will say
-`See it with ws brief`; piped JSON omits that hint.
+setup succeeds. Each save in a terminal ends with the command that shows it:
+`See saved notes: ws brief`; piped JSON omits that line.
 
 ```sh
 ws remember "Store cart totals in cents." &&

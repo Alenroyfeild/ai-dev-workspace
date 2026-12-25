@@ -40,7 +40,7 @@ def _block_prompt(client, reason):
     return 0
 
 
-DAILY_COMMANDS = ('start', 'remember', 'checkpoint', 'brief', 'check', 'demo', 'status', 'resume', 'task', 'claim', 'search', 'lesson', 'doctor')
+DAILY_COMMANDS = ('start', 'remember', 'checkpoint', 'brief', 'check', 'demo', 'status', 'resume', 'task', 'claim', 'release', 'search', 'lesson', 'doctor')
 
 
 class GroupedHelpFormatter(argparse.HelpFormatter):
@@ -76,6 +76,31 @@ def readable(value, indent=''):
         return '\n'.join(readable(item, indent + '  ').replace(indent + '  ', indent + '- ', 1) if isinstance(item, dict)
                          else f'{indent}- {item}' for item in value) or indent + 'none'
     return f'{indent}{value}'
+
+
+def save_line(value):
+    """A one-line preview of saved text, never the raw CLI argument."""
+    return ' '.join(core.shown(value, 160).split())
+
+
+def see_notes(given):
+    """The command that shows what was saved. Without an ID a save goes to the task that the brief shows; with one that may be another."""
+    return f'ws resume {given}' if given else 'ws brief'
+
+
+def checkpoint_reply(root, result, given=None):
+    """Only add a saved next step for the simple terminal confirmation."""
+    if not human(): return result
+    original = {k: v for k, v in result.items() if k != 'sha'}
+    if set(result) != {'task', 'status', 'sha'} or result['status'] == 'done': return original
+    try:
+        record = core.task_read(root, result['task'], ['Next action'], shown=True)
+    except (core.WsError, OSError, ValueError):
+        return original
+    if record.get('sha') != result['sha'] or record.get('conflicted'): return original
+    step = save_line(record['sections']['Next action'])
+    if not step: return original
+    return f"Saved to task: {result['task']}\nStatus: {result['status']}\nNext: {step}\nSee saved notes: {see_notes(given)}"
 
 
 def out(value):
@@ -146,13 +171,17 @@ def client_state(name, found):
     return 'configured' + ('' if found is not False else ' (CLI not found)')
 
 
-def start_summary(result, *, preview=False):
+def start_summary(result, terminal=False, *, preview=False):
     """One status line for ws start: only selected clients, and 'configured' until a client is seen working."""
     found = result.get('cli_found', {})
     selected = [c.split(' ')[0] for c in result['assistants']]
     parts = []
+    def state(name):
+        if terminal and found.get(name) is False:
+            return 'configured (setup files saved; CLI not found on PATH)'
+        return client_state(name, found.get(name))
     bad = result.get('unconfigured', {})  # a client is only "configured" when its hook file was written or checked in this run
-    if 'claude' in selected: parts.append('Claude: ' + (f"NOT configured ({bad['claude']} is missing, not fully wired or not writable; see the messages above, then run ws start --yes)" if 'claude' in bad else client_state('claude', found.get('claude'))))
+    if 'claude' in selected: parts.append('Claude: ' + (f"NOT configured ({bad['claude']} is missing, not fully wired or not writable; see the messages above, then run ws start --yes)" if 'claude' in bad else state('claude')))
     if 'codex' in selected:
         status = result.get('codex_status', 'connected')
         if 'codex' in bad: parts.append(f"Codex: NOT configured ({bad['codex']} is missing, not fully wired or not writable; see the messages above, then run ws start --yes)")
@@ -162,7 +191,7 @@ def start_summary(result, *, preview=False):
             if not note and not preview and not result.get('partial') and found.get('codex') is not False:
                 parts.append('Codex: setup saved; verify in a fresh Codex session.')
             else:
-                parts.append('Codex: ' + client_state('codex', found.get('codex')).replace('configured', 'configured' + note, 1))
+                parts.append('Codex: ' + state('codex').replace('configured', 'configured' + note, 1))
                 if found.get('codex') is not False: parts[-1] += ' (open a new Codex session to verify)'
     return ''.join('; ' + p for p in parts)
 
@@ -465,7 +494,7 @@ MISSING = {  # the command without its arguments -> an example to copy
     'ws remember': f'Example: {_DECISION}.',
     'ws checkpoint': f'Example: {_NEXT_STEP}. When the task is finished: `ws checkpoint --status done`. For a decision: {_DECISION}.',
     'ws init': 'To connect the repo you are in: `ws start`.', 'ws connect': 'To connect the repo you are in: `ws start`.',
-    'ws task new': 'Example: `ws task new T-1 "<title>"`, then `ws claim T-1`. The first save on a branch makes its task by itself.',
+    'ws task new': 'Example: `ws task new T-1 "<title>"`, then `ws claim T-1`. In this example, replace T-1 and <title> with your own ID and title. The first save on a branch makes its task by itself.',
     'ws claim': 'Find the ID with `ws task list`, then `ws claim <ID>`.'}
 UNQUOTED = {'remember': _DECISION, 'checkpoint': _NEXT_STEP}
 
@@ -517,7 +546,7 @@ class WsParser(argparse.ArgumentParser):
         top = self.prog == 'ws'
         hint = f'; did you mean: {", ".join(near)}?' if near else ('. Run ws --help' if top else f'. Choose from: {", ".join(choices)}')
         self.print_usage(sys.stderr)
-        self.exit(2, f"{self.prog}: unknown {'command' if top else 'choice'} '{bad[1]}'{hint}" + (' Run ws --help' if top and near else '') + (f'. {_RUN_TEST}' if self.prog == 'ws run' else '') + '\n')
+        self.exit(2, f"{self.prog}: unknown {'command' if top else 'choice'} '{bad[1]}'{hint}" + (f' Run {self.prog} --help' if near else '') + (f'. {_RUN_TEST}' if self.prog == 'ws run' else '') + '\n')
 
 
 RELOAD_NOTE = 'Note: running assistant sessions and MCP servers keep the old code until you start a new session or reload MCP connections.'
@@ -677,10 +706,10 @@ def _main(argv=None):
                      'a changed token refuses the release. A token left locally before the task write grants no claim.')
     s.add_argument('--worker', help='label for this session (default: $USER)')
     s = t.add_parser('find', help='find tasks by ID, branch or title'); s.add_argument('ref', help='ID, branch or title text')
-    s = t.add_parser('fix-status', help='rename imported status spellings (complete, in-progress, queued...) to standard ones; preview unless --yes'); s.add_argument('--yes', action='store_true')
+    s = t.add_parser('fix-status', help='map imported statuses (complete, in-progress, queued...) to standard ones; preview unless --yes'); s.add_argument('--yes', action='store_true')
     s = t.add_parser('split-log', help='move old material out of a long task record into Tasks/logs/<ID>.log.md; --dry-run previews')
     s.add_argument('id'); s.add_argument('--dry-run', action='store_true'); s.add_argument('--worker'); s.add_argument('--token')
-    s = t.add_parser('criteria', help='acceptance criteria as a fixed checklist: add items, then mark them pass/fail with evidence')
+    s = t.add_parser('criteria', help='fixed acceptance checklist: add criteria, mark pass/fail with evidence')
     s.add_argument('id'); s.add_argument('step', nargs='?', default='list', choices=('list', 'add', 'pass', 'fail'))
     s.add_argument('value', nargs='?', default='', help='criterion text (add) or number (pass/fail)'); s.add_argument('--evidence', default='')
     s = t.add_parser('sha', help='print the task record\'s current sha (pass it as --expected-sha)'); s.add_argument('id')
@@ -697,19 +726,17 @@ def _main(argv=None):
     s.add_argument('--worker', help='default: the worker that claimed it here'); s.add_argument('--token', help='default: the token saved by ws claim')
     valid_notes = ', '.join(core.NOTE_SECTIONS)
     check = sub.add_parser('check', help='run a check and save its result',
-                           description='Run a command, stream at most 64 KiB of output, then save its result. '
-                                       'With a next action, saved or given with --next, that is a checkpoint; without one only the result is saved. '
-                                       'Without a command, use the plain checkpoint options.')
+                           description='Run a command, stream up to 64 KiB of output, then save its result. A saved next action or one given with --next makes a checkpoint; without one, save only the result. No command? Use checkpoint options.')
     check.add_argument('--task', dest='id', help='task ID (default: your only claimed task)')
-    check.add_argument('--next', default=None, help='exact next action; defaults to the saved one, and without one only the result is saved')
+    check.add_argument('--next', default=None, help='exact next action (default: saved action); with none, save only the result')
     check.add_argument('--status', choices=core.STATUSES, help='required when no command is supplied')
     check.add_argument('--expected-sha'); check.add_argument('--worker'); check.add_argument('--token')
-    check.add_argument('--tail', type=int, default=None, metavar='N', help='print only the last N lines; the full output goes to Tasks/logs/<ID>.check-<stamp>.txt')
+    check.add_argument('--tail', type=int, default=None, metavar='N', help='last N lines only; full output in Tasks/logs/<ID>.check-<stamp>.txt')
     check.add_argument('--note', action='append', default=[], metavar='SECTION=TEXT')
     check.add_argument('command', nargs=argparse.REMAINDER, help='command after --')
 
     s = sub.add_parser('checkpoint', help='save task status and next action',
-                       description='Save task status, next action, and optional notes. Status aliases such as complete/completed and wip/in-progress are accepted; saved statuses are canonical.', formatter_class=argparse.RawDescriptionHelpFormatter,
+                       description='Save status, next action and optional notes. Aliases like complete/completed and wip/in-progress map to canonical statuses.', formatter_class=argparse.RawDescriptionHelpFormatter,
                        epilog='Examples:\n  ws checkpoint --status in_progress --next "Write the migration"\n'
                               '  ws checkpoint fix-login --status done --note "Do not redo=Session cookies break mobile"\n\n'
                               'Valid note sections: ' + valid_notes)
@@ -720,7 +747,7 @@ def _main(argv=None):
 
     s = sub.add_parser('remember', help='save one decision in the current task for the next session')
     s.add_argument('text', help='the decision, e.g. "use Postgres, not SQLite"'); s.add_argument('--task', metavar='ID', help='task to save into (default: your only claimed task)')
-    s.add_argument('--replaces', metavar='N|TEXT', help='earlier decision this replaces: its number in the brief, or text matching exactly one; without such a decision, the one entry of Do not redo that the text matches')
+    s.add_argument('--replaces', metavar='N|TEXT', help='earlier decision: its brief number or text matching exactly one; without one, the entry of Do not redo that the text matches')
     s.add_argument('--team', action='store_true', help='also preview sharing it with the linked team'); s.add_argument('--yes', action='store_true', help='apply the team preview without asking'); s.add_argument('--author', help='name for the team copy')
     s = sub.add_parser('pr-notes', help="print the task's decisions and checks as a PR-description block")
     s.add_argument('id', nargs='?', help='task (default: your only claimed task or the current branch task)')
@@ -737,7 +764,7 @@ def _main(argv=None):
     s = k.add_parser('list', help='list knowledge entries'); s.add_argument('--category', default='', help='only this category'); s.add_argument('--layer', choices=('all', 'private', 'team'), default='all')
     s = k.add_parser('show', help='print one knowledge entry'); s.add_argument('id', help='ID from ws know list')
 
-    s = sub.add_parser('search', help='ranked vault search (snippets, not whole files)'); s.add_argument('query', help='words to look for (3+ letters)'); s.add_argument('--category', default='', help='only knowledge in this category')
+    s = sub.add_parser('search', help='ranked vault search (snippets, not whole files)'); s.add_argument('query', help='words to look for (3+ letters)'); s.add_argument('--category', default='', help='only knowledge in this category'); s.add_argument('--full', action='store_true', help='show all returned snippets in the terminal')
     sessions = sub.add_parser('sessions', help='search local assistant transcripts').add_subparsers(dest='action', required=True)
     s = sessions.add_parser('search', help='search transcripts of earlier assistant sessions'); s.add_argument('query')
     s.add_argument('--root', action='append', metavar='CLIENT=DIR', help='search explicit transcript directories instead of defaults')
@@ -821,6 +848,10 @@ def _main(argv=None):
     if args == ['help']:
         p.print_help()
         return 0
+    if len(args) == 1 and args[0].startswith('--'):
+        option = args[0].partition('=')[0]
+        if option != '--' and not any(name.startswith(option) for name in p._option_string_actions):
+            p.error(f'unrecognized option: {option}. Run ws --help')
     a = p.parse_args(argv)
     if a.cmd == 'team' and isinstance(a.folder, str):  # `--folder PATH` supplies the remote
         if a.remote and a.remote != a.folder: p.error('give the folder path once: ws team link --folder PATH')
@@ -867,7 +898,8 @@ def _main(argv=None):
             if result:
                 changed = result.get('refreshed') or []
                 pending = a.dry_run and changed
-                out(('Partial setup: ' if result.get('partial') else 'Refresh pending (preview only, run ws start to apply it): ' if pending else 'Refreshed setup: ' if changed else 'Already set up: ' if result['already'] else 'Set up: ') + result['root'] + '; assistants: ' + (', '.join(result['assistants']) or 'none detected') + start_summary(result, preview=a.dry_run))
+                terminal = human() and sys.stderr.isatty()
+                out(('Partial setup: ' if result.get('partial') else 'Refresh pending (preview only, run ws start to apply it): ' if pending else 'Refreshed setup: ' if changed else 'Already set up: ' if result['already'] else 'Set up: ') + result['root'] + '; assistants: ' + (', '.join(result['assistants']) or 'none detected') + start_summary(result, terminal, preview=a.dry_run))
                 if result.get('stale') and not result.get('partial'):
                     out(f"Not yet refreshed for this version: {', '.join(result['stale'])}. Run ws start without --assistants to refresh {'it' if len(result['stale']) == 1 else 'them'}.")
                 if result.get('new_memory'): out(f"{result['root']} was empty, so this is a NEW memory. {repo.EMPTY_CHECK}")
@@ -876,11 +908,19 @@ def _main(argv=None):
                 recover = f"; if a new session does not mention task {result['task']}, run ws brief here and paste only the lines the assistant needs" if result['task'] else ''
                 failed = result.get('unconfigured') or {}
                 ready = [c.split(' ')[0] for c in result['assistants'] if c.split(' ')[0] not in failed]
-                chosen = [n for n in ('Claude', 'Codex') if n.lower() in ready]
+                missing_cli = [n for n in ('Claude', 'Codex') if terminal and n.lower() in ready and result.get('cli_found', {}).get(n.lower()) is False]
+                chosen = [n for n in ('Claude', 'Codex') if n.lower() in ready and n not in missing_cli]
                 opening = 'Open this repo in ' + ('Claude' if 'Claude' in chosen else 'your assistant') + ' as usual and trust local hooks/MCP when asked'
                 if 'Codex' in chosen:  # Codex loads no hook before it is approved, and does not always ask
                     opening = (opening + '. In' if 'Claude' in chosen else 'Open this repo in') + ' Codex, trust the folder, type /hooks once, look at the entries and approve only the ones that start ws, then open a new session'
                 opening += recover + '.'
+                if missing_cli:
+                    absent = ' and '.join(missing_cli)
+                    notice = f'{absent}: CLI not found on PATH. You can use ws brief now without the assistant; make the needed CLI available, then run ws start here for the client steps.'
+                    if chosen or any(c not in ('claude', 'codex') for c in ready):
+                        opening += ' ' + notice
+                    else:
+                        opening = notice
                 following = 'task ' + result['task'] if result['task'] else 'no saved task'
                 following += ' (' + result['branch'] + '); work normally and save a checkpoint before stopping.'
                 if result['task'] and core.save_needs_claim(result['root'], result['repo'], result['branch'], result['task']): following = f"task {result['task']} ({result['branch']}); run `ws claim {result['task']}` before you save."
@@ -889,7 +929,7 @@ def _main(argv=None):
                 if failed:  # name what failed first, and offer only the assistants that are wired
                     names = {'claude': 'Claude', 'codex': 'Codex', 'cursor': 'Cursor', 'vscode': 'VS Code', 'gemini': 'Gemini', 'antigravity': 'Antigravity'}
                     broken = ', '.join(f'{names.get(c, c)} ({name})' for c, name in failed.items())
-                    if not chosen: opening = 'Until then, run ws brief here and give your assistant only the lines it needs.' if result['task'] else ''
+                    if not chosen and not missing_cli: opening = 'Until then, run ws brief here and give your assistant only the lines it needs.' if result['task'] else ''
                     opening = f'Not set up: {broken}; see the messages above. {opening}'.rstrip()
                     following = f'fix {broken}, then run ws start --yes; {following}'
                 out(opening)
@@ -1058,10 +1098,6 @@ def _main(argv=None):
             from . import resume
             message, summary = core.brief_and_summary(root, task_id, hint=True)
             return resume.brief_with_commands(root, message), summary
-        def see_it(task_id):  # `ws brief` shows one task, and that may be another one
-            from . import resume
-            shown = resume._task(root, None)
-            return f"See it with `{'ws brief' if shown and shown['id'] == task_id else f'ws resume {task_id}'}`."
         def say_left_out(task_id, *saved, typed=None):
             from . import resume
             if said := resume.left_out(root, task_id, saved, typed): print(said, file=sys.stderr)
@@ -1207,6 +1243,17 @@ def _main(argv=None):
                 if result['pending']: out(f"Pending review: {len(result['pending'])} file(s): {', '.join(result['pending'])}")
                 if result['backups']: out(f"Backups: {len(result['backups'])} file(s) under {'/'.join(result['backups'][0].split('/')[:3])}")
             if not a.dry_run and result['changes']: print(RELOAD_NOTE, file=sys.stderr)  # only when files were written
+            if not a.dry_run and not a.diff and not getattr(a, 'json', False) and human() and sys.stderr.isatty():
+                from . import repo
+                hints = repo.wiring_hints(repo.wiring_status(root))
+                if hints and not result['changes']:
+                    print('\n'.join(hints), file=sys.stderr)
+                if result['pending']:
+                    print('Next: review pending .ws-new files, then follow any repo wiring steps above before restarting sessions.', file=sys.stderr)
+                elif hints:
+                    print('Next: follow the repo wiring steps above, then start a new assistant session or reload MCP connections.', file=sys.stderr)
+                elif result['changes']:
+                    print('Next: start a new assistant session or reload MCP connections.', file=sys.stderr)
             return 0
         if a.cmd == 'assist':
             out(assist.apply(root, a.id) if a.action == 'apply' else
@@ -1432,8 +1479,7 @@ def _main(argv=None):
                         if notice: print(notice, file=sys.stderr)
                 else: out([core.shown_task(t, human()) for t in core.task_list(root)])
             elif a.action == 'next':
-                worker = a.worker or os.environ.get('USER') or os.environ.get('USERNAME')
-                if not worker: raise core.WsError('No user name is set. To select the next task, run `ws task next --worker local`.')
+                worker = a.worker or os.environ.get('USER') or os.environ.get('USERNAME') or 'local'
                 out(core.claim_next(root, worker))
             elif a.action == 'find':
                 from .answers import read_result
@@ -1452,7 +1498,7 @@ def _main(argv=None):
                 if a.section or a.start_here: raise core.WsError('--item cannot be combined with --section or --start-here.')
                 sys.stdout.buffer.write(core.printable(core.task_item(root, a.id, a.item)).encode('utf-8'))
             elif getattr(a, 'start_here', False):
-                if a.section: raise core.WsError('--start-here prints the whole page; drop --section, or use --section without --start-here.')
+                if a.section: raise core.WsError('--start-here prints the whole page; use it or --section, not both.')
                 out(core.start_here(root, a.id).rstrip('\n'))
             else:
                 for name in a.section or ():
@@ -1468,11 +1514,7 @@ def _main(argv=None):
                 if res['waiting']: lines.append(f"{res['waiting']} waiting on dependencies")
                 out('\n'.join(lines))
         elif a.cmd == 'claim':
-            worker = a.worker or os.environ.get('USER') or os.environ.get('USERNAME')
-            if not worker:
-                from . import repo as repo_setup
-                command = repo_setup.setup_command(['ws', 'claim', a.id, '--worker', 'local'])
-                raise core.WsError(f'No user name is set. To select this task, run `{command}`.')
+            worker = a.worker or os.environ.get('USER') or os.environ.get('USERNAME') or 'local'
             out(core.claim(root, a.id, worker))
         elif a.cmd == 'release': out(core.release(root, a.id, a.worker, a.token))
         elif a.cmd == 'check':
@@ -1482,7 +1524,7 @@ def _main(argv=None):
                 raise core.WsError(f'--note needs SECTION=TEXT; got "{bad[0]}".')
             notes = _notes(a.note)
             if command:
-                if a.status is not None: raise core.WsError('With a command, status comes from its exit code; omit `--status`.')
+                if a.status is not None: raise core.WsError('With a command, status comes from its exit code; omit `--status`. Example: `ws check -- python -m unittest`.')
                 from . import check as check_command
                 if a.tail is not None and a.tail < 0: raise core.WsError('--tail needs a number of lines, 0 or more.')
                 return check_command.run(root, a.id, command, a.next, a.expected_sha, a.worker, a.token, notes, a.tail)
@@ -1496,21 +1538,20 @@ def _main(argv=None):
             given = sys.argv[1:] if argv is None else argv  # in `--next write tests` the second word is taken for a task
             if a.id and a.next and {(a.next, a.id), ('--next=' + a.next, a.id)} & set(zip(given, given[1:])) and not core.task_path(root, a.id).exists():
                 raise core.WsError(f'Task {a.id} was not found. If that word belongs to the next step, put the whole text in quotes: {_NEXT_STEP}. Your tasks: `ws task list`.')
-            first_save_hint = [] if human() else None
-            result = core.checkpoint(root, a.id, a.status, a.next, a.expected_sha, a.worker, a.token, notes, first_save_hint=first_save_hint)
-            out({k: v for k, v in result.items() if k != 'sha'} if human() else result)  # `ws task sha` prints it for a person
-            if first_save_hint: out(see_it(result['task']))
+            result = core.checkpoint(root, a.id, a.status, a.next, a.expected_sha, a.worker, a.token, notes)
+            out(checkpoint_reply(root, result, a.id))  # `ws task sha` prints it for a person
             if not a.id and (note := core.other_task_note(root, result['task'], 'ws checkpoint {id} --status in_progress --next "<exact next step>"')): print(note, file=sys.stderr)
             if warning := checkpoint_warning.done_next_warning(result, a.next): print(warning, file=sys.stderr)
             if result['status'] == 'done' and (hint := native.goal_hint(root, a.id)): print(hint, file=sys.stderr)  # stderr keeps stdout JSON clean
             say_left_out(result['task'], *((a.next, *notes.values()) if result['status'] != 'done' else ()), typed=[a.next, *notes.values()])
         elif a.cmd == 'remember':
-            first_save_hint = [] if human() else None
-            result = core.remember(root, a.text, a.task, a.replaces, first_save_hint=first_save_hint)
+            result = core.remember(root, a.text, a.task, a.replaces)
             said = ('Already saved in' if 'already_saved' in result else 'Remembered in') + f" {result['task']}: {result['remembered']}"
             said += f" (replaced: {result['replaced']})" if 'replaced' in result else ' (nothing changed)' if 'already_saved' in result else ''
-            out(said if human() else result)
-            if first_save_hint: out(see_it(result['task']))
+            if human() and not a.team and set(result) == {'task', 'remembered'}:
+                out(f"Saved to task: {result['task']}\nDecision: {save_line(result['remembered'])}\nSee saved notes: {see_notes(a.task)}")
+            else:
+                out(said if human() else result)
             if not a.task and (note := core.other_task_note(root, result['task'], 'ws remember "<decision>" --task {id}')): print(note, file=sys.stderr)
             if 'already_saved' not in result: say_left_out(result['task'], result['remembered'], typed=[a.text])
             if a.team:
@@ -1535,7 +1576,20 @@ def _main(argv=None):
                 from . import claude_mem
                 out(claude_mem.import_store(root, a.db, a.project, a.apply))
             else: out(native.import_native(root, a.client, a.task, a.yes))
-        elif a.cmd == 'search': out(core.search(root, a.query, category=a.category))
+        elif a.cmd == 'search':
+            hits = core.search(root, a.query, category=a.category)
+            if (human() and not a.full and not a.category and hits
+                    and all(set(hit) == {'path', 'score', 'lines'} for hit in hits)):
+                selected = hits[:5]
+                lines = [f'{len(selected)} of {len(hits)} returned hits (ranked):']
+                for hit in selected:
+                    lines.append(f"- {hit['path']}")
+                    if hit['lines']: lines.append(f"  {hit['lines'][0]}")
+                if len(hits) > len(selected):
+                    lines.append(f'{len(hits) - len(selected)} more returned hits.')
+                lines.append('Repeat ws search with --full to see all returned snippets (up to 20 hits).')
+                out('\n'.join(lines))
+            else: out(hits)
         elif a.cmd == 'lesson':
             if a.action == 'list':
                 from . import user_standing

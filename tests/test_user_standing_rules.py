@@ -298,7 +298,7 @@ class UserStandingTests(Base):
             'Task T-1: Fix crash\nStatus: in_progress\n'
             'Claim: yours in this workspace; continue.\n'
             'Handoff (explicitly saved): Decision: keep the router.\n'
-            'Next action: Inspect the synthetic result.\nBlockers: None yet.')
+            'Next action: Inspect the synthetic result.')
 
     def test_long_workspace_keeps_overflow_pointer_within_standing_budget(self):
         from fixtures.long_workspace import create

@@ -5,6 +5,7 @@ import datetime
 import difflib
 import errno
 import hashlib
+import io
 import json
 import os
 import re
@@ -2194,30 +2195,65 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
         one = next((c for c in clients if c in detected), clients[0])
         which += ' For one only: ' + _rerun([one], workspace and root, memory_dir, no_import)
     print('Assistant files: ' + which, file=sys.stderr)
+    left = left_out(repo, clients, plugin)
+    # A genuine terminal, fresh files only: keep full previews for imports, existing
+    # content and explicit diffs. Do not change the text seen by scripts.
+    compact = (fresh and not emptied and not shared and not diff and not left
+               and set(clients) <= {'claude', 'codex'} and all(data is None for data in before.values())
+               and exclude == repo / '.git/info/exclude'
+               and sys.stdout.isatty() and sys.stderr.isatty() and not os.environ.get('WS_JSON'))
+    imports = None
+    import_text = ''
+    if compact:
+        buffer = io.StringIO()
+        with contextlib.redirect_stderr(buffer):
+            imports = approved if approved is not None else [] if no_import else memory_import.preview(repo, memory_dir, dry_run=dry_run)
+        import_text = buffer.getvalue()
+        compact = not imports and not import_text
     if set(desired) & set(HOOK_FILES):
-        print('Once approved in the assistant, the hooks run by themselves. Before compaction and at stop they read the local session transcript, to save '
-              'what sounds like a decision, marked unverified (also with --no-import). What a brief shows goes to the provider of your assistant.', file=sys.stderr)
-    left = left_out(repo, clients, plugin); _say_left_out(left)
+        if compact:
+            print('Approved hooks read local transcripts before compaction and at stop, saving possible decisions as unverified '
+                  '(even with --no-import). Briefs go to your assistant provider. Before opening the assistant, set "capture": false '
+                  'in private workspace.json to turn automatic transcript capture off.', file=sys.stderr)
+        else:
+            print('Once approved in the assistant, the hooks run by themselves. Before compaction and at stop they read the local session transcript, to save '
+                  'what sounds like a decision, marked unverified (also with --no-import). What a brief shows goes to the provider of your assistant.', file=sys.stderr)
+    _say_left_out(left)
     if 'copilot' in clients: print('Copilot instructions are normally shared; these stay private for local VS Code. Cloud agents require a committed copy; ask before sharing.', file=sys.stderr)
     quiet = not diff
-    if quiet: print(f'  {LINK}: the record of this setup', file=sys.stderr)
+    if compact:
+        print('Repo files: ' + ', '.join(sorted([LINK, *desired])) + ', .git/info/exclude (local exclusions)', file=sys.stderr)
     else:
-        for name in (LINK, *desired): print('  ' + str(repo / name), file=sys.stderr)
+        if quiet: print(f'  {LINK}: the record of this setup', file=sys.stderr)
+        else:
+            for name in (LINK, *desired): print('  ' + str(repo / name), file=sys.stderr)
     if 'claude' in clients and CLAUDE_RULE not in desired: report_skipped(repo, CLAUDE_RULE, off_limits(repo, CLAUDE_RULE), root)
-    for name, data in desired.items():
-        show_wiring(name, before[name] or b'', data, quiet, root=root)
-    if quiet: print(_diff_hint(selected, workspace and root, memory_dir, no_import), file=sys.stderr)
-    print('  ' + str(exclude) + ' (local exclusions)', file=sys.stderr)
+    if not compact:
+        for name, data in desired.items():
+            show_wiring(name, before[name] or b'', data, quiet, root=root)
+        if quiet: print(_diff_hint(selected, workspace and root, memory_dir, no_import), file=sys.stderr)
+        print('  ' + str(exclude) + ' (local exclusions)', file=sys.stderr)
     yours = [n for n, data in before.items() if data is not None and n != CODEX_CONFIG]  # existing untracked files join the exclude block
     if yours: print('Hidden from git status until ws start --undo (already yours): ' + ', '.join(yours), file=sys.stderr)
     outside = {'workspace.json', '.ws/lock', core.LINKED, '.ws/claims/' + task + '.json', 'vault/Tasks/' + task + '.md'}
     if fresh: outside |= {p.relative_to(core.KIT / 'template').as_posix() for p in (core.KIT / 'template').rglob('*') if p.is_file()} - {'routing-presets.json'} | set(upgrade.skills()) | set(upgrade.pointer_files()) | {'routing.json', 'vault/Project/Codebase map.md'}
-    if dry_run and diff:
+    if compact:
+        print(f'Private files ({len(outside)}, relative to workspace):', file=sys.stderr)
+        # Show every path literally; group by purpose, never replace names by a wildcard.
+        local = {n for n in outside if '/' not in n or n.startswith('.ws/')}
+        notes = {n for n in outside if n.startswith('vault/')}
+        for group in (local, notes, outside - local - notes):
+            if group: print('  ' + ', '.join(sorted(group)), file=sys.stderr)
+        print('Diff, no writes: ' + _rerun(selected, workspace and root, memory_dir, no_import, '--dry-run', '--diff'), file=sys.stderr)
+    elif dry_run and diff:
         for name in sorted(outside): print('  ' + str(root / name), file=sys.stderr)
     else:  # the private files are ws's own; --dry-run --diff lists each one
         print(f'  plus {len(outside)} private workspace files ({_rerun(selected, workspace and root, memory_dir, no_import, "--dry-run", "--diff")} lists them)', file=sys.stderr)
     # A repair hands on the rows its user approved; apply() writes their stored text and never reads the sources again.
-    imports = approved if approved is not None else [] if no_import else memory_import.preview(repo, memory_dir, dry_run=dry_run)
+    if imports is None:
+        imports = approved if approved is not None else [] if no_import else memory_import.preview(repo, memory_dir, dry_run=dry_run)
+    elif import_text:
+        print(import_text, end='', file=sys.stderr)
     unset = 'nothing was set up' + (f'. To set up without importing, run `{_rerun(selected, workspace and root, None, True)}`' if imports else '')
     try: agreed = confirm(yes, dry_run, bool(imports), outcome=unset)
     except core.WsError:  # the input ended at the question

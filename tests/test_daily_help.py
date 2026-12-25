@@ -39,6 +39,16 @@ class DailyHelpTests(unittest.TestCase):
         daily = ws('--help').stdout.split('Daily:', 1)[1]
         self.assertRegex(daily, r'(?m)^\s+brief\s+')
 
+    def test_core_commands_are_discoverable_from_short_help(self):
+        top = ws('--help').stdout
+        for command in ('start', 'remember', 'checkpoint', 'brief', 'check', 'task', 'claim', 'release'):
+            self.assertRegex(top, rf'(?m)^\s+{command}\s+')
+        task = ws('task', '--help').stdout
+        for command in ('new', 'list', 'show'):
+            self.assertRegex(task, rf'(?m)^\s+{command}\s+')
+        no_args = ws()
+        self.assertIn('ws help', no_args.stderr)
+
     def test_short_help_lists_demo(self):
         self.assertIn('demo', ws('--help').stdout.split('Daily:')[1])
 

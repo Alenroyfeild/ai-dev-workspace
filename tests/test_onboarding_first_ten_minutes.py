@@ -19,21 +19,19 @@ class FirstTenMinutesTests(unittest.TestCase):
     def test_seven_stops_have_clear_next_actions(self):
         text = quick_start()
         for phrase in (
-            'Already have a Git repository? Skip the demo',
+            'Disposable example, no assistant.',
             '- **Claude Code:** trust the folder',
             '- **Codex:** trust the folder, type `/hooks`',
-            'if uv is installed use `uv tool install ai-dev-workspace`',
-            'Replace `path/to/your/repository` with your actual project folder',
-            'Look for `Set up:` or `Already set up:`',
-            'Manual saves work before hook approval',
-            'branch `feature/refunds` may use task ID `feature-refunds`',
-            'replace both quoted placeholders with your actual decision and next action',
+            'Or uv: `uv tool install ai-dev-workspace`. Neither?',
+            'Choose your repo path and branch.',
+            '`y` accepts, Enter declines',
+            'Look for `Set up:` with your repo',
+            'put your own decision and next step between the quotes; this works before you approve hooks',
         ):
             with self.subTest(phrase=phrase): self.assertIn(phrase, text)
-        self.assertIn('Codex: setup saved; verify in a fresh Codex session.', text)
         self.assertLess(text.index('Look for `Set up:`'), text.index('ws remember'))
-        self.assertLess(text.index('Manual saves work before hook approval'), text.index('ws remember'))
-        self.assertIn('Until approved, the Codex startup hook does not deliver the brief.', text)
+        self.assertLess(text.index('`y` accepts'), text.index('ws remember'))
+        self.assertIn('Until then Codex starts without the brief.', text)
 
     def test_opening_and_results_position(self):
         text = (ROOT / 'README.md').read_bytes()

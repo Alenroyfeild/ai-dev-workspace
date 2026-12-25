@@ -1930,6 +1930,10 @@ def task_new(root, task_id, title, objective='', branch='', repo=''):
     text = set_meta(text, {'id': task_id, 'format': TASK_FORMAT, 'branch': branch, 'repo': repo, 'scope': 'private'})
     if objective:
         text = set_section(text, 'Objective', plain_text(objective))
+    # The stock template's placeholder is not an explicit blocker note.
+    # Older task records are left alone, including deliberately saved "None yet.".
+    if section(text, 'Blockers') == 'None yet.':
+        text = set_section(text, 'Blockers', '')
     with lock(root):
         if path.exists(): raise WsError(f'Task {task_id} already exists: {path.relative_to(root)}; use ws claim {task_id}, or choose another ID.')
         atomic_write(path, text)
@@ -2579,20 +2583,7 @@ def _with_dead_ends(saved, note, name):
     return '\n'.join([*kept, *new, *last]).strip()
 
 
-def _first_task_save(text, meta):
-    """An explicit note/decision/checkpoint has not yet been saved in this record."""
-    if meta.get('remembered_at'): return False
-    action = section(text, 'Next action')
-    automatic = action.strip() == BRANCH_NEXT and meta.get('checkpoint_count') == '1'
-    if not automatic and (meta.get('checkpoint_at') or meta.get('checkpoint_count', '0') != '0' or saved_next_action(action, meta)): return False
-    # Older hand-edited records may have notes without timestamps. Captured chat
-    # is not a deliberate save; the first real save can still show the hint.
-    if _drop_captured(section(text, 'Handoff')).strip(): return False
-    if any(section(text, name).strip() for name in ('Evidence', 'Findings', 'Do not redo', 'Failures')): return False
-    return section(text, 'Blockers').strip().lower().rstrip('.') in ('', 'none', 'none yet')
-
-
-def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=None, token=None, notes=None, *, own_lines='', notes_only=False, step_given=True, first_save_hint=None):
+def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=None, token=None, notes=None, *, own_lines='', notes_only=False, step_given=True):
     """Save status, next action and notes. `step_given` is False when the caller only passes on the saved step. `notes_only` is `ws check` without a saved next step: the same checks and the same
     lock, but only the notes change. It is no checkpoint, so status, next action and the checkpoint fields stay as they are."""
     status = status_aliases(root).get(status.strip().lower(), status.strip().lower())
@@ -2601,7 +2592,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
     next_action = plain_text(next_action)
     refuse_placeholder_next(next_action)
     if status != 'done' and not next_action.strip() and not notes_only:
-        raise WsError('Save the next action: next (CLI: --next "<exact next step>"). You can omit it for status done.')
+        raise WsError('Save the next action: next (CLI: --next "<exact next step>"). Example: --next "Add the refund test". You can omit it for status done.')
     if not task_id and not _saving_claim(root):  # before the lock: it takes the lock itself
         _adopt_branch_task(root, lambda record: refuse_private_notes(next_action, notes, record))
     with lock(root):
@@ -2649,8 +2640,6 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
             else: body = _plain_beside_private(body) if name in ('Do not redo', 'Failures', 'Evidence') else plain_text(body, keep_capture=True)
             text = _put_section(text, name, body)
         atomic_write(path, text)
-        if first_save_hint is not None and not notes_only and _first_task_save(before, meta):
-            first_save_hint.append(True)
         if not notes_only:
             from . import closed_followup
             closed_followup.checkpointed(root, task_id, parse_meta(text))
@@ -2938,7 +2927,7 @@ def _name_commit(root, task_id, meta):
     if re.fullmatch(r'[0-9a-f]{40,64}', head): atomic_write(path, json.dumps({**local, 'git_head': head, 'repo': meta.get('repo', '')}) + '\n')
 
 
-def remember(root, text, task_id=None, replaces=None, *, first_save_hint=None):
+def remember(root, text, task_id=None, replaces=None):
     """Save one explicit decision in the task's Handoff, where the brief lists decisions (before captured blocks)."""
     if marked_private(text) or text.lstrip().lower().startswith('/private'):
         raise WsError(PRIVATE_REFUSAL)
@@ -2975,8 +2964,6 @@ def remember(root, text, task_id=None, replaces=None, *, first_save_hint=None):
             from . import branch_start
             text = set_meta(set_section(original, 'Handoff', new), branch_start.at_save(root, task_id, meta, meta.get('status') == 'done'))
             atomic_write(path, set_meta(text, {'updated': now(), 'remembered_at': now()})); _name_commit(root, task_id, meta)
-            if first_save_hint is not None and old is None and _first_task_save(original, meta):
-                first_save_hint.append(True)
         refresh_native(root, locked=True)  # also when unchanged: it repairs a stale client file and writes only differences
     return {'task': task_id, 'remembered': decision, **({'replaced': old} if old is not None else {}), **({'already_saved': True} if saved and old is None else {})}
 
@@ -5256,6 +5243,8 @@ def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, i
         if not clipped: continue
         separator = '\n' if prefix in verbatim and '\n' in clipped else ' '
         line = (prefix + separator + clipped).strip().replace(DONE_WHEN_HERE, ' ')  # saved text never makes the mark
+        if prefix == f'Task {value}:' and clipped == value:
+            line = prefix[:-1]  # identical task ID and title need only be displayed once
         char_limit = LINE_CHARS.get(prefix, 200 if prefix.startswith('Task ') else 0)
         if char_limit and len(line) > char_limit:
             line = _clip_chars(line, char_limit)

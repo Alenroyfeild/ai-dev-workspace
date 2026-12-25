@@ -98,8 +98,8 @@ class NewSituationsTests(Base):
     def test_05_literal_help_preview_matches_assistant(self):
         repo=self.repo('preview-project')
         help=self.ws('help',cwd=repo)
-        command=next(l.split(': ',1)[1].rstrip('.') for l in help.splitlines() if l.startswith('Preview setup first:'))
-        self.assertEqual(command,'ws start --dry-run --assistants codex')
+        command,only=next(l.split(': ',1)[1].rstrip('.').split('. Only one assistant: ') for l in help.splitlines() if l.startswith('Preview setup first:'))
+        self.assertEqual((command,only),('ws start --dry-run','--assistants codex')); command+=' '+only
         result=run_ws(*shlex.split(command)[1:],cwd=repo)
         self.assertEqual(result.returncode,0,result.stderr)
         preview=result.stdout+'\n'+result.stderr

@@ -2,6 +2,12 @@
 
 [Back to the concise README](../README.md).
 
+**Start here (this page)** · [Tutorial: your first handoff](TUTORIAL.md) · [Concepts: everyday use](CONCEPTS.md)
+
+**Look something up:** [Setup](SETUP.md) · [Commands](COMMANDS.md) · [Advanced](ADVANCED.md) · [All documentation](../README.md#documentation).
+
+**For contributors:** [Architecture](ARCHITECTURE.md) · [Measurements](MEASUREMENTS.md) · [Client verification](CLIENT-VERIFICATION.md) · [Roadmap](ROADMAP.md).
+
 [![Tests](https://github.com/Alenroyfeild/ai-dev-workspace/actions/workflows/test.yml/badge.svg)](https://github.com/Alenroyfeild/ai-dev-workspace/actions/workflows/test.yml)
 [![Release](https://img.shields.io/github/v/release/Alenroyfeild/ai-dev-workspace?include_prereleases)](https://github.com/Alenroyfeild/ai-dev-workspace/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](../LICENSE)

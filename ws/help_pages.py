@@ -12,7 +12,7 @@ def compact(parser, daily):
                  'checkpoint': 'save status and next step', 'brief': 'recover saved context',
                  'check': 'run and record a check', 'demo': 'try it offline in a disposable workspace',
                  'resume': 'read a fuller handoff', 'status': 'workspace overview',
-                 'task': 'find or read task records', 'claim': 'select a task',
+                 'task': 'find or read task records', 'claim': 'select a task', 'release': 'give a claimed task back',
                  'search': 'search saved snippets', 'lesson': 'save or find a reusable lesson',
                  'doctor': 'check setup'}
         rows = ''.join(f'    {name:<12}{short.get(name, descriptions[name])}\n' for name in daily if name in choices)
@@ -25,7 +25,7 @@ def compact(parser, daily):
                 '  ws brief\n'
                 '  ws check -- <your test command>\n'
                 'Preview setup first: ws start --dry-run. Only one assistant: --assistants codex.\n\n'
-                'usage: ws [options] {' + ','.join(daily) + '}\n\nDaily:\n' + rows + '\n'
+                'usage: ws [options] COMMAND ...\n\nDaily:\n' + rows + '\n'
                 'Options: --workspace-root DIR selects memory; --version prints version; -h shows help.\n'
                 'Updating? `ws update`, then in each repo `ws upgrade --dry-run`, `ws upgrade --yes` and `ws start`.\n'
                 'More: `ws help all` lists every command; `ws COMMAND --help` shows options.\n')
