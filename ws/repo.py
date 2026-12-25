@@ -879,7 +879,7 @@ def _stale_here(root, repo):
 def _outdated_here(repo):
     """This repo's ws-written hooks run another installed copy (for example pipx, then uv tool), or are a Claude hook
     as an older ws wrote it (no missing-ws guard; on Windows a quoted program, which PowerShell cannot start), or a notes hook of
-    another client that starts Python instead of the script, or a line with the versioned name of this Python: ws start rewrites them."""
+    another client that names the Python where the script starts itself, or a line with the versioned name of this Python: ws start rewrites them."""
     try: names = [n for n in load(repo)['files'] if n in HOOK_FILES]
     except (OSError, ValueError, core.WsError): return False
     mine, python = Path(core.program('ws')).resolve(), core.python_command()
@@ -892,7 +892,7 @@ def _outdated_here(repo):
             old = command.startswith('"') if core.WINDOWS else command.endswith(('--hook', '--client claude', '--client "claude"'))
             if parts and name == '.claude/settings.local.json' and old: return True
             if parts and core.DATED_PYTHON.search(parts[0]) and not core.DATED_PYTHON.search(python) and Path(parts[0]).parent == Path(python).parent: return True
-            by_python = name != '.claude/settings.local.json' and not core.WINDOWS and os.access(mine, os.X_OK) and parts and Path(shlex.split(command)[0]).name != 'ws'
+            by_python = name != '.claude/settings.local.json' and not core.WINDOWS and core.starts_itself(python, core.program('ws')) and parts and Path(shlex.split(command)[0]).name != 'ws'
             if by_python and {'brief', 'nudge', 'paste'} & set(parts): return True
     return False
 
@@ -1209,8 +1209,10 @@ def hook_file_state(repo, root, client, plugin):
 
 
 def other_version(root):
-    """Started repos that an earlier version of ws set up; one `ws start` renews them. With the same version it leaves changes made by hand alone."""
-    return [row['repo'] for row in wiring_status(root) if row['started'] and row['kit_version'] and not row['current']]
+    """Started repos that an earlier version of ws set up and that one `ws start` renews. It keeps files with own lines and the older version in the
+    record with them, so these count only while the hooks are old. It refuses the setup of a newer ws."""
+    this = core._vtuple(core.kit_meta()['version']); older = [row for row in wiring_status(root) if row['started'] and row['kit_version'] and core._vtuple(row['kit_version']) < this]
+    return [row['repo'] for row in older if not row['blocked_by'] and not row['missing'] or _outdated_here(Path(row['repo']))]
 
 
 def claude_selected(root):

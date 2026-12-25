@@ -1077,6 +1077,11 @@ def with_python(parts):
     return [python_command(), *parts] if parts and re.split(r'[\\/]', parts[0])[-2:] == ['bin', 'ws'] else parts
 
 
+def starts_itself(python, script):
+    """Whether a notes hook starts the script without naming the Python; see hook_command."""
+    return os.access(script, os.X_OK) and (python == 'python3' or os.path.dirname(python) == os.path.dirname(script))
+
+
 def hook_command(arguments, suffix, client):
     """One hook command line. A removed ws makes python exit 2, which blocks Claude Code; the tail turns that into a warning (1).
     On Windows Claude Code runs hooks in Git Bash, or in PowerShell without it. PowerShell parses neither the tail nor a
@@ -1091,10 +1096,10 @@ def hook_command(arguments, suffix, client):
     # sh, zsh and fish all know. The script starts itself only where its first line finds the Python that has ws: beside that Python, or
     # where the line would say `python3` as well. After `pip install --user` it is `env python3`, and that can be another, too old one.
     if client != 'claude' and not WINDOWS and suffix:
-        python, script = arguments[:2]; script = os.access(script, os.X_OK) and (python == 'python3' or os.path.dirname(python) == os.path.dirname(script))
-        known = os.path.basename(os.environ.get('SHELL') or 'sh') in ('sh', 'bash', 'zsh', 'fish', 'dash', 'ksh')
-        tail = NOT_STARTED if client == 'codex' and suffix[0] == 'brief' else '' if script else ' || exit 1'
-        return ' '.join([command_line(arguments[1:] if script else arguments), *suffix]) + (tail if known else '')
+        script, shell = starts_itself(*arguments[:2]), os.path.basename(os.environ.get('SHELL') or 'sh')
+        known = shell in ('sh', 'bash', 'zsh', 'fish', 'dash', 'ksh')
+        tail = NOT_STARTED if known and client == 'codex' and suffix[0] == 'brief' else ' || exit 1' if not script and (known or shell in ('csh', 'tcsh')) else ''
+        return ' '.join([command_line(arguments[1:] if script else arguments), *suffix]) + tail
     command = ' '.join([command_line(arguments), *suffix])  # suffix stays unquoted; arguments are quoted, as 0.4.1 did
     return command + ' || { r=$?; [ -f ' + command_line(arguments[1:2]) + ' ] || exit 1; exit $r; }' if client == 'claude' and not WINDOWS else command
 

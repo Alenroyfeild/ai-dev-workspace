@@ -286,6 +286,16 @@ class InstallationTableTests(unittest.TestCase):
         def rebuilt(): self.pythons(bin, *(('python3.13',) if layout == 'pip install --user' else ('python', 'python3', 'python3.13'))); (home / 'lib/python3.12').rename(home / 'lib/python3.13')
         return kit, str(bin / {'pipx': 'python', 'uv tool': 'python3'}.get(layout, 'python3.12')), '/usr' if layout == 'pip install --user' else str(home), rebuilt
 
+    def test_no_line_of_this_version_counts_as_old(self):
+        """Else every `ws start` writes the hooks again: it asks each time, and takes back what somebody changed by hand."""
+        project = self.base / 'app'; files = {'codex': '.codex/hooks.json', 'cursor': '.cursor/hooks.json', 'gemini': '.gemini/settings.json', 'claude': '.claude/settings.local.json'}
+        for layout in STARTS:
+            kit, python, prefix, _ = self.install(layout)
+            with self.subTest(layout), mock.patch.dict(os.environ, SHELL='/bin/sh'), mock.patch.object(core, 'PACKAGED', layout != 'source checkout'), mock.patch.object(core, 'KIT', kit), \
+                    mock.patch.object(core.sys, 'executable', python), mock.patch.object(core.sys, 'prefix', prefix), mock.patch.object(core.sys, 'base_prefix', '/usr'):
+                for client, name in files.items(): (project / name).parent.mkdir(parents=True, exist_ok=True); (project / name).write_text(json.dumps(core.memory_hooks(self.root, client)), encoding='utf-8')
+                with mock.patch.object(repo_setup, 'load', return_value={'files': dict.fromkeys(files.values())}): self.assertFalse(repo_setup._outdated_here(project))
+
     def test_which_hooks_start_after_a_change_of_python(self):
         for layout, works in STARTS.items():
             kit, python, prefix, rebuilt = self.install(layout)

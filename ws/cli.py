@@ -210,12 +210,14 @@ def doctor_verdict(report):
     around = report.get('notes_in_git')
     if around and not around['tracked']: return f"Needs attention: your private notes lie inside another Git repository ({around['repository']}), and its next `git add -A` would take them along. Next: add the line {around['line']} to {around['exclude']}."
     if found := report.get('open_to_git'): return f"Needs attention: Git no longer hides the setup files of ws in {', '.join(found)}. Next: run `ws start` there before the next `git add`."
-    if older := report.get('other_version'):  # also when they are connected: `ws upgrade` alone, or a `ws start` in one worktree of two
-        return f"Needs attention: the setup in {older[0]} is from another version of ws. Next: run `ws start` there once{f', and in {len(older) - 1} more (`ws status --text` names them)' if older[1:] else ''}."
-    if not connected: return 'Needs attention: no assistant connected. Next: run ws start in your repo, or ws connect claude.'
     settings = report.get('claude_settings', {})
     if settings.get('attention') and claude_connected(report):
         return 'Needs attention: Claude settings files: ' + settings['attention'] + '. Effective hook state is unknown.'
+    if older := report.get('other_version'):  # also when they are connected: `ws upgrade` alone, or a `ws start` in one worktree of two
+        from .core import current_branch
+        step = 'run `ws start` there once' if current_branch(Path(older[0])) else 'choose a branch there (`git switch <branch>`), then run `ws start` once'
+        return f"Needs attention: the setup in {older[0]} is from another version of ws. Next: {step}{f', and in {len(older) - 1} more (`ws status --text` names them)' if older[1:] else ''}."
+    if not connected: return 'Needs attention: no assistant connected. Next: run ws start in your repo, or ws connect claude.'
     found = report.get('cli_found', {})
     labels = {names.get(c, c): c for c in report.get('configured_clients', {})}
     return 'OK: workspace valid; ' + '; '.join(n + ' ' + client_state(n, found.get(labels.get(n))) for n in connected)

@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shlex
+import subprocess
 import unittest
 from unittest import mock
 
@@ -137,6 +138,25 @@ class SetupTests(unittest.TestCase):
         state = json.loads(record.read_text(encoding='utf-8')); state['kit_version'] = '0.4.2'; record.write_text(json.dumps(state), encoding='utf-8')
         said = self.doctor(); self.assertIn(f'Needs attention: the setup in {self.repo.resolve()} is from another version of ws. Next: run `ws start` there once.', said)
         self.assertEqual(self.start('--yes', '--no-import')[0], 0); self.assertTrue(self.doctor().startswith('OK'), self.doctor())  # the printed way
+
+    def test_the_doctor_names_no_step_that_does_not_help(self):
+        """A file with own lines, or one that was deleted, keeps the older version in the record; `ws start` renews the rest, and says nothing new the next time."""
+        rule, record = self.repo / '.claude/rules/ai-dev-workspace.md', self.repo / '.ws-start.json'
+        def older(version='0.4.2'): state = json.loads(record.read_text(encoding='utf-8')); state['kit_version'] = version; record.write_text(json.dumps(state), encoding='utf-8')
+        self.saved()
+        for name, change in (('own line', lambda: rule.write_text(rule.read_text(encoding='utf-8') + '- use tabs\n', encoding='utf-8')), ('deleted', rule.unlink)):
+            with self.subTest(name):
+                change(); older(); self.start('--yes', '--no-import'); self.assertNotIn('another version', self.doctor())
+                settings = self.repo / '.claude/settings.json'; settings.write_text('{"disableAllHooks": true}', encoding='utf-8'); self.assertIn('disableAllHooks' if name == 'own line' else '&& ws start', self.doctor()); settings.unlink()  # a deleted file has a way of its own
+                rule.unlink(missing_ok=True); self.start('--undo', '--yes'); self.assertEqual(self.start('--yes', '--no-import', '--assistants', 'claude')[0], 0)
+        older('99.0.0'); self.assertNotIn('Next: run `ws start`', self.doctor())  # a newer ws did it: that `ws start` would refuse
+        older(); subprocess.run(['git', 'checkout', '-q', '--detach'], cwd=self.repo, check=True); self.assertIn('another version of ws. Next: choose a branch there (`git switch <branch>`), then run `ws start` once.', self.doctor())  # on none it asks for one
+
+    def test_the_doctor_still_names_an_old_setup_with_a_file_that_the_person_changed(self):
+        self.saved(); rule, record, hooks = self.repo / '.claude/rules/ai-dev-workspace.md', self.repo / '.ws-start.json', self.repo / '.claude/settings.local.json'; rule.write_text(rule.read_text(encoding='utf-8') + '- use tabs\n', encoding='utf-8')
+        old = re.sub(r' \|\| \{ r=\$\?; .*?; exit \$r; \}', '', hooks.read_text(encoding='utf-8')); self.assertNotEqual(old, hooks.read_text(encoding='utf-8')); hooks.write_text(old, encoding='utf-8')
+        state = json.loads(record.read_text(encoding='utf-8')); state['kit_version'] = '0.4.2'; state['files']['.claude/settings.local.json']['sha'] = hashlib.sha256(hooks.read_bytes()).hexdigest(); record.write_text(json.dumps(state), encoding='utf-8')
+        self.assertIn('is from another version of ws. Next: run `ws start` there once.', self.doctor()); self.start('--yes', '--no-import'); self.assertTrue(self.doctor().startswith('OK'), self.doctor())
 
     def test_an_entry_removed_or_changed_by_hand_is_not_called_old(self):
         self.saved(); file = self.repo / '.mcp.json'; now = file.read_text(encoding='utf-8')

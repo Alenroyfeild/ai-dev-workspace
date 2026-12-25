@@ -74,6 +74,13 @@ class HookLauncherTests(unittest.TestCase):
                     with mock.patch.object(core, 'python_command', return_value=python):
                         for command in commands(core.memory_hooks(self.root, client)): self.assertTrue(command.startswith(core.command_line([str(script)])), command)
 
+    @unittest.skipUnless(shutil.which('tcsh'), 'needs tcsh')
+    def test_in_a_c_shell_a_missing_ws_stops_nothing_either(self):
+        with mock.patch.dict(os.environ, SHELL=shutil.which('tcsh')), mock.patch.object(core, 'KIT', self.base / 'gone'), mock.patch.object(core, 'python_command', return_value=sys.executable):
+            for client in ('codex', 'cursor', 'gemini'):
+                for command in commands(core.memory_hooks(self.root, client)):
+                    self.assertEqual(subprocess.run([shutil.which('tcsh'), '-c', command], input='', capture_output=True, text=True).returncode, 1, command)
+
     def test_other_clients_get_their_own_ending_and_guards_none(self):
         with mock.patch.dict(os.environ, SHELL='/bin/zsh'), mock.patch.object(core, 'WINDOWS', False), mock.patch.object(core, 'python_command', return_value='python3'), \
                 mock.patch.object(core, 'KIT', Path('/kit')):
