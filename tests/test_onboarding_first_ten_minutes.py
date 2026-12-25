@@ -19,7 +19,9 @@ class FirstTenMinutesTests(unittest.TestCase):
     def test_seven_stops_have_clear_next_actions(self):
         text = quick_start()
         for phrase in (
-            'Already have a Git repository and Codex? Skip the demo',
+            'Already have a Git repository? Skip the demo',
+            '- **Claude Code:** trust the folder',
+            '- **Codex:** trust the folder, type `/hooks`',
             'if uv is installed use `uv tool install ai-dev-workspace`',
             'Replace `path/to/your/repository` with your actual project folder',
             'Look for `Set up:` or `Already set up:`',
@@ -47,7 +49,7 @@ class FirstTenMinutesTests(unittest.TestCase):
             cli = str(ROOT / 'bin/ws')
             env = dict(os.environ, WS_OFFLINE='1', PYTHONDONTWRITEBYTECODE='1')
             blocks = re.findall(r'```bash\n(.*?)```', quick_start(), re.S)
-            setup = next(b for b in blocks if 'ws start --assistants codex' in b)
+            setup = next(b for b in blocks if 'ws start' in b)
             save = next(b for b in blocks if 'ws remember' in b)
             # Use the actual displayed commands; replace the path and the two marked examples.
             def run(block, answer=''):

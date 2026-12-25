@@ -1,0 +1,1 @@
+Changed: The Quick start and the short help use plain `ws start`, which connects Claude Code and Codex, with one line for each of them about the first session. `--assistants codex` or `--assistants claude` connects only one.

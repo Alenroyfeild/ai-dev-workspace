@@ -10,7 +10,7 @@ class FirstWeekHelpTests(unittest.TestCase):
             lines = result.stdout.splitlines()
             front = [line.strip().split()[1] for line in lines[:8] if line.startswith('  ws ')]
             self.assertEqual(front, ['start', 'remember', 'checkpoint', 'brief', 'check'])
-            self.assertIn('Preview setup first: ws start --dry-run --assistants codex.', result.stdout)
+            self.assertIn('Preview setup first: ws start --dry-run. Only one assistant: --assistants codex.', result.stdout)
             self.assertIn('ws help all', result.stdout)
             self.assertLessEqual(len(result.stdout), 1250)
             self.assertLessEqual(len(lines), 40)
