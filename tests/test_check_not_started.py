@@ -20,7 +20,7 @@ class CheckNotStartedTests(Base):
         result = self.invoke('python3 should_not_run.py')
         self.assertEqual(result.returncode, 127)
         self.assertIn('nothing ran', result.stderr.lower())
-        self.assertIn('nothing was saved', result.stderr.lower())
+        self.assertIn('nothing ran or was saved', result.stderr.lower())
         self.assertIn('pass the words unquoted after --', result.stderr.lower())
         self.assertEqual(path.read_bytes(), before)
 
@@ -30,7 +30,7 @@ class CheckNotStartedTests(Base):
         result = self.invoke('no-such-program-check-quoted-fixture')
         self.assertEqual(result.returncode, 127)
         self.assertIn('nothing ran', result.stderr.lower())
-        self.assertIn('nothing was saved', result.stderr.lower())
+        self.assertIn('nothing ran or was saved', result.stderr.lower())
         self.assertNotIn('unquoted after --', result.stderr.lower())
         self.assertEqual(path.read_bytes(), before)
 
@@ -43,4 +43,4 @@ class CheckNotStartedTests(Base):
         saved = core.task_read(self.root, 'T-1', ['Failures'])
         self.assertEqual(saved['meta']['status'], 'in_progress')
         self.assertIn('exit code 127', saved['sections']['Failures'])
-        self.assertNotIn('nothing was saved', result.stderr.lower())
+        self.assertNotIn('nothing ran or was saved', result.stderr.lower())
