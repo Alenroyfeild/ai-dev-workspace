@@ -279,6 +279,7 @@ def build(root, task_id=None, *, notices=None, mcp=False, state=None):
     closed_lines = closed_followup.render(closed).splitlines()[1:] if closed else []  # drop its repeated safety line
     lines = [SAFETY, f'Task: {_clean(task["id"], 100)} — {_clean(safe_title, 120)}',
              f'State: {_clean(status, 30)}; {_clean(core.display_claim(claim), 120) or "unclaimed"}{age and f" · {age}"}'] + closed_lines + _standing(root, mcp=mcp) + [
+             *([reach] if (reach := core.private_reach(raw, core.task_path(root, task['id']))) else []),
              next_line(400),
              blockers_line(300),
              *([f'Do not redo: {rejected}'] if rejected else []),
@@ -369,9 +370,10 @@ def left_out(root, task_id, saved, typed=None):
         cut = f"Saved, but a part was {' and a part was '.join(gone)}." if gone else ''
         alone = f'{cut} Run `ws task show {shlex.quote(task_id)}` to see what is saved.' if cut else ''
         if not parts: return alone
-        safe = core.strip_private(core.task_read(root, task_id)['text']); record = flat(safe)
+        raw = core.task_read(root, task_id)['text']; safe = core.strip_private(raw); record = flat(safe)
         whole = all(flat(re.sub(r'^\s*[-*]\s+', '', line)).replace('<!--', '&lt;!--') in record for text in saved for line in (text or '').splitlines())
         lead = cut or ('Saved in full.' if whole else 'Saved.')
+        if reach := core.private_reach(raw, core.task_path(root, task_id)): return f'{lead} {reach}'
         ran = re.findall(r'(?m)^- Check (?:passed|failed) \([^)]*\): (.*?) at \S+ on ', core.section(safe, 'Evidence'))
         state = f'{core.CHECK_INFO} {core._clean_command(ran[-1])} at 0000000, 1 commit and 1 file changed since; not verified now.' if ran else ''
         brief = flat(brief_with_commands(root, core._brief_once(root, task_id, state=state)[0]))

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from test_ws import Base
 from mcp import server
-from ws import core
+from ws import core, resume
 
 HANDOFF = ('Decision: Use cents\n<private>\nDecision: pay hiddenword monthly\nReason: hiddenreason\n</private>\n'
            'Decision: Export as CSV <private>for hiddenclient</private> weekly')
@@ -54,6 +54,33 @@ class PrivateReadingTests(Base):
         text = self.path.read_text(encoding='utf-8')
         for name, body in sections.items(): text = core.set_section(text, name.replace('_', ' '), body)
         self.path.write_text(text, encoding='utf-8')
+
+    def said(self):
+        """The brief, the resume page and the page of the tool."""
+        core.claim(self.root, 'T-1', 'local')
+        return core.brief(self.root, 'T-1'), resume.build(self.root, 'T-1'), resume.build(self.root, 'T-1', mcp=True)
+
+    def test_a_private_part_that_hides_other_sections_says_so(self):
+        ways = {'without an end': ('<private>hiddenword', 'A private part under "Blockers" has no end and hides "Next action", "Handoff" and "Do not redo". Ask the user to close it in '),
+                'over a heading': ('<private>hiddenword\n\n## Own hiddenreason', 'A private part under "Blockers" also hides "Next action". If that is not meant, ask the user to close it before that heading, in ')}
+        for name, (body, line) in ways.items():
+            with self.subTest(name):
+                self.fill(Blockers='None yet.', Next_action='Write the export', Handoff='Decision: Use cents', Do_not_redo='Floats')
+                text = self.path.read_text(encoding='utf-8').replace('None yet.\n', body + '\n', 1)
+                if name == 'over a heading': text = text.replace('## Handoff', '</private>\n## Handoff', 1)
+                self.path.write_text(text, encoding='utf-8')
+                for page in self.said():
+                    self.assertEqual(page.count(line), 1, page); self.assertIn(self.path.name, page.split(line)[1].splitlines()[0])
+                    for word in ('hiddenword', 'hiddenreason', 'Own', 'private>'): self.assertNotIn(word, page)
+                saved = self.cli('checkpoint', 'T-1', '--status', 'in_progress', '--next', 'Write the import')  # the end of a part that stood in the old step goes with it, see "Known limits"
+                self.assertIn(ways['without an end'][1], saved.stdout + saved.stderr)
+                self.assertNotIn('Run `ws task show', saved.stdout + saved.stderr)
+
+    def test_a_private_part_inside_one_section_says_nothing(self):
+        for body in ('None yet. <private>hiddenword</private>', '<private>\nhiddenword\n## Own heading\n</private>\nNone yet.'):
+            self.fill(Next_action='Write the export', Handoff='Decision: Use cents'); text = self.path.read_text(encoding='utf-8')
+            self.path.write_text(text.replace(core.section(text, 'Blockers'), body, 1), encoding='utf-8')
+            for page in self.said(): self.assertNotIn('A private part', page)
 
     def test_the_list_of_tasks_leaves_them_out(self):
         """`ws needs-you`, `ws status` and the tool `find_task` take the next step from this list."""
