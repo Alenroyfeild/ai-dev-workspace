@@ -1,6 +1,7 @@
 import json
 import os
 import subprocess
+from unittest import mock
 
 from test_ws import Base
 from testutil import run_ws, seeded_repo
@@ -96,7 +97,8 @@ class RecordedPrNotesTests(Base):
         self.assertIn('Files changed since: no', self.ws('pr-notes', 'B-1', '--recorded-check'))
         subprocess.run(['git', 'checkout', '-b', 'ordinary-topic'], cwd=self.repo, check=True, capture_output=True)
         (self.repo / 'code.txt').write_text('changed on open branch\n', encoding='utf-8')
-        self.assertIn('the code changed since', self.brief('B-1'))
+        for installed, said in (('ws', 'the code changed since'), (None, 'the files now differ')):  # without a `ws` to call the brief names no command
+            with mock.patch.object(core.shutil, 'which', return_value=installed): self.assertIn(said, self.brief('B-1'))
         self.assertIn('Files changed since: yes', self.ws('pr-notes', 'B-1', '--recorded-check'))
 
     def test_a_plain_pytest_settles_no_file_outside_the_testpaths(self):

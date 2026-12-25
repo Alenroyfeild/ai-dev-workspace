@@ -53,8 +53,8 @@ NOT_RULES = (
 )
 
 
-# Eight examples supplied by the controller and additional ordinary phrasing,
-# separate from the first 40 and from the controller's withheld corpus.
+# Eight examples written by a second person and additional ordinary phrasing,
+# separate from the first 40 and from a list that was held back from the author.
 REVIEW_RULES = (
     "For the export, do not round before the sum.",
     "In this module we do not log personal data.",

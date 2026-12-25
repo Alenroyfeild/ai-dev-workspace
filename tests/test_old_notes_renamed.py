@@ -6,6 +6,8 @@ from unittest import mock
 
 import test_start_leaves_nothing_open
 import test_start_repair
+from testutil import rmtree_owned
+from ws import repo
 
 
 class OldNotesRenamedTests(unittest.TestCase):
@@ -24,7 +26,7 @@ class OldNotesRenamedTests(unittest.TestCase):
         self.go(folder); self.git('init', '-q', cwd=folder); (folder / 'a.txt').write_text(text + '\n'); self.git('add', 'a.txt', cwd=folder); self.git('commit', '-qm', text, cwd=folder)
 
     def renamed(self, undo=True):
-        os.chdir(self.repo); self.shop.rename(self.store); shutil.rmtree(self.store / '.git'); self.project(self.store, 'one'); self.git('commit', '-q', '--allow-empty', '-m', 'began anew', cwd=self.store)
+        os.chdir(self.repo); self.shop.rename(self.store); rmtree_owned(self.store / '.git', self.store); self.project(self.store, 'one'); self.git('commit', '-q', '--allow-empty', '-m', 'began anew', cwd=self.store)
         if undo: self.good('start', '--undo')
 
     def answer(self, *said, args=()):
@@ -62,7 +64,7 @@ class OldNotesRenamedTests(unittest.TestCase):
                 code, said, asked = self.answer(args=('--dry-run',)); self.assertEqual((code, asked), (0, 0), said); self.assertIn('These notes were saved for ', said); self.assertEqual(self.state(), before)
 
     def test_the_old_folder_is_still_there(self):
-        os.chdir(self.repo); shutil.copytree(self.shop, self.store); shutil.rmtree(self.store / '.git'); self.project(self.store, 'two'); self.good('start', '--undo'); before = self.state()
+        os.chdir(self.repo); shutil.copytree(self.shop, self.store); rmtree_owned(self.store / '.git', self.store); self.project(self.store, 'two'); self.good('start', '--undo'); before = self.state()
         code, said, asked = self.answer('y'); self.assertEqual((code, asked), (2, 0), said); self.assertIn('These notes belong to ', said); self.assertIn('code/shop, which is still there', said); self.assertEqual(self.state(), before)
 
     def test_a_disk_that_is_not_there_is_no_renamed_folder(self):
@@ -70,4 +72,4 @@ class OldNotesRenamedTests(unittest.TestCase):
         code, said, asked = self.answer('y'); self.assertEqual((code, asked), (2, 0), said); self.assertIn('is not there', said); self.assertIn('disk', said); self.assertEqual(self.state(), before)
 
     def test_the_stop_in_the_connected_folder_names_this_way(self):
-        self.renamed(undo=False); code, out, err = self.run_ws('start', '--yes', '--no-import'); self.assertEqual(code, 2); self.assertIn(f'ws start --workspace {self.notes}', err); self.assertIn('if it is the same project', err.lower())
+        self.renamed(undo=False); code, out, err = self.run_ws('start', '--yes', '--no-import'); self.assertEqual(code, 2); self.assertIn(repo.setup_command(['ws', 'start', '--workspace', str(self.notes)]), err); self.assertIn('if it is the same project', err.lower())
