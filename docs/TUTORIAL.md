@@ -68,7 +68,7 @@ ws start --assistants codex --no-import
 
 Review the preview; Enter declines. Check workspace and assistant in `Set up:` or `Already set up:`. For changed lines use `ws start --diff --assistants codex --no-import`; add `--dry-run` for the plan only. `Codex: setup saved; verify in a fresh Codex session.` is not proof of recovery. You can save manually before hook approval.
 
-`configured (CLI not found)`? Repo files are in place; the executable is not on PATH. So continue with the manual `ws` commands below.
+`configured (CLI not found)`? Repo files are in place; the selected assistant executable is not on PATH. If `ws` is installed, continue with the manual `ws` commands below.
 
 `ws` names the private workspace after the repo folder, so it is `~/.ai-dev-workspace/demo-app` here. If you ran this tutorial before and that folder still exists, `ws start` may report `Workspace belongs elsewhere or is not a workspace` or `Existing notes found`. Leave the earlier notes as they are and follow the printed command for a new project. The `Set up:` line then names your folder; wherever later steps show `~/.ai-dev-workspace/demo-app`, use the folder it printed.
 
