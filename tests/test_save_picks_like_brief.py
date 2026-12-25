@@ -2,7 +2,9 @@
 import json
 import sys
 import unittest
+from unittest import mock
 import test_task_proof as proof
+from ws import core
 
 
 class SavePicksLikeBriefTests(unittest.TestCase):
@@ -141,6 +143,38 @@ class SavePicksLikeBriefTests(unittest.TestCase):
         self.other_repository_task()
         self.own('AAA-1')
         self.saved_into('AAA-1')
+
+    def without_a_repository(self, task, branch):
+        """With two folders listed, `ws task new ... --branch` does not say which one is meant."""
+        config = self.mem / 'workspace.json'
+        data = json.loads(config.read_text(encoding='utf-8'))
+        if len(data['repos']) < 2: config.write_text(json.dumps(dict(data, repos=[*data['repos'], str(self.tmp / 'removed')])), encoding='utf-8')
+        self.ok(self.ws(self.a, 'task', 'new', task, 'Own work ' + task, '--branch', branch))
+        self.assertRegex((self.mem / "vault/Tasks" / (task + ".md")).read_text(encoding="utf-8"), r"(?m)^repo: *('')?$")
+        self.ok(self.ws(self.a, 'claim', task))
+        self.ok(self.ws(self.a, 'checkpoint', task, '--status', 'in_progress', '--next', 'Write the refund test'))
+
+    def test_a_save_never_goes_into_the_task_of_another_branch(self):
+        self.without_a_repository('PAY-1', 'pay')
+        self.briefs_show(self.shell)
+        self.saved_into(self.shell)
+        self.assertIn('Write the refund test', (self.mem / 'vault/Tasks/PAY-1.md').read_text(encoding='utf-8'))
+        self.git(self.a, 'switch', '-q', '-c', 'pay')
+        self.assertIn('Task PAY-1:', self.ok(self.ws(self.a, 'brief')))
+        self.saved_into('PAY-1')
+
+    def test_a_task_of_this_branch_without_a_repository_still_gets_the_save(self):
+        self.without_a_repository('FIX-1', 'fix')
+        self.assertIn('Task FIX-1:', self.ok(self.ws(self.a, 'brief')))
+        self.saved_into('FIX-1')
+
+    def test_the_branch_of_this_folder_is_asked_once_for_many_tasks(self):
+        self.without_a_repository('PAY-1', 'pay')
+        one = self.mem / 'vault/Tasks/PAY-1.md'
+        for n in range(2, 12): one.with_name(f'PAY-{n}.md').write_text(one.read_text(encoding='utf-8').replace('PAY-1', f'PAY-{n}'), encoding='utf-8')
+        with mock.patch.object(core.Path, 'cwd', return_value=self.a), mock.patch.object(core, '_branch_here', return_value=self.a) as asked:
+            core.current_task(self.mem)
+        self.assertLessEqual(asked.call_count, 2)
 
 
 if __name__ == '__main__':
