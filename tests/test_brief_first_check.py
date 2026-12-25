@@ -43,7 +43,7 @@ class Setup(Base):
         run = subprocess.run([sys.executable, str(ROOT / 'bin/ws'), '--workspace-root', str(self.root), 'check', '--task', 'CF-1',
                               '--next', 'Finish a.py output.', '--', *command], cwd=self.repo / folder, capture_output=True, text=True,
                              timeout=120, env={**os.environ, 'WS_OFFLINE': '1'})
-        self.assertIn('checkpoint saved', run.stderr)
+        self.assertRegex(run.stderr, 'checkpoint saved with status|status saved as review')
 
     def edit(self):
         (self.repo / 'a.py').write_text('edited\n')
@@ -257,7 +257,7 @@ class FirstCheckTests(Setup):
         folder = core._check_run_file(self.root, 'CF-1').parent; folder.mkdir(parents=True)
         folder.chmod(0o500)
         try:
-            self.check(*self.command); self.edit()  # asserts "checkpoint saved"
+            self.check(*self.command); self.edit()  # asserts that the result was saved
             self.assertEqual(list(folder.iterdir()), [])
             self.assert_information_only()
         finally: folder.chmod(0o700)

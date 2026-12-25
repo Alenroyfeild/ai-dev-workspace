@@ -260,7 +260,7 @@ class FullBriefTests(Base):
                 ((40, 40, 40), 'c', 70, (90, 't', begins), '', [0, 1, 2]),
                 ((20, 20, 20, 20), 'c', 110, (102, 't', begins), '', [0, 1, 2, 3]),  # the next step is shown with more than 45 words
                 ((40, 40, 40), 'c', 70, (60, 'infrastructure', named), mixed, [1, 2]),
-                ((8, 8, 8, 8), 'c', 12, (90, 'infrastructure', named), passed, [0, 1, 2, 3])):
+                ((8, 8, 8, 8), 'c', 12, (93, 'infrastructure', named), passed, [0, 1, 2, 3])):
             with self.subTest(sizes=sizes, mark=mark, step=step, rejected=count):
                 self.tearDown(); self.setUp()
                 for n, size in enumerate(sizes): core.remember(self.root, words(size, f'{mark}{n}x'), 'T-1')

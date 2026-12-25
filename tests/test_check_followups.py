@@ -18,7 +18,7 @@ class CheckFollowupTests(Base):
         core.checkpoint(self.root, 'T-1', 'in_progress', 'Run the focused check.')
         result = _check(self.root, code='print("ok")')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('checkpoint saved', result.stderr)
+        self.assertRegex(result.stderr, 'checkpoint saved with status|status saved as review')
         self.assertNotIn(SECRET, result.stdout + result.stderr)
 
     def _split_cr(self, *args):

@@ -128,7 +128,7 @@ class CheckFuseTests(Base):
         code = f'open({path!r}, "a").write("\\n<!-- edited during check -->\\n")'
         result = self._check('--', sys.executable, '-c', code)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('checkpoint saved', result.stderr)
+        self.assertRegex(result.stderr, 'checkpoint saved with status|status saved as review')
         self.assertEqual(core.task_read(self.root, 'T-1', ['Next action'])['meta']['status'], 'review')
 
     def test_passing_check_with_failed_save_exits_3(self):
