@@ -165,20 +165,24 @@ def client_state(name, found):
     return 'configured' + ('' if found is not False else ' (CLI not found)')
 
 
-def start_summary(result):
+def start_summary(result, terminal=False):
     """One status line for ws start: only selected clients, and 'configured' until a client is seen working."""
     found = result.get('cli_found', {})
     selected = [c.split(' ')[0] for c in result['assistants']]
     parts = []
+    def state(name):
+        if terminal and found.get(name) is False:
+            return 'configured (setup files saved; CLI not found on PATH)'
+        return client_state(name, found.get(name))
     bad = result.get('unconfigured', {})  # a client is only "configured" when its hook file was written or checked in this run
-    if 'claude' in selected: parts.append('Claude: ' + (f"NOT configured ({bad['claude']} is missing, not fully wired or not writable; see the messages above, then run ws start --yes)" if 'claude' in bad else client_state('claude', found.get('claude'))))
+    if 'claude' in selected: parts.append('Claude: ' + (f"NOT configured ({bad['claude']} is missing, not fully wired or not writable; see the messages above, then run ws start --yes)" if 'claude' in bad else state('claude')))
     if 'codex' in selected:
         status = result.get('codex_status', 'connected')
         if 'codex' in bad: parts.append(f"Codex: NOT configured ({bad['codex']} is missing, not fully wired or not writable; see the messages above, then run ws start --yes)")
         elif status == 'manual step pending': parts.append('Codex: manual step pending')
         else:
             note = ' via global config' if status == 'connected via global config' else ''
-            parts.append('Codex: ' + client_state('codex', found.get('codex')).replace('configured', 'configured' + note, 1))
+            parts.append('Codex: ' + state('codex').replace('configured', 'configured' + note, 1))
             if found.get('codex') is not False: parts[-1] += ' (open a new Codex session to verify)'
     return ''.join('; ' + p for p in parts)
 
@@ -839,7 +843,8 @@ def _main(argv=None):
                 return 2 if result.get('partial') else 0
             if result:
                 pending = a.dry_run and result.get('refreshed')
-                out(('Partial setup: ' if result.get('partial') else 'Refresh pending (preview only, run ws start to apply it): ' if pending else 'Already set up: ' if result['already'] else 'Set up: ') + result['root'] + '; assistants: ' + (', '.join(result['assistants']) or 'none detected') + start_summary(result))
+                terminal = human() and sys.stderr.isatty()
+                out(('Partial setup: ' if result.get('partial') else 'Refresh pending (preview only, run ws start to apply it): ' if pending else 'Already set up: ' if result['already'] else 'Set up: ') + result['root'] + '; assistants: ' + (', '.join(result['assistants']) or 'none detected') + start_summary(result, terminal))
                 if result.get('stale') and not result.get('partial'):
                     out(f"Not yet refreshed for this version: {', '.join(result['stale'])}. Run ws start without --assistants to refresh {'it' if len(result['stale']) == 1 else 'them'}.")
                 if result.get('new_memory'): out(f"{result['root']} was empty, so this is a NEW memory. {repo.EMPTY_CHECK}")
@@ -848,11 +853,19 @@ def _main(argv=None):
                 recover = f"; if a new session does not mention task {result['task']}, run ws brief here and paste only the lines the assistant needs" if result['task'] else ''
                 failed = result.get('unconfigured') or {}
                 ready = [c.split(' ')[0] for c in result['assistants'] if c.split(' ')[0] not in failed]
-                chosen = [n for n in ('Claude', 'Codex') if n.lower() in ready]
+                missing_cli = [n for n in ('Claude', 'Codex') if terminal and n.lower() in ready and result.get('cli_found', {}).get(n.lower()) is False]
+                chosen = [n for n in ('Claude', 'Codex') if n.lower() in ready and n not in missing_cli]
                 opening = 'Open this repo in ' + ('Claude' if 'Claude' in chosen else 'your assistant') + ' as usual and trust local hooks/MCP when asked'
                 if 'Codex' in chosen:  # Codex loads no hook before it is approved, and does not always ask
                     opening = (opening + '. In' if 'Claude' in chosen else 'Open this repo in') + ' Codex, trust the folder, type /hooks once, look at the entries and approve only the ones that start ws, then open a new session'
                 opening += recover + '.'
+                if missing_cli:
+                    absent = ' and '.join(missing_cli)
+                    notice = f'{absent}: CLI not found on PATH. You can use ws brief now without the assistant; make the needed CLI available, then run ws start here for the client steps.'
+                    if chosen or any(c not in ('claude', 'codex') for c in ready):
+                        opening += ' ' + notice
+                    else:
+                        opening = notice
                 following = 'task ' + result['task'] if result['task'] else 'no saved task'
                 following += ' (' + result['branch'] + '); work normally and save a checkpoint before stopping.'
                 if result['task'] and core.save_needs_claim(result['root'], result['repo'], result['branch'], result['task']): following = f"task {result['task']} ({result['branch']}); run `ws claim {result['task']}` before you save."
@@ -861,7 +874,7 @@ def _main(argv=None):
                 if failed:  # name what failed first, and offer only the assistants that are wired
                     names = {'claude': 'Claude', 'codex': 'Codex', 'cursor': 'Cursor', 'vscode': 'VS Code', 'gemini': 'Gemini', 'antigravity': 'Antigravity'}
                     broken = ', '.join(f'{names.get(c, c)} ({name})' for c, name in failed.items())
-                    if not chosen: opening = 'Until then, run ws brief here and give your assistant only the lines it needs.' if result['task'] else ''
+                    if not chosen and not missing_cli: opening = 'Until then, run ws brief here and give your assistant only the lines it needs.' if result['task'] else ''
                     opening = f'Not set up: {broken}; see the messages above. {opening}'.rstrip()
                     following = f'fix {broken}, then run ws start --yes; {following}'
                 out(opening)
@@ -1167,6 +1180,17 @@ def _main(argv=None):
                 if result['pending']: out(f"Pending review: {len(result['pending'])} file(s): {', '.join(result['pending'])}")
                 if result['backups']: out(f"Backups: {len(result['backups'])} file(s) under {'/'.join(result['backups'][0].split('/')[:3])}")
             if not a.dry_run and result['changes']: print(RELOAD_NOTE, file=sys.stderr)  # only when files were written
+            if not a.dry_run and not a.diff and not getattr(a, 'json', False) and human() and sys.stderr.isatty():
+                from . import repo
+                hints = repo.wiring_hints(repo.wiring_status(root))
+                if hints and not result['changes']:
+                    print('\n'.join(hints), file=sys.stderr)
+                if result['pending']:
+                    print('Next: review pending .ws-new files, then follow any repo wiring steps above before restarting sessions.', file=sys.stderr)
+                elif hints:
+                    print('Next: follow the repo wiring steps above, then start a new assistant session or reload MCP connections.', file=sys.stderr)
+                elif result['changes']:
+                    print('Next: start a new assistant session or reload MCP connections.', file=sys.stderr)
             return 0
         if a.cmd == 'assist':
             out(assist.apply(root, a.id) if a.action == 'apply' else
