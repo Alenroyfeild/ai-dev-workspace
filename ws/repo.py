@@ -1,6 +1,7 @@
 """Private repo wiring; workspace memory stays outside the code checkout."""
 import base64
 import contextlib
+import datetime
 import difflib
 import errno
 import hashlib
@@ -123,12 +124,35 @@ def _uses(folder, root):
 
 
 def _vacated(old, repo, root):
-    """Whether nothing of the repository in `repo` is left at the path it was moved from: no folder, no repository, one without a
-    setup record for this workspace (a fresh clone), or one that has none of its first commits. Else it was copied, and what is
-    there keeps its records."""
-    if not os.path.lexists(Path(old) / '.git') or not _uses(old, root): return True
-    theirs, first = core._files_common(Path(old)), core._git_at(repo, 'rev-list', '--max-parents=0', 'HEAD')
-    return bool(theirs and first) and not core._same_folder(theirs, core._files_common(repo)) and all(core._holds(theirs, one) is False for one in first)
+    """Whether nothing of the repository in `repo` is left at the path it was moved from: no folder, no repository, another project than the
+    one that the notes name, a worktree added there since, or a repository that was made (`git clone`, or `git init` and `git pull`) after
+    this one and after the last note was saved there. Else `repo` was copied, and what is there keeps its records, also while it has no
+    setup (`ws start --undo`, `git clean`)."""
+    if not os.path.lexists(Path(old) / '.git'): return True
+    theirs, mine = core._files_common(Path(old)), core._files_common(repo)
+    if theirs and core._same_folder(theirs, mine):
+        return (Path(old) / '.git').is_file() and not _uses(old, root) and core._git_at(old, 'rev-parse', '--absolute-git-dir') != core._git_at(repo, 'rev-parse', '--absolute-git-dir')
+    there, here, first = _git_log(old), _git_log(repo), core._git_at(repo, 'rev-list', '--max-parents=0', 'HEAD')
+    if set(there) & set(here): return False  # a copy brings the lines of its original along
+    times, commits = _saved_there(root, old)
+    if theirs and first and all(core._holds(theirs, one) is False for one in first): return any(core._holds(mine, one) for one in commits)  # else either of the two may have saved them
+    if _uses(old, root): return False
+    made = re.match(r'0+ .*> (\d+) [+-]\d{4}\t', there[0]) if there else None  # its first line of all: `git gc` drops old ones
+    began = re.search(r'> (\d+) [+-]\d{4}\t', here[0]) if here else None
+    return bool(made and began and times) and int(began[1]) <= int(made[1]) and max(times) <= int(made[1])
+
+
+def _saved_there(root, folder):
+    """(when notes were saved for this folder, in seconds; the commits they name). A task names its last claim and its last change."""
+    metas = {}; core.task_list(root, metas); metas = {name: meta for name, meta in metas.items() if meta.get('repo') and core.repo_path(root, meta['repo']) == Path(folder).resolve()}
+    texts, commits = [meta.get(name) or '' for meta in metas.values() for name in ('claimed_at', 'updated')], [_saved_at(root, name, meta)[1] for name, meta in metas.items()]
+    return [datetime.datetime.fromisoformat(text).timestamp() for text in texts if re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d', text)], set().union(*commits)
+
+
+def _git_log(folder):
+    """The lines of the file in which Git notes every move of HEAD here."""
+    try: return (Path(folder) / core._git_at(folder, 'rev-parse', '--git-path', 'logs/HEAD')[0]).read_text(encoding='utf-8', errors='replace').splitlines()
+    except (OSError, IndexError): return []
 
 
 def _saved_by_original(repo, root, task, common, assistants, memory_dir, no_import):
@@ -535,8 +559,13 @@ def confirm(yes, dry_run, imports=False, outcome='this step was not applied'):
 
 
 def _codex_pasted(repo, root):
-    """Whether the project's own `.codex/config.toml` holds the printed block, word for word."""
-    try: return '\n' + core.codex_mcp_config(root) in '\n' + path(repo, CODEX_CONFIG).read_bytes().decode('utf-8-sig').replace('\r\n', '\n') + '\n'
+    """Whether the project's own `.codex/config.toml` holds the printed block, word for word, and no second table of that name (Codex cannot read such a file)."""
+    try:
+        text = path(repo, CODEX_CONFIG).read_bytes().decode('utf-8-sig').replace('\r\n', '\n'); before, block, after = ('\n' + core.toml_mask_multiline_strings(text) + '\n').partition('\n' + core.codex_mcp_config(root))
+        if not block or re.search(r'^[ \t]*\[[ \t]*(["\']?)mcp_servers\1[ \t]*\.[ \t]*(["\']?)ai-dev-workspace\2[ \t]*\]', before + '\n' + after, re.M): return False
+        try: import tomllib
+        except ImportError: return True
+        tomllib.loads(text); return True
     except (OSError, ValueError, core.WsError): return False
 
 
@@ -548,7 +577,8 @@ def codex_files(repo, root):
     if target.exists():
         if target.read_bytes() == block.encode() and not core._git_at(repo, 'ls-files', '--', CODEX_CONFIG): return {CODEX_CONFIG: block.encode()}
         if _codex_pasted(repo, root): return {}
-        print('Codex: manual step pending. Review and paste this block into ' + str(target) + ':\n' + block, file=sys.stderr)
+        older = core._toml_has_workspace_entry(target.read_bytes().decode('utf-8', 'replace'))
+        print('Codex: manual step pending. Review and paste this block into ' + str(target) + (', in place of the one for ai-dev-workspace that is there' if older else '') + ':\n' + block, file=sys.stderr)
         return {}
     return {'.codex/config.toml': block.encode()}
 
@@ -1290,10 +1320,17 @@ def starter(repo, root):
 
 
 def taken_back(repo, names):
-    """The setup files that a `.gitignore` takes back in: its `!` lines count more than the local exclude file."""
+    """The setup files that a `.gitignore` in the project takes back in: its `!` lines count more than the local exclude file."""
     run = subprocess.run(['git', '-C', str(repo), 'check-ignore', '-v', '-z', '--no-index', '--stdin'], input='\0'.join(names) + '\0', capture_output=True, encoding='utf-8', errors='replace')
     rows = run.stdout.split('\0')  # source, line, pattern, name; and again
-    return sorted(rows[n + 3] for n in range(0, len(rows) - 3, 4) if rows[n].endswith('.gitignore') and rows[n + 2].startswith('!'))
+    return sorted(rows[n + 3] for n in range(0, len(rows) - 3, 4) if rows[n].endswith('.gitignore') and not os.path.isabs(rows[n]) and rows[n + 2].startswith('!'))
+
+
+def say_taken_back(repo, names):
+    """Name the setup files that Git will see although they stand in the exclude file; returns them."""
+    seen = taken_back(repo, names); them = 'them' if len(seen) > 1 else 'it'
+    if seen: print(f"Git will see {', '.join(seen)}: your .gitignore takes {them} back in. Keep {them} out of your commits.", file=sys.stderr)
+    return seen
 
 
 def _without_stale_block(data, digest, exclude):
@@ -1335,12 +1372,13 @@ def extend_exclude(repo, state, names):
 
 
 def clear_temporary(repo, names, age=0):
-    """Remove the unfinished files that a stopped run left beside the files of this setup; one of the last `age` seconds may be in use."""
-    for folder in {(repo / name).parent for name in (LINK, *names)}:
-        if any(core.is_link(p) for p in (folder, *folder.parents) if repo in p.parents): continue
-        for left in folder.glob(core.TEMPORARY + '*'):
+    """Remove the unfinished files that a stopped run left beside the files of this setup; one of the last `age` seconds may be in use.
+    Only names as `core.atomic_write` makes them: a person can have files that begin like that."""
+    for target in {repo / name for name in (LINK, *names)}:
+        if any(core.is_link(p) for p in target.parents if repo in p.parents): continue
+        for left in target.parent.glob(core.TEMPORARY + '*'):
             with contextlib.suppress(OSError):
-                if not core.is_link(left) and left.is_file() and time.time() - left.stat().st_mtime >= age: left.unlink()
+                if re.fullmatch(re.escape(core.TEMPORARY + target.name[:40]) + r'\.[a-z0-9_]{8}', left.name) and not core.is_link(left) and left.is_file() and time.time() - left.stat().st_mtime >= age: left.unlink()
 
 
 def shrink_exclude(repo, state, names):
@@ -1686,7 +1724,9 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
     stale = [n for n in FILES if n not in state['files'] and '/' + n in listed]  # not ws's (stopped run): the block must not hide them
     if stale: shrink_exclude(repo, state, stale)
     if '/' + TEMPORARY not in listed:  # a setup of 0.4.2 or older
-        with contextlib.suppress(core.WsError): extend_exclude(repo, state, [TEMPORARY])  # lines changed by hand stay as they are
+        known = dict(state)
+        try: extend_exclude(repo, state, [TEMPORARY])
+        except (core.WsError, OSError): state.clear(); state.update(known)  # lines changed by hand, or a file that cannot be written, stay as they are
     # Kept (user-edited) files stay pending unless customized-but-current: the version moves only once every recorded file is current. Packs and plugin describe the hook/MCP files only,
     # so they move as soon as none of those is kept; otherwise a stale value would hide a later flip back (the rest was already rewritten).
     covered = selected is None or set(state.get('assistants', ['claude', 'codex'])) <= set(selected)  # a narrower run leaves other clients' hook files untouched
@@ -1995,6 +2035,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
         if not partial and not newer and (selected is None or 'codex' in selected) and ('codex' in state.get('assistants', ['claude', 'codex']) or 'codex' in additions) and '.codex/config.toml' not in state['files']:  # a newer setup is never changed
             if not upgrade_codex(repo, root, state, yes, dry_run): return None
         if dry_run and repairs and not partial: return None  # a preview is not a completed repair
+        say_taken_back(repo, [LINK, *state['files']])
         unconfigured = {}  # check expected hooks even when a previous run never recorded the file
         for client, name in HOOK_TABLE:
             if client in wanted and (not dry_run or client in blocked or name in repairs):
@@ -2004,7 +2045,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
         behind = core._vtuple(state.get('kit_version') or '0.0.0') < core._vtuple(core.kit_meta()['version'])  # as ws status --versions sees it
         stale = [c for c in previous_clients if c not in selected] if selected is not None and behind else []
         return dict(root=str(root), repo=str(repo), stale=stale, already=True, partial=partial, unconfigured=unconfigured, refreshed=refreshed, assistants=state.get('assistants', ['claude', 'codex']), task=task, branch=current, codex_status=state.get('codex_status', 'connected'), cli_found=core.cli_found())
-    if remove: raise core.WsError('No repo setup to undo; run ws start first.')
+    if remove: clear_temporary(repo, FILES); raise core.WsError('No repo setup to undo; run ws start first.')
     root = workspace_path(workspace or Path.home() / '.ai-dev-workspace' / repo.name)
     shared = None  # the checkout whose workspace this worktree joins
     older = False  # this worktree keeps its own workspace; say so once the answer and the setup record are known
@@ -2061,9 +2102,8 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
     if exclude.is_symlink(): raise core.WsError('Start refuses a symlinked Git exclude file. Replace it with a plain file, then rerun `ws start`.')
     block = ('\n# ws:start:' + core.digest_text(str(repo))[:12] + '\n' + '\n'.join('/' + n for n in (LINK, *desired, '.claude/worktrees/', TEMPORARY)) + '\n# /ws:start\n').encode()  # Claude Code's linked worktrees live under .claude/worktrees/
     before = {n: path(repo, n).read_bytes() if path(repo, n).exists() else None for n in desired}
-    seen = taken_back(repo, [LINK, *desired]); them = 'them' if len(seen) > 1 else 'it'
-    print(f'Preview: files in {repo}{"" if seen else " (Git-excluded)"} and private workspace {root}', file=sys.stderr)
-    if seen: print(f"Git will see {', '.join(seen)}: your .gitignore takes {them} back in. Keep {them} out of your commits.", file=sys.stderr)
+    print(f'Preview: files in {repo}{"" if taken_back(repo, [LINK, *desired]) else " (Git-excluded)"} and private workspace {root}', file=sys.stderr)
+    say_taken_back(repo, [LINK, *desired])
     if earlier and known is None: print(f'Notes from before are taken over: {earlier}. Another project was at this place? Then '
                                         + ('use a folder of its own:\n  ws start --undo\n  ' if yes and not dry_run else 'answer no and use a folder of its own:\n  ')
                                         + _rerun(selected, _free_workspace(root, repo), memory_dir, no_import), file=sys.stderr)
