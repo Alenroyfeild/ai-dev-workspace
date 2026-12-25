@@ -194,10 +194,12 @@ def doctor_verdict(report):
     names = {'claude': 'Claude', 'codex': 'Codex', 'cursor': 'Cursor', 'vscode': 'VS Code', 'gemini': 'Gemini', 'antigravity': 'Antigravity'}
     connected = [names.get(n, n) for n, ok in report.get('configured_clients', {}).items() if ok]
     for key, label in (('python3', 'Python 3'), ('git', 'Git')):
-        if key in core and not core[key]: return f'Needs attention: {label} is missing. Next: install it, then run ws doctor again.'
-    if not report.get('workspace'): return 'Needs attention: no workspace found. Next: in a git repo run ws start; otherwise ws init <dir>.'
+        if key in core and not core[key]: return f'Needs attention: {label} is missing. Next: install {label} for your OS.'
+    if not report.get('workspace'):
+        next_step = 'ws start --dry-run' if report.get('in_git_worktree') else 'open the Git project you want to connect'
+        return f'Needs attention: no workspace found. Next: {next_step}.'
     if not report.get('valid'): return 'Needs attention: workspace invalid. Next: run ws validate.'
-    if report.get('upgrade_due'): return 'Needs attention: workspace was written by an older kit. Next: ws upgrade --dry-run to preview, then ws upgrade.'
+    if report.get('upgrade_due'): return 'Needs attention: workspace was written by an older kit. Next: ws upgrade --dry-run.'
     for row in report.get('interrupted_setups', []):
         what, more = ('undo is unfinished', '; it names the files it kept') if row['state'] == 'undo_unfinished' else ('setup was interrupted', '')
         return f"Needs attention: {what} in {row['repo']}. Next: run `{row['next']}` in that repo{more}."
@@ -221,7 +223,7 @@ def doctor_verdict(report):
         from .core import current_branch
         step = 'run `ws start` there once' if current_branch(Path(older[0])) else 'choose a branch there (`git switch <branch>`), then run `ws start` once'
         return f"Needs attention: the setup in {older[0]} is from another version of ws. Next: {step}{f', and in {len(older) - 1} more (`ws status --text` names them)' if older[1:] else ''}."
-    if not connected: return 'Needs attention: no assistant connected. Next: run ws start in your repo, or ws connect claude.'
+    if not connected: return 'Needs attention: no assistant connected. Next: run ws start --dry-run in your repo.'
     found = report.get('cli_found', {})
     labels = {names.get(c, c): c for c in report.get('configured_clients', {})}
     return 'OK: workspace valid; ' + '; '.join(n + ' ' + client_state(n, found.get(labels.get(n))) for n in connected)
@@ -230,6 +232,15 @@ def doctor_verdict(report):
 def text_doctor(report):
     core = report.get('core', {})
     lines = [doctor_verdict(report), f"Core: Python 3 {'available' if core.get('python3') else 'missing'}, Git {'available' if core.get('git') else 'missing'}"]
+    first = lines[0]
+    if first.startswith(('Needs attention: Python 3 is missing.', 'Needs attention: Git is missing.')):
+        lines.append('After installing and reopening the terminal, run ws doctor again.')
+    elif first.startswith('Needs attention: no workspace found.'):
+        lines.append('For a new Git project, run ws start --dry-run there. For standalone memory, use ws init <dir>. For existing memory, select it with ws --workspace-root <dir> doctor --text.')
+    elif first.startswith('Needs attention: workspace was written by an older kit.'):
+        lines.append('Review the preview before applying ws upgrade --yes.')
+    elif first.startswith('Needs attention: no assistant connected.'):
+        lines.append('Review the setup preview and select your assistant. In a standalone workspace, see ws connect --help. Manual ws commands still work.')
     if report.get('workspace'):
         lines.append(f"Workspace: {report['workspace']} ({'valid' if report.get('valid') else 'invalid'})")
     if report.get('notes_in_git'):
@@ -950,7 +961,12 @@ def _main(argv=None):
             report['claude_settings'] = claude_settings.observe(Path.cwd())
             report['broad_allows'] = rules_audit.broad_allows()  # user-level allows apply to every project; advice only, the verdict stays
             if a.json and not a.text: print(json.dumps(core.printable_tree(report), indent=2, ensure_ascii=False))
-            else: out(text_doctor(report) if a.text or human() else report)
+            elif a.text or human():
+                if not report.get('workspace') and not report.get('workspace_error') and report.get('core', {}).get('git'):
+                    try: report['in_git_worktree'] = core.git_read(Path.cwd(), 'rev-parse', '--is-inside-work-tree').strip() == 'true'
+                    except (OSError, subprocess.SubprocessError): report['in_git_worktree'] = False
+                out(text_doctor(report))
+            else: out(report)
             return 0
         if a.cmd == 'trace-check':  # no workspace needed: it reads only the named transcript
             from . import trace_checks
