@@ -36,6 +36,7 @@ A session now starts with the state of your last recorded check: whether it stil
 - `ws task split-log` no longer cuts a `<private>` part in two, which showed the rest of it.
 - `--note "Evidence=..."` keeps the results of `ws check` and replaces only your own text. Before, `ws checkpoint` deleted them, a failed check too, and `ws check` lost your text.
 - A sentence such as "All tests pass", which an assistant only said, is no longer kept as the captured next step: a test result comes from `ws check`. When a session ends with changed files and nothing saved, the reminder also names the command of a check that ran before the newest edits.
+- After `git commit --amend`, a rebase or a squash, the brief no longer says that the code is behind and the saved work may be undone. It says that the saved commit is not in this branch any more, or nothing when the files are the same. A check that ran before your first commit is no longer reported as a missing commit.
 
 #### What the brief leaves out
 
@@ -48,6 +49,7 @@ A session now starts with the state of your last recorded check: whether it stil
 - The captured summary also uses an explicit next step from Claude's last message when the transcript does not hold it yet; it stays marked as unverified. An empty or private next step no longer replaces an earlier one, and the brief no longer says "Captured plan differs from saved checkpoint" when the captured step only repeats the saved one or when nobody saved a step, or points to constraint details when there are none. When no next step is saved, the brief keeps the one that the last session named, marked `unverified`, also after several sessions; before, it was gone after about three, and the brief spoke of a saved checkpoint that nobody had saved.
 - The sentence that `ws` itself writes into a new task no longer appears as your saved next step in `ws status`, the task list and the "start here" page.
 - A line in your notes that starts like the brief's own line about the last check, for example from a pasted brief, is shown as a quotation (`> `), so it cannot be taken for a real result.
+- A rule that you only said in the chat of an earlier session ("never ...", "do not ...") now also shows in a short brief. When the brief on the default branch lists your other open tasks, it also names the task of the branch itself if that one has saved notes.
 
 #### Setup, update and undo
 
@@ -61,6 +63,7 @@ A session now starts with the state of your last recorded check: whether it stil
 - `ws start --dry-run --diff` names every file that setup writes and shows the hook commands in full, and the commands it prints keep the options you gave. Copied without them, they showed the plan of another setup.
 - `ws start --undo` takes only its own table out of `.codex/config.toml` and leaves your lines around it. When you changed that table, or wrote right after it, the file stays and undo names it.
 - Smaller ones: on Windows, no second reminder is added beside a wrapper of your own that already runs it; in a folder whose `.git` Git itself does not accept, `ws` names the Git command that says why; `ws doctor` calls missing tools optional.
+- When a `.gitignore` of yours would take the notes folder into Git, `ws start` names that file. Before, it could name `.git/info/exclude`, where a line does not help against it.
 
 #### Commands and messages
 
@@ -107,9 +110,11 @@ A session now starts with the state of your last recorded check: whether it stil
 - After you rename a project, run `ws start` in the renamed folder before you run it in a new clone at the old place; otherwise the clone takes the notes. If you ran `ws start` in a project before its first commit, run `ws checkpoint` once after that commit. Until then the notes name no commit, and after a rename they stay with the old place when another project lies there by then, as in 0.4.2.
 - `ws` finds the notes by the name of the branch. If you delete a branch and use its name again later, the notes of the earlier branch show. Use a new name for new work.
 - After you delete or replace `.git`, run `ws start` before your next `git add`. Until then Git sees the setup files of `ws`: settings with folder names of your computer, no notes.
+- When `.claude` is a Git repository or submodule of its own, or when you remove the `.git` of a connected project that lies inside another repository, that repository sees the setup files of `ws` (no notes), as in 0.4.2. Add them to its `.gitignore`.
 - If you delete only `.git` and begin a new repository in the same folder, the notes of the old project still show there, also after `ws start`. Use a new folder for a new project.
 - When you ran `ws start` in an old project before its first commit, and neither `ws checkpoint` nor `ws check` after it, its notes name no commit. `ws start` in a new repository in the same folder goes on with them, says "Notes from before are taken over" and prints the command for a folder of its own.
-- Open and close each `<private>` part in the same section of the task file. When you write one by hand over several sections, or forget its end, the next save can make its rest readable, or hide your new next step and the notes below it, as in 0.4.2.
+- Open and close each `<private>` part in the same section of the task file. When you write one by hand over several sections, or forget its end, the next save can make its rest readable, or hide your new next step and the notes below it, as in 0.4.2. A new text for `Next action`, `Blockers`, `Handoff` or `Evidence` also replaces what you wrote there in `<private>`: keep private notes under a heading of your own, for example `## My notes`.
+- An editor that still has a task file open writes its older text back when you save there, and newer saves of `ws` are gone. Load the file again first. Write your own lines above a block `### Captured ...`, not into it: the next compact or the end of an answer writes that block again.
 - `ws check` shows and keeps nothing of a command's output after a `<private>` without its end. Apple system logs contain such marks: write that output to a file and read the file.
 - After you rename a project folder, the brief says that it cannot tell whether the last check still counts ("it ran in another checkout"), while the line at session start compares only the files. Run the check once more.
 - Without a task ID, `ws` picks none in a Git repository the workspace does not list, in a new clone or with a broken link where `ws start` ran, on a detached HEAD, or with several claims on the branch. This prevents mix-ups; it is not access control. A repository you listed by hand and never set up with `ws start` is recognised by its path alone.
