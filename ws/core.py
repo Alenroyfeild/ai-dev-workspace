@@ -2512,7 +2512,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
     next_action = plain_text(next_action)
     refuse_placeholder_next(next_action)
     if status != 'done' and not next_action.strip() and not notes_only:
-        raise WsError('Next action is required: pass next (CLI: --next) with exactly what the next person or AI should do (optional for done).')
+        raise WsError('Next action is required: pass next (CLI: --next) with exactly what the next person or AI should do (optional for done). Example: --next "Add the refund test" (replace the text with your next step).')
     if not task_id and not _saving_claim(root):  # before the lock: it takes the lock itself
         _adopt_branch_task(root, lambda record: refuse_private_notes(next_action, notes, record))
     with lock(root):

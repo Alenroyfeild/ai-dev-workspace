@@ -438,7 +438,7 @@ MISSING = {  # the command without its arguments -> an example to copy
     'ws': 'New here? `ws demo` shows an example, `ws help` lists the daily commands.',
     'ws remember': f'Example: {_DECISION}.',
     'ws checkpoint': f'Example: {_NEXT_STEP}. For a decision: {_DECISION}.',
-    'ws task new': 'Example: `ws task new T-1 "<title>"`, then `ws claim T-1`. The first save on a branch makes its task by itself.',
+    'ws task new': 'Example: `ws task new T-1 "<title>"`, then `ws claim T-1`. In this example, replace T-1 and <title> with your own ID and title. The first save on a branch makes its task by itself.',
     'ws claim': 'Find the ID with `ws task list`, then `ws claim <ID>`.'}
 UNQUOTED = {'remember': _DECISION, 'checkpoint': _NEXT_STEP}
 
@@ -474,7 +474,7 @@ class WsParser(argparse.ArgumentParser):
         top = self.prog == 'ws'
         hint = f'; did you mean: {", ".join(near)}?' if near else ('. Run ws --help' if top else f'. Choose from: {", ".join(choices)}')
         self.print_usage(sys.stderr)
-        self.exit(2, f"{self.prog}: unknown {'command' if top else 'choice'} '{bad[1]}'{hint}" + (' Run ws --help' if top and near else '') + '\n')
+        self.exit(2, f"{self.prog}: unknown {'command' if top else 'choice'} '{bad[1]}'{hint}" + (f' Run {self.prog} --help' if near else '') + '\n')
 
 
 RELOAD_NOTE = 'Note: running assistant sessions and MCP servers keep the old code until you start a new session or reload MCP connections.'
@@ -774,6 +774,10 @@ def _main(argv=None):
     if args == ['help']:
         p.print_help()
         return 0
+    if len(args) == 1 and args[0].startswith('--'):
+        option = args[0].partition('=')[0]
+        if option != '--' and not any(name.startswith(option) for name in p._option_string_actions):
+            p.error(f'unrecognized option: {option}. Run ws --help')
     a = p.parse_args(argv)
     if a.cmd == 'team' and isinstance(a.folder, str):  # `--folder PATH` supplies the remote
         if a.remote and a.remote != a.folder: p.error('give the folder path once: ws team link --folder PATH')
@@ -1396,7 +1400,7 @@ def _main(argv=None):
                 raise core.WsError(f'--note needs SECTION=TEXT; got "{bad[0]}".')
             notes = _notes(a.note)
             if command:
-                if a.status is not None: raise core.WsError('With a command, status comes from its exit code; omit `--status`.')
+                if a.status is not None: raise core.WsError('With a command, status comes from its exit code; omit `--status`. Example: `ws check -- python -m unittest`.')
                 from . import check as check_command
                 if a.tail is not None and a.tail < 0: raise core.WsError('--tail needs a number of lines, 0 or more.')
                 return check_command.run(root, a.id, command, a.next, a.expected_sha, a.worker, a.token, notes, a.tail)
