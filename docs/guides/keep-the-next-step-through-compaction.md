@@ -8,7 +8,7 @@ Compaction replaces a long conversation with a summary, and a new session starts
 
 - **SessionStart** injects the bounded brief: decisions, next action, blockers and `Do not redo:`. It is capped at about 280 words with the exact checkpoint commands, and `[truncated: see task record]` marks clipped text ([Commands](../COMMANDS.md)).
 - **PreCompact** (Claude Code) prints a reminder as plain text, headed `Keep in the summary:`, so the compaction summary can carry it. This only happens when a claimed task has had no checkpoint for 30 minutes, or when the task's last two recorded attempts both failed. It suggests `ws checkpoint <ID> --status in_progress --next "<exact next step>"`.
-- **Stop** (Claude Code) asks once for a checkpoint when the session edited files and never updated its task.
+- **Stop** (Claude Code) asks for a checkpoint at the end of an answer when the session edited files and has not updated its task. It asks again after each answer until the task is saved.
 - **PreCompact and Stop** also try to capture decisions that carry a cue word from the local transcript. Captures are redacted, unverified and best-effort.
 
 Codex uses the same brief at session start. Its PreCompact and Stop hooks only capture decisions: they print no reminder and no checkpoint request.
