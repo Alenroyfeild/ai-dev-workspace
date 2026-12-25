@@ -564,7 +564,7 @@ class StartTests(unittest.TestCase):
         core.checkpoint(workspace, task['id'], 'in_progress', 'Continue the saved next action')
         subprocess.run(['git', 'checkout', '-q', '--detach'], check=True)
         code, output, _ = self.start('--undo')
-        self.assertEqual(code, 0); self.assertIn('Removed repo wiring', output)
+        self.assertEqual(code, 0); self.assertIn('Removed the ws setup. Your saved notes stay in ', output)
         self.assertEqual((self.repo / '.git/info/exclude').read_bytes(), before)
         self.assertEqual(subprocess.check_output(['git', 'status', '--porcelain'], cwd=self.repo), b'')
         self.assertTrue((workspace / 'workspace.json').exists())

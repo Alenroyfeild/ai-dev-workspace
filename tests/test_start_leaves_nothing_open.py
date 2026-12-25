@@ -65,7 +65,7 @@ class NothingOpenTests(unittest.TestCase):
     def test_the_command_for_a_tracked_record_works_in_a_subfolder(self):
         self.good('start', '--yes', '--no-import', '--assistants', 'claude'); self.git('add', '-f', '.ws-start.json'); (self.repo / 'src').mkdir(); self.go('src')
         code, _, err = self.run_ws('start', '--undo'); self.assertEqual(code, 2, err); command = err.split('`')[1]; self.assertIn('--cached', command)
-        subprocess.run(shlex.split(command), check=True, capture_output=True); self.assertIn('Removed repo wiring', self.good('start', '--undo'))
+        subprocess.run(shlex.split(command), check=True, capture_output=True); self.assertIn('Removed the ws setup.', self.good('start', '--undo'))
 
     def test_a_repair_that_imports_nothing_keeps_the_chosen_folder_in_its_way_back(self):
         chosen = self.repo.parent / 'chosen notes'; (self.repo / 'CLAUDE.md').write_text('# use tabs\n', encoding='utf-8'); self.git('add', '.'); self.git('commit', '-qm', 'rules')
