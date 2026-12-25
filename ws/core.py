@@ -3297,6 +3297,7 @@ def _user_standing_fields(root, include_repo=True):
 
 
 def lesson_add(root, text, tags=(), paths=(), area='', always=False):
+    for given in (text, *(f'#{tag}' for tag in tags)): refuse_private(given)
     text = ' '.join(plain_text(text).split())
     if len(text) < 10:
         raise WsError('Pass the lesson as: what happened → rule (at least 10 characters).')

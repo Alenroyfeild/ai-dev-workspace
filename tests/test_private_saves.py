@@ -144,6 +144,14 @@ class PrivateSavesTests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertTrue(core.task_path(self.root, 'SPEC-1').exists())
 
+    def test_a_lesson_refuses_it_too(self):
+        self.started()
+        for more in ((), ('--always',)):
+            with self.subTest(more): self.refused('lesson', 'add', 'Never call SECRET #private', *more)
+        self.refused('lesson', 'add', 'Never call SECRET', '--tag', 'private')
+        self.assertNotIn('SECRET', core.brief(self.root) + ''.join(p.read_text(encoding='utf-8') for p in (self.root / 'vault').rglob('Learnings.md')))
+        self.assertEqual(self.run_ws('lesson', 'add', 'Never call them at night', '--always')[0], 0)
+
     def test_nothing_is_created_for_a_refused_checkpoint(self):
         self.started()
         subprocess.run(['git', '-C', str(self.repo), 'switch', '-q', '-c', 'second-task'], check=True, capture_output=True)
