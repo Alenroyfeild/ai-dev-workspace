@@ -1,8 +1,9 @@
 """`ws task new ... --repo .`, typed in the project as the guide for spec tools says: the project is meant, not the folder with the notes."""
 import json
+import os
 import unittest
 
-from ws import core
+from ws import core, resume
 import test_same_place
 
 SAID = 'messages are kept for 30 days'
@@ -81,6 +82,8 @@ class RepoDotTests(unittest.TestCase):
         self.ok(place, 'task', 'new', 'PAY-1', 'First part', '--branch', 'pay'); self.ok(place, 'claim', 'PAY-1'); self.ok(place, 'checkpoint', 'PAY-1', '--status', 'done', '--note', 'Evidence=read it again')
         self.ok(place, 'task', 'new', 'PAY-2', 'Second part', '--branch', 'pay'); self.assertIn('Next: task PAY-2 (pay); run `ws claim PAY-2` before you save.', self.start(place)); said = self.ok(place, 'brief')
         self.assertIn('Branch pay has task PAY-2: run ws claim PAY-2.', said); self.assertNotIn('the next ws remember', said)  # with two tasks a save claims none by itself
+        self.addCleanup(os.chdir, os.getcwd()); os.chdir(place); said = self.ok(place, 'resume'); self.assertIn('select one with ws claim <ID>', said); self.assertNotIn('the first save', said)
+        said = resume.build(self.notes, notices=[], mcp=True); self.assertIn('Use find_task, then pass its ID', said); self.assertNotIn('the first save', said)
         self.ok(place, 'claim', 'PAY-2'); self.ok(place, 'remember', SAID); self.assertIn(SAID, self.ok(place, 'brief')); self.assertIn('Next: task PAY-2 (pay); work normally and save', self.start(place))
 
     def test_with_two_worktrees_set_up_a_task_for_a_branch_belongs_to_the_one_you_stand_in(self):

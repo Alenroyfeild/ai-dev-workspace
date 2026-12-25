@@ -5310,12 +5310,12 @@ def _branch_task_target(root):
 
 
 def _save_outlook(root):
-    """What a save with no task does, for resume and the MCP brief: ('done', reopen text), ('pick', '') when the repo is known but detached or ambiguous, else ('', '')."""
+    """What a save with no task does, for resume and the MCP brief: ('done', reopen text), ('pick', '') when the repo is known but detached or ambiguous, or a save would claim none, else ('', '')."""
     target = _branch_task_target(root)
     if not target: return ('pick', '') if _branch_here(root) else ('', '')
-    _, name, task = target
+    here, name, task = target
     if task_path(root, task).exists() and task_read(root, task, ['Next action'])['meta'].get('status') == 'done': return 'done', _done_branch_task_text(task, name)
-    return '', ''
+    return ('pick', '') if save_needs_claim(root, here, name, task) else ('', '')
 
 
 def _done_branch_task_text(task, name):
