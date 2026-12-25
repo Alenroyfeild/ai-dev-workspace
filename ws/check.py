@@ -405,6 +405,7 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         next_action = _saved_step(snapshot)
         core.refuse_placeholder_next(core.plain_text(next_action))
     core.refuse_private_notes(next_action, notes, core.read_exact(core.existing_task_path(root, task_id)))
+    step_before_run = next_action if not given else None
 
     log_ref = None
     repo = core._task_repo(root, task_id)
@@ -491,6 +492,8 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
             print(f'ws check: {f"failed (exit {code})" if code else "passed"} and recorded.{step}', file=sys.stderr)
         elif code == 0 and status == 'review': print('Check passed; task status saved as review.', file=sys.stderr)
         else: print(f'ws check: checkpoint saved with status {status}.', file=sys.stderr)
+        if code == 0 and not given and step_before_run and next_action == step_before_run and status == 'review':
+            print(f'Next step unchanged. To change it: ws checkpoint {task_id} --status in_progress --next "<exact next step>".', file=sys.stderr)
         if code == 0 and tag.startswith(' [files-v1 changed '):
             print(_changed_note(*seen), file=sys.stderr)
         if 'replaced_next' in saved: print(f'ws check: replaced the next step: {core.printable(saved["replaced_next"])}', file=sys.stderr)
