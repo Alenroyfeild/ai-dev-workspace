@@ -102,6 +102,10 @@ class DoctorInstructionFileTests(Case):
         core.task_new(self.root, 'second', 'Second', branch='feature/my-repo', repo=str(repo))
         (repo / RULE).unlink()
         self.assertEqual(self.found(), [(RULE, 'missing')])
+        if POSIX:  # one of the two is setup's untouched task: `ws start` takes the other one, so its command works
+            run = subprocess.run(['sh', '-c', self.command()], cwd=self.base, stdin=subprocess.DEVNULL, capture_output=True, encoding='utf-8', errors='replace', timeout=120)
+            self.assertEqual(run.returncode, 0, run.stderr); self.assertTrue((repo / RULE).is_file()); (repo / RULE).unlink()
+        core.task_new(self.root, 'third', 'Third', branch='feature/my-repo', repo=str(repo))  # two of their own: `ws start` stops
         self.assertEqual(self.command(), '')
         self.assertTrue(self.verdict().startswith('Needs attention: '), self.verdict())
 

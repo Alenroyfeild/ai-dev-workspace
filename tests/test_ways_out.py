@@ -147,14 +147,17 @@ class SetupTests(unittest.TestCase):
         for name, change in (('own line', lambda: rule.write_text(rule.read_text(encoding='utf-8') + '- use tabs\n', encoding='utf-8')), ('deleted', rule.unlink)):
             with self.subTest(name):
                 change(); older(); self.start('--yes', '--no-import'); self.assertNotIn('another version', self.doctor())
-                settings = self.repo / '.claude/settings.json'; settings.write_text('{"disableAllHooks": true}', encoding='utf-8'); self.assertIn('disableAllHooks' if name == 'own line' else '&& ws start', self.doctor()); settings.unlink()  # a deleted file has a way of its own
+                settings = self.repo / '.claude/settings.json'; settings.write_text('{"disableAllHooks": true}', encoding='utf-8'); self.assertIn('disableAllHooks' if name == 'own line' else ' ws start --undo', self.doctor()); settings.unlink()  # a deleted file has a way of its own
                 rule.unlink(missing_ok=True); self.start('--undo', '--yes'); self.assertEqual(self.start('--yes', '--no-import', '--assistants', 'claude')[0], 0)
         older('99.0.0'); self.assertNotIn('Next: run `ws start`', self.doctor())  # a newer ws did it: that `ws start` would refuse
         older(); subprocess.run(['git', 'checkout', '-q', '--detach'], cwd=self.repo, check=True); self.assertIn('another version of ws. Next: choose a branch there (`git switch <branch>`), then run `ws start` once.', self.doctor())  # on none it asks for one
 
     def test_the_doctor_still_names_an_old_setup_with_a_file_that_the_person_changed(self):
         self.saved(); rule, record, hooks = self.repo / '.claude/rules/ai-dev-workspace.md', self.repo / '.ws-start.json', self.repo / '.claude/settings.local.json'; rule.write_text(rule.read_text(encoding='utf-8') + '- use tabs\n', encoding='utf-8')
-        old = re.sub(r' \|\| \{ r=\$\?; .*?; exit \$r; \}', '', hooks.read_text(encoding='utf-8')); self.assertNotEqual(old, hooks.read_text(encoding='utf-8')); hooks.write_text(old, encoding='utf-8')
+        now = hooks.read_text(encoding='utf-8')  # an older ws wrote no ending for a missing ws; on Windows, where there is none, it put the program in quotes
+        old = re.sub(r' \|\| \{ r=\$\?; .*?; exit \$r; \}', '', now)
+        if old == now: old = re.sub(r'("command": ")([^" ]+) ', r'\1\"\2\" ', now)
+        self.assertNotEqual(old, now); hooks.write_text(old, encoding='utf-8')
         state = json.loads(record.read_text(encoding='utf-8')); state['kit_version'] = '0.4.2'; state['files']['.claude/settings.local.json']['sha'] = hashlib.sha256(hooks.read_bytes()).hexdigest(); record.write_text(json.dumps(state), encoding='utf-8')
         self.assertIn('is from another version of ws. Next: run `ws start` there once.', self.doctor()); self.start('--yes', '--no-import'); self.assertTrue(self.doctor().startswith('OK'), self.doctor())
 

@@ -5,7 +5,7 @@ Compatibility claims stay limited to tested behavior; see the [client table](CLI
 
 ## 0.5.0 (released)
 
-See [the 0.5.0 changelog](../CHANGELOG.md#050-2026-12-28) for the full release and its limits.
+See [the 0.5.0 changelog](../CHANGELOG.md#050-2026-12-26) for the full release and its limits.
 
 - [x] The README has a text to paste into Claude Code, which then sets `ws` up and asks before it writes.
 - [x] The line at session start goes by the newest `ws check`, as the brief and `ws resume` do, and after a failure all three say whether the last pass still matches your files; `ws recap`, and `ws needs-you` for the tasks it lists, name a check that failed or is older than the code.

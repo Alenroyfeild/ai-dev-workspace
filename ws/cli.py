@@ -881,6 +881,7 @@ def _main(argv=None):
                 opening += recover + '.'
                 following = 'task ' + result['task'] if result['task'] else 'no saved task'
                 following += ' (' + result['branch'] + '); work normally and save a checkpoint before stopping.'
+                if result.get('several'): following = f"several open tasks ({result['branch']}); `ws task list` shows them. Name one by its ID when you save."
                 if failed:  # name what failed first, and offer only the assistants that are wired
                     names = {'claude': 'Claude', 'codex': 'Codex', 'cursor': 'Cursor', 'vscode': 'VS Code', 'gemini': 'Gemini', 'antigravity': 'Antigravity'}
                     broken = ', '.join(f'{names.get(c, c)} ({name})' for c, name in failed.items())
@@ -1398,7 +1399,7 @@ def _main(argv=None):
             res = core.validate(root); out(res); return 0 if res['valid'] else 1
         elif a.cmd == 'task':
             if a.action == 'new':
-                result = core.task_new(root, a.id, a.title, a.objective, a.branch, a.repo)
+                result = core.task_new(root, a.id, a.title, a.objective, a.branch, core.typed_repo(root, a.repo))
                 result['note'] = 'Created, not claimed. Use this ID when saving; no-ID commands may use an existing branch task.'
                 result['next'] = [f'ws claim {a.id}', f'ws checkpoint {a.id} --status in_progress --next "<exact next step>"']
                 if human():

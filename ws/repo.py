@@ -1066,6 +1066,7 @@ def branch_task(root, repo, branch):
     from . import branch_start
     matches, has_memory = [], not empty_folder(root) and root.exists()
     if has_memory: matches = [task['id'] for task in core.branch_matches(root, repo, branch, core.task_list(root))]
+    if len(matches) > 1: matches = [task['id'] for task in core._holding_work(root, [task for task in core.task_list(root) if task['id'] in matches])] or matches  # as a brief and a save choose
     if len(matches) > 1: raise core.WsError('Several tasks match this repo and branch; resolve them before ws start.')
     if matches: return matches[0]
     name = branch_file(branch)
@@ -2044,8 +2045,9 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
             if undone.get('partial'):
                 print('Setup is incomplete or local files changed; review them before using this recovery:\n' + reconnect_text(repo, state), file=sys.stderr); return undone
             return start(True, False, root, False, memory_dir, not importing, assistants=','.join(clients), diff=diff, approved=rows if importing else None)
-        task = branch_task(root, repo, current)
-        if not core.task_path(root, task).exists(): task = ''
+        try: task, several = branch_task(root, repo, current), False
+        except core.WsError: task, several = '', True  # several hold work: only the last line would name one
+        if not task or not core.task_path(root, task).exists(): task = ''
         plugin_now = claude_plugin_enabled(repo, state.get('claude_config_dir', ''))
         wanted = [c for c in (selected if selected is not None else previous_clients)]
         blocked_why = {}
@@ -2111,7 +2113,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
         partial = partial or bool(unconfigured)
         behind = core._vtuple(state.get('kit_version') or '0.0.0') < core._vtuple(core.kit_meta()['version'])  # as ws status --versions sees it
         stale = [c for c in previous_clients if c not in selected] if selected is not None and behind else []
-        return dict(root=str(root), repo=str(repo), stale=stale, already=True, partial=partial, unconfigured=unconfigured, refreshed=refreshed, assistants=state.get('assistants', ['claude', 'codex']), task=task, branch=current, codex_status=state.get('codex_status', 'connected'), cli_found=core.cli_found())
+        return dict(root=str(root), repo=str(repo), stale=stale, already=True, partial=partial, unconfigured=unconfigured, refreshed=refreshed, assistants=state.get('assistants', ['claude', 'codex']), task=task, several=several, branch=current, codex_status=state.get('codex_status', 'connected'), cli_found=core.cli_found())
     if remove: clear_temporary(repo, FILES); raise core.WsError('No repo setup to undo; run ws start first.')
     root = workspace_path(workspace or Path.home() / '.ai-dev-workspace' / repo.name)
     shared = None  # the checkout whose workspace this worktree joins

@@ -885,8 +885,22 @@ def read_exact(path):
 
 
 def repo_path(root, repo):
-    """One rule for a task or config repo: expand ~, then resolve relative to the workspace root."""
-    return (Path(root) / Path(str(repo)).expanduser()).resolve()
+    """One rule for a task or config repo: expand ~, then resolve relative to the workspace root. A task saved with `--repo .` (older
+    versions kept the dot) means the connected project, not a notes folder beside it, which holds no code."""
+    home = Path(root).resolve(); path = (home / Path(str(repo)).expanduser()).resolve()
+    if path != home or os.path.lexists(home / '.git'): return path
+    try: listed = [(home / Path(r).expanduser()).resolve() for r in config(root).get('repos', [])]
+    except (OSError, ValueError, TypeError, AttributeError, RuntimeError): return path
+    return listed[0] if listed and home not in listed and not several_repositories(root) else path
+
+
+def typed_repo(root, repo):
+    """What to store for a `--repo` that somebody typed: a relative folder is seen from where they stand, unless the notes folder
+    holds a repository of that name."""
+    cwd, home, path = Path.cwd().resolve(), root.resolve(), Path(repo).expanduser()
+    if not repo or path.is_absolute() or home in (cwd, *cwd.parents) or not (cwd / path).is_dir(): return repo
+    if (home / path).resolve() != home and os.path.lexists(home / path / '.git'): return repo
+    return str(checkout_top(cwd / path) or repo)
 
 
 def vault_notes(v):
@@ -1903,6 +1917,8 @@ def task_new(root, task_id, title, objective='', branch='', repo=''):
             _refuse_private_identifiers(candidate)  # the fallback is validated too
             normalized = redacted_line(candidate, 'Repo')
             repo = normalized if normalized == candidate else ''
+    elif not repo and branch and not several_repositories(root) and (here := _branch_here(root)):  # worktrees of one repository are listed: the branch is one of the checkout they stand in. With another repository listed it may be meant for that one
+        _refuse_private_identifiers(str(here)); repo = str(here) if redacted_line(str(here), 'Repo') == str(here) else ''
     path = task_path(root, task_id)
     if RESERVED_RE.fullmatch(task_id):  # only new tasks: existing aux.md etc. must stay readable
         raise WsError(f'{task_id} is a reserved device name on Windows; choose another task ID (e.g. {task_id}-1).')
@@ -3060,7 +3076,7 @@ def pr_notes(root, task_id=None, link=True, recorded_check=False):
         summary = recorded_check_summary(root, task_id, strip_private(body('Evidence'), ''), parse_meta(text))
         parts.append('#### Recorded check\n' + (summary or 'No check result recorded.'))
     if not decisions and not body('Checks') and not summary:
-        parts.append('No decisions or checks saved yet. Save one with `ws remember "<decision>"`.')
+        parts.append('No decisions saved yet. Save one with `ws remember "<decision>"`.')
     if link: parts.append(f'<sub>Decisions recorded with [ai-dev-workspace]({PROJECT_URL}).</sub>')
     markdown = localize_paths(redact(strip_private('\n\n'.join(parts), '')), root)
     return {'task': task_id, 'decisions': sum(1 for d in decisions if d.startswith('- ')), 'markdown': markdown + '\n'}
@@ -4359,7 +4375,11 @@ def _memory_check(root, task_id, meta, next_action, handoff=''):
     head = _task_git(root, task_id, 'rev-parse', 'HEAD').strip()
     if not re.fullmatch(r'[0-9a-f]{40,64}', saved) or not head: return ''
     if head != saved and _task_git(root, task_id, 'rev-list', '-n1', saved, '^' + head).strip():  # saved is not an ancestor of HEAD
-        return f'Memory check: code is behind the saved checkpoint ({saved[:7]}); the work it describes may be undone.'
+        if _task_git(root, task_id, 'rev-list', '-n1', head, '^' + saved).strip():  # HEAD has commits of its own: not only taken back
+            if len(set(_task_git(root, task_id, 'rev-parse', saved + '^{tree}', head + '^{tree}').split())) > 1:
+                return f'Memory check: the commit of the saved checkpoint ({saved[:7]}) is not in this branch any more: amended, rebased or undone.'
+            saved = head  # the same files, for example another message: go on as if it were the saved commit, a file can be gone since
+        else: return f'Memory check: code is behind the saved checkpoint ({saved[:7]}); the work it describes may be undone.'
     # Against the working tree, so an uncommitted delete counts; -M reports a rename as old -> new.
     out = _task_git(root, task_id, 'diff', '--no-ext-diff', '--no-textconv', '-M', '--name-status', '-z', saved, '--').split('\0')
     gone, changed, seen, i = {}, [], set(), 0
@@ -4706,7 +4726,8 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False, suggest=Fa
             return unknown('git could not compare')
         if not head:
             return unknown('git could not compare')
-        known = sha not in ('no repo', 'no-git') and git_read(repo, 'rev-parse', '--verify', '--quiet', sha + '^{commit}').strip()
+        if sha in ('no repo', 'no-git'): return unknown('no commit was recorded with it')  # it ran before the first commit, or outside a repo: none is missing
+        known = git_read(repo, 'rev-parse', '--verify', '--quiet', sha + '^{commit}').strip()
         if not known: return f"{CHECK_FRESH}'s commit is not in this repo; {'not verified' if suggest else 'rerun it'}{tail}"
         short = git_read(repo, 'rev-parse', '--short', known).strip() or sha[:7]
         count = git_read(repo, 'rev-list', '--count', f'{known}..{head}').strip()
@@ -5458,16 +5479,19 @@ def _captured_clauses(block):
     return _split_capture_override_clauses([clause for clause in clauses if clause.strip()]), _without_said_results(step) if separator else None
 
 
-def _spoken_decisions(blocks, explicit, replaced=()):
-    """For each captured session, oldest first, the decisions that no later session said again and nobody saved by hand. `replaced`
-    holds (day, text) of decisions that were replaced: one that was said on that day or before does not come back."""
+_STANDING_RE = re.compile(r"\b(?:never|always|avoid|do not|don['’]t)\b", re.I)  # holds after the session too; "read the readme first" does not
+
+
+def _spoken_decisions(blocks, explicit, replaced=(), rules=False):
+    """For each captured session, oldest first, the decisions (with `rules` also "never ...", "do not ...") that no later session said again and nobody
+    saved by hand. `replaced` holds (day, text) of decisions that were replaced: one said on that day or before does not come back."""
     seen, saved, found = set(), ' '.join(explicit.casefold().split()), []
     for day, block in reversed(blocks):
         kept = []
         for clause in reversed(_captured_clauses(block)[0]):
             key = _spoken_key(clause)
-            if not key or not _is_captured_decision_clause(clause) or key in seen or key in saved: continue
-            if _was_replaced(day, clause, replaced): continue
+            if not key or not (_is_captured_decision_clause(clause) or rules and _STANDING_RE.search(clause) and not clause.rstrip().endswith('?')) or key in seen or key in saved: continue
+            if _was_replaced(day, clause, replaced) or _PRIVATE_MARK_RE.search(clause): continue  # somebody marked it in the file later
             seen.add(key); kept.insert(0, clause)
         found.insert(0, kept)
     return found
@@ -5598,8 +5622,10 @@ def _brief_once(root, task_id=None, hint=False, state=None):
     open_tasks = _default_branch_open(root) if not task_id else []
     open_hint = ''
     if open_tasks and sole_local_claim(root) not in {t['id'] for t in open_tasks}:
-        task = None
         open_hint = _open_task_claims(open_tasks)
+        if task and task['branch'] and _holding_work(root, [task]):  # the list stands in for its brief: say where that is
+            open_hint = f'Task {task["id"]} of this branch has saved notes too: `ws resume {task["id"]}`. ' + open_hint
+        task = None
     if task_id: task = next((t for t in task_list(root) if t['id'] == task_id), None)
     def others_line(task_id=''):
         shown = [f"{t['id']} ({redact(t['claimed_by'])})" for t in others if t['id'] != task_id][:3]
@@ -5670,7 +5696,7 @@ def _brief_once(root, task_id=None, hint=False, state=None):
     decisions = [clause for clause in _constraint_clauses(explicit) if _is_decision_clause(clause)]
     constraint_items = []; earlier_items = []; spoken = []; truncated = False; captured_step = ''; plan_warning = ''; remembered = sum(1 for d in decisions if _is_counted_decision_clause(d)); unverified_count = 0
     if captured:
-        clauses, step = _captured_clauses(captured[-1]); clauses = [clause for clause in clauses if not _was_replaced(sessions[-1][0][:10], clause, replaced)]
+        clauses, step = _captured_clauses(captured[-1]); clauses = [clause for clause in clauses if not _was_replaced(sessions[-1][0][:10], clause, replaced) and not _PRIVATE_MARK_RE.search(clause)]
         constraints = '\n'.join(clauses)
         correction = next((clause for clause in reversed(clauses) if _CAPTURE_CORRECTION.match(clause)), '')
         history = clauses.copy()
@@ -5687,9 +5713,9 @@ def _brief_once(root, task_id=None, hint=False, state=None):
         fields.append((CAPTURE_CONSTRAINT_PREFIX, brief_constraints, 95))
         truncated |= len(' '.join(history).split()) > 95
         spoken = _spoken_decisions([(head[:10], block) for head, block in sessions], explicit, replaced)
-        earlier_items = [clause for kept in spoken[:-1] for clause in kept]
+        earlier_items = [clause for kept in _spoken_decisions([(head[:10], block) for head, block in sessions], explicit, replaced, rules=True)[:-1] for clause in kept]
         fields.append((CAPTURE_EARLIER_PREFIX, '; '.join(earlier_items), 95))
-        unverified_count = sum(1 for clause in clauses if _is_captured_decision_clause(clause)) + len(earlier_items)
+        unverified_count = sum(1 for clause in clauses if _is_captured_decision_clause(clause)) + sum(map(len, spoken[:-1]))
         remembered += unverified_count
         if step is not None:
             captured_step = step
@@ -5848,7 +5874,7 @@ def _brief_once(root, task_id=None, hint=False, state=None):
                 if quoted:  # a captured session: its decisions, else the first other thing that the person said; both say that nobody saved them
                     block = next(iter(re.findall(capture_pattern, item.replace('\r\n', '\n'), re.S)), '')
                     at = next((n for n in range(len(told) - 1, -1, -1) if told[n][0] == block), None); kept = told.pop(at)[1] if at is not None else []
-                    said = (' '.join(kept) or next((c for c in _captured_clauses(block)[0] if not _is_captured_decision_clause(c)), '')).strip(' \t\r\n-')
+                    said = (' '.join(kept) or next((c for c in _captured_clauses(block)[0] if not _is_captured_decision_clause(c) and not _PRIVATE_MARK_RE.search(c)), '')).strip(' \t\r\n-')
                     value = said and 'From chat (unverified): ' + said
                 clause = re.split(r'(?<=[.!?])\s+|\n', value, maxsplit=1)[0]
                 words = redact(strip_private(clause)).split()
@@ -7427,13 +7453,13 @@ def notes_in_git(folder):
         ignored = _git(top, 'check-ignore', '--', inside + '/workspace.json', inside + '/note.md')  # a rule for *.json alone does not cover the notes
         if not tracked and (ignored.returncode not in (0, 1) or len(ignored.stdout.splitlines()) == 2): return None
         exclude = _git(top, 'rev-parse', '--git-path', 'info/exclude').stdout.rstrip('\n')
+        rule = _git(top, 'check-ignore', '-v', '--', *map(str, [Path(inside), *Path(inside).parents][:-1]), inside + '/note.md').stdout  # a folder that is not there yet counts as a file
     except (OSError, subprocess.SubprocessError):
         return None
     parts = inside.split('/')
     if '.ai-dev-workspace' in parts: parts = parts[:parts.index('.ai-dev-workspace') + 1]  # one line for all repos
     line, exclude = '/' + re.sub(r'([\\*?\[])', r'\\\1', '/'.join(parts)) + '/', Path(top) / exclude
-    try: overruled = line in exclude.read_text(encoding='utf-8', errors='replace').splitlines()  # it stands there, a .gitignore takes the notes in again
-    except OSError: overruled = False
+    overruled = re.search(r'(?m)^[^\t\n]*\.gitignore:\d+:!', rule)  # a .gitignore takes the notes in again: it is stronger than info/exclude
     return dict(repository=str(Path(top)), exclude=str(Path(top) / '.gitignore' if overruled and not tracked else exclude), line=line, folder=inside, tracked=tracked)
 
 

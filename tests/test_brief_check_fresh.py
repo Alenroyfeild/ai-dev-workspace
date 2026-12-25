@@ -6,7 +6,7 @@ import sys
 from unittest import mock
 
 from test_ws import Base
-from testutil import seeded_repo
+from testutil import run_ws, seeded_repo
 from ws import core, resume
 
 
@@ -80,8 +80,17 @@ class BriefCheckFreshTests(Base):
                 repo = self.root / label
                 seeded_repo(repo, 'main', {'example.txt': 'fixture'})
                 path.write_text(core.set_meta(record, {'repo': label}), encoding='utf-8')
-                with mock.patch.object(core.Path, 'cwd', return_value=repo):
-                    self.assertEqual(self.lines(), ["Last passing check's commit is not in this repo; not verified."])
+                with mock.patch.object(core.Path, 'cwd', return_value=repo):  # no commit is missing: there was none
+                    self.assertEqual(self.lines(), ['Last passing check (information only): python -m unittest; cannot tell whether it still matches these files (no commit was recorded with it); not verified now.'])
+
+    def test_a_check_before_the_first_commit_misses_no_commit(self):
+        repo = self.root / 'new'; repo.mkdir(); self.git(repo, 'init', '-q', '-b', 'main'); (repo / 'a.py').write_text('x = 1\n', encoding='utf-8')
+        core.task_new(self.root, 'N-1', 'New', branch='main', repo=str(repo)); core.claim(self.root, 'N-1', 'synthetic')
+        self.addCleanup(os.chdir, os.getcwd()); os.chdir(repo)
+        done = run_ws('--workspace-root', self.root, 'check', '--', sys.executable, '-c', 'pass'); self.assertEqual(done.returncode, 0, done.stderr)
+        self.git(repo, 'add', 'a.py'); self.git(repo, 'commit', '-q', '-m', 'first')
+        for said in (self.lines()[0], resume.build(self.root, 'N-1', notices=[])):
+            self.assertIn('(no commit was recorded with it)', said); self.assertNotIn('not in this repo', said)
 
     def test_no_evidence_line_prints_nothing(self):
         self.setup_task(evidence=False)

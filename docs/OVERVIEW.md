@@ -66,7 +66,7 @@ The [README](../README.md#quick-start) sets `ws` up in your own repository and s
 - Route roles to the models you prefer (`routing.json`), delegate read-only work to a second assistant (`ws delegate`), and see what your tools cost in context (`ws tools --cost`).
 
 **Task flow**
-- Claims so two sessions do not edit the same task; a session that changed files without updating its task is asked once to checkpoint.
+- Claims so two sessions do not edit the same task; a session that changed files without updating its task is asked to checkpoint.
 - `ws next` shows work that is not blocked; `ws task depend` and `ws task import` (Spec Kit `tasks.md`, Task Master `tasks.json`).
 - `ws pr-notes` prints a task's decisions, reasons, tried-and-rejected approaches and checks as a PR description; `ws recap` lists the week's tasks and decisions.
 
