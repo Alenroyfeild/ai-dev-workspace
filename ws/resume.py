@@ -219,11 +219,12 @@ def build(root, task_id=None, *, notices=None, mcp=False, state=None):
         if no_create or outlook == 'pick':
             pick = 'Use find_task, then pass its ID to remember or checkpoint.' if mcp else 'See your tasks with ws task list, then select one with ws claim <ID>.'
         elif outlook == 'done':  # the branch task is done: a save fails until it is reopened
-            pick = re.sub(r'ws checkpoint \S+ --status in_progress --next "<next step>"', lambda m: _mcp_command(m.group(0)), reopen) if mcp else reopen
+            pick = re.sub(r'ws checkpoint \S+ --status (?:in_progress --next "<next step>"|done)', lambda m: _mcp_command(m.group(0)), reopen) if mcp else reopen
         else:
             pick = ("Save a decision with remember, or a checkpoint: on a branch, the first save creates or claims this branch's task. To work on another task, use find_task." if mcp
                     else "Save with ws remember or ws checkpoint: on a branch, the first save creates or claims this branch's task; ws task list shows other tasks.")
         output = [SAFETY, f'Task: No task selected. {core.unlisted_hint(root) or core.several_claims_hint(root) or core.unread_hint(root) or pick}']  # a save would be refused there
+        if not no_create and (before := branch_start.pointer(root, mcp)): output.append(before)
         output += _standing(root, user_only=True, mcp=mcp) + onboarding
         output.append('Notices: ' + _notice_text(notices, mcp) + refresh)
         output = '\n'.join(output)
@@ -289,6 +290,7 @@ def build(root, task_id=None, *, notices=None, mcp=False, state=None):
              'Matching lessons: ' + ('; '.join(_clean(lesson, 120) for lesson in lessons) or 'None'),
              f'Team context: {team}',
              f'Notices: {notice_text}{refresh}']
+    if closed_followup.empty_branch(root, task, include_start=True) and (before := branch_start.pointer(root, mcp)): lines.insert(3, before)
     eligible = not record.get('conflicted') and (not meta.get('claimed_by') or core._local_claim_matches(root, task['id'], meta))
     commands = checkpoint_commands(task['id'], original_action if saved_action and action == original_action else '',
                                    unsaved=meta.get('status') in OFFER_NEXT and not _saved_action(original_action, meta), status=status) if eligible else []

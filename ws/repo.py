@@ -1063,6 +1063,7 @@ def branch_file(branch):
 
 
 def branch_task(root, repo, branch):
+    from . import branch_start
     matches, has_memory = [], not empty_folder(root) and root.exists()
     if has_memory: matches = [task['id'] for task in core.branch_matches(root, repo, branch, core.task_list(root))]
     if len(matches) > 1: raise core.WsError('Several tasks match this repo and branch; resolve them before ws start.')
@@ -1070,7 +1071,7 @@ def branch_task(root, repo, branch):
     name = branch_file(branch)
     if has_memory and core.task_path(root, name).exists():
         base, mark = name[:71] + '-', core.digest_text(str(repo) + '\0' + branch)[:8]
-        while core.task_path(root, base + mark).exists() and core._another_project(root, base + mark, repo): mark = core.digest_text(mark + str(repo))[:8]
+        while core.task_path(root, base + mark).exists() and (core._another_project(root, base + mark, repo) or branch_start.taken(root, base + mark, repo, branch)): mark = core.digest_text(mark + str(repo))[:8]
         name = base + mark
         if core.task_path(root, name).exists(): raise core.WsError('Branch task name collision; resolve existing records before ws start.')
     return name

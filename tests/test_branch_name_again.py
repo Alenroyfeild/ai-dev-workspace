@@ -182,5 +182,58 @@ class BranchNameAgainTests(unittest.TestCase):
         (self.root / '.ws' / 'claims' / f'{old}.json').unlink()
         self.assertEqual(branch_start.older(self.root, old, core.task_read(self.root, old, ['Handoff'])['meta']), '')
 
+    # --- a finished task ---
+
+    def again(self): self.remove('--ff-only'); self.git('switch', '-qc', 'fix')
+
+    def test_a_finished_task_does_not_stop_the_new_branch(self):
+        old = self.notes(); self.ws('checkpoint', '--status', 'done'); self.again(); before = core.task_read(self.root, old)['text']
+        line = f'Finished on an earlier branch with this name: ws task show {old}'
+        for start in (False, True):
+            if start: new = self.current(); self.assertNotEqual(new, old)
+            for said in (core.brief(self.root), resume.build(self.root)):
+                self.assertIn(line, said); self.assertNotIn(OLD, said); self.assertNotIn('is done', said)
+        self.assertIn(f'read_task tool, {old}', resume.build(self.root, mcp=True))
+        self.ws('remember', 'Second decision'); said = core.brief(self.root)
+        self.assertIn('Second decision', said); self.assertNotIn(line, said); self.assertNotIn(AGAIN, said)
+        self.assertEqual(core.task_read(self.root, old)['text'], before)
+        self.ws('remember', 'Late word', '--task', old); self.assertEqual(self.current(), new)
+        self.ws('checkpoint', '--status', 'done'); self.again()  # a third branch
+        self.assertIn(f'ws task show {new}', core.brief(self.root)); self.assertNotIn(self.current(), (old, new))
+
+    def test_a_first_save_without_a_session_start(self):
+        old = self.notes(); self.ws('checkpoint', '--status', 'done'); self.again()
+        said = self.ws('remember', 'Second decision')
+        self.assertRegex(said, r'Created and claimed task BR-[0-9a-f]{10} for branch fix\.'); self.assertNotIn('Second decision', self.handoff(old))
+
+    def test_finishing_the_old_task_starts_a_new_one(self):
+        old = self.notes(); self.again(); self.assertSays(AGAIN, old)
+        self.ws('checkpoint', '--status', 'done'); self.assertNotIn('is done', core.brief(self.root))
+        self.ws('remember', 'Second decision'); self.assertNotIn(OLD, core.brief(self.root)); self.assertIn(OLD, self.handoff(old))
+        self.ws('checkpoint', '--status', 'done'); self.assertIn('for new work, create a branch.', core.brief(self.root))
+
+    def test_work_on_the_new_branch_is_finished_as_always(self):
+        old = self.notes(); self.again(); self.ws('remember', 'Second decision'); self.ws('checkpoint', '--status', 'done')
+        self.assertIn(f'Task {old} for branch fix is done.', core.brief(self.root)); self.assertNotIn('If this branch is new', core.brief(self.root))
+        self.assertNotEqual(self.run_ws('remember', 'Third')[0], 0)
+
+    def test_a_finished_task_that_is_taken_up_again(self):
+        old = self.notes(); self.ws('checkpoint', '--status', 'done'); self.again()
+        self.ws('checkpoint', old, '--status', 'in_progress', '--next', STEP); self.assertSays(AGAIN, old)
+
+    def test_a_finished_task_when_git_cannot_tell(self):
+        old = self.notes(); tip = self.git('rev-parse', 'HEAD').strip(); self.ws('checkpoint', '--status', 'done'); self.remove(); self.git('switch', '-qc', 'fix', tip)
+        way = f'If this branch is new: ws checkpoint {old} --status done, then save again.'
+        code, _, err = self.run_ws('remember', 'Second decision')
+        self.assertNotEqual(code, 0); self.assertIn(way, err); self.assertIn(way, core.brief(self.root)); self.assertIn(way, resume.build(self.root))
+        self.assertIn(f'If this branch is new: checkpoint tool with {{"id": "{old}", "status": "done"}}', resume.build(self.root, mcp=True))
+        self.ws('checkpoint', old, '--status', 'done'); self.ws('remember', 'Second decision'); self.assertIn('Second decision', core.brief(self.root)); self.assertNotIn('Second decision', self.handoff(old))
+
+    def test_the_name_of_a_renamed_branch_can_be_used_again(self):
+        old = self.notes(); self.git('branch', '-m', 'fix', 'other'); self.assertEqual(self.current(), old)
+        self.git('switch', '-q', self.main); self.git('switch', '-qc', 'fix')
+        self.assertNotIn(self.current(), (old, None)); self.assertNotIn(OLD, core.brief(self.root))
+        self.git('switch', '-q', 'other'); self.assertSays('', old)
+
 
 del B

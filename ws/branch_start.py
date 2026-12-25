@@ -5,13 +5,14 @@ branch was made and from what. A branch that was renamed, reset, rebased or left
 fetched again has the name of the server's branch: their notes are their own. One that was made from a commit ID or a copy may
 be the old one brought back: Git cannot tell, and the output says so. No note is ever left out here."""
 import re
+import shlex
 import subprocess
 
 from . import core
 
 EARLIER, UNSURE = 'earlier', 'unsure'
 ABOUT = {EARLIER: 'holds notes from an earlier branch with this name', UNSURE: 'saved before this branch was made; may be from an earlier one', '': ''}
-KEY = 'earlier_branch'  # in the task's header once somebody saved on the new branch: `kept`, the notes of both stand there
+KEY = 'earlier_branch'  # in the task's header once somebody saved on the new branch: `kept`, the notes of both stand there; `closed`, it was finished first
 _ROW = re.compile(r'[^\t]*@\{(\d+)\}\t(.*)')
 _NAMED = re.compile(r'Branch: (?:renamed|copied) refs/heads/(.+) to refs/heads/(.+)')
 _CREATED = re.compile(r'branch: Created from (.+)')
@@ -57,19 +58,46 @@ def verdict(root, task_id, meta):
     return EARLIER if meta.get(KEY) and meta.get('branch') else older(root, task_id, meta)
 
 
-def at_save(root, task_id, meta):
-    """What a save adds to the task's header, so that the line does not end while the old notes still stand there."""
-    return {KEY: 'kept'} if older(root, task_id, meta) == EARLIER else {}
+def at_save(root, task_id, meta, done=False):
+    """What a save adds to the task's header, so that the line does not end while the old notes still stand there. `done`: the task
+    is finished with this save, before anything else was saved on the new branch, so the next save there gets a task of its own."""
+    said = older(root, task_id, meta)
+    if done: return {KEY: 'closed'} if said else {}
+    return {KEY: 'kept'} if said == EARLIER or meta.get(KEY) == 'closed' else {}
 
 
-def older(root, task_id, meta):
+def finished(root, task_id, meta, here=None):
+    """Whether this is the finished task of an earlier branch with this name: it stays as it is, and the new branch gets its own."""
+    return meta.get('status') == 'done' and (meta.get(KEY) == 'closed' or older(root, task_id, meta, here) == EARLIER)
+
+
+def taken(root, task_id, repo, branch):
+    """Whether an ID made from the name of this branch belongs to another one: an earlier one, or one that was renamed since."""
+    try: meta = core.task_read(root, task_id, ['Objective'])['meta']
+    except (core.WsError, OSError): return False
+    return bool(meta.get('branch')) and (meta['branch'] != branch or finished(root, task_id, meta, repo))
+
+
+def pointer(root, mcp=False):
+    """The line for a new branch without notes: where the finished work of the earlier ones with its name is; '' when there is none."""
+    try:
+        here = core._branch_here(root)
+        branch, metas = core.current_branch(here) if here else '', {}
+        tasks = [t['id'] for t in core.task_list(root, metas) if branch and t['branch'] == branch and t['status'] == 'done' and t['id'] in metas
+                 and not core._another_project(root, t['id'], here, metas[t['id']]) and finished(root, t['id'], metas[t['id']], here)]
+        newest = max(tasks, key=lambda i: metas[i].get('checkpoint_at', ''), default='')
+        return newest and f'Finished on an earlier branch with this name: {f"read_task tool, {newest}" if mcp else f"ws task show {shlex.quote(newest)}"}'
+    except (core.WsError, OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError): return ''
+
+
+def older(root, task_id, meta, here=None):
     """The same for a task on which nobody saved since the branch was made; '' once somebody did."""
     try:
         if not (branch := meta.get('branch')) or not meta.get('repo'): return ''
         saved = core._last_save(meta, ('remembered_at', 'checkpoint_at', 'claimed_at', 'updated'))
         if not saved: return ''
         if meta.get('claimed_by') and not core._local_claim_matches(root, task_id, meta): return ''  # another computer's branch
-        at, new = begun(core.task_checkout(root, task_id, meta), branch, saved.timestamp())
+        at, new = begun(core.task_checkout(root, task_id, meta, here), branch, saved.timestamp())
         if not at: return ''
         if saved.timestamp() == at:  # in one second nothing shows what came first; a task that was claimed before is older, one that followed a rename just now is not
             claimed = core._last_save(meta, ('claimed_at',))
