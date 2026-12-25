@@ -154,13 +154,21 @@ class BranchNameAgainTests(unittest.TestCase):
         self.ws('remember', OLD, '--task', 'plan'); self.ws('checkpoint', 'plan', '--status', 'in_progress', '--next', STEP)
         self.git('switch', '-qc', 'fix'); self.assertSays(MAYBE, 'plan')
 
-    def test_the_task_of_setup_needs_a_session_start_as_proof(self):
+    def test_the_task_of_setup_needs_git_s_log_or_a_session_start_as_proof(self):
         self.git('switch', '-qc', 'fix'); core.task_new(self.root, 'fix', 'fix', branch='fix', repo=str(self.repo)); core.claim(self.root, 'fix', 'local')
-        self.ws('remember', OLD); self.ws('checkpoint', '--status', 'in_progress', '--next', STEP)
-        with mock.patch('time.time', return_value=self.clock.timestamp()): handover.record(self.root, 'claude', 'fix', {'parts': []})
-        self.remove(); self.git('switch', '-qc', 'fix'); self.assertSays(AGAIN, 'fix')
-        for file in (self.root / '.ws' / 'handover').glob('*.json'): file.unlink()
+        self.ws('remember', OLD); self.ws('checkpoint', '--status', 'in_progress', '--next', STEP); began = self.clock.timestamp()
+        self.remove(); self.git('switch', '-qc', 'fix')
+        for _ in range(2): self.assertSays(AGAIN, 'fix')  # Git noted that `fix` was checked out at the last save; a session start changes nothing
+        self.ws('remember', 'Second decision'); self.assertSays(AGAIN, 'fix'); self.assertIn(OLD, self.handoff('fix'))
+        for _ in range(2): self.git('reflog', 'delete', 'HEAD@{1}')
+        text = core.task_path(self.root, 'fix').read_text(encoding='utf-8'); saved = datetime.datetime.fromtimestamp(began, datetime.timezone.utc).isoformat()
+        core.task_path(self.root, 'fix').write_text(core.set_meta(text, {'earlier_branch': '', 'remembered_at': saved, 'updated': saved}), encoding='utf-8')
+        folder = self.root / '.ws' / 'handover'
+        for file in folder.glob('*.json'): file.unlink()
         self.assertSays(MAYBE, 'fix')
+        for file in folder.glob('*.json'): file.unlink()
+        with mock.patch('time.time', return_value=began): handover.record(self.root, 'claude', 'fix', {'parts': []})
+        self.assertSays(AGAIN, 'fix')
 
     def test_in_the_same_second_nothing_is_certain(self):
         old = self.notes(); self.git('switch', '-q', self.main); self.git('branch', '-D', 'fix')
@@ -228,6 +236,20 @@ class BranchNameAgainTests(unittest.TestCase):
         self.assertNotEqual(code, 0); self.assertIn(way, err); self.assertIn(way, core.brief(self.root)); self.assertIn(way, resume.build(self.root))
         self.assertIn(f'If this branch is new: checkpoint tool with {{"id": "{old}", "status": "done"}}', resume.build(self.root, mcp=True))
         self.ws('checkpoint', old, '--status', 'done'); self.ws('remember', 'Second decision'); self.assertIn('Second decision', core.brief(self.root)); self.assertNotIn('Second decision', self.handoff(old))
+
+    def test_a_claim_a_check_and_a_criterion_do_not_end_the_line(self):
+        for step in ((), ('check', '--', 'true'), ('task', 'criteria', None, 'add', 'It rounds')):
+            with self.subTest(step):
+                name = f'fix{len(step)}'; old = self.notes(name); self.ws('release', old); self.remove(name=name); self.git('switch', '-qc', name)
+                self.assertEqual(self.current(), old); self.assertSays(AGAIN, old)  # the start of a session claims it
+                if step: self.ws(*(part or old for part in step)); self.assertSays(AGAIN, old)
+
+    def test_work_that_was_planned_before_its_branch_is_no_earlier_branch(self):
+        self.ws('task', 'new', 'plan', 'The plan', '--branch', 'pay', '--repo', str(self.repo)); self.ws('claim', 'plan'); self.ws('remember', OLD, '--task', 'plan')
+        self.git('switch', '-qc', 'pay'); self.git('commit', '-q', '--allow-empty', '-m', 'work'); self.ws('checkpoint', '--status', 'done')
+        code, _, err = self.run_ws('remember', 'A late decision')
+        self.assertNotEqual(code, 0); self.assertIn('To reopen it: ws checkpoint plan --status in_progress', err); self.assertIn('for new work, create a branch', err)
+        for said in (core.brief(self.root), resume.build(self.root)): self.assertNotIn('earlier branch', said)
 
     def test_a_second_branch_that_is_renamed_takes_its_notes_along(self):
         first = self.notes(); self.ws('checkpoint', '--status', 'done'); self.remove()

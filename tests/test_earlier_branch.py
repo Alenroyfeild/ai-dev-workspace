@@ -5,6 +5,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -146,6 +147,12 @@ class EarlierBranchTests(unittest.TestCase):
         self.git(self.repo, 'switch', '-q', 'one'); self.commit('later'); self.git(self.repo, 'switch', '-q', 'feat'); self.new()
         self.assertEqual(self.shown(), [])
 
+    def test_a_dropped_branch_with_the_name_of_a_merged_one_is_not_shown(self):
+        self.branch('one', CENTS); self.ws(self.repo, 'checkpoint', '--status', 'done'); self.git(self.repo, 'switch', '-q', 'feat'); self.git(self.repo, 'branch', '-D', 'one')
+        time.sleep(1.1); self.branch('one', HALF, commit=False); self.commit('again'); self.ws(self.repo, 'checkpoint', '--status', 'in_progress', '--next', 'Merge it')
+        self.git(self.repo, 'switch', '-q', 'feat'); self.git(self.repo, 'merge', '-q', '--no-ff', '-m', 'm', 'one'); self.git(self.repo, 'branch', '-d', 'one'); self.new()
+        self.assertEqual(self.shown(), [f'From branch one: {HALF}'])
+
     def test_a_used_branch_name_goes_by_its_newest_start(self):
         self.branch('one', CENTS); self.new(); self.git(self.repo, 'switch', '-q', 'feat'); self.git(self.repo, 'branch', '-D', 'two')
         start = self.git(self.repo, 'rev-parse', 'feat')
@@ -179,7 +186,7 @@ class EarlierBranchTests(unittest.TestCase):
         chat = '<!-- ws:captured:0123 -->\n### Captured 2026-12-24 (unverified transcript)\nDecision: from the chat\n<!-- /ws:captured -->'
         native = '### Imported 2026-12-24 (unverified)\nDecision: from an import\n<!-- /ws:imported -->'
         handoff = core.section(text, 'Handoff')
-        path.write_text(core.set_section(text, 'Handoff', f'{handoff}\nReplaced 2026-12-24 by: x | was: old one\nDecision: a hint #private\n<private>Decision: hidden</private>\nA note.\n\n{native}\n\n{chat}'), encoding='utf-8')
+        path.write_text(core.set_section(text, 'Handoff', f'{handoff}\nReplaced 2026-12-24 by: x | was: old one\nDecision: a hint #private\nDecision: a colour\n  /private the word is amber\n<private>Decision: hidden</private>\nA note.\n\n{native}\n\n{chat}'), encoding='utf-8')
         self.new(); self.assertEqual(self.shown(), [f'From branch one: {CENTS}'])
 
     def test_a_task_with_a_conflict_is_left_out(self):

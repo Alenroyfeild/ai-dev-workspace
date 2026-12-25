@@ -2553,14 +2553,14 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
             raise TaskChanged(f'Your update was not saved: {task_id} changed since you read it. Read it again with `ws task show {task_id}`, get its new sha with `ws task sha {task_id}`, then save again.')
         values = {'status': status, 'updated': now(), 'checkpoint_at': now(), 'checkpoint_count': int(meta.get('checkpoint_count', 0)) + 1}
         from . import branch_start
-        if not notes_only: values.update(branch_start.at_save(root, task_id, meta, status == 'done'))
+        about = branch_start.at_save(root, task_id, meta, status == 'done' and not notes_only, meta.get('status') == 'done'); values.update(about)
         nonce = uuid.uuid4().hex if status == 'done' and not notes_only else ''
         if nonce: values['closing_nonce'] = nonce
         head = _task_git(root, task_id, 'rev-parse', 'HEAD').strip()
         if re.fullmatch(r'[0-9a-f]{40,64}', head): values['checkpoint_commit'] = head  # lets brief spot stale memory
         if 'checkpoint_commit' in values:  # uncommitted edits at checkpoint, so brief can tell when they vanish
             values['checkpoint_dirty'] = json.dumps([n for n in _task_git(root, task_id, 'diff', '--name-only', '-z', 'HEAD', '--').split('\0') if n][:20])
-        text = set_meta(text, {'updated': values['updated']} if notes_only else values)
+        text = set_meta(text, {'updated': values['updated'], **about} if notes_only else values)
         step = section(text, 'Next action')  # the same step: the record keeps it with its private words, which the caller never had
         if not notes_only and not (PRIVATE_TAG_RE.search(step) and plain_text(step).split() == next_action.split()): text = _put_section(text, 'Next action', next_action)
         if step_given and next_action.strip() and not notes_only:  # a check moves checkpoint_at, so the step has a time of its own
@@ -5195,6 +5195,7 @@ def task_criteria(root, task_id, action='list', value='', evidence=''):
         items = _criteria(record['text'])
         return {'task': task_id, 'met': sum(done for done, _ in items), 'total': len(items),
                 'criteria': [{'n': i + 1, 'met': done, 'text': item} for i, (done, item) in enumerate(items)]}
+    from . import branch_start
     refuse_private(f'{value}\n{evidence}')
     with lock(root):
         path = existing_task_path(root, task_id)
@@ -5221,7 +5222,7 @@ def task_criteria(root, task_id, action='list', value='', evidence=''):
             all_lines[slots[int(value) - 1]] = f"- [{'x' if action == 'pass' else ' '}] {item} — {'evidence' if action == 'pass' else 'failed'}: {note}"
         else:
             raise WsError('Use add, pass or fail.')
-        atomic_write(path, set_meta(set_section(text, 'Acceptance criteria', '\n'.join(all_lines).strip('\n')), {'updated': now()}))
+        atomic_write(path, set_meta(set_section(text, 'Acceptance criteria', '\n'.join(all_lines).strip('\n')), {'updated': now(), **branch_start.at_save(root, task_id, parse_meta(text))}))
     return task_criteria(root, task_id)
 
 

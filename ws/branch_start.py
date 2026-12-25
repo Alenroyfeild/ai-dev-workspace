@@ -54,11 +54,13 @@ def made_again(repo, branch, meta):
     return bool(rows and saved) and saved.timestamp() > rows[0][0]
 
 
-def _was_on(root, task_id, before):
-    """Whether ws itself saw this task on its branch before then. A task can also be written for a branch that is still to be made."""
+def _was_on(root, task_id, repo, branch, saved, before):
+    """Whether the branch was there when the task was saved. A task can also be written for a branch that is still to be made."""
     if re.fullmatch(r'BR-[0-9a-f]{10}', task_id): return True  # only made on the checked-out branch
     from . import handover
-    return 0 < handover.last(root, task=task_id).get('at', 0) < before  # a session start there named it
+    if 0 < handover.last(root, task=task_id).get('at', 0) < before: return True  # a session start there named it, and the next one replaces that
+    moves = [m[1] for at, note in _log(repo, 'HEAD') if at <= saved and (m := re.fullmatch(r'checkout: moving from \S+ to (\S+)', note))]
+    return moves[-1:] == [branch]
 
 
 def verdict(root, task_id, meta):
@@ -66,11 +68,12 @@ def verdict(root, task_id, meta):
     return EARLIER if meta.get(KEY) and meta.get('branch') else older(root, task_id, meta)
 
 
-def at_save(root, task_id, meta, done=False):
+def at_save(root, task_id, meta, done=False, again=False):
     """What a save adds to the task's header, so that the line does not end while the old notes still stand there. `done`: the task
-    is finished with this save, before anything else was saved on the new branch, so the next save there gets a task of its own."""
+    is finished with this save, before anything else was saved on the new branch, so the next save there gets a task of its own.
+    When Git cannot tell, only a task that was done before counts (`again`; the refused save names that step): a first `done` may be the end of this very work."""
     said = older(root, task_id, meta)
-    if done: return {KEY: 'closed'} if said else {}
+    if done: return {KEY: 'closed'} if said == EARLIER or said and again else {}
     return {KEY: 'kept'} if said == EARLIER or meta.get(KEY) == 'closed' else {}
 
 
@@ -104,10 +107,10 @@ def older(root, task_id, meta, here=None):
     """The same for a task on which nobody saved since the branch was made; '' once somebody did."""
     try:
         if not (branch := meta.get('branch')) or not meta.get('repo'): return ''
-        saved = core._last_save(meta, ('remembered_at', 'checkpoint_at', 'claimed_at', 'updated'))
+        saved = core._last_save(meta, ('remembered_at', 'checkpoint_at', 'updated'))  # a claim saves nothing, and the start of a session makes one
         if not saved: return ''
         if meta.get('claimed_by') and not core._local_claim_matches(root, task_id, meta): return ''  # another computer's branch
-        at, new = begun(core.task_checkout(root, task_id, meta, here), branch, saved.timestamp())
+        repo = core.task_checkout(root, task_id, meta, here); at, new = begun(repo, branch, saved.timestamp())
         if not at: return ''
         if saved.timestamp() == at:  # in one second nothing shows what came first; a task that was claimed before is older, one that followed a rename just now is not
             claimed = core._last_save(meta, ('claimed_at',))
@@ -117,5 +120,5 @@ def older(root, task_id, meta, here=None):
         record = core.task_read(root, task_id)
         title = re.search(r'^# (.+)$', record['text'], re.M)
         if closed_followup.empty_branch(root, {'id': task_id, 'branch': branch, 'status': meta.get('status'), 'title': title[1] if title else ''}, include_start=True): return ''
-        return EARLIER if new and _was_on(root, task_id, at) else UNSURE
+        return EARLIER if new and _was_on(root, task_id, repo, branch, saved.timestamp(), at) else UNSURE
     except (core.WsError, OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError): return ''

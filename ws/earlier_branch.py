@@ -56,13 +56,16 @@ def _made(repo, branch, own, head):
     return '', 0, ()
 
 
+_PRIVATE_WORD = re.compile(r'(?<!\S)/private(?![\w/.-])', re.I)  # at the start of a line that goes on with the decision; the lines are joined here
+
+
 def _decisions(root, task_id):
     """What somebody saved as a decision in this task, newest first: no chat, no import, nothing private or replaced."""
     record = core.task_read(root, task_id)
     if record.get('conflicted'): return []
     handoff = core.section(core.strip_private(record['text']), 'Handoff')
     texts = core._decision_texts(re.sub(r'### Imported [^\n]*\n.*?(?:<!-- /ws:imported -->|\Z)', '', handoff, flags=re.S))
-    return [text for text in map(core.plain_text, reversed(texts)) if text.strip() and not core.marked_private(text)]
+    return [text for text in map(core.plain_text, reversed(texts)) if text.strip() and not core.marked_private(text) and not _PRIVATE_WORD.search(text)]
 
 
 def sources(root, repo, branch):
@@ -82,6 +85,9 @@ def sources(root, repo, branch):
         made, found = [_last_commits(logs[ref]) for ref in HEADS], []
         for task, decisions in chosen:
             if sum(len(source[3]) for source in found) >= MOST: break
+            if sum(t['branch'] == task['branch'] for t in tasks) > 1:  # a name that was used again: only the one whose work is in this branch
+                commit = metas[task['id']].get('checkpoint_commit')
+                if not commit or core.git_read(repo, 'merge-base', commit, start).strip() != commit: continue
             if (name := task['branch']) != parent:
                 own = logs[f'refs/heads/{name}']  # gone with the branch; while it is there it knows every worktree
                 last = _last_commits(own, name).get(name) if own else max((m[name] for m in made if name in m), default=None)
