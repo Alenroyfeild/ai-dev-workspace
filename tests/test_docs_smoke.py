@@ -31,7 +31,7 @@ class DocsSmokeTests(unittest.TestCase):
         self.assertIn('explicit', line('| Decisions & handoffs |'))
         self.assertIn('bounded', line('| Dead ends |'))
         self.assertIn('user asks or approves', line('| Lessons |'))
-        experimental = (KIT / 'docs/EXPERIMENTAL.md').read_text(encoding='utf-8').splitlines()
+        experimental = (KIT / 'docs/ADVANCED.md').read_text(encoding='utf-8').split('## Experimental features\n', 1)[1].split('\n## ', 1)[0].splitlines()
         self.assertIn('4096', next(value for value in experimental if '| `ws digest`' in value))  # Experimental, not in the README
         privacy = text.split('## Privacy & safety', 1)[1].split('## ', 1)[0]
         self.assertIn('names or amounts', privacy)

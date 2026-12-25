@@ -140,7 +140,7 @@ class CliPolishTests(unittest.TestCase):
 
     def test_readme_is_short_and_points_to_extended_docs(self):
         readme = (ROOT / 'README.md').read_text()
-        experimental = (ROOT / 'docs/EXPERIMENTAL.md').read_text()
+        experimental = (ROOT / 'docs/ADVANCED.md').read_text().split('## Experimental features\n', 1)[1].split('\n## ', 1)[0]
         lines = readme.splitlines()
         self.assertLessEqual(len(lines), 180)
         first_17 = '\n'.join(lines[:17])  # who it is for and one real result, then the Quick start
