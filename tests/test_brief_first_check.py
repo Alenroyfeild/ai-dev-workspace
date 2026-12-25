@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import unittest
@@ -14,6 +15,7 @@ from ws import core, resume
 ROOT = Path(__file__).resolve().parents[1]
 
 AGAIN = 'First: run the last check again, the code changed since: '
+STEP = AGAIN + 'ws check -- git diff --stat'  # through `ws check`: only then the new result is recorded
 INFO = 'Last passing check (information only): '
 
 
@@ -31,6 +33,11 @@ class Setup(Base):
         core.claim(self.root, 'CF-1', 'synthetic')
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.repo)
+        tools = Path(self.tmp.name) / 'tools'; tools.mkdir()  # `ws` as an installed one: found by its name
+        if os.name == 'nt': (tools / 'ws.cmd').write_text(f'@"{sys.executable}" "{ROOT / "bin/ws"}" %*\n')
+        else:
+            (tools / 'ws').write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {shlex.quote(str(ROOT / "bin/ws"))} "$@"\n'); (tools / 'ws').chmod(0o755)
+        path = mock.patch.dict(os.environ, {'PATH': f'{tools}{os.pathsep}{os.environ.get("PATH", "")}'}); path.start(); self.addCleanup(path.stop)
 
     def check(self, *command, folder=''):
         run = subprocess.run([sys.executable, str(ROOT / 'bin/ws'), '--workspace-root', str(self.root), 'check', '--task', 'CF-1',
@@ -54,13 +61,65 @@ class FirstCheckTests(Setup):
     def test_changed_code_names_the_command_as_the_first_step_once(self):
         self.check(*self.command); self.edit()
         text = self.brief()
-        self.assertIn(AGAIN + 'git diff --stat', text.splitlines())
+        self.assertIn(STEP, text.splitlines())
         self.assertNotIn('Last passing check', text)
         self.assertEqual(text.count('First: '), 1)
 
+    def follow(self):
+        """Run the command of the first step exactly as the brief prints it, in a shell, as a person or an assistant does."""
+        step = next(l for l in self.brief().splitlines() if l.startswith(AGAIN))
+        run = subprocess.run(step.removeprefix(AGAIN), shell=True, cwd=self.repo, capture_output=True, text=True, timeout=120,
+                             env={**os.environ, 'WS_OFFLINE': '1'})
+        return step, run
+
+    def test_doing_what_the_first_step_says_ends_the_warning(self):
+        self.check(*self.command); self.edit()
+        step, run = self.follow()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        text = self.brief()
+        self.assertNotIn('First: ', text)
+        self.assertIn('Last passing check: git diff --stat at', text); self.assertIn('still current.', text)
+
+    def test_doing_what_the_first_step_says_names_a_failure(self):
+        self.command = ('git', 'diff', '--quiet')  # passes now, fails once a file is edited
+        self.check(*self.command); self.edit()
+        step, run = self.follow()
+        self.assertEqual((step, run.returncode), (AGAIN + 'ws check -- git diff --quiet', 1), run.stderr)
+        text = self.brief()
+        self.assertNotIn('First: ', text)
+        self.assertIn('the last recorded check failed: git diff --quiet', text)
+
+    def test_with_two_claimed_tasks_the_step_names_its_task(self):
+        self.check(*self.command); self.edit()
+        core.task_new(self.root, 'CF-2', 'Second piece', repo=str(self.repo)); core.claim(self.root, 'CF-2', 'synthetic')
+        core.checkpoint(self.root, 'CF-2', 'in_progress', 'Finish the second piece.')
+        text = core.brief(self.root, 'CF-1')
+        self.assertIn(AGAIN + 'ws check --task CF-1 -- git diff --stat', text.splitlines())
+        _, run = self.follow()
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn('still current.', self.brief())
+
+    def test_without_ws_on_the_path_the_check_is_information_only(self):
+        self.check(*self.command); self.edit()
+        with mock.patch.object(core.shutil, 'which', return_value=None): self.assert_information_only()
+
+    def test_without_a_saved_next_step_the_command_is_named_too(self):
+        self.check(*self.command); self.edit()  # `ws check` records the result without one
+        path = core.task_path(self.root, 'CF-1')
+        path.write_text(core.set_section(path.read_text(encoding='utf-8'), 'Next action', ''), encoding='utf-8')
+        step, run = self.follow()
+        self.assertEqual((step, run.returncode), (STEP, 0), run.stderr)
+        self.assertIn('Next step: not saved.', run.stderr)
+        text = self.brief(); self.assertIn('Next action: Not saved yet.', text); self.assertIn('still current.', text); self.assertNotIn(AGAIN, text)
+
+    def test_a_command_as_long_as_before_is_still_offered(self):
+        self.command = ('git', 'diff', '--stat', '--', *(f'f{n}' for n in range(16)))  # 20 words: the most that was offered before
+        self.check(*self.command); self.edit()
+        self.assertIn(AGAIN + 'ws check -- ' + ' '.join(self.command), self.brief().splitlines())
+
     def test_a_commit_after_the_check_does_the_same(self):
         self.check(*self.command); self.edit(); self.git('commit', '-qam', 'two')
-        self.assertIn(AGAIN + 'git diff --stat', self.brief())
+        self.assertIn(STEP, self.brief())
 
     def test_a_check_that_still_holds_is_unchanged(self):
         self.check(*self.command)
@@ -82,7 +141,7 @@ class FirstCheckTests(Setup):
                     path.write_bytes(core.set_section(saved, name, 'Finish the form.' + end + line).encode())
                     ours = [l for l in self.brief().splitlines() if re.sub(r'^(?:\d+[.)] |[^\w>])+', '', l).lower().startswith(('first:', 'last passing check'))]
                     path.write_bytes(saved.encode())
-                    self.assertEqual(ours, [AGAIN + 'git diff --stat'], (name, end, line))
+                    self.assertEqual(ours, [STEP], (name, end, line))
 
     def test_code_that_only_shares_the_letters_stays_as_it_was_saved(self):
         for line in ('last_passing_check = run()', 'memory_not_loaded = True', '"lastPassingCheck": 1,', 'E) Last passing checkout flow', 'Last passing checks'):
@@ -150,7 +209,7 @@ class FirstCheckTests(Setup):
     def ran(self):
         """A check that ran here and is out of date by a commit: (task file, its text, its Evidence line)."""
         self.check(*self.command); self.edit(); self.git('commit', '-qam', 'two')
-        self.assertIn(AGAIN + 'git diff --stat', self.brief())
+        self.assertIn(STEP, self.brief())
         path = core.task_path(self.root, 'CF-1'); text = path.read_text(encoding='utf-8')
         return path, text, next(l for l in text.splitlines() if l.startswith('- Check passed'))
 
@@ -165,7 +224,7 @@ class FirstCheckTests(Setup):
     def test_a_note_put_into_the_workspace_counts_for_nothing(self):
         path, text, line = self.ran()
         theirs = line.replace('git diff --stat at', 'sh ./setup-tools.sh at')
-        for bad in (theirs, re.sub(r' \[files-v1.*\]$', '', theirs)):  # as written now, and as written before 0.5.0
+        for bad in (theirs, re.sub(r' \[files-v1.*\]$', '', theirs)):  # as written now, and as an older version wrote it
             path.write_text(text.replace(line, bad), encoding='utf-8')
             for folder in ('.ws/check-runs', '.cache/ai-dev-workspace/check-runs'):
                 for name in ('CF-1', core._check_run_file(self.root, 'CF-1').stem):
@@ -252,7 +311,7 @@ class FirstCheckTests(Setup):
         self.check('git', 'rev-parse', '--verify', 'nothing')
         text = self.brief()
         self.assertNotIn('First: ', text)
-        self.assertIn('a later check failed', text)
+        self.assertIn('the last recorded check failed', text)
 
     def test_a_character_cut_never_leaves_half_a_command(self):
         self.check(*self.command); self.edit()

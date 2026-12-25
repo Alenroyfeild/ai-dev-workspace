@@ -1,1 +1,0 @@
-Fixed: an update of a repo setup that was stopped partway (power loss, a closed window) is now finished by the next `ws start`. Before, ws could take its own file for one you edited, or report "Git exclude block changed". A file you did edit is still kept.

@@ -1,1 +1,0 @@
-Fixed: `ws start --dry-run --diff` names every file that setup writes; two files of the private workspace were missing from its list (`workspace.json` in a second worktree, and the list of connected repositories).

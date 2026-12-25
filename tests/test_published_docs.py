@@ -10,7 +10,7 @@ FILES = ('README.md', 'docs/ADVANCED.md', 'docs/OVERVIEW.md', 'docs/SETUP.md',
          'docs/PACKS.md', 'docs/CLIENT-VERIFICATION.md', 'llms.txt', 'llms-full.txt')
 
 # The version currently published on PyPI. Bumped after PyPI publish.
-PUBLISHED_VERSION = '0.4.2'
+PUBLISHED_VERSION = '0.5.0'
 PUBLISHED_CANONICAL = packaging.package_version(PUBLISHED_VERSION)
 PUBLISHED_BETA = PUBLISHED_VERSION.split('-')[-1] if '-' in PUBLISHED_VERSION else PUBLISHED_VERSION
 
@@ -46,11 +46,7 @@ class PublishedDocsTests(unittest.TestCase):
         text = (ROOT / 'README.md').read_text().casefold()
         self.assertNotIn(f'coming in {PUBLISHED_BETA}'.casefold(), text)
         self.assertNotIn('not released', text)
-        coming = text.split('## coming next', 1)[1].split('\n## ', 1)[0]
-        for line in coming.splitlines():
-            if line.startswith('- **'):
-                self.assertIn('parked', line)
-                self.assertIn('unavailable', line)
+        self.assertNotIn('## coming next', text)  # the README names what works; parked ideas stand in docs/INSTALL-BY-CLIENT.md
 
     def test_readme_plugins_keep_preview_and_their_distinct_limits(self):
         # Claude Code plugin lives in docs/ADVANCED.md; Codex and Cursor plugins are Experimental (docs/EXPERIMENTAL.md).
@@ -65,11 +61,13 @@ class PublishedDocsTests(unittest.TestCase):
                 self.assertIn('| Preview |', row)
                 for limit in limits:
                     self.assertIn(limit.casefold(), row.casefold())
-        coming = readme.split('## Coming next', 1)[1].split('\n## ', 1)[0]
-        self.assertIn('PLG3', coming)
-        self.assertIn('PLG5', coming)
+        parked = (ROOT / 'docs/INSTALL-BY-CLIENT.md').read_text(encoding='utf-8').split('## Parked plugin experiments', 1)[1].split('\n## ', 1)[0]
+        for name in ('PLG3', 'PLG5'):
+            self.assertNotIn(name, readme)
+            self.assertIn('is parked', next(line for line in parked.splitlines() if line.startswith(f'- {name}:')))
+        self.assertIn('These are unavailable paths', parked)
         for released in ('Gateway provider', 'Behavior pack', 'Digest MCP', 'Skills packaging'):
-            self.assertNotIn(released, coming)
+            self.assertNotIn(released, parked)
 
     def test_antigravity_hooks_are_fixture_tested_not_live_or_capture(self):
         for name in ('docs/OVERVIEW.md', 'docs/SETUP.md'):

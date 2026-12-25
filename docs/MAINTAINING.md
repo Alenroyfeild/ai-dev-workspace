@@ -67,6 +67,7 @@ The release workflow uses two promotion steps and tags the merge commit on `main
 4. **Tag on the `main` merge commit:**
    - The annotated tag `v<version>` is placed on the merge commit on `main` (never directly on `dev`).
    - The maintainer tags and pushes: `git tag -a v<version> -m "v<version>" <main-merge-sha> && git push origin v<version>`. Do not create the GitHub Release by hand.
+   - *Without a computer:* on the Actions page open "release", press "Run workflow", keep the branch `main` and type `v<version>`. It tests the newest commit of `main`, sets the annotated tag on it and prepares the same draft. It never moves a tag that exists. A release made with "Draft a new release" is no replacement: it is public before PyPI has the version, and step 5 then refuses it.
 
 5. **Automated GitHub Release (with fallback):**
    - `.github/workflows/release.yml` checks that the tag matches `kit.json`, runs the tests, and creates a draft GitHub Release with that CHANGELOG section plus upgrade steps. The draft is not visible to update checks.
@@ -76,6 +77,7 @@ The release workflow uses two promotion steps and tags the merge commit on `main
 6. **PyPI publication:**
    - One-time maintainer setup: in PyPI, register a trusted publisher for project `ai-dev-workspace` with owner `Alenroyfeild`, repository `ai-dev-workspace`, workflow filename `pypi-publish.yml`, and environment `pypi`. In the GitHub repository create the `pypi` environment with a required reviewer. Complete both before using the workflow. The workflow must be present on the default branch; a draft PR alone cannot publish.
    - After the maintainer creates the tag in step 4 and approves publication, run `gh workflow run pypi-publish.yml --ref main -f tag=v<version>`. The workflow refuses a tag whose commit is not reachable from `origin/main`, validates the tagged archive's `kit.json` and dated CHANGELOG heading, builds in an unprivileged job, and asks the `pypi` environment reviewer before the OIDC upload job. The workflow takes no upload credential.
+   - Before the approval the run compares both built files with PyPI and offers only the missing ones for upload; its summary names them with their SHA-256. After the upload its last job waits until PyPI holds both files with the same SHA-256 and writes the receipt. Green means: complete. The next lines are the same comparison by hand.
    - Download the run's `pypi-dist` artifact, for example `gh run download <run-id> -n pypi-dist -D <dist-dir>`. Compare the sha256 values in the PyPI JSON (`https://pypi.org/pypi/ai-dev-workspace/<canonical-version>/json`) with `shasum -a 256 <dist-dir>/*`. The artifact files are exactly those uploaded by the workflow.
    - Manual build fallback and independent comparison: on Ubuntu 24.04 with Python 3.12.8, create a clean release venv with `build==1.2.2.post1`, `setuptools==75.8.2`, `wheel==0.45.1` and Twine. Extract `git archive v<version> | tar -x -C <tmp>`, set `SOURCE_DATE_EPOCH` to `git show -s --format=%ct v<version>^{commit}`, run `python -m build --no-isolation` from `<tmp>`, then run `<checkout>/scripts/normalize-sdist <tmp>/dist/*.tar.gz "$SOURCE_DATE_EPOCH"` and `twine check <tmp>/dist/*`. The normalization makes the source archive's metadata repeatable; use the same pinned tools and platform for an independent hash comparison. **Emergency-only fallback**, second to the workflow: if OIDC or Actions is unavailable, the maintainer may create a project-scoped token for this upload. Run `env -u TWINE_PASSWORD -u TWINE_NON_INTERACTIVE -u TWINE_REPOSITORY -u TWINE_REPOSITORY_URL PYTHON_KEYRING_BACKEND=keyring.backends.null.Keyring twine upload --repository-url https://upload.pypi.org/legacy/ --config-file /dev/null --username __token__ <tmp>/dist/*`. The token must be typed into the terminal at the password prompt, never stored in a file, keyring, environment variable, shell history or workflow. Revoke the project-scoped token immediately after the upload attempt. Compare hashes as above.
    - Only after the PyPI hashes match, the maintainer publishes the GitHub Release: `gh release edit v<version> --draft=false --prerelease=false --latest`. Check `gh release view v<version>` shows Latest, not draft. Update checks can now point to the published version.
@@ -113,6 +115,26 @@ The release workflow uses two promotion steps and tags the merge commit on `main
    - In both `llms.txt` and `llms-full.txt`, restore the Stable published-version labels and remove or move the candidate's “Released in” section out of the published history.
    - In `docs/ROADMAP.md`, move the candidate back to “in release candidate” and use the matching changelog link. In `CHANGELOG.md`, restore the candidate's “Unreleased” heading and keep its notes. In `docs/CLIENT-VERIFICATION.md`, remove the implication that candidate coverage describes a live release; retain the actual verification evidence.
    - Run the release recovery docs test to catch other recognized publication claims; search for the candidate version and review every remaining public reference. Keep the code and version manifests at the candidate version. Do not move or reuse a tag, delete uploaded artifacts, or mark any distribution as live during recovery. Fix or retry publication through the owner-approved release procedure, and restore publication copy only after the expected artifacts are verified.
+
+### When a release run stopped halfway
+
+Look at the receipts first: "release" and "Publish to PyPI" each write one in the summary of the run (version, commit, run, draft, files with SHA-256). Then find the row. "Start again" means "Run workflow" on `main` with the same tag: it looks at what exists and does only the rest.
+
+| What you see | What to do |
+|---|---|
+| A second start of the same version waits | Nothing. One run per version works at a time, the others wait and none is cancelled. An upload that waits for its approval holds the next one back too: approve or reject the first one. |
+| "release" is red or was cancelled, and there is no tag | Nothing is public. Repair the cause and start again. |
+| "release" is red or was cancelled after the tag | Start again. If `main` has not moved, it keeps the tag and makes the draft. If `main` has moved, it refuses: open the first run and press "Re-run all jobs", which uses the old commit. |
+| "release" is green, but its job was skipped | It was not started on `main`. Nothing was prepared; a skipped job is no proof. |
+| A tag was set by "release" itself | Do not wait for a second run: GitHub starts none for a tag that a workflow sets. |
+| "Publish to PyPI" is red or was cancelled before the approval | Nothing was uploaded. Start again. |
+| PyPI holds only one of the two files | Keep the GitHub release a draft and leave the registry alone. Start again and approve: only the missing file is uploaded. |
+| PyPI holds both files | Start again if there is no receipt. It uploads nothing, asks nobody and writes the receipt. |
+| The run says that PyPI holds other content, or a file that is not from this build | Stop. Change nothing and ask the owner. Only after half an upload, when the run of the first half still exists: "Re-run failed jobs" in that run uses its own files. If that is refused too, the next version is the way out. |
+| The GitHub release is public, the registry is not | Start "Publish to the MCP registry" again. A duplicate version there means that it is published. |
+
+A tag is never moved and a file name on PyPI is never used twice.
+Two builds of one tag have the same bytes: 0.4.2, built again on a Mac with another Python, matched both files on PyPI. Only other file permissions (`umask`) changed them. So "other content" is a real difference, not chance.
 
 ### Release watch
 

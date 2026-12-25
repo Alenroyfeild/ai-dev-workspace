@@ -8,6 +8,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
+import testutil  # noqa: F401  (no Git maintenance in the background: a repository is copied here)
 from ws import cli, core, repo as wsrepo
 
 

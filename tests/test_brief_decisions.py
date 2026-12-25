@@ -4,7 +4,7 @@ import io
 import os
 from unittest import mock
 from test_ws import Base, KIT
-from ws import core, cli
+from ws import core, cli, resume
 
 
 class BriefDecisionTests(Base):
@@ -20,7 +20,8 @@ class BriefDecisionTests(Base):
         core.claim(self.root, 'T-1', 'synthetic')
         core.checkpoint(self.root, 'T-1', 'in_progress',
                         'Implement the empty email case in the login entry point, then add focused tests for whitespace and malformed input. Run the authentication suite and check the signup and recovery callers before preparing the patch for review. Do not change normalize().',
-                        notes={'Handoff': 'Use the existing login helper and preserve the public result shape. Keep tests focused on the rejected input cases. We have already ruled out a database or dependency change. The code review should remain limited to authentication and its tests.',
+                        notes={'Evidence': 'The reviewer answered on Monday. ' * 12,
+                               'Handoff': 'Use the existing login helper and preserve the public result shape. Keep tests focused on the rejected input cases. We have already ruled out a database or dependency change. The code review should remain limited to authentication and its tests.',
                                'Blockers': 'Waiting for a review of the new error message text before release. Local unit tests can proceed now; no schema migration or new service is required.'})
         prompt = json.loads((KIT / 'bench/scenarios/decisions.json').read_text())['session1']
         path = self.root / 'full.jsonl'
@@ -34,7 +35,7 @@ class BriefDecisionTests(Base):
         for decision in ('missing_email', 'invalid_email', 'recovery.py', 'login_rejected'):
             self.assertIn(decision, brief)
         self.assertIn('[truncated: see task record]', brief)
-        self.assertLessEqual(len(brief.split()), core.BRIEF_WORDS + 4)  # budget plus the truncation line
+        self.assertLess(len(resume.brief_with_commands(self.root, brief).split()), core.BRIEF_TOTAL_WORDS)
         self.assertEqual(core.task_path(self.root, 'T-1').read_bytes(), before)
 
     def test_rollout_correction_survives_full_checkpoint_and_native_writeback(self):
@@ -63,7 +64,7 @@ class BriefDecisionTests(Base):
                 self.assertIn(fact, text)
         self.assertLess(brief.index('lane-new'), brief.index('Explicit Handoff'))
         self.assertIn('[truncated: see task record]', brief)
-        self.assertLessEqual(len(brief.split()), core.BRIEF_WORDS + 4)  # budget plus the truncation line
+        self.assertLess(len(resume.brief_with_commands(self.root, brief).split()), core.BRIEF_TOTAL_WORDS)
         self.assertEqual(core.task_path(self.root, 'R-1').read_bytes(), before)
 
     def test_recorded_explicit_handoff_reaches_brief_and_native_rules(self):

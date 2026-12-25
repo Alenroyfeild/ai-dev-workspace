@@ -143,7 +143,7 @@ def import_native(root, client='all', task=None, yes=False):
             text = core.read_exact(path)
             meta = core.parse_meta(text)
             if meta.get('claimed_by') and (worker != meta['claimed_by'] or token != meta.get('claim_token')):
-                raise core.WsError(f'{tid} is claimed by {meta["claimed_by"]}; pass its worker and token.')
+                raise core.claimed_by_other(tid, meta)
             handoff = core.section(text, 'Handoff')
             for name in CLIENTS:
                 mine = [i for i in chosen if i['client'] == name]

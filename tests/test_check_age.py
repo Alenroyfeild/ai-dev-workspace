@@ -7,8 +7,8 @@ from unittest import mock
 from test_ws import Base
 from ws import core, needs_you
 
-OLDER = 'The last check is older than the code: python -m unittest'
-UNSURE = 'Cannot tell whether the last check still counts: python -m unittest'
+OLDER = 'The last recorded check is older than the code: python -m unittest'
+UNSURE = 'Cannot tell whether the last recorded check still counts: python -m unittest'
 
 
 class CheckAgeTests(Base):
@@ -145,7 +145,7 @@ class CheckAgeTests(Base):
 
     def test_a_failed_last_check_is_not_called_older(self):
         self.task('A-1', 'feature/a', kind='failed')
-        self.assertEqual(self.said('A-1'), 'The last check failed: python -m unittest')
+        self.assertEqual(self.said('A-1'), 'The last recorded check failed: python -m unittest')
 
     def test_a_task_without_a_check_or_a_repository_says_nothing(self):
         self.task('A-1', 'feature/a', check=False)
@@ -169,7 +169,7 @@ class CheckAgeTests(Base):
         self.task('A-1', 'feature/a', next_step='Finished.')
         report = needs_you.items(self.root)
         self.assertEqual((report['count'], report['items'], report['finished']), (0, [], [{'id': 'A-1', 'title': 'Title of A-1'}]))
-        self.assertEqual(needs_you.text(report), 'Nothing needs you.\nFinished and waiting for nothing: A-1 Title of A-1')
+        self.assertEqual(needs_you.text(report), 'No pending reviews, blockers or worker requests.\nFinished and waiting for nothing: A-1 Title of A-1')
 
     def test_finished_with_something_open_stays_listed(self):
         self.task('A-1', 'feature/a', next_step='Finished')
@@ -227,7 +227,7 @@ class CheckAgeTests(Base):
         self.assertIn("the task's branch has changed since", line)
         self.git('branch', '-qD', 'feature/a')
         line = core._check_freshness(self.root, 'A-1', self.evidence('A-1'), ignore_workspace=True)
-        self.assertIn("freshness unknown (the task's branch could not be compared)", line)
+        self.assertIn("cannot tell whether it still matches these files (the task's branch could not be compared)", line)
 
     def test_each_commit_is_read_once_for_a_list(self):
         from ws import check_age
@@ -251,7 +251,7 @@ class CheckAgeTests(Base):
         self.assertEqual(needs_you.text(needs_you.items(self.root)).count(UNSURE), 3)
         core.task_new(self.root, 'A-4', 'Title of A-4', repo=str(self.repo), branch='feature/a')
         core.checkpoint(self.root, 'A-4', 'review', 'Read it', notes={'Evidence': self.evidence('A-1')})
-        line = 'Cannot tell whether the last check still counts for 4 items: A-1, A-2, A-3, A-4'
+        line = 'Cannot tell whether the last recorded check still counts for 4 items: A-1, A-2, A-3, A-4'
         for said in (needs_you.text(needs_you.items(self.root)), core.recap(self.root)['markdown']):
             self.assertEqual(said.count('Cannot tell'), 1, said)
             self.assertIn(line, said)

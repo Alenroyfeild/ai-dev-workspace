@@ -6,7 +6,7 @@ import sys
 from unittest import mock
 
 from test_ws import Base
-from testutil import seeded_repo
+from testutil import run_ws, seeded_repo
 from ws import core, resume
 
 
@@ -80,8 +80,17 @@ class BriefCheckFreshTests(Base):
                 repo = self.root / label
                 seeded_repo(repo, 'main', {'example.txt': 'fixture'})
                 path.write_text(core.set_meta(record, {'repo': label}), encoding='utf-8')
-                with mock.patch.object(core.Path, 'cwd', return_value=repo):
-                    self.assertEqual(self.lines(), ["Last passing check's commit is not in this repo; not verified."])
+                with mock.patch.object(core.Path, 'cwd', return_value=repo):  # no commit is missing: there was none
+                    self.assertEqual(self.lines(), ['Last passing check (information only): python -m unittest; cannot tell whether it still matches these files (no commit was recorded with it); not verified now.'])
+
+    def test_a_check_before_the_first_commit_misses_no_commit(self):
+        repo = self.root / 'new'; repo.mkdir(); self.git(repo, 'init', '-q', '-b', 'main'); (repo / 'a.py').write_text('x = 1\n', encoding='utf-8')
+        core.task_new(self.root, 'N-1', 'New', branch='main', repo=str(repo)); core.claim(self.root, 'N-1', 'synthetic')
+        self.addCleanup(os.chdir, os.getcwd()); os.chdir(repo)
+        done = run_ws('--workspace-root', self.root, 'check', '--', sys.executable, '-c', 'pass'); self.assertEqual(done.returncode, 0, done.stderr)
+        self.git(repo, 'add', 'a.py'); self.git(repo, 'commit', '-q', '-m', 'first')
+        for said in (self.lines()[0], resume.build(self.root, 'N-1', notices=[])):
+            self.assertIn('(no commit was recorded with it)', said); self.assertNotIn('not in this repo', said)
 
     def test_no_evidence_line_prints_nothing(self):
         self.setup_task(evidence=False)
@@ -92,8 +101,8 @@ class BriefCheckFreshTests(Base):
         self.setup_task()
         for failure in (subprocess.TimeoutExpired('git', 2), OSError('no git')):
             with mock.patch.object(core, 'git_read', side_effect=failure):
-                self.assertIn('freshness unknown', self.lines()[0])
-                self.assertIn('freshness unknown', resume.build(self.root))
+                self.assertIn('cannot tell whether it still matches these files', self.lines()[0])
+                self.assertIn('cannot tell whether it still matches these files', resume.build(self.root))
 
     def test_resume_shows_line_and_a_full_page_never_drops_it(self):
         repo = self.setup_task()
@@ -157,9 +166,9 @@ class BriefCheckFreshTests(Base):
                                      cwd=repo, capture_output=True, text=True, timeout=120, env={**os.environ, 'WS_OFFLINE': '1'})
                 self.assertEqual(out.returncode, 0, out.stderr)
                 context = json.loads(out.stdout)['hookSpecificOutput']['additionalContext']
-                self.assertIn('Check passed (exit 0)', context)
+                self.assertIn('Last passing check (information only): python -m unittest at ', context)  # the detail line gives way to a decision
                 self.assertIn(self.RERUN, context)
-                self.assertLess(len(context.split()), core.BRIEF_TOTAL_WORDS)
+                self.assertLess(len(context.partition('\n\nPrivate task memory: ')[0].split()), core.BRIEF_TOTAL_WORDS)  # Codex gets fixed rules after it
 
     def test_long_handoff_keeps_every_line_without_a_label_once(self):
         repo = self.long_task()
@@ -180,7 +189,7 @@ class BriefCheckFreshTests(Base):
 
     def test_warning_wins_over_a_long_decision_when_the_budget_is_full(self):
         self.full_task('')
-        for name in ('one', 'two'): self.remember_words(70, name)
+        for name in ('one', 'two', 'three'): self.remember_words(70, name)
         text = core.brief(self.root, 'CF-1')
         self.assertIn('older items: ws task show CF-1 --item', text)  # the long form, and the way to the full decision
         self.assertIn(self.RERUN, text)
@@ -189,9 +198,9 @@ class BriefCheckFreshTests(Base):
     def test_short_form_keeps_the_warning_when_the_budget_is_full(self):
         self.full_task('Decision: ' + ' '.join(['detail'] * 70) + '.')
         text = core.brief(self.root, 'CF-1')
-        self.assertIn('Check passed (exit 0)', text)
+        self.assertIn('Last passing check (information only): python -m unittest at ', text)  # the detail line gives way to a decision
         self.assertIn(self.RERUN, text)
-        self.assertLessEqual(len(text.split()), core.BRIEF_WORDS + 5)  # plus the truncation line
+        self.assertLess(len(resume.brief_with_commands(self.root, text).split()), core.BRIEF_TOTAL_WORDS)
 
     # Found by Dot: the words kept for the warning pushed out what not to repeat, while the raw evidence text stayed.
     DEAD_END = 'Never retry the raw request after a timeout; it created a duplicate transaction.'
@@ -203,7 +212,7 @@ class BriefCheckFreshTests(Base):
         core.checkpoint(self.root, 'CF-1', 'in_progress', ' '.join(['Write'] * next_words),
                         notes={'Blockers': 'Wait for the fixture migration before testing.', 'Do not redo': dead_end})
         for rule in self.RULES[:rules]: core.lesson_add(self.root, rule, always=True)
-        for name in ('one', 'two'): self.remember_words(38, name)
+        for name in ('one', 'two'): self.remember_words(70, name)
         log = self.root / 'capture.jsonl'
         log.write_text('\n'.join(json.dumps(row) for row in (
             {'type': 'user', 'message': {'content': 'Correction: use the persisted outbox instead of direct retries; never repeat the duplicate write.'}},
@@ -215,7 +224,7 @@ class BriefCheckFreshTests(Base):
         for line in (self.RERUN, 'use the persisted outbox instead of direct retries', 'Next action: ' + ' '.join(['Write'] * next_words),
                      'Blockers: Wait for the fixture migration before testing.', core.PLAN_WARNING):
             self.assertIn(line, text)
-        self.assertLessEqual(len(text.split()), 196, text)  # 194 and the two-word information-only label
+        self.assertLess(len(resume.brief_with_commands(self.root, text).split()), core.BRIEF_TOTAL_WORDS, text)
         return text
 
     def test_full_long_form_keeps_what_not_to_repeat_and_the_rules_whole(self):
@@ -230,4 +239,4 @@ class BriefCheckFreshTests(Base):
                 self.tearDown(); self.setUp()
                 text = self.pressed_task(next_words, dead_end=dead_end)
                 line = next((l for l in text.splitlines() if l.startswith('Do not redo:')), '')
-                self.assertIn(line, ('Do not redo: ' + dead_end, 'Do not redo: ' + core.DEAD_ENDS_SAVED), text)
+                self.assertIn(line, ('Do not redo: ' + dead_end, 'Do not redo: ' + core.DEAD_ENDS_SAVED.format('CF-1')), text)

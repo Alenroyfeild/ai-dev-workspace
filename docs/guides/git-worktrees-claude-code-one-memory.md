@@ -1,4 +1,4 @@
-# Git worktrees with Claude Code: one memory for all of them
+# Claude Code with Git worktrees: how to share memory between them
 
 Claude Code's own auto memory is already shared by all worktrees of a repository ([Claude memory docs](https://code.claude.com/docs/en/memory)).
 If you also want the decisions and next step you save, per branch, in Markdown you own and readable by Codex,

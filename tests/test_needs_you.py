@@ -20,7 +20,7 @@ class NeedsYouTests(Base):
     def test_empty_workspace_needs_nothing(self):
         report = needs_you.items(self.root)
         self.assertEqual(report, {'count': 0, 'items': []})
-        self.assertEqual(needs_you.text(report), 'Nothing needs you.')
+        self.assertEqual(needs_you.text(report), 'No pending reviews, blockers or worker requests.')
 
     def test_lists_review_and_blocked_tasks_with_the_command_to_act(self):
         core.task_new(self.root, 'T-2', 'Wait on key')

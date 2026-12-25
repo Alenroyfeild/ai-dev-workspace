@@ -1,7 +1,7 @@
 {
   "name": "ai-dev-workspace",
   "description": "Recover Git task decisions, next steps, and dead ends from local Markdown. Cursor adapter Preview; fixture-tested only. Requires the ws CLI and ws start.",
-  "version": "0.4.2",
+  "version": "0.5.0",
   "logo": "./assets/mark-square.svg",
   "author": {
     "name": "Alenroyfeild"

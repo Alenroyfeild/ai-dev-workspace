@@ -1,1 +1,0 @@
-Fixed: `ws start` run with `uvx` or `pipx run` wrote hooks that pointed into their cache and were dead once it was cleared; `ws init`, `ws connect`, `ws setup --apply`, `ws upgrade` and `ws pack add` did the same with the assistants' settings or rules. They now stop before they write and name the install command. `ws demo` and looking (`--dry-run`) work as before.

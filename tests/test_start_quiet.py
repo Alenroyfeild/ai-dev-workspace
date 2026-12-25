@@ -1,6 +1,9 @@
+import os
+import re
 import unittest
 from unittest import mock
 import test_start
+from ws import core, repo as repo_module
 
 
 class StartQuietTests(unittest.TestCase):
@@ -14,8 +17,8 @@ class StartQuietTests(unittest.TestCase):
         self.assertNotIn('@@', err)
         self.assertNotIn('+++', err)
         self.assertRegex(err, r'\.claude/rules/ai-dev-workspace\.md: \+\d+ -0')
-        self.assertIn('ws start --dry-run', err)
-        self.assertIn('ws start --diff', err)
+        self.assertIn(repo_module.setup_command(['ws', 'start', '--dry-run']), err)
+        self.assertIn(repo_module.setup_command(['ws', 'start', '--diff']), err)
         self.assertLess(len(err), 3000)
 
     def test_the_preview_names_the_assistants_that_were_chosen(self):
@@ -35,7 +38,7 @@ class StartQuietTests(unittest.TestCase):
                 self.assertEqual('@@' in err, expect_diff)
                 if not expect_diff:
                     self.assertRegex(err, r'\.claude/rules/ai-dev-workspace\.md: \+\d+ -0')
-                    self.assertIn('ws start --diff', err)
+                    self.assertIn(repo_module.setup_command(['ws', 'start', '--diff', '--no-import']), err)
                 ask.assert_called_once()
                 self.assertIn('Apply this setup? [y/N]', err)
                 self.assertFalse((self.repo / '.ws-start.json').exists())
@@ -67,11 +70,41 @@ class StartQuietTests(unittest.TestCase):
         code, _, err = self.start('--dry-run')
         self.assertEqual(code, 0, err)
         self.assertNotIn('@@', err)
-        self.assertIn('ws start --dry-run --diff (no writes)', err)
+        self.assertIn(repo_module.setup_command(['ws', 'start', '--dry-run', '--diff']) + ' (no writes)', err)
         code, _, err = self.start('--dry-run', '--diff')
         self.assertEqual(code, 0, err)
         self.assertIn('@@', err)
         self.assertNotIn('Changed lines:', err)
+
+    def test_every_hint_keeps_the_options_of_this_run(self):
+        """Copied as printed, the short hint showed the plan of another setup: all assistants, and the default folder."""
+        folder = self.home / 'my memory'
+        chosen = ['--assistants', 'claude', '--workspace', str(folder), '--no-import']
+        def command(*flags):  # `start` gives the preview with forward slashes on every system
+            return repo_module.setup_command(['ws', 'start', *flags, '--assistants', 'claude', '--workspace', str(folder.resolve()), '--no-import']).replace(os.sep, '/')
+        def check(text):
+            self.assertIn(f"Changed lines: {command('--diff')} (asks before applying), or {command('--dry-run', '--diff')} (no writes).", text)
+        code, _, plan = self.start('--dry-run', *chosen)
+        self.assertEqual(code, 0, plan)
+        check(plan)
+        self.assertRegex(plan, r'plus \d+ private workspace files \(' + re.escape(command('--dry-run', '--diff')) + r' lists them\)')
+        code, _, full = self.start('--dry-run', '--diff', *chosen)
+        self.assertEqual(code, 0, full)
+        self.assertIn(f'private workspace {folder.resolve().as_posix()}', full)
+        self.assertEqual(self.start('--yes', *chosen)[0], 0)
+        self.age_setup('.claude/rules/ai-dev-workspace.md', b'Old generated instructions.\n')
+        code, _, refresh = self.start('--dry-run', *chosen)
+        self.assertEqual(code, 0, refresh)
+        self.assertIn('Refresh repo setup', refresh)
+        check(refresh)
+
+    def test_the_words_of_the_hint_and_its_form_for_powershell(self):
+        """The other tests compare with the function that quotes for the system they run on."""
+        with mock.patch.object(core, 'WINDOWS', True):
+            self.assertEqual(repo_module._diff_hint(None, None, None, False), 'Changed lines: ws start --diff (asks before applying), or ws start --dry-run --diff (no writes).')
+            chosen = "--assistants 'claude,codex' --workspace 'C:\\my memory' --no-import"
+            self.assertEqual(repo_module._diff_hint(['claude', 'codex'], 'C:\\my memory', None, True),
+                             f'Changed lines: ws start --diff {chosen} (asks before applying), or ws start --dry-run --diff {chosen} (no writes).')
 
 
 if __name__ == '__main__':

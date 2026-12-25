@@ -202,7 +202,7 @@ class ResumeTests(Base):
         text = resume.build(empty, notices=[{'message': 'Synthetic notice.'}])
         self.assertIn('No task selected', text)
         self.assertIn('ws remember or ws checkpoint', text)
-        self.assertNotIn('claim the intended task', text)
+        self.assertNotIn('select one with ws claim', text)
         mcp = resume.build(empty, notices=[], mcp=True)
         self.assertNotIn('claim_task', mcp)
         self.assertIn('Save a decision with remember', mcp)
@@ -212,10 +212,10 @@ class ResumeTests(Base):
             resume.build(empty, 'MISSING')
         from unittest import mock
         with mock.patch.object(core, '_default_branch_open', return_value=[{'id': 'loose'}]):  # open work on the default branch
-            self.assertIn('Run ws task list and claim the intended task.', resume.build(empty, notices=[]))
+            self.assertIn('See your tasks with ws task list, then select one with ws claim <ID>.', resume.build(empty, notices=[]))
         (empty / 'workspace.json').write_text(json.dumps({**core.config(empty), 'capture': False}), encoding='utf-8')
         off = resume.build(empty, notices=[]), resume.build(empty, notices=[], mcp=True)
-        self.assertIn('Run ws task list and claim the intended task.', off[0])
+        self.assertIn('See your tasks with ws task list, then select one with ws claim <ID>.', off[0])
         self.assertIn('Use find_task, then pass its ID to remember or checkpoint.', off[1])
         self.assertNotIn('first save', ''.join(off))
 
@@ -523,6 +523,6 @@ class NoTaskSaveWordingTests(unittest.TestCase):
         self.prepare()
         for name in ('first-one', 'first-two'): core.task_new(self.root, name, name, branch='second-task', repo=str(self.repo))
         cli_text, mcp_text = self.both()
-        self.assertIn('Run ws task list and claim the intended task.', cli_text)
+        self.assertIn('See your tasks with ws task list, then select one with ws claim <ID>.', cli_text)
         self.assertIn('Use find_task, then pass its ID to remember or checkpoint.', mcp_text)
         for text in (cli_text, mcp_text): self.assertNotIn('first save', text)

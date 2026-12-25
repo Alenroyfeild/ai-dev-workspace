@@ -4,6 +4,7 @@ import base64
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -99,8 +100,10 @@ class StartTests(unittest.TestCase):
     def test_default_preview_matches_explicit_detected_clients(self):
         default = self.start('--dry-run')
         explicit = self.start('--dry-run', '--assistants', 'claude,codex')
-        def plan(result): return result[0], result[1], [line for line in result[2].splitlines() if not line.startswith('Assistant files: ')]
-        self.assertEqual(plan(default), plan(explicit))  # all but the line that says how the assistants were chosen
+        chosen = repo_module.setup_command(['ws', 'start', '--assistants', 'claude,codex'])[len(repo_module.setup_command(['ws', 'start'])):]
+        def plan(result): return result[0], result[1], [line.replace(chosen, '') for line in result[2].splitlines() if not line.startswith('Assistant files: ')]
+        self.assertEqual(plan(default), plan(explicit))  # all but how the assistants were chosen: its own line, and the option in the printed commands
+        self.assertIn(repo_module.setup_command(['ws', 'start', '--dry-run', '--diff', '--assistants', 'claude,codex']), explicit[2])
         self.start_ok('--yes')
         state = json.loads((self.repo / '.ws-start.json').read_text())
         files = {name: (self.repo / name).read_bytes() for name in state['files']}
@@ -222,7 +225,7 @@ class StartTests(unittest.TestCase):
         code, _, plan = self.start('--dry-run', '--no-import')
         self.assertEqual(code, 0, plan)
         self.assertIn('.claude/settings.local.json: +', plan)  # one summary line for each file
-        self.assertIn('ws start --dry-run --diff', plan)  # how to see the lines without setting anything up
+        self.assertIn(repo_module.setup_command(['ws', 'start', '--dry-run', '--diff', '--no-import']), plan)  # how to see the lines without setting anything up
         self.assertNotRegex(plan, r'(?m)^(@@ |\+\+\+ |\+\s*")')
         code, _, full = self.start('--dry-run', '--diff', '--no-import')
         self.assertEqual(code, 0, full)
@@ -238,7 +241,7 @@ class StartTests(unittest.TestCase):
         self.assertEqual(code, 0)
         for text in (plan, preview):
             self.assertNotIn('Task.md', text)
-            self.assertRegex(text, r'plus \d+ private workspace files \(ws start --dry-run --diff lists them\)')
+            self.assertRegex(text, r'plus \d+ private workspace files \(' + re.escape(repo_module.setup_command(['ws', 'start', '--dry-run', '--diff'])) + r' lists them\)')
             self.assertIn(f'Preview: files in {self.repo.resolve().as_posix()} ', text)  # a wrong folder must be seen before the answer
             for name in ('.ws-start.json', '.mcp.json', '.claude/settings.local.json'):
                 self.assertEqual(sum(name in row for row in text.splitlines()), 1, name)
@@ -703,7 +706,7 @@ class StartTests(unittest.TestCase):
         first = self.start('--yes')[1]; again = self.start('--yes')[1]
         task = core.task_list(core.find_root())[0]['id']
         recover = f'; if a new session does not mention task {task}, run ws brief here and paste only the lines the assistant needs.'
-        codex = 'trust the folder, type /hooks once, approve the entries, then open a new session'  # two new people opened Codex and nothing had loaded
+        codex = 'trust the folder, type /hooks once, look at the entries and approve only the ones that start ws, then open a new session'  # two new people opened Codex and nothing had loaded
         line = f'Open this repo in Claude as usual and trust local hooks/MCP when asked. In Codex, {codex}{recover}'
         self.assertEqual(task, 'feature-synthetic')
         for output in (first, again):
@@ -760,7 +763,7 @@ class StartTests(unittest.TestCase):
         subprocess.run(['git', 'checkout', '-q', '--detach'], check=True)
         self.assertEqual(self.start('--yes')[0], 2); self.assertFalse((self.repo / '.ws-start.json').exists())
         subprocess.run(['git', 'checkout', '-q', 'feature/synthetic'], check=True)
-        (self.repo / '.mcp.json').write_text('{}'); subprocess.run(['git', 'add', '.mcp.json'], check=True)
+        (self.repo / '.claude').mkdir(); (self.repo / '.claude/settings.local.json').write_text('{}'); subprocess.run(['git', 'add', '-f', '.claude/settings.local.json'], check=True)
         self.assertEqual(self.start('--yes')[0], 2); self.assertFalse((self.repo / '.ws-start.json').exists())
         self.assertFalse((self.home / '.ai-dev-workspace').exists())
         workspace = self.home / '.ai-dev-workspace/repo'; core.init(workspace, 'other', clients=[])

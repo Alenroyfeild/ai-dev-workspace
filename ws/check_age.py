@@ -1,4 +1,4 @@
-"""Whether the newest saved `ws check` of a task still counts, for `ws needs-you` and `ws recap`. Reads only, runs no saved command."""
+"""Whether the newest recorded `ws check` of a task still counts, for `ws needs-you` and `ws recap`. Reads only, runs no saved command."""
 import hashlib
 import os
 import subprocess
@@ -7,11 +7,12 @@ from pathlib import Path
 
 from . import core
 
+PASS_WORDS = {False: 'the last pass still matches the files', True: 'the last pass is older than the code', None: 'cannot tell whether the last pass still matches the files'}
 SECONDS = 8  # for all tasks of one list together; after that the answer is "cannot tell"
 COMMITS = 30  # after the check, searched for the tested files
 MEGABYTES = 64  # of committed files read for one list
 KINDS = {b'100644': b'F', b'100664': b'F', b'100755': b'X', b'120000': b'L'}
-UNSURE = 'Cannot tell whether the last check still counts'
+UNSURE = 'Cannot tell whether the last recorded check still counts'
 
 
 def fold(tasks):
@@ -28,7 +29,8 @@ class CheckAge:
     def __init__(self, root):
         self.root, self.deadline, self.left, self.blobs, self.seen = root, time.monotonic() + SECONDS, MEGABYTES << 20, {}, {}
 
-    def __call__(self, task_id, evidence, branch='', done=False):
+    def __call__(self, task_id, evidence, branch='', done=False, known=None):
+        """`known`: (Evidence line, whether its files are the ones now) when the caller has just compared them."""
         lines = [l.strip() for l in evidence.splitlines()]
         newest = next((l for l in reversed(lines) if l.startswith(('- Check passed', '- Check failed'))), '')
         if newest and not core._CHECK_EVIDENCE_RE.match(newest): return UNSURE  # cut off or damaged
@@ -36,10 +38,15 @@ class CheckAge:
         if not records: return ''
         last, repo = records[-1], core._task_repo(self.root, task_id)
         label = core._clean_command(last['cmd'])
-        if last['kind'] == 'failed': return f'The last check failed: {label}'
-        try: older = self._older(repo, last, branch, done) if repo else None
-        except (core.WsError, OSError, ValueError, subprocess.SubprocessError): older = None
-        if older: return f'The last check is older than the code: {label}'
+        def is_older(record):
+            if known and known[0] == record.string: return not known[1]
+            try: return self._older(repo, record, branch, done) if repo else None
+            except (core.WsError, OSError, ValueError, subprocess.SubprocessError): return None
+        if last['kind'] == 'failed':  # the newest run comes first; whether the last pass still counts is a question of its own
+            passed = next((m for m in reversed(records) if m['kind'] == 'passed'), None)
+            return f'The last recorded check failed: {label}' + (f'; {PASS_WORDS[is_older(passed)]}: {core._clean_command(passed["cmd"])}' if passed else '')
+        older = is_older(last)
+        if older: return f'The last recorded check is older than the code: {label}'
         # Finished work is often merged and its branch deleted: nothing left to compare is no news then.
         return '' if done or older is False else f'{UNSURE}: {label}'
 

@@ -47,16 +47,16 @@ claude:  Picking up task APP-123 (fix login crash). Next action from the saved r
 
 The decision was captured from the conversation and the session-start brief brought it back.
 
-## Quick start (2 minutes)
+## Quick start
 
-Use the single [README demo and tutorial route](../README.md#quick-start) to try the published package first, then save and recover a decision in a disposable repo. Advanced installs and client-specific setup are in [SETUP.md](SETUP.md).
+The [README](../README.md#quick-start) sets `ws` up in your own repository and saves a decision and the next step; it also has an offline demo for a first look. The [tutorial](TUTORIAL.md) does the same in a disposable repo. Advanced installs and client-specific setup are in [SETUP.md](SETUP.md).
 
 ## What you get
 
 **Memory that follows the work**
 - One Markdown record per task: objective, evidence, blockers, next action, handoff. Hooks are configured to capture conversation decisions and inject a short brief (under 280 words) at session start. Historical Claude and Codex sessions exercised some hooks; Cursor, Gemini CLI and VS Code Copilot are fixture-tested (CI). See Client compatibility for limits.
 - **Stale-memory check**: the brief watches files named in the next action, the saved Handoff and the latest captured block. A path may be repository-relative, workspace-relative, or a basename no other current file has. It reports up to five changed files and three deleted or renamed files since the checkpoint, or a rollback past it. For a changed file it says "Re-read <file> before acting; if it contradicts this handoff, stop and ask"; for a deleted or renamed one, "Check what replaced <file> before acting; …"; when both happen, it says both. It quotes the saved line that names it (never a line marked private) and adds changed JSON field names or line counts (never file values). Uncommitted edits alone stay silent while HEAD has not moved.
-- **Dead ends**: tried-and-failed approaches from the task's Do not redo and Failures sections appear in the brief as `Do not redo:`, so a new session does not retry them.
+- **Dead ends**: tried-and-failed approaches from the task's Do not redo and Failures sections (not the failed runs `ws check` noted there) appear in the brief as `Do not redo:`, so a new session does not retry them.
 - **Lessons** ("what happened → rule"), ranked by the files you are changing, so a mistake made once is not repeated.
 - Search vault notes, lessons and past Claude, Codex, Cursor and Gemini sessions (`ws sessions search`).
 
@@ -66,12 +66,12 @@ Use the single [README demo and tutorial route](../README.md#quick-start) to try
 - Route roles to the models you prefer (`routing.json`), delegate read-only work to a second assistant (`ws delegate`), and see what your tools cost in context (`ws tools --cost`).
 
 **Task flow**
-- Claims so two sessions do not edit the same task; a session that changed files without updating its task is asked once to checkpoint.
+- Claims so two sessions do not edit the same task; a session that changed files without updating its task is asked to checkpoint.
 - `ws next` shows work that is not blocked; `ws task depend` and `ws task import` (Spec Kit `tasks.md`, Task Master `tasks.json`).
 - `ws pr-notes` prints a task's decisions, reasons, tried-and-rejected approaches and checks as a PR description; `ws recap` lists the week's tasks and decisions.
 
 **Try and check**
-- `ws demo` saves a sample decision in a disposable workspace and reads it back in a fresh process, offline, without starting an assistant.
+- `ws demo` saves a sample decision in a disposable workspace and reads it back in a fresh process, offline, without starting an assistant. It ends with a test that passed before the code changed, and what a new session is told then.
 - `ws audit` scores a repo's AI setup (instructions and their size, broken file references, memory, hooks, MCP server count, stale tasks) and lists up to 3 fixes. Read-only and offline.
 
 **Trust**
@@ -119,7 +119,7 @@ Memory storage makes no background model calls. Task memory is plain Markdown yo
 
 Commands beyond the [core commands](COMMANDS.md#core) are [Experimental](EXPERIMENTAL.md) and may change or be removed.
 
-Updating? `ws update` updates the ws software (a package install prints the `pipx upgrade` command instead). Then `ws upgrade --dry-run` previews managed private-workspace updates and `ws upgrade --yes` applies them. Then run `ws start` in each repo to refresh its wiring. Running assistant sessions and MCP servers keep the old code until you start a new session or reload MCP connections.
+Updating? `ws update` updates the ws software (a package install prints the `pipx upgrade` command instead). Then, in each repo, `ws upgrade --dry-run` previews the updates of its private workspace, `ws upgrade --yes` applies them, and `ws start` refreshes the wiring. Running assistant sessions and MCP servers keep the old code until you start a new session or reload MCP connections.
 
 | Feature | Release status | What it does | Docs link |
 |---|---|---|---|

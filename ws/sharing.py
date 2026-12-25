@@ -57,7 +57,7 @@ def _runbook(text, meta):
     decisions = '\n'.join(line for line in handoff
                           if re.match(r'\s*(?:[-*]\s*)?(?:Decision|Reason):', line, re.I))
     fields = [('Steps', core.section(text, 'Steps') or '\n'.join(filter(None, (core.section(text, 'Evidence'), core.section(text, 'Checks'))))),
-              ('Dead ends', '\n'.join(filter(None, (core.section(text, 'Failures'), core.section(text, 'Do not redo'))))),
+              ('Dead ends', '\n'.join(filter(None, (core.rejected_only(core.section(text, 'Failures')), core.section(text, 'Do not redo'))))),
               ('Decisions and reasons', decisions), ('Outcome', core.section(text, 'Outcome') or '\n'.join(line for line in handoff if re.match(r'\s*Outcome:', line, re.I)))]
     return ('# Runbook\nSaved task text only; missing details are not inferred. Command examples are inert.\n\n' +
             '\n\n'.join('## ' + name + '\n' + (body or 'Not recorded; verify the source task.') for name, body in fields))

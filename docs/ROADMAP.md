@@ -3,6 +3,26 @@
 The pre-1.0 tool is usable for personal session memory and consent-based team sharing.
 Compatibility claims stay limited to tested behavior; see the [client table](CLIENT-VERIFICATION.md).
 
+## 0.5.0 (released)
+
+See [the 0.5.0 changelog](../CHANGELOG.md#050-2026-12-26) for the full release and its limits.
+
+- [x] The README has a text to paste into Claude Code, which then sets `ws` up and asks before it writes.
+- [x] The line at session start goes by the newest `ws check`, as the brief and `ws resume` do, and after a failure all three say whether the last pass still matches your files; `ws recap`, and `ws needs-you` for the tasks it lists, name a check that failed or is older than the code.
+- [x] A failed test is history, not a rejected approach: it no longer stands under `Do not redo`.
+- [x] `ws check` keeps a next step that you saved in another terminal while it ran, and names the step that a save replaces (`replaced_next`).
+- [x] The line at session start in Claude Code and Codex now also says whether the last check still counts, and `Memory NOT loaded:` when saved notes could not be read.
+- [x] When the tested code changes, the brief names your last `ws check` command as the first step.
+- [x] `ws start` shows a shorter plan before its question; `--diff` adds the changed lines.
+- [x] When the notes in a folder may be from another project (they name commits and none of them is in this repository), `ws start` stops, leaves them as they are and prints how to go on.
+- [x] A check that failed stays named until the same command, or one that covers it, passes; `ws check` records a result also when no next step is saved.
+- [x] A separate Git repository inside a connected project no longer shows or changes the notes of the outer one.
+- [x] After you rename or move a project, `ws start` in its new place connects its notes again.
+- [x] The hooks and the tool server keep working when pipx or `uv tool` rebuilds the environment of `ws` with another Python version. Run `ws start` once in each project after the update; Codex then asks you to approve the changed hooks.
+- [x] A newest decision of up to 60 words (500 characters) stands whole in the brief; `ws remember`, `ws checkpoint` and `ws check --next` say when what you saved does not fit whole.
+- [x] When the notes are older than 14 days, the start line, `ws brief` and `ws resume` say how old they are.
+- [x] `uvx ai-dev-workspace demo` and `pipx run ai-dev-workspace demo` run the offline demo.
+
 ## 0.4.2 (released)
 
 See [the 0.4.2 changelog](../CHANGELOG.md#042-2026-12-23) for the full release and its limits.

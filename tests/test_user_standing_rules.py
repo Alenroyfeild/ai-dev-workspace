@@ -6,7 +6,7 @@ from unittest import mock
 from mcp import server
 from test_ws import Base
 from testutil import needs_symlinks, run_ws
-from ws import core, user_standing
+from ws import core, resume, user_standing
 
 
 class UserStandingTests(Base):
@@ -319,4 +319,4 @@ class UserStandingTests(Base):
         self.assertNotIn('Standing rule: ' + ' '.join(['repo'] * 20), brief)
         fields = user_standing.brief_fields(core.standing_rules(workspace))
         self.assertLessEqual(sum(len(value.split()) for _, value, _ in fields), core.STANDING_TOTAL_WORDS)
-        self.assertLess(len(brief.split()), 200)
+        self.assertLess(len(resume.brief_with_commands(workspace, brief).split()), core.BRIEF_TOTAL_WORDS)

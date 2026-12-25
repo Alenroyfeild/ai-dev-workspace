@@ -4,6 +4,7 @@ import json
 import os
 import shlex
 import subprocess
+import sys
 import tempfile
 import unittest
 import unittest.mock
@@ -13,10 +14,12 @@ from testutil import isolate_home, rmtree_owned, run_ws
 from ws import core, handover, plugin_runtime, start_line
 
 LOST = 'Memory NOT loaded: '
+HOOK_FILES = {'claude': '.claude/settings.local.json', 'codex': '.codex/hooks.json'}
 
 
 class StartLineTests(unittest.TestCase):
     """The line a user reads at session start: the last check, and saved notes that were not loaded."""
+    ASSISTANTS = 'claude'
 
     def setUp(self):
         self.base = Path(tempfile.mkdtemp()).resolve()
@@ -35,7 +38,7 @@ class StartLineTests(unittest.TestCase):
         self.git(repo, 'config', 'core.autocrlf', 'false')
         (repo / 'a.py').write_bytes(b'a = 1\n')
         self.git(repo, 'add', 'a.py'); self.git(repo, 'commit', '-qm', 'one')
-        self.ws(repo, 'start', '--yes', '--assistants', 'claude')
+        self.ws(repo, 'start', '--yes', '--assistants', self.ASSISTANTS)
         return repo
 
     def ws(self, repo, *args, code=0, **more):
@@ -74,11 +77,11 @@ class StartLineTests(unittest.TestCase):
         self.saved()
         self.ws(self.repo, 'check', '--', 'git', '--version')
         for client in ('claude', 'codex'):
-            self.assertEqual(self.start(client=client)[0], 'Remembered: 3 decisions · last check still counts · next: go on with the form')
+            self.assertEqual(self.start(client=client)[0], 'Remembered: 3 decisions · last recorded check still counts · next: go on with the form')
         (self.repo / 'a.py').write_bytes(b'a = 2\n')
-        self.assertEqual(self.start()[0], 'Remembered: 3 decisions · last check older than the code · next: go on with the form')
+        self.assertEqual(self.start()[0], 'Remembered: 3 decisions · last recorded check older than the code · next: go on with the form')
         self.ws(self.repo, 'check', '--', 'git', 'no-such-command', code=1)
-        self.assertEqual(self.start()[0], 'Remembered: 3 decisions · last check failed · next: go on with the form')
+        self.assertEqual(self.start()[0], 'Remembered: 3 decisions · last recorded check failed, the last pass is older than the code · next: go on with the form')
 
     def test_the_line_and_the_brief_judge_once_and_alike(self):
         root = self.root(); self.saved(); os.chdir(self.repo)
@@ -105,10 +108,10 @@ class StartLineTests(unittest.TestCase):
                            ('No saved memory yet for feat · next: x', 'No saved memory yet for feat · next: x')):
             self.assertEqual(start_line.with_check(root, 'feat', line), want)  # no check yet: unchanged
         self.ws(self.repo, 'check', '--', 'git', '--version')
-        for line, want in (('Remembered: saved context', 'Remembered: saved context · last check still counts'),
-                           ('Remembered: next: go', 'Remembered: last check still counts · next: go'),
-                           ('Remembered: 1 decision', 'Remembered: 1 decision · last check still counts'),
-                           ('', ''), ('No saved memory yet for feat · next: x', 'No saved memory yet for feat · next: x')):
+        for line, want in (('Remembered: saved context', 'Remembered: saved context · last recorded check still counts'),
+                           ('Remembered: next: go', 'Remembered: last recorded check still counts · next: go'),
+                           ('Remembered: 1 decision', 'Remembered: 1 decision · last recorded check still counts'),
+                           ('', ''), ('No saved memory yet for feat · next: x', 'No decision or next step saved yet for feat · last recorded check still counts · next: x')):
             self.assertEqual(start_line.with_check(root, 'feat', line), want)
         self.assertTrue(record.is_file())
 
@@ -130,6 +133,19 @@ class StartLineTests(unittest.TestCase):
     def test_a_deleted_record_is_said(self): self.damaged(lambda p: p.unlink(), 'is gone')
     def test_zero_bytes_are_said(self): self.damaged(lambda p: p.write_bytes(bytes(900)), 'zero bytes')
     def test_a_lost_header_is_said(self): self.damaged(lambda p: p.write_bytes(p.read_bytes().replace(b'---', b'', 1)), 'lost its header')
+    def test_git_conflict_marks_are_said(self):
+        self.damaged(lambda p: p.write_bytes(p.read_bytes().replace(b'## Handoff', b'<<<<<<< ours\n## Handoff\n=======\n>>>>>>> theirs', 1)), 'unresolved git conflict markers')
+    def test_conflict_marks_are_named_by_every_command_and_nothing_is_saved(self):
+        record = self.saved(); good = record.read_bytes()
+        record.write_bytes(good.replace(b'## Handoff', b'<<<<<<< ours\n## Handoff\n=======\n>>>>>>> theirs', 1)); marked, before = record.read_bytes(), self.tasks()
+        for args in (('brief',), ('remember', 'x'), ('checkpoint', '--status', 'in_progress', '--next', 'x'), ('check', '--next', 'x', '--', 'git', '--version')):
+            with self.subTest(args[0]):
+                r = subprocess.run([sys.executable, str(core.KIT / 'bin/ws'), *args], cwd=self.repo, capture_output=True, encoding='utf-8')
+                self.assertEqual(r.returncode, 0 if args[0] == 'brief' else 2, r.stdout + r.stderr)
+                self.assertIn(f'feat has unresolved git conflict markers: open {start_line.shown(record)}, keep one side', r.stdout + r.stderr)  # the whole way: nobody knows `vault`
+        self.assertEqual((record.read_bytes(), self.tasks()), (marked, before))
+        record.write_bytes(good); self.assertTrue(self.start()[0].startswith('Remembered: 3 decisions'))
+
     def test_a_header_cut_in_the_middle_is_said(self): self.damaged(lambda p: p.write_bytes(p.read_bytes()[:40]), 'lost its header')
 
     @unittest.skipIf(os.name == 'nt' or hasattr(os, 'geteuid') and os.geteuid() == 0, 'permissions are not enforced here')
@@ -290,6 +306,30 @@ class ExactCommandTests(unittest.TestCase):
                 self.assertEqual(command in said, exact, said)
                 self.assertIn('then `ws start` there.', said)
                 if not exact: self.assertIn('`git worktree repair` followed by the path of this worktree in quotes', said)
+
+
+
+@unittest.skipIf(os.name == 'nt', 'the written command is run in a POSIX shell')
+class WrittenHookTests(StartLineTests):
+    """Every case above once more, with the hook command exactly as `ws start` wrote it.
+
+    That command names the private folder (`--workspace-root`), so the program takes another way than `ws brief --hook` alone."""
+    ASSISTANTS = 'claude,codex'
+
+    def start(self, repo=None, client='claude'):
+        if client not in HOOK_FILES: return super().start(repo, client)
+        repo = repo or self.repo
+        name = HOOK_FILES[client]
+        source = repo if (repo / name).is_file() else self.repo  # a second folder of the same workspace has no hooks of its own
+        hooks = json.loads((source / name).read_text(encoding='utf-8'))['hooks']['SessionStart']
+        commands = [h['command'] for group in hooks for h in group['hooks'] if ' brief ' in h['command']]
+        self.assertEqual(len(commands), 1, commands)
+        self.assertIn('--workspace-root', commands[0])
+        payload = {'hook_event_name': 'SessionStart', 'cwd': str(repo), 'session_id': 's1', 'source': 'startup'}
+        run = subprocess.run(commands[0], shell=True, cwd=repo, input=json.dumps(payload), capture_output=True, text=True, encoding='utf-8', timeout=60)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        reply = json.loads(run.stdout)
+        return reply.get('systemMessage', ''), reply.get('hookSpecificOutput', {}).get('additionalContext', '')
 
 
 if __name__ == '__main__':

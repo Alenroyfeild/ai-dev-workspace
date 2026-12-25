@@ -238,8 +238,8 @@ class TaskProofTests(unittest.TestCase):
         self.git(self.tmp, 'clone', '-q', str(other), str(nested))
         for folder in (self.a, nested, plain, self.mem):
             self.check(folder, True)
-        self.git(nested, 'switch', '-q', '--detach')  # as a submodule is
-        self.assertIn(TEXT, self.ok(self.ws(nested, 'brief')))
+        self.git(nested, 'switch', '-q', '--detach')  # as a submodule is: a repository of its own, so no task is picked there
+        said = self.ok(self.ws(nested, 'brief')); self.assertNotIn(TEXT, said); self.assertIn('of its own inside', said)
         self.git(self.a, 'switch', '-q', 'main')
         self.git(self.a, 'worktree', 'add', '-q', str(self.tmp / 'wt'), 'fix')
         self.check(self.tmp / 'wt', True)

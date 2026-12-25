@@ -61,6 +61,156 @@ class SharedMemory(unittest.TestCase):
         self.assertTrue(repo_line(self.repo).endswith('side wt'), repo_line(self.repo))  # not used from here: the saved folder stays
         self.assertEqual(core.task_path(self.root, task).read_bytes(), record)
 
+    def alone(self, *names):
+        """Worktrees that were each set up by themselves in one workspace, then moved with git; (old, new) paths."""
+        base = Path(self.tmp.name).resolve(); pairs = []; root = None
+        for name in names:
+            side = self.worktree(base / f'{name} old', name)
+            self.ok(side, 'start', '--yes', '--no-import', *(['--workspace', str(root)] if root else []))
+            root = Path(json.loads((side / '.ws-start.json').read_text(encoding='utf-8'))['workspace'])
+            pairs.append((side, base / f'{name} new'))
+        self.root = root
+        return pairs
+
+    def move(self, old, new):
+        git(self.repo, 'worktree', 'move', str(old), str(new))
+
+    def without_place(self, side):
+        """The setup record as 0.4.2 and older wrote it: it does not name its own folder."""
+        link = side / '.ws-start.json'; record = json.loads(link.read_text(encoding='utf-8'))
+        self.assertEqual(record.pop('repo'), str(side))
+        link.write_text(json.dumps(record, indent=2) + '\n', encoding='utf-8')
+
+    def test_start_connects_a_moved_worktree_that_was_set_up_by_itself(self):
+        (old, new), = self.alone('pay')
+        self.ok(old, 'remember', 'Totals are integer cents')
+        self.move(old, new)
+        self.assertNotEqual(self.ws_proc(new, 'brief')[0], 0)
+        self.ok(new, 'start', '--yes', '--no-import')
+        self.assertIn('Totals are integer cents', self.ok(new, 'brief'))
+        self.assertEqual(core.config(self.root)['repos'], [str(new)])
+        self.assertEqual([core.parse_meta(self.text(t['id']))['repo'] for t in self.task('pay')], [str(new)])
+        self.assertEqual(git(new, 'status', '--short').strip(), '')
+
+    def test_two_moved_worktrees_each_find_their_own_task(self):
+        pay, tax = self.alone('pay', 'tax')
+        for old, _ in (pay, tax): self.ok(old, 'remember', f'Decision of {old.name}')
+        for first in ('tax', 'pay'):
+            for old, new in (pay, tax): self.move(old, new)
+            for old, new in (tax, pay) if first == 'tax' else (pay, tax):
+                self.ok(new, 'start', '--yes', '--no-import')
+                text = self.ok(new, 'brief')
+                self.assertEqual([f'Decision of {name} old' in text for name in ('pay', 'tax')], [name in old.name + new.name for name in ('pay', 'tax')], text)
+            self.assertEqual(sorted(core.config(self.root)['repos']), sorted([str(pay[1]), str(tax[1])]))
+            pay, tax = pay[::-1], tax[::-1]  # and back again: the record names the new place by now
+
+    def refuses_start(self, cwd):
+        files = (self.root / 'workspace.json', cwd / '.ws-start.json', *(self.root / 'vault/Tasks').glob('*.md'))
+        before = [f.read_bytes() for f in files]
+        code, out, err = self.ws_proc(cwd, 'start', '--yes', '--no-import')
+        self.assertNotEqual(code, 0, out)
+        self.assertIn('belongs elsewhere', err)
+        self.assertEqual([f.read_bytes() for f in files], before)
+        return err
+
+    def test_a_record_without_its_place_connects_only_when_one_folder_is_listed(self):
+        (old, new), = self.alone('pay')
+        self.ok(old, 'remember', 'Totals are integer cents'); self.without_place(old)
+        self.move(old, new)
+        self.ok(new, 'start', '--yes', '--no-import')
+        self.assertIn('Totals are integer cents', self.ok(new, 'brief'))
+        self.assertEqual(json.loads((new / '.ws-start.json').read_text(encoding='utf-8'))['repo'], str(new))
+
+    def test_a_record_without_its_place_is_refused_when_two_folders_are_listed(self):
+        pay, tax = self.alone('pay', 'tax')
+        self.ok(pay[0], 'remember', 'Decision of pay')
+        for old, new in (pay, tax): self.without_place(old); self.move(old, new)
+        message = self.refuses_start(pay[1])
+        self.refuses_start(tax[1])
+        self.assertIn('git worktree move', message)
+        # The way that the message names, as a user goes it.
+        self.move(pay[1], pay[0]); self.ok(pay[0], 'start', '--yes', '--no-import'); self.move(*pay)
+        self.ok(pay[1], 'start', '--yes', '--no-import')
+        self.assertIn('Decision of pay', self.ok(pay[1], 'brief'))
+
+    def two_projects(self, front_branch):
+        """One notes folder for worktrees of two repositories; the finished one (`back`, branch pay) is removed. (old, new) place of the other."""
+        base = Path(self.tmp.name).resolve(); back = base / 'back'; back.mkdir()
+        for args in (('init', '-q'), ('config', 'user.name', 'T'), ('config', 'user.email', 't@example.invalid'), ('commit', '-q', '--allow-empty', '-m', 'first')): git(back, *args)
+        front, gone = self.worktree(base / 'front wt', front_branch), base / 'back wt'
+        git(back, 'worktree', 'add', '-q', str(gone), '-b', 'pay')
+        self.root = base / 'notes'
+        self.ok(base, 'init', str(self.root), '--repo', str(front), '--repo', str(gone))
+        for side, words in ((front, 'FRONT decision'), (gone, 'BACK decision')):
+            self.ok(side, 'start', '--yes', '--no-import', '--workspace', str(self.root)); self.ok(side, 'remember', words)
+        git(back, 'worktree', 'remove', '--force', str(gone))
+        return front, base / 'front new'
+
+    def back_task(self):
+        return [core.task_path(self.root, t['id']).read_bytes() for t in core.task_list(self.root) if 'BACK decision' in self.text(t['id'])]
+
+    def test_a_moved_worktree_never_gets_the_notes_of_another_project(self):
+        old, new = self.two_projects('old-work')
+        git(old, 'switch', '-q', '-c', 'pay')  # the branch name of the other project
+        theirs = self.back_task(); self.move(old, new)
+        self.ok(new, 'start', '--yes', '--no-import')
+        self.assertNotIn('BACK decision', self.ok(new, 'brief'))
+        self.assertEqual(self.back_task(), theirs)
+        git(new, 'switch', '-q', 'old-work')
+        self.assertIn('FRONT decision', self.ok(new, 'brief'))
+
+    def test_a_worktree_whose_old_place_is_taken_gets_its_own_notes_and_no_others(self):
+        old, new = self.two_projects('pay')
+        theirs = self.back_task(); self.move(old, new); old.mkdir()  # only the place of the other project is missing now
+        self.ok(new, 'start', '--yes', '--no-import')
+        text = self.ok(new, 'brief'); self.assertIn('FRONT decision', text); self.assertNotIn('BACK decision', text)
+        self.assertEqual(self.back_task(), theirs)
+        self.assertIn(str(new), core.config(self.root)['repos']); self.assertNotIn(str(old), core.config(self.root)['repos'])
+
+    def test_a_record_without_its_place_never_gets_the_notes_of_another_project(self):
+        old, new = self.two_projects('old-work')
+        git(old, 'switch', '-q', '-c', 'pay'); self.without_place(old); self.move(old, new)
+        self.refuses_start(new)
+        old.mkdir()
+        self.refuses_start(new)
+
+    def test_a_folder_that_is_a_link_to_its_new_place_is_still_the_same_worktree(self):
+        for older in (False, True):  # the projects went to another disk, and a link stayed behind
+            with self.subTest(older_record=older):
+                base = Path(self.tmp.name).resolve() / ('disk 0.4.2' if older else 'disk'); base.mkdir(); real = base / 'code'; real.mkdir()
+                main = real / 'main'; shutil.copytree(self.repo, main, symlinks=True); git(main, 'worktree', 'add', '-q', str(real / 'side'), '-b', 'pay')
+                self.ok(real / 'side', 'start', '--yes', '--no-import', '--workspace', str(base / 'notes')); self.ok(real / 'side', 'remember', 'Totals are integer cents')
+                if older: self.without_place(real / 'side')
+                try: real.rename(base / 'store'); real.symlink_to(base / 'store', target_is_directory=True)
+                except OSError: self.skipTest('no right to make links')
+                for turn in ('first', 'again'):
+                    self.ok(real / 'side', 'start', '--yes', '--no-import')
+                    self.assertIn('Totals are integer cents', self.ok(real / 'side', 'brief'), turn)
+                    self.assertIn('Totals are integer cents', self.ok(base / 'store/side', 'brief'), turn)
+
+    def test_a_damaged_place_in_the_record_is_refused_in_words(self):
+        pay, _ = self.alone('pay', 'tax'); self.move(*pay)
+        link = pay[1] / '.ws-start.json'; record = json.loads(link.read_text(encoding='utf-8'))
+        for value in (5, True, ['x'], {}, None, '', 'relative/pay old', 'a\0b'):
+            with self.subTest(value=value):
+                link.write_text(json.dumps({**record, 'repo': value}), encoding='utf-8')
+                self.assertNotIn('Traceback', self.refuses_start(pay[1]))
+
+    def test_start_adds_the_place_to_an_older_record(self):
+        (old, _), = self.alone('pay'); link = old / '.ws-start.json'; new_style = link.read_bytes()
+        self.without_place(old); before = link.read_bytes()
+        self.ok(old, 'start', '--dry-run', '--no-import')
+        self.assertEqual(link.read_bytes(), before)
+        self.ok(old, 'start', '--yes', '--no-import')
+        self.assertEqual(json.loads(link.read_bytes()), json.loads(new_style))
+
+    def test_a_copied_record_does_not_take_over_a_living_worktree(self):
+        (old, _), = self.alone('pay')
+        self.ok(old, 'remember', 'Totals are integer cents')
+        other = self.worktree(Path(self.tmp.name).resolve() / 'other', 'other')
+        (other / '.ws-start.json').write_bytes((old / '.ws-start.json').read_bytes())
+        self.refuses_start(other)
+
     def text(self, task_id):
         return core.task_path(self.root, task_id).read_text(encoding='utf-8')
 
@@ -463,8 +613,13 @@ class SharedWorkspaceOfTwoRepositories(unittest.TestCase):
             for word in ('ALPHA', self.a + ' '):
                 self.assertNotIn(word, out, args)
         self.assertIn(f'Branch {branch} has no task yet', self.in_b(b, 'brief')[1])
-        for args in (['check', '--next', 'x', '--', sys.executable, '-c', 'pass'],):
-            self.assertNotEqual(self.in_b(b, *args)[0], 0)
+        for args, said in (([], 'Next step: not saved.'), (['--next', 'x'], 'checkpoint saved with status review')):
+            code, out, err = self.in_b(b, 'check', *args, '--', sys.executable, '-c', 'pass')  # it makes this repository's own task
+            self.assertEqual(code, 0, err)
+            self.assertIn(said, err)
+            for word in ('ALPHA', self.a + ' '):
+                self.assertNotIn(word, out + err, args)
+            self.assertEqual(self.text(self.a), before)
         code, out, err = self.in_b(b, 'remember', 'BETA decision')
         self.assertEqual(code, 0, err)
         self.assertNotIn(self.a + ' ', out + err)

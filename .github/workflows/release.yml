@@ -2,10 +2,22 @@ name: release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:  # the same without a computer: tests the newest commit of main, sets the tag on it, prepares the draft
+    inputs:
+      tag:
+        description: 'New release tag (for example v0.5.0); it is set on the newest commit of main'
+        required: true
+        type: string
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 permissions:
   contents: write
+concurrency:  # one preparation per version, started by hand or by a tag; the next one waits, nothing is cancelled
+  group: release-${{ inputs.tag || github.ref_name }}
+  queue: max  # without it a third start would cancel the one that waits
 jobs:
   release:
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -15,16 +27,24 @@ jobs:
       - name: Tag must match kit.json version
         run: |
           v=$(python3 -c "import json;print(json.load(open('kit.json'))['version'])")
-          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "kit.json says $v, tag is $GITHUB_REF_NAME"; exit 1; }
+          [ "v$v" = "$RELEASE_TAG" ] || { echo "kit.json says $v, tag is $RELEASE_TAG"; exit 1; }
       - run: python3 -m unittest discover -s tests
       - name: Release notes from CHANGELOG
         run: |
-          v=${GITHUB_REF_NAME#v}
+          v=${RELEASE_TAG#v}
           awk -v v="$v" '$0 ~ "^## "v "([[:space:]]|$)" {f=1; next} /^## / && f {exit} f' CHANGELOG.md > notes.md
           [ -s notes.md ] || { echo "No CHANGELOG section for $v"; exit 1; }
           printf '\n### Upgrade\n- pipx: `pipx upgrade ai-dev-workspace` (or `pipx install --force git+https://github.com/%s@%s`)\n- Git clone: `ws update`\n- Then `ws upgrade --dry-run` in each workspace to see template changes.\n\nFull history: [CHANGELOG.md](https://github.com/%s/blob/%s/CHANGELOG.md)\n' \
-            "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" "$GITHUB_REPOSITORY" "$GITHUB_REF_NAME" >> notes.md
+            "$GITHUB_REPOSITORY" "$RELEASE_TAG" "$GITHUB_REPOSITORY" "$RELEASE_TAG" >> notes.md
+      - name: Set the tag (only when started by hand)
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          python3 scripts/verify-publish-tag "$RELEASE_TAG" .
+          scripts/set-release-tag "$RELEASE_TAG" "$GITHUB_SHA"
       # The maintainer publishes the draft only after verifying the PyPI artifact hashes.
       - name: Prepare draft release idempotently
-        run: scripts/publish-release "$GITHUB_REF_NAME" notes.md
+        run: scripts/publish-release "$RELEASE_TAG" notes.md
+        env: {GH_TOKEN: "${{ github.token }}"}
+      - name: Compare commit, tag and draft, and write the receipt
+        run: scripts/release-receipt "$RELEASE_TAG" "$(git rev-parse HEAD)"
         env: {GH_TOKEN: "${{ github.token }}"}

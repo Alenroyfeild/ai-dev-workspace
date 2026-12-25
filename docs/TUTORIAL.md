@@ -1,6 +1,6 @@
-# Your first handoff in 5 minutes
+# Your first handoff
 
-Already installed and finished the offline demo? Continue at [Make a demo repo](#make-a-demo-repo). Otherwise install and run the offline demo first. Then save one decision, next step and dead end in a throwaway repo, and verify a fresh assistant session recovers them. If automatic recovery does not happen, use the manual fallback. No real project is needed.
+Installed and tried the demo? [Make a demo repo](#make-a-demo-repo). Otherwise install first. Save a decision, next step and rejected approach, then verify recovery in a fresh session. Codex alone is enough; no real project needed.
 
 ## 1. Install and make a demo repo
 
@@ -10,7 +10,7 @@ pipx install ai-dev-workspace
 
 Already installed? Skip reinstalling.
 
-*No pipx?* Follow [pipx installation instructions](https://pipx.pypa.io/stable/how-to/install-pipx.html) for your OS, or use the private Python environment below. If `python3 -m venv` fails, use pipx, or install the venv package of your system. The command stops without changing anything if `~/.ws` already exists. After the command succeeds, type `~/.ws/bin/ws` instead of `ws`, or add this line to `~/.zshrc` (bash: `~/.bashrc`) and open a new terminal: `export PATH="$HOME/.ws/bin:$PATH"`. For your own repository, go on with `ws start` in the [README](../README.md#quick-start); the rest of this page uses a demo.
+*No pipx?* Follow [pipx installation instructions](https://pipx.pypa.io/stable/how-to/install-pipx.html) for your OS, or use the private Python environment below. pipx 1.22 needs Python 3.11 or newer; with Python 3.9 or 3.10 use `uv`, the pipx of your system, or that environment. If `python3 -m venv` fails, use pipx, or install the venv package of your system (on Debian and Ubuntu `python3-venv`, or for example `python3.13-venv`). The command stops without changing anything if `~/.ws` already exists. After the command succeeds, type `~/.ws/bin/ws` instead of `ws`, or add this line to `~/.zshrc` (bash: `~/.bashrc`) and open a new terminal: `export PATH="$HOME/.ws/bin:$PATH"`. For your own repository, go on with `ws start` in the [README](../README.md#quick-start); the rest of this page uses a demo.
 
 ```sh
 if [ -e ~/.ws ] || [ -L ~/.ws ]; then echo "Stop: ~/.ws already exists, so nothing was changed." >&2; false
@@ -30,7 +30,7 @@ Run the offline demo:
 ```bash
 ws demo
 ```
-Look for “Store totals as integer cents.” and “Write the storage tests.” No assistant starts.
+Look for “Store totals as integer cents.” and “Write the storage tests.” With Git installed, it also shows what a new session is told when the code changed after a passing test. No assistant starts.
 
 ### Make a demo repo
 
@@ -58,7 +58,7 @@ The branch name becomes the task name. The marker in the demo's local Git metada
 
 ## 2. Connect the repo
 
-Choose **one** assistant for the first exercise (Codex below; substitute `claude` for Claude Code). Use the same shell and new repo from step 1. `--no-import` skips your existing memory files. The hooks can still read local session transcripts, and your assistant's provider receives the brief ([privacy and how to turn capture off](../README.md#privacy--safety)).
+Choose Codex below (or substitute `claude`); use the same shell and repo from step 1. `--no-import` skips existing memory files, not local transcript reading by hooks; the provider receives the brief ([privacy and capture settings](../README.md#privacy--safety)).
 
 ```bash
 cd "${demo_dir:?do step 1 in this terminal first}" &&
@@ -66,11 +66,11 @@ cd "${demo_dir:?do step 1 in this terminal first}" &&
 ws start --assistants codex --no-import
 ```
 
-It previews local setup and asks once (`Apply this setup? [y/N]`). Enter declines. Stop unless the setup confirms the intended throwaway repo. Read the preview before you approve. To see the changed lines, use `ws start --diff --assistants codex --no-import`; to see only the plan, without the question, use `ws start --dry-run --assistants codex --no-import`. Trust only reviewed hooks in the assistant. The `Set up:` line names your actual private workspace and selected assistant. A configured client is not proof that a new session receives the brief. Paths, file counts and wording may vary with your settings and version.
+Review the preview; Enter declines. The `Set up:` line must name your intended workspace and assistant. For changed lines use `ws start --diff --assistants codex --no-import`; for the plan only add `--dry-run`. Configuration is not proof of automatic recovery.
 
 If setup reports `configured (CLI not found)` for an assistant, its repo files are in place but its executable was not found on PATH, so continue with the manual `ws` commands below.
 
-`ws` names the private workspace after the repo folder, so it is `~/.ai-dev-workspace/demo-app` here. If you ran this tutorial before and that folder still exists, `ws start` stops with `Workspace belongs elsewhere or is not a workspace`. Leave the earlier folder alone and pick a new one: `ws start --workspace "$HOME/.ai-dev-workspace/demo-app-2" --assistants codex --no-import` (or `claude` for your selected assistant). The `Set up:` line then names your folder; wherever later steps show `~/.ai-dev-workspace/demo-app`, use the folder it printed.
+`ws` names the private workspace after the repo folder, so it is `~/.ai-dev-workspace/demo-app` here. If you ran this tutorial before and that folder still exists, `ws start` may report `Workspace belongs elsewhere or is not a workspace` or `Existing notes found`. Leave the earlier notes as they are and follow the printed command for a new project. The `Set up:` line then names your folder; wherever later steps show `~/.ai-dev-workspace/demo-app`, use the folder it printed.
 
 Hook and instruction files go in the repo but are listed in `.git/info/exclude`. Memory goes in `~/.ai-dev-workspace/demo-app`, outside the repo. Check it:
 
@@ -85,7 +85,7 @@ Empty output. Your repo is still clean.
 
 ## 3. Session 1: save a decision and a next step
 
-In a real session, tell the assistant "use the retry wrapper, not raw requests" and ask it to save the decision. Then check that it appears in the next brief (`ws brief`). Hooks may also capture decisions from the chat, but that is best-effort; if it is missing, run `ws remember "..."`. The manual equivalent:
+Ask the assistant to save your decision, then verify with `ws brief`; automatic capture is best-effort. Or type the decision yourself:
 
 ```bash
 cd "${demo_dir:?do step 1 in this terminal first}" &&
@@ -94,13 +94,10 @@ ws remember "Use the retry wrapper, not raw requests"
 ```
 
 ```text
-{
-  "task": "my-first-task",
-  "remembered": "Use the retry wrapper, not raw requests"
-}
+Remembered in my-first-task: Use the retry wrapper, not raw requests
 ```
 
-Before you stop, save where you are, plus a dead end. The JSON below is an illustrative shape; the SHA in your run will differ:
+Before you stop, save where you are, plus a dead end:
 
 ```bash
 cd "${demo_dir:?do step 1 in this terminal first}" &&
@@ -111,11 +108,8 @@ ws checkpoint my-first-task --status in_progress \
 ```
 
 ```text
-{
-  "task": "my-first-task",
-  "status": "in_progress",
-  "sha": "445c8063314f4277d93a99271784c9f3caf2718ee2bb5719c88b373f8a0cb72f"
-}
+task: my-first-task
+status: in_progress
 ```
 
 `ws task show my-first-task` prints your saved record. Check these three sections:
@@ -135,7 +129,7 @@ The "Do not redo" section is saved in the task, and the session-start brief belo
 
 ## 4. Session 2: what the next assistant sees
 
-Quit the assistant and open the same repo and branch in a fresh session. Ask what decision was saved, what was ruled out and which step comes next; check its first answer against the three facts above and expect the task name `my-first-task`. An approved, supported startup hook can supply those saved facts automatically; if one is missing, run `ws doctor`, then `ws brief` below, and share only the relevant lines. A brief that you print by hand is no proof that the startup hook ran.
+In Codex, open the demo repo, trust the folder, type `/hooks`, review and approve the entries. In either assistant, start a fresh session on the same branch. Ask for the task name `my-first-task` and the three saved facts. If missing, run `ws doctor` then `ws brief` and share relevant lines. Manual recovery is not proof the hook ran.
 
 ```bash
 ws brief
@@ -162,10 +156,10 @@ python3 -c 'import json, os; print(json.dumps({"hook_event_name": "SessionStart"
 ```
 
 ```text
-"systemMessage": "Remembered: 1 decision · next: Add the retry test in tests/test_api.py"
+systemMessage: Remembered: 1 decision · next: Add the retry test in tests/test_api.py
 ```
 
-(The full output is JSON. The assistant gets the brief above, including "Do not redo", in `additionalContext`.)
+(Below that line the output holds the brief, as `additionalContext`; verify live delivery separately.)
 
 ## 5. Use the memory
 
@@ -213,6 +207,9 @@ ws start --undo
 
 ```text
 Removed repo wiring; private memory kept at ~/.ai-dev-workspace/demo-app
+Reconnect this memory with:
+  cd "$demo_dir"
+  ws start --workspace ~/.ai-dev-workspace/demo-app --assistants codex --no-import
 ```
 
 This removes unchanged managed repo wiring. If you want to reconnect later, use the exact commands printed after the undo; they name the saved workspace and selected assistants. The line `private memory kept at` tells you where your saved memory stays. The demo repo stays in the folder that `Demo ready:` printed in step 1 (`$demo_dir`). `ws` wrote nothing else in your home folder. To delete that memory too, run `ws start --undo --delete-memory` instead of `ws start --undo`: it names the folder and its task count and asks `[y/N]` first. If you already ran the undo, run the reconnect commands it printed, then this one. The demo repo folder stays; you can delete it yourself, and only the one from this run. Leave any earlier demo workspace alone; if you are not sure a folder came from this run, keep it.

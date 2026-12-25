@@ -55,7 +55,7 @@ class NotesInGitTests(unittest.TestCase):
         self.home_in_git()
         text = self.doctor('--text')
         self.assertTrue(text.startswith('Needs attention: '), text)
-        self.assertIn('inside another Git repository', text.splitlines()[0])
+        self.assertIn('inside another Git repository', text.splitlines()[0]); self.assertIn('its next `git add -A` would take them along', text.splitlines()[0])
         self.assertIn('/.ai-dev-workspace/', text)
         self.assertEqual(json.loads(self.doctor('--json'))['notes_in_git']['line'], '/.ai-dev-workspace/')
         (self.home / '.gitignore').write_text('.ai-dev-workspace\n', encoding='utf-8')  # any ignore rule counts, not only the named line
@@ -94,13 +94,15 @@ class NotesInGitTests(unittest.TestCase):
         folder = self.home / '.ai-dev-workspace/repo'
         (self.home / '.gitignore').write_text('!.*\n!.*/\n', encoding='utf-8')
         found = core.notes_in_git(folder)
-        self.assertEqual(Path(found['exclude']).name, 'exclude')
-        self.exclude.parent.mkdir(exist_ok=True)
-        with self.exclude.open('a', encoding='utf-8') as f: f.write(found['line'] + '\n')
-        found = core.notes_in_git(folder)  # the line stands there and does nothing
-        self.assertEqual(Path(found['exclude']).name, '.gitignore')
+        self.assertEqual(Path(found['exclude']).name, '.gitignore')  # at once: a line in info/exclude would do nothing
         with (self.home / '.gitignore').open('a', encoding='utf-8') as f: f.write(found['line'] + '\n')
         self.assertIsNone(core.notes_in_git(folder))
+
+    def test_a_gitignore_that_works_as_a_white_list_is_named_at_once(self):
+        self.home_in_git(); (self.home / '.gitignore').write_text('*\n!*/\n!.gitignore\n!*.md\n', encoding='utf-8'); found = core.notes_in_git(self.home / 'notes')
+        self.assertEqual(Path(found['exclude']).name, '.gitignore')  # a line in info/exclude would change nothing: .gitignore is stronger
+        with (self.home / '.gitignore').open('a', encoding='utf-8') as f: f.write(found['line'] + '\n')
+        self.assertIsNone(core.notes_in_git(self.home / 'notes'))
 
     def test_only_a_rule_that_covers_the_notes_counts(self):
         self.home_in_git()

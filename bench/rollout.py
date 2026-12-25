@@ -194,7 +194,7 @@ def replay_session_start(root, home):
     hook = core.memory_hooks(root, 'codex')['hooks']['SessionStart'][0]['hooks'][0]['command']
     payload = {'hook_event_name': 'SessionStart', 'session_id': str(uuid.uuid4()), 'cwd': str(root)}
     try:
-        process = subprocess.run(shlex.split(hook), cwd=root, env=env, input=json.dumps(payload),
+        process = subprocess.run(shlex.split(hook) if os.name == 'nt' else ['/bin/sh', '-c', hook], cwd=root, env=env, input=json.dumps(payload),
                                  text=True, capture_output=True, timeout=30)
         code, error = process.returncode, ''
     except subprocess.TimeoutExpired:

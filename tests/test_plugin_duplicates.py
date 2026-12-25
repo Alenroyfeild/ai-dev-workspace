@@ -302,17 +302,17 @@ class PluginDuplicateTests(Base):
         subprocess.run(['git', '-c', 'user.name=F', '-c', 'user.email=f@example.invalid', 'commit', '-q', '--allow-empty', '-m', 'i'], cwd=repo, check=True)
         return repo
 
-    def test_tracked_mcp_json_refuses_plugin_off_naming_file_and_plugin(self):
+    def test_tracked_mcp_json_is_named_when_the_plugin_goes_off_and_the_hooks_come_back(self):
         self.enable(self.settings_user())
         repo = self.repo_with('app4', {'.mcp.json': '{"mcpServers": {"t": {"command": "x"}}}'})
         self.assertEqual(self.start_here(repo), 0)
-        self.enable(self.settings_user(), False)
+        self.enable(self.settings_user(), False); team = (repo / '.mcp.json').read_bytes()
         cwd = os.getcwd(); os.chdir(repo)
         try:
-            with mock.patch('ws.setup.detect', return_value=[]), contextlib.redirect_stderr(io.StringIO()), self.assertRaises(core.WsError) as caught:
-                repo_setup.start(yes=True)
+            with mock.patch('ws.setup.detect', return_value=[]), contextlib.redirect_stderr(io.StringIO()) as said: repo_setup.start(yes=True)
         finally: os.chdir(cwd)
-        self.assertIn('.mcp.json', str(caught.exception)); self.assertIn('plugin', str(caught.exception))
+        self.assertIn('Left out, because ws does not edit files that are in Git: .mcp.json. Claude gets no ws tools (MCP)', said.getvalue())
+        self.assertEqual((repo / '.mcp.json').read_bytes(), team); self.assertIn('brief --hook', (repo / '.claude/settings.local.json').read_text())
 
     def test_own_workspace_mcp_entry_refuses_plugin_off_naming_file_and_plugin(self):
         self.enable(self.settings_user())
