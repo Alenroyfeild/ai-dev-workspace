@@ -1797,10 +1797,14 @@ def set_section(text, name, body):
 def _put_section(text, name, body):
     """set_section, with two rules for <private>. A part that stands alone on its line, also behind the sign of a list, or goes over several
     lines stays: nobody who saves can see it, so only the file is the place to take it out. Private words inside a sentence go with the
-    sentence. A part without an end in this section stays open, with its words, else what follows could be read."""
+    sentence. A part without an end in this section stays open, with its words, else what follows could be read. A line that is marked private
+    stays for the same reason, now inside <private>: some pages know only that sign."""
     old, own = section(text, name), []; masked = _private_as_spaces(old).replace('\r', '\n')
     lines = lambda piece: [line for line in _open_text(piece).split('\n') if line.strip()]; flat = lambda line: ' '.join(line.split())
     carried = {flat(line) for start, end in _private_parts(body) for line in lines(body[start:end])}  # a Handoff note has kept its decisions
+    sent = [flat(line) for line in body.split('\n') if marked_private(line)]; there = lambda line: any(flat(line[_LINE_LEAD_RE.match(line).end():]) in it for it in sent)
+    unseen = [line for line, was, now in zip(old.replace('\r', '\n').split('\n'), masked.split('\n'), without_marked('\n' + masked).split('\n')[1:]) if was != now and not there(line)]  # `\n`: a section has no front matter
+    if unseen: own.append('\n'.join(['<private>', *(PRIVATE_TAG_RE.sub('', _open_text(line)) for line in unseen), '</private>']))
     for start, end in _private_parts(old + '\n'):
         around = masked[masked.rfind('\n', 0, start) + 1:start] + masked[end:].split('\n')[0]; no_end = end > len(old)
         if no_end and _left_open(body) or not no_end and '\n' not in old[start:end] and re.search(r'\w', around[_LINE_LEAD_RE.match(around).end():]): continue
@@ -1893,6 +1897,23 @@ def marked_private(text, known=''):
     bare = lambda line: line[_LINE_LEAD_RE.match(line).end():].strip()
     seen = {bare(line) for line in known.splitlines()}
     return any((_PRIVATE_MARK_RE.search(line) or _PRIVATE_LINE_RE.match(bare(line))) and bare(line) not in seen for line in text.splitlines())
+
+
+# What stays of a marked line: the start that says where a section or the words of a chat begin and end, or that a decision was replaced.
+_MARKED_KEEPS_RE = re.compile(r'## |### (?:Captured|Imported) \d{4}-\d\d-\d\d \(unverified[^)\n]*\)|<!-- /?ws:[^\n]*?-->|Replaced \d{4}-\d\d-\d\d by: ')
+_MAYBE_MARKED_RE = re.compile(r'^.*[#/]private.*$', re.I | re.M)
+
+
+def without_marked(text):
+    """The text for whoever reads along: each line that somebody marked private in the file is left empty, so the numbers of the lines hold.
+    What such a line cuts off of a key or a password goes with it. Take <private> parts out first."""
+    parts, out, pos = [], [], 0
+    head = re.match(r'\ufeff?---\n(?:[\w-]+:.*\n)*---$', text, re.M)  # ws writes the front matter: `#private` in the name of a folder or a branch is no mark
+    for line in _MAYBE_MARKED_RE.finditer(text, head.end() if head else 0):
+        kept = _MARKED_KEEPS_RE.match(line[0])
+        if marked_private(line[0]): parts.append((line.start() + (kept.end() if kept else 0), line.end()))
+    for start, end in _with_cut_secrets(text, parts): out += [text[pos:start], '\n' * text.count('\n', start, end)]; pos = end
+    return ''.join(out) + text[pos:]
 
 
 def refuse_private(text, known=''):
@@ -2367,16 +2388,16 @@ def existing_task_path(root, task_id):
 
 
 def task_read(root, task_id, sections=None, shown=False):
-    """The record, or some of its sections. `shown`: for whoever reads along, a person or an assistant: without what stands in <private>."""
+    """The record, or some of its sections. `shown`: for whoever reads along, a person or an assistant: without what stands in <private> or in a marked line."""
     path = task_path(root, task_id)
     if not path.is_file():
         raise no_task(task_id)
     text = read_lenient(path)
     bad = {'conflicted': True} if conflicted(text) else {}
     if not sections:
-        return {'task': task_id, 'sha': digest_text(text), 'text': strip_private(text) if shown else text, **bad}
+        return {'task': task_id, 'sha': digest_text(text), 'text': without_marked(strip_private(text)) if shown else text, **bad}
     sha, text = digest_text(text), keep_ours(text) if bad else text
-    if shown: text = strip_private(text)
+    if shown: text = without_marked(strip_private(text))
     meta = parse_meta(text)
     return {'task': task_id, 'sha': sha, 'meta': meta, 'claim': '' if bad else claim_note(root, task_id, meta),
             'sections': {s: section(text, s) for s in sections}, **bad}
@@ -2430,7 +2451,7 @@ def task_item(root, task_id, number):
     items = task_items(root, task_id)
     if type(number) is not int or not 1 <= number <= len(items):
         raise WsError(f'Item must be between 1 and {len(items)}; pass item (CLI: --item) with a number in that range.')
-    return redact(strip_private(items[number - 1]))  # same hygiene as every other read (CLI and MCP)
+    return redact(without_marked(strip_private(items[number - 1]))) or '(private)'  # same hygiene as every other read (CLI and MCP)
 
 def claim(root, task_id, worker):
     if not re.fullmatch(r'[A-Za-z0-9._-]{1,80}', worker):
@@ -2549,7 +2570,7 @@ def saved_next_action(action, meta):
 
 def _replaced_next(before, after):
     """What a save takes out of the record with the old next step: for its reply, so that nothing goes without a word."""
-    kept = lambda text: _drop_captured(strip_private(text))  # the whole record first: a private part can begin above the heading
+    kept = lambda text: _drop_captured(without_marked(strip_private(text)))  # the whole record first: a private part can begin above the heading
     flat = lambda text: ' '.join(redact(kept(text)).split())
     old, count = flat(section(kept(before), 'Next action')), parse_meta(before).get('checkpoint_count')
     if not old or old in flat(after) or old == BRANCH_NEXT or not count and old == flat(section((KIT / 'template/vault/Templates/Task.md').read_text(encoding='utf-8'), 'Next action')): return {}
@@ -2824,7 +2845,8 @@ def _handoff_note(saved, note):
     def gap(block): return '' if within(block.start()) == within(block.end()) else '</private>' if within(block.start()) else '<private>'
     note, entries, kept = plain_text(note, keep_capture=True).strip(), [], []
     blocks = {block[0]: '<private>\n' * within(block.start()) + block[0] + '\n</private>' * within(block.end()) for block in _BLOCK_RE.finditer(saved)}  # with the ends of a private part around it
-    for block in blocks: note = note.replace(plain_text(block, keep_capture=True), block)  # sent back as it was read
+    for block in blocks:  # sent back as it stands in the file, or as it was read
+        for read in (block, without_marked(strip_private(block))): note = note.replace(plain_text(read, keep_capture=True), block)
     for line in filter(str.strip, _pieces(_BLOCK_RE.sub(gap, saved).replace('\r\n', '\n'))):
         if any(_ITEM_RE.match(l) or l.startswith('Replaced ') for l in _open_text(line).split('\n')): entries.append([line])
         elif not below(line): entries.append([])  # a note: the new one takes its place
@@ -3155,7 +3177,7 @@ def search(root, query, limit=20, category=''):
         except WsError: continue
         if path.name == 'INDEX.md' or path.name.endswith('.index.md'):
             contents = re.sub(r'<!-- ws:cards -->.*?<!-- /ws:cards -->', lambda m: '\n' * m[0].count('\n'), contents, flags=re.S)
-        contents = _private_as_spaces(contents); chat = _chat_lines(contents)
+        contents = _private_as_spaces(contents); chat = _chat_lines(contents); contents = without_marked(contents)
         with io.StringIO(contents) as source:
             for i, line in enumerate(source, 1):
                 low = line.lower()
@@ -5315,7 +5337,7 @@ def task_criteria(root, task_id, action='list', value='', evidence=''):
 
 def start_here(root, task_id):
     """A human 'start here' page for one task, built from saved memory (read-only, redacted, private text removed)."""
-    record = task_read(root, task_id)
+    record = task_read(root, task_id, shown=True)
     if record.get('conflicted'): raise WsError(conflict_hint(root, task_id))
     text = record['text']
     meta = parse_meta(text)
@@ -5492,7 +5514,7 @@ def _captured_clauses(block):
 
 def _shown_clauses(block):
     """`_captured_clauses` for a brief: without a line that somebody marked private in the file later, before it is split into sentences."""
-    return _captured_clauses('\n'.join('' if marked_private(line) else line for line in block.split('\n')))
+    return _captured_clauses(without_marked(block))
 
 
 _STANDING_RE = re.compile(r"\b(?:never|always|avoid|do not|don['’]t)\b", re.I)  # holds after the session too; "read the readme first" does not

@@ -209,7 +209,7 @@ def recent(root, repo=None, *, ignore_task=None):
             if not state or not 0 <= _age(state['followup_at']) <= 86400: continue
             followup = record['sections'][SECTION]
             if not followup or core.digest_text(followup) != state['followup_sha']: continue
-            safe = core.strip_private(core.task_read(root, task['id'])['text'])
+            safe = core.task_read(root, task['id'], shown=True)['text']
             record['sections'] = {name: core.section(safe, name) for name in (SECTION, 'Evidence')}
             if not record['sections'][SECTION]: continue
             found.append((state['followup_at'], task['id'], task, record))

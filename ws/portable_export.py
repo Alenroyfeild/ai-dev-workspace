@@ -85,7 +85,7 @@ def _render(root, task_id, goal=None):
     record = core.task_read(root, task['id'])
     raw = core.keep_ours(record['text']) if record.get('conflicted') else record['text']
     meta = core.parse_meta(raw)
-    public = core.strip_private(raw)
+    public = core.without_marked(core.strip_private(raw))
     visible_meta = core.parse_meta(public)
     # Redact whole-record key blocks before extracting individual sections.
     safe = core.redact(public)
