@@ -4934,10 +4934,15 @@ _CAPTURE_QUESTION_START = re.compile(
     r"(?:should|must|does|did|is|are|was|were)\s+(?:we|i|you|it|they|this|that|there)\b|"
     r"(?:can|could|would|do)\s+(?:we|i|they)\b|(?:do|don['’]?t)\s+you\b)", re.I)  # "do this ...", "can you ..." are orders
 
+_CAPTURE_ASKED_ORDER = re.compile(  # "Could you please never touch it?", "Never deploy on Friday - understood?", "Only use the staging key (ok?)"
+    r"^\W*(?:can|could|would|will)\s+you\s+(?:(?:please\s+)?(?:always|never)|please\s+(?:not|only))\b|"
+    r"^(?!\W*(?:can|could|would|will)\s+you\b).*(?:\s[-–—]\s|\s\()(?:ok|okay|right|understood|got it|clear|agreed|deal|please|yes|alright|fine)\)?\?\W*$", re.I | re.S)
+
 
 def _capture_question(clause):
     if re.match(r'\s*(?:decision|correction)\s*:', clause, re.I): return clause.rstrip().endswith('?')  # the button says "Really?" is a decision
     if _CAPTURE_QUESTION_START.match(clause) and not re.search(r'[.!]\W*$', clause): return True
+    if _CAPTURE_ASKED_ORDER.match(clause): return False
     return bool(re.search(r"\?[\s\"'”’`*_)\]]*$", clause)) and not re.search(r',|^\W*but\b', clause, re.I)  # "never use floats, ok?" is a rule
 
 
