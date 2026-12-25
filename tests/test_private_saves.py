@@ -57,14 +57,15 @@ class PrivateSavesTests(unittest.TestCase):
     def test_marks_behind_list_signs_and_odd_spaces_are_refused_by_both(self):
         self.started()
         for text in ('\u00a0/private SECRET', '\ufeff/private SECRET', '1. /private SECRET', '- [ ] /private SECRET', '+ /private SECRET', '> /private SECRET',
-                     '**/private** SECRET', '_/private_ SECRET', '_#private_ SECRET', 'First line\n/private SECRET'):
+                     '**/private** SECRET', '_/private_ SECRET', '_#private_ SECRET', 'First line\n/private SECRET',
+                     '# /private SECRET', '### /private SECRET', '| /private SECRET | x |', '1) /private SECRET', '1)/private SECRET', '(2) /private SECRET', 'a) /private SECRET', '| # | /private SECRET |'):
             with self.subTest(text=text):
                 self.refused('remember', text)
                 self.refused('checkpoint', '--status', 'in_progress', '--next', 'Go on', '--note', f'Handoff=Start\n{text}')
 
     def test_names_that_begin_like_the_mark_are_saved(self):
         self.started()
-        lines = ['/private-api/users returns 500', '- /private.env is ignored', 'this.#private_key is unset', '`/private` hides a prompt']
+        lines = ['/private-api/users returns 500', '- /private.env is ignored', 'this.#private_key is unset', '`/private` hides a prompt', '| Folder | /srv/private/logs |', '# Users/private data', 'v1.2 /private is no mark in a sentence']
         code, _, err = self.run_ws('checkpoint', '--status', 'in_progress', '--next', 'Go on', '--note', 'Handoff=' + '\n'.join(lines))
         self.assertEqual(code, 0, err)
         for line in lines: self.assertIn(line, core.read_exact(self.path))

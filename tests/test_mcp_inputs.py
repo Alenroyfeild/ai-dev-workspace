@@ -203,7 +203,8 @@ class PrivateTranscriptTests(Base):
         folder = self.home / '.claude/projects/p'
         folder.mkdir(parents=True)
         rows = [{'timestamp': '2026-10-01T10:00:00Z', 'message': {'content': 'visible needle plus <private>needle-hidden</private>'}},
-                {'timestamp': '2026-10-02T10:00:00Z', 'message': {'content': '#private needle-whole-message'}}]
+                *({'timestamp': '2026-10-02T10:00:00Z', 'message': {'content': text}} for text in (
+                    '#private needle-whole-message', '/private needle-whole-message', 'Read this.\n- /private needle-whole-message', 'needle-whole-message #private_ now'))]
         (folder / 's.jsonl').write_text(''.join(json.dumps(row) + '\n' for row in rows), encoding='utf-8')
         snippets = json.dumps(json.loads(self.ok('search_sessions', {'query': 'needle'})))
         self.assertIn('visible needle', snippets)

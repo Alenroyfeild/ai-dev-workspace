@@ -1807,8 +1807,8 @@ def _claim_defaults(root, task_id, worker, token):
 PRIVATE_REFUSAL = 'Not saved: the text is marked private; pass the text without #private to save it.'
 
 
-# What may stand before a mark at the start of a line: spaces (also odd ones), list, quote and emphasis signs, a number, a checkbox.
-_LINE_LEAD_RE = re.compile(r'[\s\u200b-\u200f\u2060\ufeff>*+_-]*(?:\d+[.)]\s+)?(?:\[[ xX]\]\s+)?[*_]*')
+# What may stand before a mark at the start of a line: spaces (also odd ones), signs of a list, quote, heading, table or emphasis, a number, a checkbox.
+_LINE_LEAD_RE = re.compile(r'(?:[\s\u200b-\u200f\u2060\ufeff>*+_|-]|#(?!private))*(?:\(?(?:\d+|[a-z])[.)]\s*)?(?:\[[ x]\]\s+)?[*_]*', re.I)
 _PRIVATE_MARK_RE = re.compile(r'#private(?:\b|_(?!\w))', re.I)
 _PRIVATE_LINE_RE = re.compile(r'/private(?![^\W_]|[/-]|[_.]\w)', re.I)  # no mark: /private/tmp, /private-api, /private.env
 
@@ -3093,8 +3093,8 @@ def session_search(query, roots=None, hide_private=False):
                 fallback = datetime.datetime.fromtimestamp(path.stat().st_mtime, datetime.timezone.utc).isoformat()
                 with path.open(encoding='utf-8', errors='replace') as stream:
                     for text, timestamp in _search_session_records(stream, tool):
-                        if hide_private:  # same markers capture honours: `#private` / `/private` drop the message
-                            if re.search(r'#private\b', text, re.I) or text.lstrip().lower().startswith('/private'): continue
+                        if hide_private:  # the rule of the capture
+                            if marked_private(text) or text.lstrip().lower().startswith('/private'): continue
                             text = strip_private(text)
                         if query.lower() not in text.lower(): continue
                         timestamp = timestamp or fallback
