@@ -209,7 +209,7 @@ def doctor_verdict(report):
     if report.get('unwired_hooks'): return 'Needs attention: a repo hook file is not wired (' + report['unwired_hooks'][0]['file'] + '). Next: inspect the local hook file; see the repo guidance below.'
     around = report.get('notes_in_git')
     if around and not around['tracked']: return f"Needs attention: your private notes lie inside another Git repository ({around['repository']}), and its next `git add -A` would take them along. Next: add the line {around['line']} to {around['exclude']}."
-    if found := report.get('open_to_git'): return f"Needs attention: Git no longer hides the setup files of ws in {', '.join(found)}. Next: run `ws start` there before the next `git add`."
+    if found := report.get('open_to_git'): return f"Needs attention: the lines that hide the setup files of ws from Git are missing in {', '.join(found)}. Next: run `ws start` there before the next `git add`."
     settings = report.get('claude_settings', {})
     if settings.get('attention') and claude_connected(report):
         return 'Needs attention: Claude settings files: ' + settings['attention'] + '. Effective hook state is unknown.'

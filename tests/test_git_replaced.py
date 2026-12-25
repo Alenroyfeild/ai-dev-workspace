@@ -16,6 +16,8 @@ from ws import core, repo as repo_module
 
 WS = Path(__file__).resolve().parents[1] / 'bin/ws'
 
+MISSING = 'ines that hide the setup files of ws'  # in what `ws start` and `ws doctor` say when their lines are gone
+
 
 class GitReplacedTests(Setup):
     def git(self, *args):
@@ -47,14 +49,14 @@ class GitReplacedTests(Setup):
         before = self.exclude.read_bytes()
         code, out, err = self.start()
         self.assertEqual((code, self.open_files()), (0, []), out + err)
-        self.assertEqual(sum('Git no longer hides' in line for line in err.splitlines()), 1, err)
+        self.assertEqual(sum(MISSING in line for line in err.splitlines()), 1, err)
         self.assertNotIn('--cached', err)
         self.assertTrue(self.exclude.read_bytes().startswith(before))
         after = self.exclude.read_bytes()
         self.assertEqual(after.count(b'# ws:start:'), 1)
         code, out, err = self.start()
         self.assertEqual((code, self.exclude.read_bytes()), (0, after))
-        self.assertNotIn('Git no longer hides', err)
+        self.assertNotIn(MISSING, err)
 
     def test_two_starts_at_once_write_the_lines_once(self):
         """The other run may write them while this one asks, or while it waits for its turn."""
@@ -102,7 +104,7 @@ class GitReplacedTests(Setup):
         self.replace_git()
         before, names = self.exclude.read_bytes(), self.open_files()
         code, out, err = self.run_ws('start', '--dry-run')
-        self.assertIn('Git no longer hides', err)
+        self.assertIn(MISSING, err)
         self.assertIn('Already set up', out)  # the rest of the preview still comes
         with mock.patch('builtins.input', return_value='n'), mock.patch('sys.stdin.isatty', return_value=True): self.run_ws('start')
         self.assertEqual((self.exclude.read_bytes(), self.open_files()), (before, names))
@@ -114,7 +116,7 @@ class GitReplacedTests(Setup):
         code, out, err = self.start()
         self.assertEqual((code, self.open_files(), self.exclude.read_bytes().count(b'# ws:start:')), (0, [], 1), out + err)
         self.assertIn('Setup was interrupted', err)
-        self.assertNotIn('Git no longer hides', err)
+        self.assertNotIn(MISSING, err)
 
     def test_a_block_that_somebody_changed_stays_as_it_is(self):
         self.assertEqual(self.start('--assistants', 'claude')[0], 0)
@@ -159,7 +161,7 @@ class GitReplacedTests(Setup):
         first = self.printed(self.start()[2])
         code, out, err = self.start()
         self.assertEqual((code, self.printed(err)), (0, first), out + err)
-        self.assertNotIn('Git no longer hides', err)
+        self.assertNotIn(MISSING, err)
         subprocess.run(first, check=True, capture_output=True)
         self.assertNotIn('--cached', self.start()[2])
 
@@ -194,17 +196,17 @@ class GitReplacedTests(Setup):
         self.replace_git()
         code, out, err = self.run_ws('doctor', '--text')
         first = out.splitlines()[0]
-        self.assertIn(f'Git no longer hides the setup files of ws in {self.repo.resolve()}', first)
+        self.assertIn(f'the lines that hide the setup files of ws from Git are missing in {self.repo.resolve()}', first)
         self.assertIn('`ws start`', first)
         self.start()
-        self.assertNotIn('Git no longer hides', self.run_ws('doctor', '--text')[1])
+        self.assertNotIn(MISSING, self.run_ws('doctor', '--text')[1])
 
     def test_doctor_is_quiet_while_a_project_has_no_git_folder(self):
         self.assertEqual(self.start('--assistants', 'claude')[0], 0)
         root = self.home / '.ai-dev-workspace/repo'
         self.drop_git()
         code, out, err = self.run_ws('--workspace-root', str(root), 'doctor', '--text')
-        self.assertNotIn('Git no longer hides', out)
+        self.assertNotIn(MISSING, out)
         self.assertNotIn('Traceback', err)
 
     def test_a_linked_worktree_gets_its_own_lines_back_in_the_shared_file(self):
@@ -234,7 +236,7 @@ class GitReplacedTests(Setup):
         self.repo = main; os.chdir(main); self.drop_git()
         seeded_repo(main, 'feature/synthetic', {'b.py': 'b = 1\n'})
         done = subprocess.run([sys.executable, str(WS), 'doctor', '--text'], cwd=main, capture_output=True, encoding='utf-8')  # with the errors of Git itself
-        self.assertIn(f'the setup files of ws in {main.resolve()}. Next', done.stdout.splitlines()[0])
+        self.assertIn(f'the setup files of ws from Git are missing in {main.resolve()}. Next', done.stdout.splitlines()[0])
         self.assertEqual((done.returncode, done.stderr), (0, ''))
 
     def test_a_submodule_gets_them_back_in_its_own_place(self):
@@ -259,7 +261,7 @@ class GitReplacedTests(Setup):
         self.assertEqual(self.run_ws('remember', 'Prices are cents')[0], 0)
         old = parent / '.git/modules/part/info/exclude'; before = old.read_bytes()
         (self.repo / '.git').unlink(); seeded_repo(self.repo, 'main', {'i.py': 'i = 2\n'})
-        self.assertIn('Git no longer hides', self.run_ws('doctor', '--text')[1])
+        self.assertIn(MISSING, self.run_ws('doctor', '--text')[1])
         code, out, err = self.start()
         self.assertEqual((code, self.open_files()), (0, []), out + err)
         self.assertNotIn('moved or copied', err)
@@ -267,7 +269,7 @@ class GitReplacedTests(Setup):
         # The old Git folder still holds the commit these notes name, and the new history does not: another project saved them. Kept, not shown.
         self.assertNotIn('Prices are cents', self.run_ws('brief')[1])
         self.assertTrue(any('Prices are cents' in p.read_text(encoding='utf-8') for p in (self.home / '.ai-dev-workspace/part/vault/Tasks').glob('*.md')))
-        self.assertNotIn('Git no longer hides', self.run_ws('doctor', '--text')[1])
+        self.assertNotIn(MISSING, self.run_ws('doctor', '--text')[1])
         self.assertEqual((self.run_ws('start', '--undo', '--yes')[0], self.open_files()), (0, []))
 
     def git_data_elsewhere(self):
@@ -293,7 +295,7 @@ class GitReplacedTests(Setup):
                 self.assertIn('.ws-start.json', self.open_files())
                 kept, own = old.read_bytes() if old.is_file() else None, repo_module.own_exclude(self.repo)
                 self.assertNotEqual(old.resolve(), own.resolve())
-                self.assertIn('Git no longer hides', self.verdict())
+                self.assertIn(MISSING, self.verdict())
                 before = own.read_bytes(), link()
                 code, out, err = self.run_ws('start', '--dry-run')
                 self.assertEqual((code, own.read_bytes(), link()), (0, *before), out + err)
@@ -301,7 +303,7 @@ class GitReplacedTests(Setup):
                 self.assertEqual((code, self.open_files(), own.read_bytes().count(b'# ws:start:')), (0, [], 1), out + err)
                 self.assertEqual((Path(link()['exclude']).resolve(), old.read_bytes() if old.is_file() else None), (own.resolve(), kept))
                 self.assertNotIn('moved or copied', err)  # it was neither
-                self.assertNotIn('Git no longer hides', self.start()[2] + self.verdict())
+                self.assertNotIn(MISSING, self.start()[2] + self.verdict())
                 self.assertEqual((self.run_ws('start', '--undo', '--yes')[0], own.read_bytes()), (0, before[0]))
                 self.assertFalse((self.repo / '.ws-start.json').exists())
 
@@ -356,7 +358,7 @@ class GitReplacedTests(Setup):
                 self.drop_git(); (clone / '.git').rename(self.repo / '.git')
                 code, out, err = self.start()
                 self.assertEqual((code, self.open_files()), (0, []), out + err)
-                self.assertIn('Git no longer hides', err); self.assertNotIn(self.ANOTHER, err)
+                self.assertIn(MISSING, err); self.assertNotIn(self.ANOTHER, err)
 
     def test_notes_that_name_no_commit_say_nothing_about_another_project(self):
         self.drop_git(); self.git('init', '-q', '-b', 'feature/synthetic')  # saved before the first commit
@@ -364,7 +366,7 @@ class GitReplacedTests(Setup):
         seeded_repo(self.repo, 'feature/synthetic', {'other.py': 'x = 1\n'})
         code, out, err = self.start()
         self.assertEqual(code, 0, out + err)
-        self.assertIn('Git no longer hides', err); self.assertNotIn(self.ANOTHER, err)
+        self.assertIn(MISSING, err); self.assertNotIn(self.ANOTHER, err)
 
     @unittest.skipIf(os.name == 'nt' or not hasattr(os, 'geteuid') or os.geteuid() == 0, 'needs a folder this user cannot write')
     def test_a_read_only_info_folder_ends_with_a_message(self):
@@ -387,7 +389,7 @@ class GitReplacedTests(Setup):
         for how in ('--dry-run', '--yes'):
             code, out, err = self.run_ws('start', how)
             self.assertEqual(code, 2, out + err)
-            self.assertIn('moved or copied and has a new .git', err)
+            self.assertIn('moved or copied, and the lines that hide the setup files of ws are missing from', err)
         self.assertEqual((self.home / '.ai-dev-workspace/repo/workspace.json').read_bytes(), listed)
         self.assertEqual(self.run_ws('start', '--undo', '--yes')[0], 0)
         self.assertEqual(self.start('--assistants', 'claude')[0], 0)
@@ -457,7 +459,7 @@ class GitReplacedTests(Setup):
             with self.subTest(block=broken):
                 link.write_text(json.dumps({**state, 'exclude_block': broken}), encoding='utf-8')
                 code, out, err = self.run_ws('doctor', '--text')
-                self.assertEqual((code, 'Git no longer hides' in out), (0, False), out + err)
+                self.assertEqual((code, MISSING in out), (0, False), out + err)
 
 
 for name in [n for n in dir(Setup) if n.startswith('test_')]: setattr(GitReplacedTests, name, None)  # their own file runs those

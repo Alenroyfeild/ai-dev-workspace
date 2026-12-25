@@ -223,6 +223,17 @@ class NothingOpenTests(unittest.TestCase):
         finally: exclude.parent.chmod(0o755)
         self.assertEqual(self.open_files(), []); self.assertTrue(self.verdict().startswith('OK'), self.verdict()); self.good('start', '--yes', '--no-import'); self.good('start', '--undo'); self.assertEqual(self.open_files(), [])
 
+    def test_a_list_that_somebody_edited_is_called_what_it_is(self):
+        """Only the marks are gone: Git hides everything still. All lines are gone: they are missing, and nobody knows of a new `.git`."""
+        self.good('start', '--yes', '--no-import', '--assistants', 'claude'); exclude = self.repo / '.git/info/exclude'; whole = exclude.read_text(encoding='utf-8')
+        for marks in (('# ws:start',), ('# ws:start', '# /ws:start')):
+            exclude.write_text(''.join(line for line in whole.splitlines(True) if not line.startswith(marks)), encoding='utf-8'); before = exclude.read_bytes()
+            self.assertNotIn('are missing', self.run_ws('doctor', '--text')[1]); said = self.good('start', '--yes', '--no-import')
+            self.assertNotIn('are missing', said); self.assertEqual(exclude.read_bytes(), before); self.assertEqual(self.open_files(), [])
+        exclude.write_text('', encoding='utf-8'); said = self.good('start', '--yes', '--no-import'); self.assertIn(f'The lines that hide the setup files of ws are missing from {exclude}', said); self.assertNotIn('git init', said); self.assertEqual(self.open_files(), [])
+        exclude.write_text('', encoding='utf-8'); os.chdir(self.repo.parent); renamed = self.repo.rename(self.repo.with_name('renamed')); self.go(renamed); code, out, err = self.run_ws('start', '--yes', '--no-import')
+        self.assertEqual(code, 2, out + err); self.assertNotIn('has a new .git', err); self.assertIn(f'moved or copied, and the lines that hide the setup files of ws are missing from {renamed / ".git/info/exclude"}', err)
+
     def test_own_files_with_such_a_name_stay(self):
         own = [self.repo / '.ws-tmp-notes.txt', self.repo / '.claude/.ws-tmp-settings.local.json']; own[1].parent.mkdir(); [p.write_text('mine', encoding='utf-8') for p in own]
         self.good('start', '--yes', '--no-import', '--assistants', 'claude'); [os.utime(p, (1, 1)) for p in own]; self.good('start', '--yes', '--no-import'); self.good('start', '--undo'); self.assertEqual([p.read_text(encoding='utf-8') for p in own], ['mine', 'mine'])

@@ -223,25 +223,35 @@ def _block_gone(repo, state=None):
     except (OSError, ValueError, TypeError, LookupError, core.WsError, subprocess.SubprocessError): return False  # reported where the block is needed
 
 
+def _lines_missing(repo, state=None):
+    """Whether the setup files are no longer listed in the exclude file: the block is gone, and not only its marks. The lines of
+    another checkout, which shares this file, do not count: they go when that one is undone."""
+    if not _block_gone(repo, state): return False
+    exclude, record = own_exclude(repo), state or load(repo)
+    paths = {line for line in base64.b64decode(record['exclude_block']).splitlines() if line.startswith(b'/')}
+    others = rb'# ws:start:[0-9a-f]+\r?\n(?:/[^\r\n]*\r?\n)*# /ws:start\r?\n'
+    return not paths <= set(re.sub(others, b'', exclude.read_bytes()).splitlines() if exclude.is_file() else [])
+
+
 def open_to_git(root):
     """Started repos where the next `git add -A` would take the setup files."""
-    return [str(p) for p in core.read_roots(root)[1:] if (p / LINK).is_file() and core._git_at(p, 'rev-parse', '--show-prefix') == [''] and _block_gone(p)]  # [''] = the top of a repository
+    return [str(p) for p in core.read_roots(root)[1:] if (p / LINK).is_file() and core._git_at(p, 'rev-parse', '--show-prefix') == [''] and _lines_missing(p)]  # [''] = the top of a repository
 
 
 def hide_again(repo, root, state, yes, dry_run):
     """Put the block back when `.git` was replaced or lies elsewhere; one that somebody changed stays as it is. False: the answer was no."""
     if state.get('complete') is False: return True
-    if not _block_gone(repo, state):
+    if not _lines_missing(repo, state):
         if core._git_at(repo, 'ls-files', '--', LINK): _take_out(repo, state)  # nobody tracks the record on purpose
         return True
     exclude = own_exclude(repo)
-    print(f'Git no longer hides the setup files of ws here, as after a new `git init`. Their lines go back into {exclude}.', file=sys.stderr)
+    print(f'The lines that hide the setup files of ws are missing from {exclude}. They go back in.', file=sys.stderr)
     if _earlier_notes(root, repo)[1] is False and core._git_at(repo, 'rev-parse', '--is-shallow-repository') == ['false']:  # a fresh history of the same project looks alike
         print('This repository has none of the commits that your notes name. If it is another project, run `ws start --undo`, then `ws start`: it shows the command for notes of its own.', file=sys.stderr)
     agreed = confirm(yes, dry_run); state['exclude'] = str(exclude)
     if not agreed: return dry_run
     with core.lock(Path(state['workspace'])):
-        if _block_gone(repo, state):  # another `ws start` may have written them since the question
+        if _lines_missing(repo, state):  # another `ws start` may have written them since the question
             core.atomic_write(exclude, (exclude.read_bytes() if exclude.is_file() else b'') + base64.b64decode(state['exclude_block']))
         record = load(repo)  # after the lines: a run that stops here is finished by the next one
         if record['exclude'] != str(exclude): core.atomic_write(path(repo, LINK), json.dumps(dict(record, exclude=str(exclude)), indent=2) + '\n')
@@ -1022,7 +1032,7 @@ def rehome(repo, root, state, yes, dry_run, options=(None, None, False)):
     if not (root / 'workspace.json').is_file(): raise core.WsError('Linked workspace is missing; restore the recorded workspace before retrying ws start.')
     old = moved(repo, state)  # '' when a retry finds the repo already listed
     if old and state.get('complete') is not False and _block_gone(repo, state):
-        raise core.WsError(f'Nothing was changed. This folder was moved or copied and has a new .git; it may be another project. The old notes stay in {root}. '
+        raise core.WsError(f'Nothing was changed. This folder was moved or copied, and the lines that hide the setup files of ws are missing from {own_exclude(repo)}; it may be another project. The old notes stay in {root}. '
                            'Next: for notes of its own, run\n  ws start --undo\n  ' + _notes_of_its_own(repo, *options))
     exclude, _ = exclusions(repo, dict(state, exclude=str(own_exclude(repo))))
     print(f'This repo was moved or copied. Link {repo} to private workspace {root}:', file=sys.stderr)
