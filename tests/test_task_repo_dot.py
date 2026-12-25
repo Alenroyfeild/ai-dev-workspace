@@ -1,4 +1,5 @@
 """`ws task new ... --repo .`, typed in the project as the guide for spec tools says: the project is meant, not the folder with the notes."""
+import json
 import unittest
 
 from ws import core
@@ -52,6 +53,30 @@ class RepoDotTests(unittest.TestCase):
         place = self.project(); inner = self.notes / 'code'; inner.mkdir(); test_same_place.git(inner, 'init', '-q')
         self.ok(place, 'task', 'new', 'R-1', 'Relative', '--repo', 'code'); self.assertEqual(core.task_read(self.notes, 'R-1', ['Handoff'])['meta']['repo'], 'code')
         self.ok(place, 'task', 'new', 'R-2', 'Unknown', '--repo', 'no such folder'); self.assertEqual(core.task_read(self.notes, 'R-2', ['Handoff'])['meta']['repo'], 'no such folder')
+
+    def test_a_second_start_takes_the_own_task_and_not_the_empty_one_of_setup(self):
+        self.folders(); place = self.repository('chat'); test_same_place.git(place, 'switch', '-q', '-c', 'pay'); self.start(place, '--workspace', str(self.notes))
+        self.assertEqual(self.tasks(), ['pay']); self.ok(place, 'task', 'new', 'PAY-1', 'Own task', '--branch', 'pay'); self.ok(place, 'claim', 'PAY-1')
+        self.ok(place, 'checkpoint', 'PAY-1', '--status', 'in_progress', '--next', 'Write the page')
+        self.start(place, '--workspace', str(self.notes)); self.assertIn('Task PAY-1:', self.ok(place, 'brief'))
+        self.ok(place, 'checkpoint', 'pay', '--status', 'in_progress', '--next', 'Something else')  # now both hold work: a connected project is renewed all the same
+        record = place / '.ws-start.json'; state = json.loads(record.read_text(encoding='utf-8')); now = state['kit_version']; state['kit_version'] = '0.4.2'; record.write_text(json.dumps(state), encoding='utf-8')
+        before = {task: core.task_path(self.notes, task).read_bytes() for task in self.tasks()}
+        self.start(place); self.assertEqual(json.loads(record.read_text(encoding='utf-8'))['kit_version'], now)
+        self.assertEqual({task: core.task_path(self.notes, task).read_bytes() for task in self.tasks()}, before)
+
+    def test_with_two_worktrees_set_up_a_task_for_a_branch_belongs_to_the_one_you_stand_in(self):
+        place = self.project(); tree = self.worktree(place, self.base / 'tree', 'pay'); self.start(tree, '--workspace', str(self.notes))
+        self.assertEqual(len(core.config(self.notes)['repos']), 2)
+        for task, folder, branch in (('IMP-1', place, '003-chat'), ('PAY-1', tree, 'pay')):
+            with self.subTest(task):
+                self.ok(folder, 'task', 'new', task, 'Own task', '--branch', branch); self.ok(folder, 'remember', '--task', task, f'{SAID}, says {task}')  # as the help prints it, without --repo
+                self.assertEqual(core.task_read(self.notes, task, ['Handoff'])['meta']['repo'], str(folder))
+                before = self.tasks(); self.start(folder, '--workspace', str(self.notes))  # makes a task for a branch that has none
+                self.ok(folder, 'claim', task)
+                self.assertEqual(self.tasks(), before); self.assertIn(f'{SAID}, says {task}', self.ok(folder, 'brief'))
+        self.ok(place, 'task', 'new', 'IDEA-1', 'No branch'); self.assertEqual(core.task_read(self.notes, 'IDEA-1', ['Handoff'])['meta']['repo'], '')
+        self.ok(self.notes, 'task', 'new', 'ELSE-1', 'From the notes folder', '--branch', 'x'); self.assertEqual(core.task_read(self.notes, 'ELSE-1', ['Handoff'])['meta']['repo'], '')
 
     def test_a_workspace_that_is_the_project_itself_keeps_the_dot(self):
         self.folders(); place = self.repository('both'); self.ok(place, 'init', '.', '--name', 'both')

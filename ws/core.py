@@ -1863,6 +1863,8 @@ def task_new(root, task_id, title, objective='', branch='', repo=''):
             _refuse_private_identifiers(candidate)  # the fallback is validated too
             normalized = redacted_line(candidate, 'Repo')
             repo = normalized if normalized == candidate else ''
+    elif not repo and branch and (here := _branch_here(root)):  # several are listed: a branch is one of the checkout they stand in
+        _refuse_private_identifiers(str(here)); repo = str(here) if redacted_line(str(here), 'Repo') == str(here) else ''
     path = task_path(root, task_id)
     if RESERVED_RE.fullmatch(task_id):  # only new tasks: existing aux.md etc. must stay readable
         raise WsError(f'{task_id} is a reserved device name on Windows; choose another task ID (e.g. {task_id}-1).')

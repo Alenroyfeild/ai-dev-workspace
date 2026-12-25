@@ -1040,6 +1040,7 @@ def branch_file(branch):
 def branch_task(root, repo, branch):
     matches, has_memory = [], not empty_folder(root) and root.exists()
     if has_memory: matches = [task['id'] for task in core.branch_matches(root, repo, branch, core.task_list(root))]
+    if len(matches) > 1: matches = [task['id'] for task in core._holding_work(root, [task for task in core.task_list(root) if task['id'] in matches])] or matches  # as a brief and a save choose
     if len(matches) > 1: raise core.WsError('Several tasks match this repo and branch; resolve them before ws start.')
     if matches: return matches[0]
     name = branch_file(branch)
@@ -1979,8 +1980,9 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
             if undone.get('partial'):
                 print('Setup is incomplete or local files changed; review them before using this recovery:\n' + reconnect_text(repo, state), file=sys.stderr); return undone
             return start(True, False, root, False, memory_dir, not importing, assistants=','.join(clients), diff=diff, approved=rows if importing else None)
-        task = branch_task(root, repo, current)
-        if not core.task_path(root, task).exists(): task = ''
+        try: task = branch_task(root, repo, current)
+        except core.WsError: task = ''  # several hold work: only the last line would name one
+        if not task or not core.task_path(root, task).exists(): task = ''
         plugin_now = claude_plugin_enabled(repo, state.get('claude_config_dir', ''))
         wanted = [c for c in (selected if selected is not None else previous_clients)]
         blocked_why = {}
