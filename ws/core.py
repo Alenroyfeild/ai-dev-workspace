@@ -4118,17 +4118,19 @@ def same_repository(root, task_id, repo, meta):
         and not _another_project(root, task_id, repo, meta)
 
 
-def _rename_candidate(root, repo, current):
-    """(old branch, task ID) when the one open task of this repo sits on the branch `current` was renamed from."""
+def _rename_candidate(root, repo, current, again=False):
+    """(old branch, task ID) when the one open task of this repo sits on the branch `current` was renamed from. When a new branch has
+    that name since and somebody saved there, the task is that one's: None then, and with `again` only then the answer."""
+    from . import branch_start
     old = _renamed_from(repo, current)
     if not old: return None
     found = []
     for candidate in task_list(root):
         if candidate['branch'] != old: continue
         meta = task_read(root, candidate['id'], ['Next action'])['meta']
-        if same_repository(root, candidate['id'], repo, meta): found.append(candidate)
-    if len(found) != 1 or found[0]['status'] in ('done', 'conflicted'): return None
-    return old, found[0]['id']
+        if candidate['status'] != 'done' and same_repository(root, candidate['id'], repo, meta): found.append((candidate, meta))
+    if len(found) != 1 or found[0][0]['status'] == 'conflicted' or branch_start.made_again(repo, old, found[0][1]) != again: return None
+    return old, found[0][0]['id']
 
 
 def _follow_rename(root, task, old, current):

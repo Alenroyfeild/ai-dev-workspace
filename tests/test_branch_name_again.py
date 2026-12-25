@@ -229,6 +229,23 @@ class BranchNameAgainTests(unittest.TestCase):
         self.assertIn(f'If this branch is new: checkpoint tool with {{"id": "{old}", "status": "done"}}', resume.build(self.root, mcp=True))
         self.ws('checkpoint', old, '--status', 'done'); self.ws('remember', 'Second decision'); self.assertIn('Second decision', core.brief(self.root)); self.assertNotIn('Second decision', self.handoff(old))
 
+    def test_a_second_branch_that_is_renamed_takes_its_notes_along(self):
+        first = self.notes(); self.ws('checkpoint', '--status', 'done'); self.remove()
+        self.git('switch', '-qc', 'fix'); self.ws('remember', 'Second try'); self.ws('checkpoint', '--status', 'in_progress', '--next', 'Drill the holes'); second = self.current()
+        self.assertNotEqual(first, second)
+        self.git('branch', '-m', 'fix', 'fix-v2')
+        self.assertEqual(self.current(), second); self.assertIn('Second try', core.brief(self.root)); self.assertIn('Drill the holes', core.brief(self.root))
+
+    def test_notes_saved_on_the_new_branch_do_not_follow_the_renamed_one(self):
+        task = self.notes(); self.git('branch', '-m', 'fix', 'fix-old'); self.git('switch', '-q', self.main)
+        self.git('switch', '-qc', 'fix'); self.ws('remember', 'Second try'); self.ws('checkpoint', '--status', 'in_progress', '--next', 'Drill the holes')
+        self.git('switch', '-q', 'fix-old')
+        for said in (core.brief(self.root), (self.current(), core.brief(self.root))[1], resume.build(self.root)):
+            self.assertIn(f'This branch was renamed from fix. Its earlier notes are in the task of the new fix: ws resume {task}', said)
+        self.ws('remember', 'The glue did not hold'); self.assertNotIn('Its earlier notes are in', core.brief(self.root))
+        self.git('switch', '-q', 'fix'); self.assertEqual(self.current(), task)
+        for text in ('Second try', 'Drill the holes'): self.assertIn(text, core.brief(self.root))
+
     def test_the_name_of_a_renamed_branch_can_be_used_again(self):
         old = self.notes(); self.git('branch', '-m', 'fix', 'other'); self.assertEqual(self.current(), old)
         self.git('switch', '-q', self.main); self.git('switch', '-qc', 'fix')

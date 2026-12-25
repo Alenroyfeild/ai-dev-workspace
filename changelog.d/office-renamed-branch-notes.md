@@ -1,0 +1,1 @@
+Fixed: When you rename a branch and later make a new one with the old name, notes saved on the new one stay with it. The renamed branch no longer takes them; its brief names the task that holds its earlier notes.

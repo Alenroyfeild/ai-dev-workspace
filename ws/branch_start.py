@@ -46,6 +46,14 @@ def begun(repo, branch, saved):
     return at, not back
 
 
+def made_again(repo, branch, meta):
+    """Whether a branch of this name was made anew and the task was saved after that."""
+    saved = core._last_save(meta, ('remembered_at', 'checkpoint_at'))
+    try: rows = _log(repo, f'refs/heads/{branch}')
+    except (OSError, ValueError, subprocess.SubprocessError): return False  # no branch of this name
+    return bool(rows and saved) and saved.timestamp() > rows[0][0]
+
+
 def _was_on(root, task_id, before):
     """Whether ws itself saw this task on its branch before then. A task can also be written for a branch that is still to be made."""
     if re.fullmatch(r'BR-[0-9a-f]{10}', task_id): return True  # only made on the checked-out branch
@@ -86,6 +94,8 @@ def pointer(root, mcp=False):
         tasks = [t['id'] for t in core.task_list(root, metas) if branch and t['branch'] == branch and t['status'] == 'done' and t['id'] in metas
                  and not core._another_project(root, t['id'], here, metas[t['id']]) and finished(root, t['id'], metas[t['id']], here)]
         newest = max(tasks, key=lambda i: metas[i].get('checkpoint_at', ''), default='')
+        if not newest and branch and (kept := core._rename_candidate(root, here, branch, again=True)):
+            return f'This branch was renamed from {kept[0]}. Its earlier notes are in the task of the new {kept[0]}: {f"read_task tool, {kept[1]}" if mcp else f"ws resume {shlex.quote(kept[1])}"}'
         return newest and f'Finished on an earlier branch with this name: {f"read_task tool, {newest}" if mcp else f"ws task show {shlex.quote(newest)}"}'
     except (core.WsError, OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError): return ''
 
