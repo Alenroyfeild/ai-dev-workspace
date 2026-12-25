@@ -53,6 +53,8 @@ MCP_MORE = {
 CORE_TOOLS = ('brief', 'find_task', 'read_task', 'checkpoint', 'remember', 'search_vault', 'add_lesson')
 PLUGIN_INACTIVE = False
 ROOTS_DISCOVERY = False
+TOOLS_FOR = {' was not found. Check the ID': ' Tools: `find_task`, then `new_task` if available and needed.',
+             'No task selected for this save.': ' Tools: `find_task`; task (remember), id (checkpoint).'}
 NO_WORKSPACE = "No ai-dev-workspace here: run `ws start` in your repo (first: `pipx install ai-dev-workspace`, or pass --workspace-root)."
 
 
@@ -264,7 +266,8 @@ def _dispatch(root, msg, root_capable=False):
                 value = read_result(value, MCP_MORE[name])
             result = {'content': [{'type': 'text', 'text': json.dumps(value, ensure_ascii=False, indent=1)}], 'isError': False}
         except Exception as exc:  # a tool bug or odd argument must end this call, never the server
-            result = {'content': [{'type': 'text', 'text': f'{type(exc).__name__}: {exc}'}], 'isError': True}
+            tools = next((said for part, said in TOOLS_FOR.items() if part in str(exc)), '')  # the sentence itself names commands
+            result = {'content': [{'type': 'text', 'text': f'{type(exc).__name__}: {exc}{tools}'}], 'isError': True}
     elif method == 'ping':
         result = {}
     else:

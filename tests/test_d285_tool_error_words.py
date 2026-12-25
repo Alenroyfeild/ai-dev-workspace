@@ -1,4 +1,5 @@
 from test_ws import Base
+from testutil import run_ws
 import importlib.util
 from pathlib import Path
 
@@ -32,3 +33,8 @@ class ToolErrorWordsTests(Base):
         self.assertIn('No task selected for this save.', text)
         self.assertIn('find_task', text)
         self.assertIn('task (remember)', text)
+
+    def test_a_terminal_names_no_tools_of_the_assistant(self):
+        for args in (('claim', 'MISSING'), ('remember', 'Use cents.')):
+            said = run_ws('--workspace-root', str(self.root), *args); self.assertEqual(said.returncode, 2)
+            self.assertNotIn('find_task', said.stderr); self.assertIn('ws task list', said.stderr)

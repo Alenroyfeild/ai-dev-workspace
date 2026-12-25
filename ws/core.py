@@ -2421,7 +2421,7 @@ def claim_next(root, worker):
 
 
 def no_task(task_id):
-    return WsError(f'Task {task_id} was not found. Check the ID with `ws task list`. If it is a new task, create it with `ws task new {task_id} "<title>"`. Tools: `find_task`, then `new_task` if available and needed.')
+    return WsError(f'Task {task_id} was not found. Check the ID with `ws task list`. If it is a new task, create it with `ws task new {task_id} "<title>"`.')
 
 
 def claimed_by_other(task_id, meta, first=''):
@@ -2623,7 +2623,7 @@ def claimed_task_id(root, task_id=None, how='pass --task <id>'):
         if not several and (hint := unread_hint(root, how)): raise WsError(hint)
         if len(several) > 1:
             raise WsError(f'No single claimed task: this branch has {len(several)} claimed tasks ({", ".join(several[:5])}); choose one ({how}).')
-        raise WsError(f'No task selected for this save. Pick one: `ws task list`, then `ws claim <id>`. New work: `ws task new <id> "<title>"`. Or {how}. Tools: `find_task`; task (remember), id (checkpoint).')
+        raise WsError(f'No task selected for this save. Pick one: `ws task list`, then `ws claim <id>`. New work: `ws task new <id> "<title>"`. Or {how}.')
     return task_id
 
 
