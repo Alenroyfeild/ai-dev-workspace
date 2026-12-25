@@ -95,6 +95,7 @@ ws remember "Use the retry wrapper, not raw requests"
 
 ```text
 Remembered in my-first-task: Use the retry wrapper, not raw requests
+See it with `ws brief`.
 ```
 
 Before you stop, save where you are, plus a dead end:

@@ -2508,7 +2508,20 @@ def _with_dead_ends(saved, note, name):
     return '\n'.join([*kept, *new, *last]).strip()
 
 
-def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=None, token=None, notes=None, *, own_lines='', notes_only=False, step_given=True):
+def _first_task_save(text, meta):
+    """An explicit note/decision/checkpoint has not yet been saved in this record."""
+    if meta.get('remembered_at'): return False
+    action = section(text, 'Next action')
+    automatic = action.strip() == BRANCH_NEXT and meta.get('checkpoint_count') == '1'
+    if not automatic and (meta.get('checkpoint_at') or meta.get('checkpoint_count', '0') != '0' or saved_next_action(action, meta)): return False
+    # Older hand-edited records may have notes without timestamps. Captured chat
+    # is not a deliberate save; the first real save can still show the hint.
+    if _drop_captured(section(text, 'Handoff')).strip(): return False
+    if any(section(text, name).strip() for name in ('Evidence', 'Findings', 'Do not redo', 'Failures')): return False
+    return section(text, 'Blockers').strip().lower().rstrip('.') in ('', 'none', 'none yet')
+
+
+def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=None, token=None, notes=None, *, own_lines='', notes_only=False, step_given=True, first_save_hint=None):
     """Save status, next action and notes. `step_given` is False when the caller only passes on the saved step. `notes_only` is `ws check` without a saved next step: the same checks and the same
     lock, but only the notes change. It is no checkpoint, so status, next action and the checkpoint fields stay as they are."""
     status = status_aliases(root).get(status.strip().lower(), status.strip().lower())
@@ -2563,6 +2576,8 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
             else: body = _plain_beside_private(body) if name in ('Do not redo', 'Failures', 'Evidence') else plain_text(body, keep_capture=True)
             text = _put_section(text, name, body)
         atomic_write(path, text)
+        if first_save_hint is not None and not notes_only and _first_task_save(before, meta):
+            first_save_hint.append(True)
         if not notes_only:
             from . import closed_followup
             closed_followup.checkpointed(root, task_id, parse_meta(text))
@@ -2850,7 +2865,7 @@ def _name_commit(root, task_id, meta):
     if re.fullmatch(r'[0-9a-f]{40,64}', head): atomic_write(path, json.dumps({**local, 'git_head': head, 'repo': meta.get('repo', '')}) + '\n')
 
 
-def remember(root, text, task_id=None, replaces=None):
+def remember(root, text, task_id=None, replaces=None, *, first_save_hint=None):
     """Save one explicit decision in the task's Handoff, where the brief lists decisions (before captured blocks)."""
     if marked_private(text) or text.lstrip().lower().startswith('/private'):
         raise WsError(PRIVATE_REFUSAL)
@@ -2886,6 +2901,8 @@ def remember(root, text, task_id=None, replaces=None):
         if old is not None or not saved:
             text = set_section(original, 'Handoff', new)
             atomic_write(path, set_meta(text, {'updated': now(), 'remembered_at': now()})); _name_commit(root, task_id, meta)
+            if first_save_hint is not None and old is None and _first_task_save(original, meta):
+                first_save_hint.append(True)
         refresh_native(root, locked=True)  # also when unchanged: it repairs a stale client file and writes only differences
     return {'task': task_id, 'remembered': decision, **({'replaced': old} if old is not None else {}), **({'already_saved': True} if saved and old is None else {})}
 

@@ -1049,6 +1049,10 @@ def _main(argv=None):
             from . import resume
             message, summary = core.brief_and_summary(root, task_id, hint=True)
             return resume.brief_with_commands(root, message), summary
+        def see_it(task_id):  # `ws brief` shows one task, and that may be another one
+            from . import resume
+            shown = resume._task(root, None)
+            return f"See it with `{'ws brief' if shown and shown['id'] == task_id else f'ws resume {task_id}'}`."
         def say_left_out(task_id, *saved, typed=None):
             from . import resume
             if said := resume.left_out(root, task_id, saved, typed): print(said, file=sys.stderr)
@@ -1481,17 +1485,21 @@ def _main(argv=None):
             given = sys.argv[1:] if argv is None else argv  # in `--next write tests` the second word is taken for a task
             if a.id and a.next and {(a.next, a.id), ('--next=' + a.next, a.id)} & set(zip(given, given[1:])) and not core.task_path(root, a.id).exists():
                 raise core.WsError(f'Task {a.id} was not found. If that word belongs to the next step, put the whole text in quotes: {_NEXT_STEP}. Your tasks: `ws task list`.')
-            result = core.checkpoint(root, a.id, a.status, a.next, a.expected_sha, a.worker, a.token, notes)
+            first_save_hint = [] if human() else None
+            result = core.checkpoint(root, a.id, a.status, a.next, a.expected_sha, a.worker, a.token, notes, first_save_hint=first_save_hint)
             out({k: v for k, v in result.items() if k != 'sha'} if human() else result)  # `ws task sha` prints it for a person
+            if first_save_hint: out(see_it(result['task']))
             if not a.id and (note := core.other_task_note(root, result['task'], 'ws checkpoint {id} --status in_progress --next "<exact next step>"')): print(note, file=sys.stderr)
             if warning := checkpoint_warning.done_next_warning(result, a.next): print(warning, file=sys.stderr)
             if result['status'] == 'done' and (hint := native.goal_hint(root, a.id)): print(hint, file=sys.stderr)  # stderr keeps stdout JSON clean
             say_left_out(result['task'], *((a.next, *notes.values()) if result['status'] != 'done' else ()), typed=[a.next, *notes.values()])
         elif a.cmd == 'remember':
-            result = core.remember(root, a.text, a.task, a.replaces)
+            first_save_hint = [] if human() else None
+            result = core.remember(root, a.text, a.task, a.replaces, first_save_hint=first_save_hint)
             said = ('Already saved in' if 'already_saved' in result else 'Remembered in') + f" {result['task']}: {result['remembered']}"
             said += f" (replaced: {result['replaced']})" if 'replaced' in result else ' (nothing changed)' if 'already_saved' in result else ''
             out(said if human() else result)
+            if first_save_hint: out(see_it(result['task']))
             if not a.task and (note := core.other_task_note(root, result['task'], 'ws remember "<decision>" --task {id}')): print(note, file=sys.stderr)
             if 'already_saved' not in result: say_left_out(result['task'], result['remembered'], typed=[a.text])
             if a.team:
