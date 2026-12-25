@@ -5357,8 +5357,10 @@ def _brief_once(root, task_id=None, hint=False, state=None):
     open_tasks = _default_branch_open(root) if not task_id else []
     open_hint = ''
     if open_tasks and sole_local_claim(root) not in {t['id'] for t in open_tasks}:
-        task = None
         open_hint = _open_task_claims(open_tasks)
+        if task and task['branch'] and _holding_work(root, [task]):  # the list stands in for its brief: say where that is
+            open_hint = f'Task {task["id"]} of this branch has saved notes too: `ws resume {task["id"]}`. ' + open_hint
+        task = None
     if task_id: task = next((t for t in task_list(root) if t['id'] == task_id), None)
     def others_line(task_id=''):
         shown = [f"{t['id']} ({redact(t['claimed_by'])})" for t in others if t['id'] != task_id][:3]
