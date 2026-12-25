@@ -5019,7 +5019,7 @@ def _step_shown(value):
     return _clip_chars(line, STEP_CHARS).removeprefix('Next action: ') if len(line) > STEP_CHARS else value
 
 
-STEP_BEHIND_MINUTES = 10  # less is the same stretch of work
+STEP_BEHIND_MINUTES = 60  # less than an hour is the same stretch of work
 
 
 def _step_mark(step):
@@ -5038,7 +5038,7 @@ def _step_behind(meta, step, evidence):
     if not saved or not times: return ''
     what = max(times, key=times.get); minutes = int((times[what] - saved).total_seconds() // 60)
     if minutes < STEP_BEHIND_MINUTES: return ''
-    return f"Next action saved {f'{minutes} min' if minutes < 60 else f'{minutes // 60} h' if minutes < 48 * 60 else f'{minutes // 1440} days'} before {what}."
+    return f"Next action saved {f'{minutes // 60} h' if minutes < 48 * 60 else f'{minutes // 1440} days'} before {what}."
 
 
 def _place_step_behind(text, line, room):

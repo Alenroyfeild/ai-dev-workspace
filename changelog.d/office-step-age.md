@@ -1,1 +1,1 @@
-Added: The brief says when the next step was saved before the newest decision or the last passed check, for example "Next action saved 2 h before the newest decision." A step saved with an older version shows no such line.
+Added: The brief says when the next step was saved an hour or more before the newest decision or the last passed check, for example "Next action saved 2 h before the newest decision." A step saved with an older version shows no such line.

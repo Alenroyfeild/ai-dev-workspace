@@ -41,8 +41,16 @@ class StepAgeTests(Base):
         self.assertEqual(lines[at - 1], 'Next action: Add zero quantity test')
 
     def test_a_newer_passed_check(self):
-        self.passed(45)
-        self.assertEqual(self.line(), 'Next action saved 45 min before the last passed check.')
+        self.passed(59)
+        self.assertEqual(self.line(), '')
+        self.passed(60)
+        self.assertEqual(self.line(), 'Next action saved 1 h before the last passed check.')
+
+    def test_decision_boundary_is_one_hour(self):
+        self.decide(59)
+        self.assertEqual(self.line(), '')
+        self.decide(60, 'Keep labels stable')
+        self.assertEqual(self.line(), 'Next action saved 1 h before the newest decision.')
 
     def test_the_last_of_several_passed_checks_counts(self):
         self.passed(45); self.passed(180)
@@ -73,10 +81,12 @@ class StepAgeTests(Base):
 
     def test_a_check_keeps_the_time_of_the_step_unless_it_names_one(self):
         before = self.meta()['next_at']
-        with self.at(50): check.run(self.root, 'T-1', [sys.executable, '-c', 'pass'])
+        with self.at(80): check.run(self.root, 'T-1', [sys.executable, '-c', 'pass'])
         self.assertEqual((self.meta()['next_at'], self.meta()['checkpoint_at'] == before), (before, False))
-        with self.at(60): check.run(self.root, 'T-1', [sys.executable, '-c', 'pass'], next_action='Add negative quantity test')
+        self.assertEqual(self.line(), 'Next action saved 1 h before the last passed check.')
+        with self.at(90): check.run(self.root, 'T-1', [sys.executable, '-c', 'pass'], next_action='Add negative quantity test')
         self.assertNotEqual(self.meta()['next_at'], before)
+        self.assertEqual(self.line(), '')
 
     def test_a_record_without_the_time_or_with_a_damaged_one_says_nothing(self):
         self.decide(130); path = core.task_path(self.root, 'T-1'); raw = path.read_text(encoding='utf-8')
