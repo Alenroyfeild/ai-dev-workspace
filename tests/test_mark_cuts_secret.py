@@ -20,11 +20,19 @@ CUT = {  # what stands there, and what must stay
     'a key that was copied without its end': (f'before\n<private>{BEGIN}</private>\n{BODY}\nafter', ('before', 'after')),
     'the front of a value that ends with =': (f'then API_KEY=<private>{HUSH[:3]}</private>{HUSH}99= and go', ('then', 'and go')),
     'two pieces of a token': (f'use <private>{TOKEN[:12]}</private>{TOKEN[12:24]}<private>{TOKEN[24:]}</private> here', ('use', 'here')),
+    'the first word of an address': (f'see <private>postgres</private>://admin:{HUSH}99@db/x for more', ('see', 'db/x for more')),
+    'that word on a line of its own': (f'see\n<private>\npostgres\n</private>://admin:{HUSH}99@db/x for more', ('see', 'db/x for more')),
+    'the last letters of that word': (f'see post<private>gres</private>://admin:{HUSH}99@db/x for more', ('see post', 'db/x for more')),
+    'the sign after that word': (f'see postgres<private>://</private>admin:{HUSH}99@db/x for more', ('see postgres', 'db/x for more')),
+    'the word and the sign': (f'see <private>my postgres://</private>admin:{HUSH}99@db/x for more', ('see', 'db/x for more')),
+    'nothing, but it stands inside an address': (f'see postgres<private></private>://admin:{HUSH}99@db/x for more', ('see postgres', 'db/x for more')),
 }
 WHOLE = {  # nothing is cut here, so nothing more goes than today
     'the value alone': (f'password=<private>{HUSH}99</private> next', 'password=  next'),
     'the value in quotes': (f'"password": "<private>{HUSH}99</private>", "port": 1', '"password": " ", "port": 1'),
     'the value in an address': (f'https://user:<private>{HUSH}99</private>@host.example', 'https://user: @host.example'),
+    'the value in an address, and its first word': (f'<private>postgres</private>://admin:<private>{HUSH}99</private>@db/x', ' ://admin: @db/x'),
+    'the first word of an address without a password': ('see <private>https</private>://host.example:8080/a?at=10:30 or a@host.example', 'see  ://host.example:8080/a?at=10:30 or a@host.example'),
     'beside a secret': ('the port is 5432 <private>x</private> as before', 'the port is 5432   as before'),
     'a word': ('we ship on <private>Tuesday</private>s only', 'we ship on  s only'),
     'the first line without a last one': (f'a <private>{BEGIN}</private>\nthe plan stays', 'a  \nthe plan stays'),
@@ -65,6 +73,12 @@ class MarkCutsSecretTests(Base):
             for door, said in self.shows(text).items():
                 left = said.replace('(private)', ' ').replace('[REDACTED]', ' ').split(); self.assertEqual(left, ['one', 'two'], (door, text))
 
+    def test_random_marks_in_an_address_never_leave_a_piece_of_its_password(self):
+        pick = random.Random(7); address = 'postgres://admin:7777777@db/x'  # no other 7 in the text; an empty mark is one of the ways
+        for _ in range(400):
+            at, end = sorted(pick.choices(range(len(address) + 1), k=2)); text = f'one {address[:at]}<private>{address[at:end]}</private>{address[end:]} two'
+            for door, said in self.shows(text).items():
+                self.assertNotIn('7', said, (door, text)); self.assertTrue(said.startswith('one ') and said.endswith(' two'), (door, text, said))
 
     def test_a_long_log_stays_quick(self):
         many = ''.join(f'line {n} <private>{TOKEN[:9]}</private>{TOKEN[9:]} password=<private>{HUSH}{n}</private> {BEGIN}\n' for n in range(4000)); start = time.process_time()

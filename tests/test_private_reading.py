@@ -95,7 +95,7 @@ class PrivateReadingTests(Base):
 
     def test_a_private_part_inside_one_section_says_nothing(self):
         for body in ('None yet. <private>hiddenword</private>', '<private>\nhiddenword\n## Own heading\n</private>\nNone yet.'):
-            self.fill(Next_action='Write the export', Handoff='Decision: Use cents'); text = self.path.read_text(encoding='utf-8')
+            self.fill(Blockers='None yet.', Next_action='Write the export', Handoff='Decision: Use cents'); text = self.path.read_text(encoding='utf-8')
             self.path.write_text(text.replace(core.section(text, 'Blockers'), body, 1), encoding='utf-8')
             for page in self.said(): self.assertNotIn('A private part', page)
 
@@ -132,6 +132,15 @@ class PrivateReadingTests(Base):
     def test_the_recap_leaves_them_out(self):
         self.fill(Do_not_redo='- Retry in a loop\n<private>\n- call hiddenclient\n</private>\n- Poll <private>hiddenword</private> weekly', Failures='<private>\n- hiddenreason')
         self.assertClean(self.cli('recap').stdout, 'Retry in a loop', 'Poll', 'Use cents')
+
+    def test_a_password_beside_a_private_part_is_left_out_too(self):
+        """Without its private first word an address no longer looks like one, and its password looked like ordinary text."""
+        self.fill(Blockers='The copy runs on <private>postgres</private>://admin:hiddenword@db/x now'); core.claim(self.root, 'T-1', 'local')
+        for command in (('brief',), ('resume',), ('task', 'show', 'T-1'), ('search', 'copy'), ('export', '--handoff')):
+            with self.subTest(command): self.assertClean(self.cli(*command).stdout, 'The copy runs on', 'db/x now')
+        for name in ('brief', 'read_task'):
+            with self.subTest(name): self.assertClean(json.dumps(self.ask('tools/call', {'name': name, 'arguments': {'id': 'T-1'}})), 'The copy runs on', 'db/x now')
+        self.assertIn('hiddenword', self.path.read_text(encoding='utf-8'))
 
     def test_the_list_of_criteria_leaves_them_out_and_keeps_the_numbers(self):
         self.fill(Acceptance_criteria='- [ ] It runs\n<private>\nlate\u2028now\u2028soon\n- [ ] ask hiddenclient\n</private>\n- [x] Export <private>hiddenword</private> weekly')

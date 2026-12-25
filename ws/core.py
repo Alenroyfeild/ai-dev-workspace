@@ -522,6 +522,7 @@ def strip_private(text, replacement=' '):
 _MARK_RE = re.compile(r'<\s{0,64}(?:\\?/)?\s{0,64}private\b[^<>]{0,256}>', re.I)
 _KEY_LINES_RE = re.compile(r'(?:\s*[A-Za-z0-9+/=]{40,}(?=\s|$))*')
 _NAME_ONLY_RE = re.compile(r'(?:[^:=\0]*[:=])?\s*(?:bearer|basic|digest|token)?\s*[\\"\']*(?:\0[\\"\']*)*@?', re.I)  # what may stay of a secret: its name, never a piece
+_LOGIN_RE = re.compile(r'(://)[^\s/@:]+:[^\s/@]+@')  # URL_CREDENTIALS_RE without the letter in front: a mark can hold a line end there
 
 
 def _with_cut_secrets(text, parts):
@@ -540,13 +541,17 @@ def _with_cut_secrets(text, parts):
         kept += [bare[pos:begin.start()]]; pos = end + len(last) if end >= 0 else _KEY_LINES_RE.match(bare, begin.end()).end()
         spans.append((begin.start(), pos)); kept.append(' ' * (pos - begin.start()))
     bare = ''.join(kept) + bare[pos:]
-    spans += _secret_spans(bare) + [(match.end(1), match.end()) for match in URL_CREDENTIALS_RE.finditer(bare)]  # with the `@`: without it nobody sees a password
+    spans = [(low, low, high) for low, high in spans + _secret_spans(bare)]  # (from where it must be whole to be seen, its begin, its end)
+    # redact() knows the password of an address by the letter in front of `://` and by the `@`: a mark that takes one of them away cuts it too.
+    spans += [(max(match.start() - 1, 0), match.end(1), match.end()) for match in _LOGIN_RE.finditer(bare)]
     def origin(at): n = bisect.bisect_right(starts, at) - 1; return moved[n] + at - starts[n]
     ends, cut = [end for _, end in parts], []
-    for low, high in spans:
-        low, high = origin(low), origin(high - 1) + 1; n = bisect.bisect_right(ends, low); left, at = [], low
-        while n < len(parts) and parts[n][0] < high: left.append(text[at:max(at, parts[n][0])]); at = max(at, parts[n][1]); n += 1
-        if left and not _NAME_ONLY_RE.fullmatch('\0'.join([*left, text[at:high]])): cut.append((low, high))
+    for seen, low, high in spans:
+        low, high = origin(low), origin(high - 1) + 1; n = first = bisect.bisect_right(ends, origin(seen)); left, at = [], low
+        while n < len(parts) and parts[n][0] < high:
+            if parts[n][1] > low: left.append(text[at:max(at, parts[n][0])]); at = max(at, parts[n][1])
+            n += 1
+        if n > first and not (left and _NAME_ONLY_RE.fullmatch('\0'.join([*left, text[at:high]]))): cut.append((low, high))
     if not cut: return parts
     merged = []
     for start, end in sorted([*parts, *cut]):
