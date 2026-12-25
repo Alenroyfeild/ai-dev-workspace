@@ -1,0 +1,1 @@
+Fixed: The brief of a task without a saved next step keeps the step that the last session named, marked unverified, also after several sessions. It no longer says that a plan differs from a saved checkpoint when there is none.

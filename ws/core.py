@@ -5365,7 +5365,7 @@ def _brief_once(root, task_id=None, hint=False, state=None):
                 return re.sub(r'^to\s+', '', ' '.join(re.sub(r'`|\*\*', '', value).strip(' \t\n*_.:').split()).casefold())
             # The captured step is one sentence. The saved one may add what was decided; anything else that follows is another plan.
             planned = re.split(r'(?:(?<=[.!?])\s+|\n\s*)(?=(?:Decided|Ruled out):)', next_action.strip())[0]
-            if action and normalized(action[1]) not in (normalized(next_action), normalized(planned)):
+            if action and saved_next and normalized(action[1]) not in (normalized(next_action), normalized(planned)):  # without a saved step there is nothing to differ from
                 plan_warning = PLAN_WARNING
     from . import lesson_rules
     handoff_label = 'Explicit Handoff (saved task record):'
@@ -5462,6 +5462,7 @@ def _brief_once(root, task_id=None, hint=False, state=None):
         if number or item.strip() and item.strip() in explicit: items.append((number, item if number else item.strip()))
     beside = max(40, min(75, 100 - len(saved[-1].split()))) if saved else 75  # words for a newer note: it leaves the newest decision its room
     below = 13 + 8 * any(not number for number, _ in items) + len(split_hint.split())  # for the list of older items, which gives way to the lines above it
+    said_step = False  # whether the list has the step that was only said
     def put_together(fields, listed):
         text = one_way(fields, listed, beside)
         if not listed or beside == 75 or items[-1][0] or len(items[-1][1].split()) <= beside: return text
@@ -5477,7 +5478,7 @@ def _brief_once(root, task_id=None, hint=False, state=None):
             # Reserve room for the index; verified decisions and saved action come first.
             compact_fields = [field for field in fields if field[0] not in (
                 handoff_label, 'Captured last session (unverified): User constraints:',
-                CAPTURE_CONSTRAINT_PREFIX, CAPTURE_EARLIER_PREFIX, 'Captured next step (unverified):')]
+                CAPTURE_CONSTRAINT_PREFIX, CAPTURE_EARLIER_PREFIX, *['Captured next step (unverified):'] * (not said_step))]
             primary = [f for f in compact_fields if f[0].startswith('Task ') or f[0] in ('Status:', 'Claim:', CAPTURE_CORRECTION_LABEL, 'Standing rule:')]
             primary = compact_fields[:1] + [f for f in primary if f != compact_fields[0]]
             primary += [f for f in compact_fields if not f[0] and re.fullmatch(r'\+\d+ standing rules: ws lesson list', f[1])]
@@ -5595,6 +5596,11 @@ def _brief_once(root, task_id=None, hint=False, state=None):
     if fresh and (evidence or output) and decisions_whole(text) < len(saved) and all(map(_CHECK_EVIDENCE_RE.match, map(str.strip, evidence.splitlines()[-2:]))):
         shorter = put_together([f for f in fields if f[0] not in details], listed)
         if decisions_whole(shorter) > decisions_whole(text): text = shorter
+    if listed and captured_step and not saved_next:  # nobody saved a step: the one said last tells where the work stopped, if nothing saved goes for it
+        said_step = True; kept = lambda text: (newest_there(text), named_refused(text), decisions_whole(text))
+        for count in (CAPTURED_STEP_WORDS, 15):
+            other = put_together([(p, v, count) if p == 'Captured next step (unverified):' else (p, v, n) for p, v, n in fields], True)
+            if all(now >= before for now, before in zip(kept(other), kept(text))): text = other; break
     return text, _summary_line(task['id'], remembered, shown_next if saved_next or hidden_next else '', saved_context, unverified_count, age)
 
 
