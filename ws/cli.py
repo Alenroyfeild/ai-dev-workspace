@@ -1340,7 +1340,7 @@ def _main(argv=None):
             res = core.validate(root); out(res); return 0 if res['valid'] else 1
         elif a.cmd == 'task':
             if a.action == 'new':
-                result = core.task_new(root, a.id, a.title, a.objective, a.branch, a.repo)
+                result = core.task_new(root, a.id, a.title, a.objective, a.branch, core.typed_repo(root, a.repo))
                 result['note'] = 'Created, not claimed. Use this ID when saving; no-ID commands may use an existing branch task.'
                 result['next'] = [f'ws claim {a.id}', f'ws checkpoint {a.id} --status in_progress --next "<exact next step>"']
                 if human():

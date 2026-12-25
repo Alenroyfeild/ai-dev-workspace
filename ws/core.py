@@ -839,8 +839,22 @@ def read_exact(path):
 
 
 def repo_path(root, repo):
-    """One rule for a task or config repo: expand ~, then resolve relative to the workspace root."""
-    return (Path(root) / Path(str(repo)).expanduser()).resolve()
+    """One rule for a task or config repo: expand ~, then resolve relative to the workspace root. A task saved with `--repo .` (older
+    versions kept the dot) means the connected project, not a notes folder beside it, which holds no code."""
+    home = Path(root).resolve(); path = (home / Path(str(repo)).expanduser()).resolve()
+    if path != home or os.path.lexists(home / '.git'): return path
+    try: listed = [(home / Path(r).expanduser()).resolve() for r in config(root).get('repos', [])]
+    except (OSError, ValueError, TypeError, AttributeError, RuntimeError): return path
+    return listed[0] if listed and home not in listed and not several_repositories(root) else path
+
+
+def typed_repo(root, repo):
+    """What to store for a `--repo` that somebody typed: a relative folder is seen from where they stand, unless the notes folder
+    holds a repository of that name."""
+    cwd, home, path = Path.cwd().resolve(), root.resolve(), Path(repo).expanduser()
+    if not repo or path.is_absolute() or home in (cwd, *cwd.parents) or not (cwd / path).is_dir(): return repo
+    if (home / path).resolve() != home and os.path.lexists(home / path / '.git'): return repo
+    return str(checkout_top(cwd / path) or repo)
 
 
 def vault_notes(v):
