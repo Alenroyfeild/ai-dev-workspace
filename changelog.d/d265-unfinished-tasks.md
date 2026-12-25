@@ -1,1 +1,1 @@
-Added: `ws task list --unfinished` shows up to 20 unfinished tasks with branch, last recorded save, next step and ID, oldest or newest saved first.
+Added: `ws task list --unfinished` lists up to 20 open tasks with their branch, last save and next step, oldest or newest first.

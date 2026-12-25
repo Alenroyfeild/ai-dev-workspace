@@ -1,1 +1,1 @@
-Changed: Four everyday doctor messages show one next step first; additional options are separate.
+Changed: `ws doctor --text` names one next step for ordinary setup problems.

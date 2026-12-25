@@ -1,1 +1,1 @@
-Added: on a new branch without a saved decision, `ws brief`, the start of a session and `ws resume` show up to three decisions of the branch it was made from, or of branches merged before it, each line with the name of its branch.
+Added: On a new branch without a saved decision, the brief, `ws resume` and the start of a session show up to three decisions of the branch it was made from, or of branches merged before, each with its branch name.

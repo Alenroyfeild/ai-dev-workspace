@@ -1,1 +1,1 @@
-Changed: The messages after setup, a claim, a saved handoff, a passed check and an undo use plainer words.
+Changed: Clearer messages when you set up, claim, save, pass a check or undo.

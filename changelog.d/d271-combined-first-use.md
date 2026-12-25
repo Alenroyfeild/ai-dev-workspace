@@ -1,1 +1,1 @@
-Changed: Quick start and tutorial combine shorter guidance with clear first-use steps, preserving the opening and measured results.
+Changed: A shorter quick start and tutorial show how to recover your first saved task.

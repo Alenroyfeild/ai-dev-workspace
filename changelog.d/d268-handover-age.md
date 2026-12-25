@@ -1,1 +1,1 @@
-Added: `ws status` suggests refreshing an earlier assistant when another assistant received the same task's brief later and notes were saved since.
+Added: `ws status` can say that another assistant has a newer brief and that notes changed since yours.

@@ -1,1 +1,1 @@
-Changed: Ten common command errors use plainer language and show the next step without changing their exit codes.
+Changed: Ten everyday command errors tell you what to do next.
