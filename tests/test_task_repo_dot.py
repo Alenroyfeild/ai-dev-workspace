@@ -66,6 +66,15 @@ class RepoDotTests(unittest.TestCase):
         self.assertIn('Next: several open tasks (pay); `ws task list` shows them.', said); self.assertNotIn('no saved task', said)
         self.assertEqual({task: core.task_path(self.notes, task).read_bytes() for task in self.tasks()}, before)
 
+    def test_a_second_start_calls_no_finished_task_open(self):
+        self.folders(); place = self.repository('chat'); test_same_place.git(place, 'switch', '-q', '-c', 'pay'); self.start(place, '--workspace', str(self.notes))
+        self.ok(place, 'task', 'new', 'PAY-1', 'Own task', '--branch', 'pay'); self.ok(place, 'claim', 'PAY-1'); self.ok(place, 'checkpoint', 'PAY-1', '--status', 'done', '--note', 'Evidence=read it again')
+        said = self.start(place); self.assertIn('Next: task pay (pay);', said); self.assertNotIn('several', said)  # setup's own one is still open, and a save goes there
+        self.ok(place, 'checkpoint', '--status', 'in_progress', '--next', 'Go on'); self.assertEqual(core.task_read(self.notes, 'pay', ['Next action'])['sections']['Next action'].strip(), 'Go on')
+        self.ok(place, 'checkpoint', 'pay', '--status', 'done', '--note', 'Evidence=read it again'); said = self.start(place)
+        self.assertIn('Next: no open task (pay), all are done;', said); self.assertNotIn('several', said); self.assertNotIn('no saved task', said)
+        self.ok(place, 'task', 'new', 'PAY-2', 'The next one'); self.ok(place, 'claim', 'PAY-2'); self.ok(place, 'checkpoint', '--status', 'in_progress', '--next', 'Begin'); self.assertIn('Begin', self.ok(place, 'brief'))  # as that line says
+
     def test_with_two_worktrees_set_up_a_task_for_a_branch_belongs_to_the_one_you_stand_in(self):
         place = self.project(); tree = self.worktree(place, self.base / 'tree', 'pay'); self.start(tree, '--workspace', str(self.notes))
         self.assertEqual(len(core.config(self.notes)['repos']), 2)

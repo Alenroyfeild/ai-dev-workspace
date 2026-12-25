@@ -833,6 +833,7 @@ def _main(argv=None):
                 following = 'task ' + result['task'] if result['task'] else 'no saved task'
                 following += ' (' + result['branch'] + '); work normally and save a checkpoint before stopping.'
                 if result.get('several'): following = f"several open tasks ({result['branch']}); `ws task list` shows them. Name one by its ID when you save."
+                if result.get('finished'): following = f"no open task ({result['branch']}), all are done; `ws task list` shows them. For new work: `ws task new <id> \"<title>\"`, then `ws claim <id>`."
                 if failed:  # name what failed first, and offer only the assistants that are wired
                     names = {'claude': 'Claude', 'codex': 'Codex', 'cursor': 'Cursor', 'vscode': 'VS Code', 'gemini': 'Gemini', 'antigravity': 'Antigravity'}
                     broken = ', '.join(f'{names.get(c, c)} ({name})' for c, name in failed.items())

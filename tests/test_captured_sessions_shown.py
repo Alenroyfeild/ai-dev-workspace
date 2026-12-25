@@ -48,6 +48,22 @@ class CapturedSessionsShownTests(Base):
                 text = self.brief(); self.assertNotIn('Acme', text); self.assertIn('Orders live in Postgres', text)
                 if sessions > 1: self.assertIn('Do not touch the importer.', text)
 
+    def test_each_form_of_the_private_mark_hides_the_whole_line(self):
+        rule, late = 'Never mail the draft to Acme.', 'Mail the draft to Acme but never the numbers.'  # the second one is read as two sentences: the mark holds for both
+        for marked in (f'- /private {rule}', f'/private - {rule}', f'- {rule} #private', f'- /private {late}', f'- {late} #private'):
+            for sessions in (1, 2, 4):
+                with self.subTest(marked, sessions=sessions):
+                    self.tearDown(); self.setUp(); core.remember(self.root, 'Orders live in Postgres', 'T-1')
+                    for words in (rule, 'Do not touch the importer.', 'Never call the bank twice.', 'Always round down.')[:sessions]: self.session(words)
+                    path = core.task_path(self.root, 'T-1'); text = path.read_text(encoding='utf-8'); self.assertEqual(text.count(f'- {rule}'), 1); path.write_text(text.replace(f'- {rule}', marked), encoding='utf-8')
+                    text = self.brief(); self.assertNotIn('Acme', text); self.assertNotIn('the numbers', text); self.assertIn('Orders live in Postgres', text)
+                    if sessions > 1: self.assertIn('Do not touch the importer.', text)
+
+    def test_a_last_step_that_somebody_marked_private_in_the_file_is_not_in_the_brief(self):
+        self.session('Do not touch the importer.', answer='Next step: mail the draft to Acme.'); self.assertIn('Acme', self.brief()); path = core.task_path(self.root, 'T-1')
+        path.write_text(path.read_text(encoding='utf-8').replace('to Acme.', 'to Acme. #private'), encoding='utf-8'); text = self.brief()
+        self.assertNotIn('Acme', text); self.assertIn('Do not touch the importer.', text)
+
     def test_a_rule_that_is_said_twice_stands_there_once(self):
         for _ in range(2): self.session('Never send the mails from this script.')
         self.assertEqual(self.brief().count('Never send the mails'), 1)
