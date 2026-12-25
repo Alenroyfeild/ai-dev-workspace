@@ -95,19 +95,56 @@ def _connected(root):
     return found
 
 
-def report(root):
+def _notes_newer(root, row, now):
+    """A strictly later meaningful save for the recorded task, never a claim of assistant awareness."""
+    if not row['task'] or row['exact'] > now: return False
+    try:
+        task = core.task_read(root, row['task'], ['Next action'])
+        meta = task['meta']
+        if task.get('conflicted') or meta.get('id') != row['task'] or meta.get('status') not in core.STATUSES or meta.get('status') == 'done':
+            return False
+        automatic = task['sections']['Next action'].strip() == core.BRANCH_NEXT and meta.get('checkpoint_count') == '1'
+        saved = core._last_save(meta, ('remembered_at',) if automatic else ('remembered_at', 'checkpoint_at'))
+        # Older receipts without subsecond precision cannot establish an ordering within that second.
+        handed = row['exact'] if type(row['exact']) is float else row['at'] + 1
+        return bool(saved and handed < saved.timestamp() <= now)
+    except (core.WsError, OSError, ValueError, TypeError, OverflowError):
+        return False
+
+
+def _later_assistant(root, row, rows, now):
+    """Another assistant's later receipt for the same task, followed by a meaningful save."""
+    if not row['task'] or row['exact'] > now: return ''
+    handed = row['exact'] if type(row['exact']) is float else row['at'] + 1
+    later = max((r for r in rows if r['client'] != row['client'] and r['task'] == row['task']
+                 and handed < r['exact'] <= now), key=lambda r: r['exact'], default=None)
+    return later['client'] if later and _notes_newer(root, later, now) else ''
+
+
+def stale_line(handovers):
+    return ' '.join(f"{LABELS[item['later_client']]} got the brief of {item['task']} after {LABELS[client]} did, "
+                    f"and notes were saved since. For {LABELS[client]}, start a new session or run `ws brief` there."
+                    for client, item in handovers.items() if item.get('notes_newer'))
+
+
+def report(root, *, compare_notes=False):
     """Per connected assistant: the newest hand-over, or why there is none to show."""
     rows, damaged, unreadable = _entries(root)
-    soon = time.time() + 60
+    now = time.time()
+    soon = now + 60
     # An entry dated ahead of this clock (it was set back since) ranks after every real one.
     rows.sort(key=lambda r: (r['at'] <= soon, r['exact']), reverse=True)
     connected = _connected(root) | {r['client'] for r in rows} | damaged
     result = {}
     for client in LABELS:
         if client not in connected: continue
+        mine_rows = [r for r in rows if r['client'] == client]
         mine = [{'task': r['task'], 'at': datetime.datetime.fromtimestamp(r['at'], datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
-                 'ws_version': r['ws']} for r in rows if r['client'] == client]
-        if mine: result[client] = {'state': 'recorded', **mine[0], 'other_tasks': [r for r in mine[1:] if r['task']][:2]}
+                 'ws_version': r['ws']} for r in mine_rows]
+        if mine:
+            result[client] = {'state': 'recorded', **mine[0], 'other_tasks': [r for r in mine[1:] if r['task']][:2]}
+            if compare_notes and (later := _later_assistant(root, mine_rows[0], rows, now)):
+                result[client].update(notes_newer=True, later_client=later)
         else: result[client] = {'state': 'unreadable' if unreadable or client in damaged else 'none'}
     return result
 

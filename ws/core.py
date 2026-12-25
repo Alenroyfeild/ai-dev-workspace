@@ -6759,7 +6759,8 @@ def status(root):
               'open_feedback': len(feedback_list(root)), 'lessons': len(lesson_search(root, '')),
               'runs': run_report(root), 'repo_wiring': repo.wiring_status(root)}
     from . import handover, native
-    report['brief_handovers'] = handover.report(root)
+    report['brief_handovers'] = handover.report(root, compare_notes=True)
+    if notice := handover.stale_line(report['brief_handovers']): report['brief_handover_notice'] = notice
     goals = native.codex_goals(root)
     if 'skipped' not in goals:
         report['codex_goals'] = goals

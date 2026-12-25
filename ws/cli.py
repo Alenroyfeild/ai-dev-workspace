@@ -119,6 +119,7 @@ def text_status(report):
     lines.extend(repo.wiring_hints(report.get('repo_wiring', [])))
     from . import handover
     lines.extend(handover.lines(report.get('brief_handovers', {})))
+    if notice := report.get('brief_handover_notice'): lines.append(notice)
     return '\n'.join(lines)
 
 
