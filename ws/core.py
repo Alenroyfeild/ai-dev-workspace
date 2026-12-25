@@ -5898,7 +5898,7 @@ def _brief_once(root, task_id=None, hint=False, state=None):
     if captured:
         chat_only = not (explicit or saved_next or hidden_next or (blockers and blockers != template_blockers)
                          or any(sections[name].strip() for name in ('Evidence', 'Do not redo', 'Failures', 'Imported memory'))
-                         or native_lines or any(line.startswith('From branch ') for line in text.splitlines()))
+                         or native_lines or any(line.startswith(('From branch ', 'Standing rule: ')) for line in text.splitlines()))
         line = 'Chat context only (unverified)'
         if chat_only and len(f'{text} {line}'.split()) <= most - 1 and len(text) + len(line) + 1 < answers.LIMIT:
             text += '\n' + line

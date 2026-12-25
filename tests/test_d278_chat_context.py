@@ -51,6 +51,12 @@ class ChatContextTests(Base):
         self.assertNotIn('Chat context only (unverified)', text)
         self.assertNotIn('No check result recorded.', text)
 
+    def test_a_standing_rule_that_the_person_saved_is_not_chat(self):
+        self.capture(); core.lesson_add(self.root, 'Totals are integer cents.', always=True)
+        text = self.brief()
+        self.assertIn('Standing rule: Totals are integer cents.', text)
+        self.assertNotIn('Chat context only (unverified)', text)
+
     def test_real_recorded_failure_remains_visible_and_not_chat_only(self):
         self.capture()
         path = core.task_path(self.root, 'T-1')
