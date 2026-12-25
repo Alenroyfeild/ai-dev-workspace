@@ -4,6 +4,7 @@ Standard library only. Every function takes the workspace root so the CLI, the M
 server and tests share one implementation.
 """
 import bisect
+import collections
 import contextlib
 import io
 import itertools
@@ -613,13 +614,23 @@ def private_reach(text, path):
     """A sentence when a private part of a task record goes over a heading of the template: what stands there is hidden too, and nothing
     else says why. It names only those headings, never a word from inside or from a heading that somebody added."""
     heads = lambda piece: re.findall(r'(?m)^## (.+?)[ \t]*$', piece)
-    for start, end in _private_parts(text):
+    for start, end in sorted(_private_parts(text), key=lambda part: part[1] < len(text)):  # one without its end hides more: first
         if not (hidden := [f'"{name}"' for name in heads(text[start:end]) if name in NOTE_SECTIONS]): continue
         above = heads(strip_private(text[:start]))[-1:]; part = 'A private part' + ''.join(f' under "{name}"' if name in NOTE_SECTIONS else ' under another heading' for name in above); names = ' and '.join(filter(None, (', '.join(hidden[:-1]), hidden[-1])))
         from .start_line import shown
         if end == len(text) and _left_open(text): return f'{part} has no end and hides {names}. Ask the user to close it in {shown(path)}.'  # without the mark itself: copied into the notes it could end a part too early
         return f'{part} also hides {names}. If that is not meant, ask the user to close it before {"those headings" if hidden[1:] else "that heading"}, in {shown(path)}.'
     return ''
+
+
+def _no_lone_end(text):
+    """The text with each `</private>` that ends nothing in it made harmless: below a part that is still open it would end that one."""
+    out, pos, depth = [], 0, 0
+    for tag in PRIVATE_TAG_RE.finditer(text):
+        if not tag[1]: depth += 1
+        elif depth: depth -= 1
+        else: out += [text[pos:tag.start()], '&lt;']; pos = tag.start() + 1
+    return ''.join(out) + text[pos:]
 
 
 _MARK_ONLY_RE = re.compile(r'</?\s*private\b(?:[^<>\n]*>)?', re.I)  # without its `>` only the word: the text behind it is no part of the mark
@@ -1817,16 +1828,17 @@ def _put_section(text, name, body):
     lines stays: nobody who saves can see it, so only the file is the place to take it out. Private words inside a sentence go with the
     sentence. A part without an end in this section stays open, with its words, else what follows could be read. A line that is marked private
     stays for the same reason, now inside <private>: some pages know only that sign."""
-    old, own = section(text, name), []; masked = _private_as_spaces(old).replace('\r', '\n')
+    body = _no_lone_end(body); old, own = section(text, name), []; masked = _private_as_spaces(old).replace('\r', '\n')
     lines = lambda piece: [line for line in _open_text(piece).split('\n') if line.strip()]; flat = lambda line: ' '.join(line.split())
-    carried = {flat(line) for start, end in _private_parts(body) for line in lines(body[start:end])}  # a Handoff note has kept its decisions
+    carried = collections.Counter(flat(line) for start, end in _private_parts(body) for line in lines(body[start:end]))  # a Handoff note has kept its decisions
+    def came(line): found = carried[flat(line)] > 0; carried[flat(line)] -= found; return found  # each one counts once
     sent = [flat(line) for line in body.split('\n') if marked_private(line)]; there = lambda line: any(flat(line[_LINE_LEAD_RE.match(line).end():]) in it for it in sent)
     unseen = [line for line, was, now in zip(old.replace('\r', '\n').split('\n'), masked.split('\n'), without_marked('\n' + masked).split('\n')[1:]) if was != now and not there(line)]  # `\n`: a section has no front matter
     if unseen: own.append('\n'.join(['<private>', *(PRIVATE_TAG_RE.sub('', _open_text(line)) for line in unseen), '</private>']))
     for start, end in _private_parts(old + '\n'):
         around = masked[masked.rfind('\n', 0, start) + 1:start] + masked[end:].split('\n')[0]; no_end = end > len(old)
         if no_end and _left_open(body) or not no_end and '\n' not in old[start:end] and re.search(r'\w', around[_LINE_LEAD_RE.match(around).end():]): continue
-        left = [line for line in lines(old[start:end]) if flat(line) not in carried]
+        left = [line for line in lines(old[start:end]) if not came(line)]
         if left or no_end: own.append((old[start:end] if left == lines(old[start:end]) else '<private>' + '\n'.join(left) + '</private>' * (not no_end)).rstrip('\n'))
     return set_section(text, name, '\n'.join([body, *own]).strip('\n'))
 
@@ -2866,18 +2878,23 @@ def _handoff_note(saved, note):
     def gap(block): return '' if within(block.start()) == within(block.end()) else '</private>' if within(block.start()) else '<private>'
     note, entries, kept = plain_text(note, keep_capture=True).strip(), [], []
     blocks = {block[0]: '<private>\n' * within(block.start()) + block[0] + '\n</private>' * within(block.end()) for block in _BLOCK_RE.finditer(saved)}  # with the ends of a private part around it
-    for block in blocks:  # sent back as it stands in the file, or as it was read
-        for read in (block, without_marked(strip_private(block))): note = note.replace(plain_text(read, keep_capture=True), block)
+    for block, whole in blocks.items():  # sent back as it stands in the file, or as it was read; the private part leaves an empty line then
+        read = next((read for each in (block, without_marked(strip_private(whole))) if (read := plain_text(each, keep_capture=True).strip()) and read in note), '')
+        if read: note = re.sub(re.escape(read) + r'(?:\n[ \t]+(?=\n))*' * (whole != block), lambda _: whole, note)
     for line in filter(str.strip, _pieces(_BLOCK_RE.sub(gap, saved).replace('\r\n', '\n'))):
-        if any(_ITEM_RE.match(l) or l.startswith('Replaced ') for l in _open_text(line).split('\n')): entries.append([line])
-        elif not below(line): entries.append([])  # a note: the new one takes its place
+        if any(_ITEM_RE.match(l) or l.startswith('Replaced ') for l in (*_open_text(line).split('\n'), strip_private(line).strip())): entries.append([line])
+        elif not below(line): entries += [[]] * bool(strip_private(line).strip())  # a note: the new one takes its place. A private line between a decision and its reason is none
         elif entries and entries[-1]: entries[-1].append(line)
     lines = note.split('\n'); outside = _BLOCK_RE.sub(lambda block: '\n' * block[0].count('\n'), note).split('\n')  # the same lines without the blocks
     for first, *rest in filter(None, entries):
-        at = next((n for n, line in enumerate(outside, 1) if key(line) == key(first)), 0) if key(first) else 0
+        same = [n for n, line in enumerate(outside, 1) if key(line.lstrip('\0')) == key(first)] if key(first) else []
+        at = next((n for n in same if outside[n - 1][:1] != '\0'), 0 if any(_open_text(line) != line for line in (first, *rest)) else (same or [0])[0])  # two can read the same without their private words
         if not at: kept += [first, *rest]; continue
+        outside[at - 1] = '\0' + outside[at - 1].lstrip('\0')
         if _open_text(first) != first: lines[at - 1] = first  # with its private words
-        own = list(itertools.takewhile(below, outside[at:])); cut = next((n for n, line in enumerate(rest) if line.startswith('Reason:')), len(rest))
+        own = list(itertools.takewhile(below, outside[at:])); private = {key(line): line for line in rest if _open_text(line) != line and key(line)}
+        for n, line in enumerate(own, at): lines[n] = private.pop(key(line), lines[n])
+        cut = next((n for n, line in enumerate(rest) if line.startswith('Reason:')), len(rest))
         reason = [] if any(line.startswith('Reason:') for line in own) else rest[cut:]; indented = [] if own and not own[0].startswith('Reason:') else rest[:cut]
         for text in (lines, outside): text[at:at + len(own)] = [*indented, *text[at:at + len(own)], *reason]
     said = lambda block: not block.startswith('<!--') or bool(_captured_clauses('\n'.join(block.split('\n')[2:-1]))[0])
@@ -2980,7 +2997,7 @@ def remember(root, text, task_id=None, replaces=None):
     if marked_private(text) or text.lstrip().lower().startswith('/private'):
         raise WsError(PRIVATE_REFUSAL)
     warn_if_spaces_look_removed(text)
-    decision = ' '.join(redact(strip_private(text)).split()).replace('<!--', '&lt;!--')
+    decision = _no_lone_end(' '.join(redact(strip_private(text)).split()).replace('<!--', '&lt;!--'))
     decision = re.sub(r'^decision:\s*', '', decision, flags=re.I)  # the Handoff line adds the prefix itself
     if not decision:
         raise WsError('Nothing to save: say the decision, e.g. ws remember "use Postgres, not SQLite".')

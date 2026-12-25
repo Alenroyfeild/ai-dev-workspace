@@ -152,6 +152,39 @@ class PrivateSavesTests(unittest.TestCase):
                             if below != 'Next action': self.assertIn('low', seen)  # else the save replaces it
                             self.assertEqual(re.findall(r'(?m)^## (.+)$', text), order)
 
+    def test_a_handoff_that_is_read_and_sent_back_loses_no_private_word(self):
+        """The usual way of an assistant: read it, add a line, save it. It never sees the private words, so it cannot bring them."""
+        block = '<!-- ws:captured:0123456789abcdef -->\n### Captured 2026-01-05 (unverified transcript)\nUser constraints:\n- Never edit the lock file{}\n<!-- /ws:captured -->'
+        records = {'two that read the same': 'Decision: <private>SECRET1 Ann</private>\nDecision: <private>SECRET2 Bob</private>', 'three': 'Decision: ask <private>SECRET1</private>\nReason: she knows\nDecision: ask <private>SECRET2</private>\nDecision: ask <private>SECRET3</private>',
+                   'in the reason': 'Decision: use cents\nReason: cheaper <private>SECRET1 said so</private>', 'in a second line': 'Decision: use cents\n  only for <private>SECRET1</private> now',
+                   'in front of it': '<private>SECRET1</private> Decision: use cents', 'between decision and reason': 'Decision: use cents\n<private>SECRET1</private>\nReason: Seen in the bank file',
+                   'the same line in two parts': '<private>\nDecision: SECRET1\nAnn\n500\n</private>\nOpen\n<private>\nSECRET2:\nAnn\n12\n500\n</private>',
+                   'begins in a session': block.format('\n<private>SECRET1') + '\nSECRET2</private>\nDecision: use cents', 'ends in a session': '<private>SECRET1\n' + block.format('\nSECRET2</private>') + '\nDecision: use cents'}
+        self.started(); clean = core.read_exact(self.path)
+        words = lambda text: sorted(word for start, end in core._private_parts(text) for word in core._open_text(text[start:end]).split() if not word.startswith(('<', '-', '#')))
+        for name, record in records.items():
+            with self.subTest(name):
+                text = core.set_section(clean, 'Handoff', record); core.atomic_write(self.path, text); private = [word for word in words(text) if word.startswith('SECRET') or word in ('Ann', 'Bob', '12', '500')]; self.assertIn('SECRET1', private); size = 0
+                for count in range(3):
+                    read = core.section(core.strip_private(text), 'Handoff'); self.assertNotIn('SECRET', read)
+                    code, out, err = self.run_ws('checkpoint', '--status', 'in_progress', '--next', 'Go on', '--note', f'Handoff={read if count else read + chr(10) + "Tests are next"}'); self.assertEqual(code, 0, err)
+                    text = core.read_exact(self.path); seen = core.strip_private(text); self.assertNotIn('SECRET', seen + out + err); self.assertFalse(core._left_open(text))
+                    self.assertEqual([word for word in words(text) if word.startswith('SECRET') or word in ('Ann', 'Bob', '12', '500')], private); self.assertIn('Tests are next', seen)
+                    for line in ('Reason: Seen in the bank file', 'use cents', 'Never edit the lock file'):
+                        if line in core.strip_private(record): self.assertEqual(core.section(seen, 'Handoff').count(line), 1, seen)
+                    if count: self.assertEqual(len(text), size)  # nothing grows with each save
+                    size = len(text)
+
+    def test_a_saved_text_cannot_end_a_private_part(self):
+        """`ws` asks for the end of an open part, and an assistant then writes that end into a step or a decision."""
+        self.started(); clean = core.read_exact(self.path); ask = 'Ask the user to write </private> behind "in May"'
+        for save in (('checkpoint', '--status', 'in_progress', '--next', ask), ('checkpoint', '--status', 'in_progress', '--next', 'Go on', '--note', f'Findings={ask}'), ('remember', ask), ('check', '--next', ask, '--', sys.executable, '-c', 'pass')):
+            with self.subTest(save[:2]):
+                text = core.set_section(core.set_section(clean, 'Objective', '<private>\nSECRET leaves in May'), 'Do not redo', '- SECRET2'); core.atomic_write(self.path, text)
+                for _ in range(2):
+                    code, _, err = self.run_ws(*save); self.assertEqual(code, 0, err); text = core.read_exact(self.path)
+                    self.assertNotIn('SECRET', core.strip_private(text)); self.assertIn('SECRET2', text); self.assertTrue(core._left_open(text))
+
     def test_a_check_refuses_before_it_runs_and_keeps_a_command_with_the_word(self):
         self.started()
         self.run_ws('checkpoint', '--status', 'in_progress', '--next', 'Go on')

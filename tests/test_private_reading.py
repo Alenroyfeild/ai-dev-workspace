@@ -1,6 +1,7 @@
 """Reading a task or searching leaves out what stands in <private>; the file keeps it."""
 import json
 import os
+import re
 import subprocess
 import sys
 import unittest
@@ -78,6 +79,13 @@ class PrivateReadingTests(Base):
                     self.assertNotIn('A private part', saved.stdout + saved.stderr)
                     for page in self.said(): self.assertIn('Write the import', page); self.assertNotIn('hidden', page.replace('hidden by private markers', ''))
                 self.assertNotIn('Run `ws task show', saved.stdout + saved.stderr)
+
+    def test_a_part_without_its_end_is_named_first(self):
+        """It hides everything below it, so it counts more than a finished part above it."""
+        self.fill(Next_action='Write the export', Handoff='Decision: Use cents'); text = self.path.read_text(encoding='utf-8'); order = re.findall(r'(?m)^## (.+)$', text)
+        text = core.set_section(core.set_section(text, order[0], '<private>\nhiddenword'), order[1], 'hiddenword</private>'); at = text.index('## Handoff\n') + len('## Handoff\n')
+        self.path.write_text(text[:at] + '<private>hiddenword\n' + text[at:], encoding='utf-8')
+        for page in self.said(): self.assertIn('A private part under "Handoff" has no end and hides ', page); self.assertNotIn('hiddenword', page)
 
     def test_it_names_the_place_where_the_part_begins(self):
         self.fill(Risks='The key may expire', Failures='Floats lost a cent'); clean = self.path.read_text(encoding='utf-8'); self.assertLess(clean.index('## Risks'), clean.index('## Failures'))
