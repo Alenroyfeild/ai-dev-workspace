@@ -85,7 +85,9 @@ class FailedCheckStaysTests(Base):
 
     def test_a_command_that_covers_it_settles_it(self):
         for wide, narrow in (('pytest', 'pytest tests/test_a.py'), ('pytest', 'pytest -k login'), ('pytest -q', 'pytest tests/test_a.py'), ('pytest', 'pytest -v tests/test_a.py::test_one'), ('pytest tests', 'pytest --quiet tests -k login'),
-                             ('python3 -m unittest', 'python3 -m unittest tests.test_a'), ('npm test', 'npm test -- login'), ('pytest tests/test_a.py', 'pytest tests/test_a.py --verbose'), ('A=1 pytest', 'A=1 pytest tests/test_a.py'), ('env CI=1 uv run pytest', 'env CI=1 uv run pytest -k login'), ('cargo test', 'cargo test login'), ('python manage.py test', 'python manage.py test cart'),
+                             ('npm test', 'npm test -- login'), ('npm test', 'npm test -- -v'), ('pytest tests/test_a.py', 'pytest tests/test_a.py --verbose'),
+                             # the same tests, only with more or less printed
+                             ('python3 -m unittest tests.test_a', 'python3 -m unittest -v tests.test_a'), ('python3 -m unittest -v tests.test_a', 'python3 -m unittest tests.test_a'), ('go test ./...', 'go test -v ./...'), ('mypy src', 'mypy -v src'), ('ruff check -q .', 'ruff check .'), ('go vet ./...', 'go vet -v ./...'), ('cargo -q clippy', 'cargo clippy'), ('uv run -q pytest', 'uv run pytest'), ('cargo test', 'cargo test -q'), ('npm run test --quiet', 'npm run test'), ('tox -q', 'tox -v'), ('A=1 pytest', 'A=1 pytest tests/test_a.py'), ('env CI=1 uv run pytest', 'env CI=1 uv run pytest -k login'), ('cargo test', 'cargo test login'), ('python manage.py test', 'python manage.py test cart'),
                              ('cd cart && pytest', 'cd cart && pytest tests/test_a.py'), ('npm run test', 'npm run test -- login'), ('bundle exec rspec', 'bundle exec rspec spec/a.rb')):
             with self.subTest(wide=wide, narrow=narrow): self.assertEqual(self.earlier('-' + narrow, '+' + wide, '+true'), [])
 
@@ -96,7 +98,11 @@ class FailedCheckStaysTests(Base):
                               ('pytest', 'cd cart && pytest'), ('cd shop && pytest', 'cd cart && pytest'), ('cd cart && make', 'cd cart && make lint'), ('npm run', 'npm run test'), ('cargo', 'cargo test'),
                               # one place more is more, also a place outside the folder in which it ran; of two `-k` the last one counts
                               ('pytest tests/a', 'pytest tests/a tests/b'), ('cargo test cart', 'cargo test cart shop'), ('python3 -m unittest tests.a', 'python3 -m unittest tests.a tests.b'), ('npm test -- a', 'npm test -- a b'),
-                              ('pytest -k login', 'pytest -k login -k refund'), ('pytest', 'pytest ../shop'), ('pytest', 'pytest /srv/shop')):
+                              ('pytest -k login', 'pytest -k login -k refund'), ('pytest', 'pytest ../shop'), ('pytest', 'pytest /srv/shop'),
+                              # it finds no test in a folder without `__init__.py`, and ends well all the same
+                              ('python3 -m unittest', 'python3 -m unittest tests.test_a'),
+                              # what is quiet for a test program is another question for others
+                              ('git diff', 'git diff --quiet'), ('npm test -v', 'npm test'), ('jest -v', 'jest'), ('gradle test -v', 'gradle test'), ('python3 manage.py check_data --quiet', 'python3 manage.py check_data'), ('yarn lint --quiet', 'yarn lint'), ('go run . -v', 'go run .'), ('cargo run -q', 'cargo run'), ('cargo run test -q', 'cargo run test'), ('go test', 'go test ./...'), ('grep -v TODO app.py', 'grep TODO app.py'), ('make -q', 'make')):
             with self.subTest(other=other, failed=failed): self.assertEqual(self.earlier('-' + failed, '+' + other, '+true'), [failed])
 
     def test_an_option_can_ask_for_more_so_the_plain_command_does_not_settle_it(self):
@@ -125,15 +131,47 @@ class FailedCheckStaysTests(Base):
         """The handoff skill saves `--note "Evidence=..."` at the end of a session."""
         self.fails('unit'); self.passes('lint'); checks = self.evidence().splitlines()
         self.ws('checkpoint', 'N-1', '--status', 'in_progress', '--next', 'Go on.', '--note', 'Evidence=Read the form twice.'); self.said('unit')
-        self.assertEqual(self.evidence().splitlines(), ['Read the form twice.', *checks])
+        self.assertEqual(self.evidence().splitlines(), [*checks, 'Read the form twice.'])  # in the order in which it came
         self.ws('checkpoint', 'N-1', '--status', 'in_progress', '--next', 'Go on.', '--note', 'Evidence=Read it again.\n' + checks[-1]); self.said('unit')
-        self.assertEqual(self.evidence().splitlines(), ['Read it again.', *checks])  # a check that the text repeats stands once, in its place
+        self.assertEqual(self.evidence().splitlines(), [*checks, 'Read it again.'])  # a check that the text repeats stands once, in its place
         self.assertEqual(self.start(), 'Remembered: last recorded check still counts, 1 earlier failed check not run again since · next: go')
 
     def test_a_check_with_a_note_about_the_evidence_saves_both(self):
         self.fails('unit'); (self.repo / 'lint').write_text('x\n'); self.git('add', 'lint')
         self.ws('check', '--task', 'N-1', '--next', 'Go on.', '--note', 'Evidence=Screenshot 14 shows the form.', '--', 'git', 'ls-files', '--error-unmatch', 'lint'); self.said('unit')
-        lines = self.evidence().splitlines(); self.assertEqual((lines[0], len(lines)), ('Screenshot 14 shows the form.', 3), lines)
+        lines = self.evidence().splitlines(); self.assertEqual((lines[1], len(lines)), ('Screenshot 14 shows the form.', 3), lines)
+
+    def test_a_note_about_the_evidence_stands_in_the_brief_and_stays_in_the_task(self):
+        self.passes('lint'); self.passes('style'); self.fails('unit'); self.passes('types')
+        self.ws('checkpoint', 'N-1', '--status', 'in_progress', '--next', 'Go on.', '--note', 'Evidence=Customer 18 confirmed by phone.')
+        for text in (core.brief(self.root, 'N-1'), resume.build(self.root, 'N-1')): self.assertIn('Customer 18 confirmed by phone.', text); self.assertIn(LINE + self.command('unit') + '.', text)
+        for n in range(12): self.passes(f'more{n}')
+        self.ws('checkpoint', 'N-1', '--status', 'in_progress', '--next', 'Go on.', '--note', 'Evidence=Customer 19 confirmed by phone.'); core.task_split_log(self.root, 'N-1')
+        self.assertEqual(self.evidence().splitlines()[-1], 'Customer 19 confirmed by phone.'); self.assertNotIn('Customer 18', self.evidence()); self.said('unit')
+
+    def test_a_pass_in_the_main_checkout_does_not_settle_what_fails_in_the_worktree_of_the_task(self):
+        self.ws('task', 'new', 'W-1', 'Form', '--branch', 'form', '--repo', str(self.repo)); tree = self.repo.parent / 'form tree'; self.git('worktree', 'add', '-q', '-b', 'form', str(tree)); test = ('git', 'ls-files', '--error-unmatch', 'a.txt')
+        run = lambda folder, code, *command: self.assertEqual(run_ws('--workspace-root', self.root, 'check', '--task', 'W-1', '--', *command, cwd=folder).returncode, code)
+        evidence = lambda: core.task_read(self.root, 'W-1', ['Evidence'])['sections']['Evidence']
+        def add(folder): (folder / 'a.txt').write_text('x\n'); subprocess.run(['git', 'add', '.'], cwd=folder, check=True)
+        run(tree, 1, *test); add(self.repo); run(self.repo, 0, *test); self.assertEqual(core.failed_earlier(evidence()), ['git ls-files --error-unmatch a.txt'], evidence())
+        add(tree); run(tree, 0, *test); self.assertEqual(core.failed_earlier(evidence()), [])
+        run(self.repo, 1, 'git', 'ls-files', '--error-unmatch', 'b.txt'); (tree / 'b.txt').write_text('x\n'); subprocess.run(['git', 'add', '.'], cwd=tree, check=True); run(tree, 0, 'git', 'ls-files', '--error-unmatch', 'b.txt'); self.assertEqual(len(core.failed_earlier(evidence())), 1, evidence())
+
+    def test_no_command_is_offered_for_a_check_in_another_checkout(self):
+        """`ws check -- cd ../app && test` runs the test outside `ws check`: a failure would not be recorded, and `cd` would count as passed."""
+        self.ws('task', 'new', 'W-1', 'Form', '--branch', 'form', '--repo', str(self.repo)); tree = self.repo.parent / 'tree'; self.git('worktree', 'add', '-q', '-b', 'form', str(tree)); core.claim(self.root, 'W-1', 'synthetic')
+        self.assertEqual(run_ws('--workspace-root', self.root, 'check', '--task', 'W-1', '--next', 'Go on.', '--', 'git', 'diff', '--stat', cwd=self.repo).returncode, 0)
+        self.git('worktree', 'remove', '--force', str(tree)); self.git('switch', '-q', 'form'); (self.repo / 'code.py').write_text('changed\n')
+        with mock.patch('ws.core.shutil.which', return_value='/bin/ws'): text = core.brief(self.root, 'W-1')
+        self.assertIn('cd ../', text); self.assertNotIn('ws check -- cd', text); self.assertNotIn('First: run', text)
+
+    def test_a_pass_in_another_checkout_does_not_settle_it(self):
+        test = ('git', 'ls-files', '--error-unmatch', 'a.txt'); other = self.repo.parent / 'other tree'; self.git('worktree', 'add', '-q', '-b', 'other', str(other)); alone = self.repo.parent / 'alone'; alone.mkdir()
+        run = lambda folder, code, *command: self.assertEqual(run_ws('--workspace-root', self.root, 'check', '--task', 'N-1', '--', *command, cwd=folder).returncode, code)
+        run(self.repo, 1, *test); (other / 'a.txt').write_text('x\n'); subprocess.run(['git', 'add', '.'], cwd=other, check=True); run(other, 0, *test)
+        self.assertIn(LINE + 'git ls-files --error-unmatch a.txt.', core.brief(self.root, 'N-1')); self.assertIn("cd '../other tree' && git ls-files", self.evidence())
+        run(alone, 128, *test); run(other, 0, *test); self.assertIn('cd ../alone && git ls-files --error-unmatch a.txt, git ls-files', core.brief(self.root, 'N-1'))
 
     def test_the_same_command_in_two_folders_is_two_checks(self):
         for name in ('cart', 'shop floor'): (self.repo / name).mkdir()

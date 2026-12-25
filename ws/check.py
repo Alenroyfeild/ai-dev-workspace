@@ -406,11 +406,16 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
     core.require_task_checkout(root, task_id, repo or (core.repo_path(root, saved).resolve() if saved else None))
     before, why, seen, folder = None, [], ({}, {}), ''
     if repo is not None:  # the tested files: fingerprint them before the command can change anything
-        try:
-            same = os.path.realpath(core._git_out(Path.cwd(), 'rev-parse', '--show-toplevel')) == os.path.realpath(core._git_out(repo, 'rev-parse', '--show-toplevel'))
-        except (OSError, subprocess.SubprocessError):
-            same = False  # the command does not run in the task's repo, so nothing here says what it tested
-        if same: folder = core.git_read(Path.cwd(), 'rev-parse', '--show-prefix').strip('/\n')
+        try: top = os.path.realpath(core._git_out(repo, 'rev-parse', '--show-toplevel'))
+        except (OSError, subprocess.SubprocessError): top = os.path.realpath(repo)
+        try: same = os.path.realpath(core._git_out(Path.cwd(), 'rev-parse', '--show-toplevel')) == top
+        except (OSError, subprocess.SubprocessError): same = False  # the command does not run in the task's repo, so nothing here says what it tested
+        home, branch = top, snapshot['meta'].get('branch')  # the checkout that has the branch of the task; every folder is named from there
+        if branch and core.current_branch(top) != branch: home = next((os.path.realpath(tree) for tree in core._worktree_paths(top) if core.current_branch(tree) == branch), top)
+        if same and home == top: folder = core.git_read(Path.cwd(), 'rev-parse', '--show-prefix').strip('/\n')
+        else:  # another checkout, or no repository: a pass there says nothing about this one
+            try: folder = Path(os.path.relpath(os.path.realpath(Path.cwd()), home)).as_posix(); folder = '' if folder == '.' else folder
+            except ValueError: folder = Path.cwd().as_posix()  # another drive
         before = core.tree_fingerprint(root, repo, budget=120, why=why, seen=seen[0]) if same else None
         if same and before is None and why: print(f'ws check: the tested files cannot be recorded ({why[0]}), so ws cannot tell later whether this result still matches them.', file=sys.stderr)
     try:
@@ -468,7 +473,7 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
                 if expected_sha is not None or time.monotonic() >= end: raise
             except core.WorkspaceBusy:  # it has waited for the lock already; a test run is worth more patience than that
                 if time.monotonic() >= end: raise
-        if code == 0:
+        if code == 0 and not folder:  # `ws check -- cd ../app && test` would run the test outside `ws check`
             try: core.save_check_run(root, task_id, line, command)
             except (core.WsError, OSError, RuntimeError): pass  # no home folder or a read-only one: the check is saved, the brief then only reports it
         if why and line.endswith(' [files-v1 unrecorded]'):

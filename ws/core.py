@@ -2404,9 +2404,10 @@ def _replaced_next(before, after):
 
 
 def with_checks(body, evidence):
-    """A new text for Evidence, then the results of `ws check` that stand there: an open failure outlives what somebody writes about it."""
+    """The results of `ws check` that stand in Evidence, then the new text: an open failure outlives what somebody writes about it, and
+    the brief, which shows the last lines, shows that text."""
     checks = [line for line in evidence.splitlines() if _CHECK_EVIDENCE_RE.match(line.strip())]
-    return '\n'.join([line for line in body.strip().splitlines() if line not in checks] + checks) if checks else body
+    return '\n'.join(checks + [line for line in body.strip().splitlines() if line not in checks]) if checks else body
 
 
 def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=None, token=None, notes=None, *, own_lines='', notes_only=False):
@@ -4520,9 +4521,11 @@ def open_failures(lines):
     return {last[command] for command in unsettled}
 
 
-_RUNS_ALL = {'pytest', 'py.test', 'unittest', 'jest', 'vitest', 'mocha', 'phpunit', 'rspec'}  # without a name they run everything
+_RUNS_ALL = {'pytest', 'py.test', 'jest', 'vitest', 'mocha', 'phpunit', 'rspec'}  # without a name they run everything; `unittest` finds nothing in a folder that is no package
 _RUNS_TEST = {'npm', 'pnpm', 'yarn', 'bun', 'cargo', 'manage.py'}  # the same after the word `test`; for `make` and others one word more is another target
 _STARTS_IT = {('env',), ('npx',), ('uv', 'run'), ('poetry', 'run'), ('pipenv', 'run'), ('hatch', 'run'), ('pdm', 'run'), ('bundle', 'exec'), ('pnpm', 'exec'), ('coverage', 'run', '-m')}
+_ONLY_LOUDER = {'pytest', 'py.test', 'unittest', 'tox', 'mypy', 'ruff', 'black'}  # `-q` and `-v` set how much these print; `jest -v` prints a version, `git diff --quiet` asks something else
+_LOUDER_WORDS = {'go': {'test', 'vet', 'build'}, 'cargo': {'test', 'check', 'clippy', 'build'}}  # the same after these words; `go run . -v` hands it to the program
 _ONLY_LESS = re.compile(r'-[ktxs]|-vv+|--|--lf|--last-failed|--ff|--tb=.*')  # any other option may ask for more: `mypy --strict`
 
 
@@ -4532,19 +4535,22 @@ def _covers(wide, narrow):
     if long_command(narrow) or wide == narrow: return wide == narrow  # nobody can see what its end asks for
     if long_command(wide): return len(narrow) == CHECK_COMMAND_CHARS and narrow.startswith(wide[:-LONG_MARK])  # 0.4.2 kept the beginning only
     def words(command):
-        try: parts = shlex.split(command)
-        except ValueError: parts = command.split()
-        return [part for part in parts if part not in ('-q', '-v', '--quiet', '--verbose')]
+        try: return shlex.split(command)
+        except ValueError: return command.split()
     wide, narrow = words(wide), words(narrow)
-    if not wide or narrow[:len(wide)] != wide: return False
-    if narrow == wide: return True
     called = wide[3:] if wide[0] == 'cd' and wide[2:3] == ['&&'] else wide
     while called:  # what only starts the program
-        skip = 1 if re.match(r'\w+=', called[0]) else next((len(words) for words in _STARTS_IT if tuple(called[:len(words)]) == words), 0)
+        skip = 1 if re.match(r'\w+=|(?:-q|--quiet)$', called[0]) else next((len(words) for words in _STARTS_IT if tuple(called[:len(words)]) == words), 0)
         if not skip and re.fullmatch(r'python[\d.]*(\.exe)?|py', re.split(r'[/\\]', called[0])[-1].lower()): skip = 2 if called[1:2] == ['-m'] else 1
         if not skip: break
         called = called[skip:]
     program = re.split(r'[/\\]', called[0])[-1].lower().removesuffix('.exe').removesuffix('.cmd') if called else ''
+    loud = lambda parts, *names: [part for part in parts if part not in ('--quiet', '--verbose', *names)]
+    word = next((part for part in called[1:] if not part.startswith('-') and part != 'run'), '')
+    if program in _ONLY_LOUDER or word in _LOUDER_WORDS.get(program, ()) and 'run' not in called: wide, narrow, called = (loud(parts, '-q', '-v') for parts in (wide, narrow, called))
+    elif (program in _RUNS_ALL or program in _RUNS_TEST and word == 'test') and not {'-q', '-v'} & set(wide): wide, narrow, called = loud(wide), loud(narrow, '-q', '-v'), loud(called)
+    if not wide or narrow[:len(wide)] != wide: return False
+    if narrow == wide: return True  # the same, only with more or less printed
     rest = called[2:] if called[1:2] == ['run'] else called[1:]
     if program not in _RUNS_ALL and (program not in _RUNS_TEST or rest[:1] != ['test']): return False
     named, more = [part for part in rest[program in _RUNS_TEST:] if not part.startswith('-')], iter(narrow[len(wide):])
