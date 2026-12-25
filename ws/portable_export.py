@@ -95,6 +95,11 @@ def _render(root, task_id, goal=None):
         value = core.section(safe, name)
         return '' if value == core.section(template, name) else value
 
+    def told(value, *names):
+        """`value`, or why nothing can be read there: a section with only private text is not an empty one."""
+        if core._list_items(value): return value
+        return resume.HIDDEN if any(resume._private_only(raw, safe, name) for name in names) else 'None recorded.'
+
     def redacted(value):
         token = meta.get('claim_token')
         if token:
@@ -128,9 +133,9 @@ def _render(root, task_id, goal=None):
         add('Next action', 'Saved next step hidden by private markers.')
     else:
         add('Next action', 'No saved next step.')
-    add('Blockers', section('Blockers') or 'None recorded.', quoted=True)
+    add('Blockers', told(section('Blockers'), 'Blockers'), quoted=True)
     rejected = '\n\n'.join(filter(None, (section('Do not redo'), core.rejected_only(section('Failures')))))
-    add('Do not redo', core._shown_dead_ends(rejected) or 'None recorded.', quoted=True)
+    add('Do not redo', told(core._shown_dead_ends(rejected), 'Do not redo', 'Failures'), quoted=True)
     add('Last evidence', section('Evidence'), quoted=True)
     handoff = _handoff_parts(core.current_handoff(section('Handoff')))
     imported = handoff['Imported context (unverified)']

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from test_ws import Base
 from mcp import server
-from ws import core, resume
+from ws import core, portable_export, resume
 
 HANDOFF = ('Decision: Use cents\n<private>\nDecision: pay hiddenword monthly\nReason: hiddenreason\n</private>\n'
            'Decision: Export as CSV <private>for hiddenclient</private> weekly')
@@ -163,6 +163,23 @@ class PrivateReadingTests(Base):
             with self.subTest('a part without its end', handoff=handoff):
                 self.fill(Blockers='<private>hiddenword', Handoff=handoff)
                 for page in self.said()[1:]: self.assertClean(page, f'\nBlockers: {hidden}\n', f'\nHandoff: {said}\n')
+
+    def test_the_exported_handoff_does_not_call_a_private_note_none(self):
+        none, hidden = 'None recorded.', 'Saved text hidden by private markers.'
+        ran = '- Check failed with exit code 1: python3 test.py'  # `ws check` wrote it: history, not something to leave out next time
+        ways = {'nothing is saved': ({}, none, none), 'only a run of a check': ({'Failures': ran}, none, none),
+                'a private blocker': ({'Blockers': '<private>hiddenclient must sign</private>'}, hidden, none),
+                'beside the words of the template': ({'Blockers': 'None yet. <private>hiddenclient must sign</private>'}, hidden, none),
+                'a private list': ({'Do_not_redo': '<private>\n- call hiddenclient\n</private>'}, none, hidden),
+                'a private point of a list': ({'Do_not_redo': '- <private>call hiddenclient</private>'}, none, hidden),
+                'a private failure beside a run': ({'Failures': ran + '\n<private>\n- hiddenreason\n</private>'}, none, hidden),
+                'a part without its end': ({'Blockers': '<private>hiddenword', 'Do_not_redo': 'Floats'}, hidden, hidden),
+                'a part without its end above nothing': ({'Blockers': '<private>hiddenword'}, hidden, none),
+                'something to read is there': ({'Blockers': 'The key is missing <private>hiddenword</private>', 'Do_not_redo': '- Floats\n<private>\n- hiddenword\n</private>'}, 'The key is missing', 'Floats')}
+        for name, (sections, blockers, rejected) in ways.items():
+            with self.subTest(name):
+                self.tearDown(); self.setUp(); self.fill(**sections); page = portable_export.render_handoff(self.root, 'T-1'); self.assertClean(page)
+                for heading, said in (('Blockers', blockers), ('Do not redo', rejected)): self.assertEqual(page.split(f'## {heading}\n\n')[1].split('\n\n')[0].strip('> \n'), said, page)
 
     def test_the_list_of_criteria_leaves_them_out_and_keeps_the_numbers(self):
         self.fill(Acceptance_criteria='- [ ] It runs\n<private>\nlate\u2028now\u2028soon\n- [ ] ask hiddenclient\n</private>\n- [x] Export <private>hiddenword</private> weekly')
