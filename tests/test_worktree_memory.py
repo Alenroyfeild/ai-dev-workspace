@@ -648,8 +648,11 @@ class SharedWorkspaceOfTwoRepositories(unittest.TestCase):
         b = self.other('feature-b')
         wt = self.worktree(Path(self.tmp.name).resolve() / 'a two', 'topic')
         for args in (['brief'], ['resume']):
-            self.assertNotIn('ALPHA', self.ok(wt, *args))
+            # `topic` was made from the branch in the main folder: its decision is shown under that name, its next step never.
+            found = [line for line in self.ok(wt, *args).splitlines() if 'ALPHA' in line]
+            self.assertEqual(found, [f'From branch {self.main}: ALPHA decision'])
         self.ok(wt, 'remember', 'TOPIC decision')
+        self.assertNotIn('ALPHA', self.ok(wt, 'brief'))
         self.check_isolated(b, 'feature-b')
         out = self.ok(wt, 'brief')
         self.assertIn('TOPIC decision', out)

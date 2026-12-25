@@ -4090,6 +4090,14 @@ def _renamed_from(repo, current):
     return ''
 
 
+def same_repository(root, task_id, repo, meta):
+    """Whether a task belongs to the repository of the checkout `repo`: its own folder or another worktree of it, and not proven to be another project's."""
+    declared = meta.get('repo')
+    return bool(declared) and (repo_path(root, declared).resolve() == Path(repo).resolve()
+                               or _same_dir(_task_common(root, task_id, repo_path(root, declared)), _common_dir(repo))) \
+        and not _another_project(root, task_id, repo, meta)
+
+
 def _rename_candidate(root, repo, current):
     """(old branch, task ID) when the one open task of this repo sits on the branch `current` was renamed from."""
     old = _renamed_from(repo, current)
@@ -4098,11 +4106,7 @@ def _rename_candidate(root, repo, current):
     for candidate in task_list(root):
         if candidate['branch'] != old: continue
         meta = task_read(root, candidate['id'], ['Next action'])['meta']
-        declared = meta.get('repo')
-        if declared and (repo_path(root, declared).resolve() == Path(repo).resolve()
-                         or _same_dir(_task_common(root, candidate['id'], repo_path(root, declared)), _common_dir(repo))) \
-                and not _another_project(root, candidate['id'], repo, meta):
-            found.append(candidate)
+        if same_repository(root, candidate['id'], repo, meta): found.append(candidate)
     if len(found) != 1 or found[0]['status'] in ('done', 'conflicted'): return None
     return old, found[0]['id']
 
@@ -5530,11 +5534,13 @@ def _brief_once(root, task_id=None, hint=False, state=None):
         note = foreign_task_note(root, closed[0]['id']) if hint else ''
         return closed_followup.render(closed, '\n'.join(filter(None, (note, _bounded_brief(rules, budget=120)))), next_hint=bool(placeholder) and not task['id'].startswith('BR-')), ''
     if not task:
-        from . import knowledge
-        fields = [('', guard or unlisted_hint(root) or open_hint or several_claims_hint(root) or unread_hint(root) or ('No in-progress task. ' + (_branch_hint(root) or f'Find or create the task before working: {NEW_TASK_STEP}.')), 194)]
+        from . import answers, earlier_branch, knowledge
+        stop = guard or unlisted_hint(root) or open_hint or several_claims_hint(root) or unread_hint(root)
+        earlier = [] if stop or task_id else earlier_branch.for_branch(root)
+        fields = [('', stop or ('No in-progress task. ' + (_branch_hint(root) or f'Find or create the task before working: {NEW_TASK_STEP}.')), 194)]
         fields += _user_standing_fields(root, include_repo=False)
         fields += [('', line, 18) for line in others_line()]
-        return _bounded_brief(fields + knowledge.onboarding_fields(root)), ''
+        return earlier_branch.add(_bounded_brief(fields + knowledge.onboarding_fields(root)), earlier, BRIEF_WORDS, answers.LIMIT), ''
     note = foreign_task_note(root, task['id']) if hint else ''
     reserved = len(note.split())  # the note stays whole, inside the same word limits
     record = task_read(root, task['id'])
@@ -5845,7 +5851,15 @@ def _brief_once(root, task_id=None, hint=False, state=None):
         for count in (CAPTURED_STEP_WORDS, 15):
             other = put_together([(p, v, count) if p == 'Captured next step (unverified):' else (p, v, n) for p, v, n in fields], True)
             if all(now >= before for now, before in zip(kept(other), kept(text))): text = other; break
-    return text, _summary_line(task['id'], remembered, shown_next if saved_next or hidden_next else '', saved_context, unverified_count, age)
+    # Decisions of the branches a new one was made from: only in the room that is left, and never counted as its own.
+    from . import earlier_branch
+    summary = _summary_line(task['id'], remembered, shown_next if saved_next or hidden_next else '', saved_context, unverified_count, age)
+    if found := earlier_branch.for_task(root, task['id'], raw, meta):
+        longer = earlier_branch.add(text, found, most - 1, answers.LIMIT)
+        if shown := longer.count('\nFrom branch ') - text.count('\nFrom branch '):
+            summary = summary.replace(' · next: ws remember ', f" · {shown} decision{'s' * (shown > 1)} from earlier branches shown · next: ws remember ", 1)
+        text = longer
+    return text, summary
 
 
 def _codex_cursor(root, task_id, value=None):

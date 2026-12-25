@@ -20,6 +20,8 @@ These ten commands are the core of the handoff loop. Flag variations, including 
 
 The README lists the everyday commands. Use `ws task list` to locate work, `ws claim <ID>` to resume it, and `ws task show <ID>` to read the complete record when the brief points to truncated context. On a new branch with no task, the first `ws remember` or `ws checkpoint` creates and claims the branch task, the same one the session-start hook would create; a done branch task is not reopened by a save.
 
+While nobody has saved a decision on a new branch, the brief, the session-start text and the resume page also show up to three decisions of the branch it was made from, then of branches that were merged before it started. Each line starts with `From branch <name>`, and says so when the last decision there is newer than your branch or more than 14 days old; nothing is copied into the new task, and the lines end with its first saved decision. `ws` goes by what Git noted on this computer (`git reflog`), so it shows nothing after a squash merge, for a branch that you only fetched, or once the reflog has expired. `git worktree add -b <new>` without a start branch does not name its source: there only merged branches count.
+
 ### Core MCP tools
 
 The default MCP profile lists seven tools: `brief`, `find_task`, `read_task`, `checkpoint`, `remember`, `search_vault`, `add_lesson`. See [MCP](MCP.md) for their schemas and client setup.

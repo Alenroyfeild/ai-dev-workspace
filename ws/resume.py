@@ -209,7 +209,7 @@ def build(root, task_id=None, *, notices=None, mcp=False, state=None):
     if notices is None: notices = local_notices(root)
     task = _task(root, task_id)
     if not task:
-        from . import knowledge
+        from . import earlier_branch, knowledge
         team_warning = 'Unreadable, unsafe or conflicted entries excluded; use ws know list.'
         onboarding = [(prefix + ' ' + _clean(value.replace('ws know list', 'the know_list tool') if mcp and value == team_warning else value, 160)).strip()
                       for prefix, value, _ in knowledge.onboarding_fields(root)[:3]]
@@ -225,7 +225,9 @@ def build(root, task_id=None, *, notices=None, mcp=False, state=None):
         output = [SAFETY, f'Task: No task selected. {core.unlisted_hint(root) or core.several_claims_hint(root) or core.unread_hint(root) or pick}']  # a save would be refused there
         output += _standing(root, user_only=True, mcp=mcp) + onboarding
         output.append('Notices: ' + _notice_text(notices, mcp) + refresh)
-        return '\n'.join(output)
+        output = '\n'.join(output)
+        if core.unlisted_hint(root) or core.several_claims_hint(root) or core.unread_hint(root) or core._default_branch_open(root): return output
+        return _with_earlier(output, earlier_branch.for_branch(root), too_long, mcp)
     record = core.task_read(root, task['id'])
     raw = core.keep_ours(record['text']) if record.get('conflicted') else record['text']
     safe = core.strip_private(raw)
@@ -335,7 +337,15 @@ def build(root, task_id=None, *, notices=None, mcp=False, state=None):
         raise core.WsError('Resume result exceeds its safety limit. ' + (
             'Use the read_task tool with the sections argument (for example "Next action") to read one section at a time.' if mcp
             else 'Use `ws task show <id> --section "Next action"` to read one section at a time.'))
-    return output
+    from . import earlier_branch
+    return _with_earlier(output, earlier_branch.for_task(root, task['id'], raw, meta), too_long, mcp)
+
+
+def _with_earlier(output, found, too_long, mcp):
+    """The page plus decisions of the branches a new one was made from; the page alone when it would get too long."""
+    from . import earlier_branch
+    longer = earlier_branch.add(output, found, MAX_CHARS, MAX_CHARS, mcp)
+    return output if too_long(longer) else longer
 
 
 def left_out(root, task_id, saved, typed=None):
