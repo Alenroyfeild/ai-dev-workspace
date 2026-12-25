@@ -314,7 +314,13 @@ Details:
 | `ws trace <task>` | Print a read-only Markdown timeline with reported checks, verdicts and total tokens. Redirect stdout to save it. |
 | `ws assist review <id>` | Show quoted repeated-failure evidence and an editable, unsaved lesson draft. |
 
+#### Keep a workspace current
+
 `ws assist` offers up to two local workspace suggestions and asks before applying. Use `ws assist apply <id>` or `ws assist decide <id> accepted|declined|snoozed|always [--until YYYY-MM-DD]` to act on one. Tool installation suggestions come only from the explicit `ws tools` catalog.
+It checks for a newer kit version or pending .ws-new proposals, installed but unconnected Cursor/VS Code/Gemini clients, and routed read-only providers without an executed selftest. It reuses the long-session warning: hand off verified work before starting fresh.
+
+These are suggestions. Review and run the displayed command yourself; accepting one does not execute it. Decline/snooze hides it, and “always” remains restricted to map/trace. A Claude selftest command prepares a preview; execution needs its existing explicit --run flag. Provider selftests can incur model charges.
+
 Running `ws assist` records offered IDs in `.ws/assist.json`, so listing writes this local offer history. A proposal is recorded when listed: if that output is lost, it comes back only through `ws assist review <id>`.
 
 Lesson proposals: after two consecutive failures with the same normalized check command and exit code on the same step, `ws assist` may offer a local lesson draft. `ws assist review <id>` shows quoted evidence and the editable draft. Nothing is saved until you edit it and run `ws lesson add "<approved text>"` yourself. Declined proposal IDs stay suppressed; review is the explicit replay. The offer history is capped at 50 IDs; when full, new proposals stop until you clean `.ws/assist.json`. MCP clients review a proposal with the `assist` tool and its `id`.
