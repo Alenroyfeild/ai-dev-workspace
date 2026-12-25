@@ -15,36 +15,37 @@ First: run the last check again, the code changed since: ws check -- python3 -m 
 [![PyPI version](https://img.shields.io/badge/pypi-v0.5.0-blue)](https://pypi.org/project/ai-dev-workspace/) [![CI](https://github.com/Alenroyfeild/ai-dev-workspace/actions/workflows/test.yml/badge.svg)](https://github.com/Alenroyfeild/ai-dev-workspace/actions) [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) <!-- Demo GIF -->
 
 ## Quick start
-**Look first.** On macOS/Linux: `uvx --from ai-dev-workspace ws demo` ([uv](https://docs.astral.sh/uv/getting-started/installation/)), or `pipx run --spec ai-dev-workspace ws demo`. No permanent install or assistant; it saves and removes an example, not your tests.
+**Look first.** macOS/Linux: `uvx --from ai-dev-workspace ws demo` ([uv](https://docs.astral.sh/uv/getting-started/installation/)) or `pipx run --spec ai-dev-workspace ws demo`. Disposable example, no assistant. Windows: install below; preview in your repo: `ws start --dry-run --assistants codex`.
 
-**1. Set up your repository.** Python 3.9+ and Git. Install once: [pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html) (Python 3.11+), `uv tool install ai-dev-workspace` or [Python alone](docs/TUTORIAL.md#1-install-and-make-a-demo-repo):
+**1. Install and connect.** Python 3.9+ and Git. Default: [pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html) (Python 3.11+).
 ```bash
 pipx install ai-dev-workspace
 ```
-`command not found: ws`? Run `pipx ensurepath` (uv: `uv tool update-shell`), open a new terminal. Choose Codex below; use `--assistants claude` for Claude Code or `--assistants claude,codex` for both. Review the preview; Enter declines. Hooks read local session transcripts even with `--no-import`; the provider receives the brief ([privacy](#privacy--safety)).
+Or uv: `uv tool install ai-dev-workspace`. Neither? macOS/Linux: `test ! -e ~/.ws && test ! -L ~/.ws && python3 -m venv ~/.ws && ~/.ws/bin/pip install ai-dev-workspace`; stop if it exists. Use `~/.ws/bin/ws` instead of `ws`. [Python-only instructions](docs/TUTORIAL.md#1-install-and-make-a-demo-repo).
+
+`command not found: ws`? `pipx ensurepath` (uv: `uv tool update-shell`); reopen your terminal. Choose your repo path and branch.
 ```bash
 cd path/to/your/repository &&
 ws start --assistants codex
 ```
-Use your repo path; generated files stay out of commits. **configured (CLI not found)** means that this assistant is not installed here yet; your notes work without it. If it finds notes that do not seem to belong to this project, it stops and prints both ways on.
+Claude Code: `--assistants claude`; both: `--assistants claude,codex`. Preview: `y` accepts; Enter declines. Hooks read local transcripts even with `--no-import`; the provider receives the brief ([privacy](#privacy--safety)). No automatic chat saves: set `"capture": false` in private `workspace.json` before approving hooks. **configured (CLI not found)** means that this assistant is not installed here yet; your notes work without it. Generated files stay uncommitted. Unrelated notes? Setup stops with recovery choices.
 
-**2. Save where you stop.** Only after setup confirms the intended repository, save a decision and next step yourself (an open chat may not carry over):
+**2. Save where you stop.** Only after setup confirms your repo, explicitly save decisions and next steps:
 ```bash
 ws remember "<your actual decision>" &&
 ws checkpoint --status in_progress --next "<your actual next step>" && ws brief
 ```
-Run tests: `ws check -- <your test command>`. A test that passes sets the task to `review`: it says that the test ran, not that your work is finished. Update a completed next step explicitly.
+Tests: `ws check -- <your test command>`. A test that passes sets the task to `review`: it says that the test ran, not that your work is finished. Update completed next steps.
 
-**3. Verify recovery.** To see it work without an assistant, open a new terminal in the project and run `ws brief`. In Codex, trust the folder, type `/hooks`, review and approve `.codex/hooks.json` entries, then reopen the session. Until approved, the Codex startup hook does not deliver the brief. In either assistant, open a fresh session on the same branch and ask for your decision and next step. Missing? Run `ws brief` ([diagnosis](docs/TUTORIAL.md#4-session-2-what-the-next-assistant-sees)). [Tell us](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) how recovery went (public form; no private names or session text).
+**3. Verify recovery.** To see it work without an assistant, open a new terminal in the project and run `ws brief`. Stay on the same branch. In Codex, trust the folder, type `/hooks`, review and approve `.codex/hooks.json` entries, then reopen the session; no startup brief until approved. Ask a fresh session for the decision and next step. Missing? Run `ws brief` ([diagnosis](docs/TUTORIAL.md#4-session-2-what-the-next-assistant-sees)). [Tell us](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) (public; no private text).
 
-[Claude-assisted setup](#let-claude-code-set-it-up); Codex needs no Claude install. Preview only: `ws start --dry-run`.
+[Claude-assisted setup](#let-claude-code-set-it-up); Codex needs no Claude install. Preview: `ws start --dry-run`.
 
 ![Offline simulation, no live assistant: a decision saved under Claude Code shows up in the brief that Codex starts from (animation)](https://raw.githubusercontent.com/Alenroyfeild/ai-dev-workspace/main/docs/demo.gif)
 
 **Three starting points:** [Start here](docs/OVERVIEW.md) · [Tutorial](docs/TUTORIAL.md) · [Concepts](docs/CONCEPTS.md).
 
 ## Everyday commands
-
 | Command | What it does |
 |---|---|
 | `ws start` | Set `ws` up in this repository; shows the plan and asks first |
@@ -53,7 +54,6 @@ Run tests: `ws check -- <your test command>`. A test that passes sets the task t
 | `ws check -- <your test command>` | Run a test and save its result; if files change later, `ws brief` says so. `--next "<exact next step>"` before the `--` saves your next step with it |
 | `ws brief` | Compact saved decisions, next action, blockers and rejected approaches; see `ws task show <ID>` for full notes (the brief names the ID) |
 | `ws start --undo` | Remove the setup again; your notes are kept |
-
 ## Results
 
 With no saved memory, a fresh Claude Code session met all six earlier decisions in 0 of 5 runs; with `ws`, in 5 of 5 (2026-10-06, synthetic repo). Against a plain Markdown handoff there is no clear win: 30 of 30 isolated paired trials passed with `ws`, 27 of 30 with the plain handoff (the interval of the difference, 0.00 to 0.23, includes 0), at 1.33x its total tokens (2026-12-09; one synthetic task, one model, one Mac).
