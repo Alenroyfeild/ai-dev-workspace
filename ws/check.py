@@ -430,6 +430,8 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
             code = _stream(command)
         else:
             code, log_ref = _stream_tail(root, task_id, command, tail)
+    except KeyboardInterrupt:  # the command got the same signal
+        print('\nws check: stopped with Ctrl-C; no result was saved.', file=sys.stderr); return 130
     except CommandNotStarted as exc:
         cause = exc.__cause__ or exc
         if core.hide_argv(command[:1]) != command[:1]:  # one quoted command line: the error would repeat it, secret and all

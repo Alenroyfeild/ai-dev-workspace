@@ -543,6 +543,7 @@ def main(argv=None):
     except OSError: folder = None
     core.drop_caller_git()
     try: return _main(argv)
+    except KeyboardInterrupt: print('\nws: stopped with Ctrl-C.', file=sys.stderr); return 130
     finally:
         sys.stderr = stderr
         os.environ.update(core.CALLER_GIT); core.CALLER_GIT.clear(); core.CALLER_TREE.clear()

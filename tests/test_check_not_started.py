@@ -1,8 +1,11 @@
+import contextlib
+import io
 import sys
+from unittest import mock
 
 from test_ws import Base
 from testutil import run_ws
-from ws import core
+from ws import check, cli, core
 
 
 class CheckNotStartedTests(Base):
@@ -33,6 +36,16 @@ class CheckNotStartedTests(Base):
         self.assertIn('nothing ran or was saved', result.stderr.lower())
         self.assertNotIn('unquoted after --', result.stderr.lower())
         self.assertEqual(path.read_bytes(), before)
+
+    def test_ctrl_c_says_in_one_line_that_nothing_was_saved(self):
+        path = core.task_path(self.root, 'T-1'); before = path.read_bytes()
+        for more in ((), ('--tail', '5')):
+            with self.subTest(more), mock.patch.object(check, '_stream_tail' if more else '_stream', side_effect=KeyboardInterrupt):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err): code = cli.main(['--workspace-root', str(self.root), 'check', '--task', 'T-1', *more, '--', sys.executable, '--version'])
+                self.assertEqual(code, 130); self.assertEqual(err.getvalue().strip(), 'ws check: stopped with Ctrl-C; no result was saved.'); self.assertEqual(path.read_bytes(), before)
+        with mock.patch.object(cli, '_main', side_effect=KeyboardInterrupt), contextlib.redirect_stderr(io.StringIO()) as err: self.assertEqual(cli.main(['brief']), 130)
+        self.assertEqual(err.getvalue().strip(), 'ws: stopped with Ctrl-C.')
 
     def test_started_child_exit_127_keeps_failure_checkpoint(self):
         path = core.task_path(self.root, 'T-1')
