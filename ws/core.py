@@ -305,8 +305,8 @@ def earlier_redact(text):
     return URL_CREDENTIALS_RE.sub(r'\1[REDACTED]@', SHORT_SECRET_RE.sub('[REDACTED]', text))
 
 
-def redact(text):
-    text = redact_private_keys(text)
+def _secret_spans(text):
+    """(start, end) of each secret in a text without key blocks; they can overlap."""
     spans, shown, marks = [], text, []
     # Three passes, each over what the earlier ones left; every hit is kept as a span of `text`.
     for regex in (SECRET_RE, SHORT_SECRET_RE, URL_CREDENTIALS_RE):
@@ -317,7 +317,7 @@ def redact(text):
             spans.append((_origin(marks, starts, low, 0), _origin(marks, starts, high, 1)))
         if len(spans) > found: shown, marks = _render(text, spans)
     spans += [match.span() for match in TAILED_SECRET_RE.finditer(text)]
-    if not spans: return text  # nothing found by any pattern: the passes below have nothing to add to
+    if not spans: return []  # nothing found by any pattern: the passes below have nothing to add to
     # A match above may have eaten the label or URL scheme glued after a token (`ghp_..._token=x`): look on `text` itself too.
     # A short value counts only when its label starts inside something already hidden.
     hidden = _render(text, spans)[1]
@@ -326,9 +326,13 @@ def redact(text):
         i = bisect.bisect_right(starts, match.start()) - 1
         if i >= 0 and match.start() < hidden[i][3]: spans.append(match.span())
     # Not across a <private> tag: shown() strips those spans after redaction and must still find the tag.
-    spans += [(match.end(1), match.end() - 1) for match in URL_CREDENTIALS_RE.finditer(text) if not PRIVATE_TAG_RE.search(match[0])]
+    return spans + [(match.end(1), match.end() - 1) for match in URL_CREDENTIALS_RE.finditer(text) if not PRIVATE_TAG_RE.search(match[0])]
+
+
+def redact(text):
+    text = redact_private_keys(text); spans = _secret_spans(text)
     # Once more on the result: a marker can end the word that kept a token in front of it from matching.
-    return TAILED_SECRET_RE.sub('[REDACTED]', SECRET_RE.sub('[REDACTED]', _render(text, spans)[0]))
+    return TAILED_SECRET_RE.sub('[REDACTED]', SECRET_RE.sub('[REDACTED]', _render(text, spans)[0])) if spans else text
 
 
 _HIDDEN_RE = re.compile(r'\[REDACTED\]|\[local path\]|~')  # what stands for hidden text, a localized path included
@@ -510,16 +514,45 @@ LINE_BREAK_RE = re.compile('[\r\n\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029]')
 
 def strip_private(text, replacement=' '):
     """Drop <private> spans, nesting included: text stays hidden until the matching close; an unclosed opener hides the rest."""
-    out, depth, pos = [], 0, 0
-    for tag in PRIVATE_TAG_RE.finditer(text):
-        if not tag[1]:
-            if not depth: out.append(text[pos:tag.start()])
-            depth += 1
-        elif depth:
-            depth -= 1
-            if not depth: out.append(replacement); pos = tag.end()
-    out.append(replacement if depth else text[pos:])
-    return ''.join(out)
+    out, pos = [], 0
+    for start, end in _with_cut_secrets(text, _private_parts(text)): out += [text[pos:start], replacement]; pos = end
+    return ''.join(out) + text[pos:]
+
+
+_MARK_RE = re.compile(r'<\s{0,64}(?:\\?/)?\s{0,64}private\b[^<>]{0,256}>', re.I)
+_KEY_LINES_RE = re.compile(r'(?:\s*[A-Za-z0-9+/=]{40,}(?=\s|$))*')
+_NAME_ONLY_RE = re.compile(r'(?:[^:=\0]*[:=])?\s*(?:bearer|basic|digest|token)?\s*[\\"\']*(?:\0[\\"\']*)*@?', re.I)  # what may stay of a secret: its name, never a piece
+
+
+def _with_cut_secrets(text, parts):
+    """The private parts of `text`, and around them what is left of a secret that they cut: the other piece of a key or a password
+    looks like ordinary text once the marked one is gone. A value that is marked whole keeps its name (`password=`)."""
+    if not parts: return parts
+    bare, starts, moved, pos, size = [], [], [], 0, 0  # the text without the marks, and where each stretch of it comes from
+    for tag in [*_MARK_RE.finditer(text), None]:
+        stop = tag.start() if tag else len(text)
+        if stop > pos: starts.append(size); moved.append(pos); bare.append(text[pos:stop]); size += stop - pos
+        pos = tag.end() if tag else stop
+    bare, spans, kept, endless, pos = ''.join(bare), [], [], set(), 0
+    while begin := PRIVATE_KEY_BEGIN_RE.search(bare, pos):
+        last = f"-----END {' '.join(begin[1].split())}-----"; end = -1 if last in endless else bare.find(last, begin.end())
+        if end < 0: endless.add(last)  # a key without its last line: only the lines that look like one, not the whole rest
+        kept += [bare[pos:begin.start()]]; pos = end + len(last) if end >= 0 else _KEY_LINES_RE.match(bare, begin.end()).end()
+        spans.append((begin.start(), pos)); kept.append(' ' * (pos - begin.start()))
+    bare = ''.join(kept) + bare[pos:]
+    spans += _secret_spans(bare) + [(match.end(1), match.end()) for match in URL_CREDENTIALS_RE.finditer(bare)]  # with the `@`: without it nobody sees a password
+    def origin(at): n = bisect.bisect_right(starts, at) - 1; return moved[n] + at - starts[n]
+    ends, cut = [end for _, end in parts], []
+    for low, high in spans:
+        low, high = origin(low), origin(high - 1) + 1; n = bisect.bisect_right(ends, low); left, at = [], low
+        while n < len(parts) and parts[n][0] < high: left.append(text[at:max(at, parts[n][0])]); at = max(at, parts[n][1]); n += 1
+        if left and not _NAME_ONLY_RE.fullmatch('\0'.join([*left, text[at:high]])): cut.append((low, high))
+    if not cut: return parts
+    merged = []
+    for start, end in sorted([*parts, *cut]):
+        if merged and start < merged[-1][1]: merged[-1][1] = max(merged[-1][1], end)
+        else: merged.append([start, end])
+    return merged
 
 
 def leave_out_private(text, keep_lines=False, mark='(private)'):
@@ -533,7 +566,7 @@ def leave_out_private(text, keep_lines=False, mark='(private)'):
     for tag in PASTED_TAG_RE.finditer(text):
         if not tag[1]: begun.append(tag.start())
         elif len(parts) < len(begun): parts.append((begun[len(parts)], tag.end()))
-    for start, end in parts:
+    for start, end in _with_cut_secrets(text, parts):
         if start >= pos: out += [text[pos:start], mark]  # else it overlaps the one before: one part
         if keep_lines: out.append('\n' * text.count('\n', max(start, pos), end))
         pos = end
@@ -554,7 +587,7 @@ def _private_parts(text):
 
 def _private_as_spaces(text):
     """The text with every <private> span as spaces: nothing of it can be read, and every other place stays the same."""
-    for at, end in _private_parts(text): text = text[:at] + re.sub(r'[^\r\n]', ' ', text[at:end]) + text[end:]
+    for at, end in _with_cut_secrets(text, _private_parts(text)): text = text[:at] + re.sub(r'[^\r\n]', ' ', text[at:end]) + text[end:]
     return text
 
 
