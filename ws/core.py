@@ -223,6 +223,7 @@ SHORT_SECRET_RE = re.compile(
 PRIVATE_KEY_BEGIN_RE = re.compile(r'-----BEGIN ([^-]*PRIVATE KEY(?: BLOCK)?)-----')
 URL_CREDENTIALS_RE = re.compile(r'(?<=[A-Za-z0-9+.-])(://)[^\s/@:]+:[^\s/@]+@')  # anchored on `://`: no rescan of a long scheme-like run
 PRIVATE_TAG_RE = re.compile(r'<\s{0,64}(?:(/)\s{0,64}private\b[^>]{0,256}>|private\b)', re.I)  # opener prefix fails closed for long attributes; group 1 = complete closer
+PASTED_TAG_RE = re.compile(r'<\s{0,64}(\\?/)?\s{0,64}private(?:\s[^<>]{0,256})?>', re.I)  # exactly this name, not <private-ip>; JSON may write the end as <\/private>
 PRIVATE_RE = re.compile(r'<private>.*?(?:</private>|\Z)', re.I | re.S)  # Deprecated: .sub() misses nested spans; use strip_private() (kept so older branches still import)
 # Drive form first: a Windows home path (C:\Users\x, either slash) matches whole before the Unix form can.
 HOME_PATH_RE = re.compile(r'(?<![\w.~-])[A-Za-z]:[\\/]Users[\\/][^\\/\s]+|(?<![\w.~-])(?:/Users|/home)/[^/\s]+')
@@ -519,6 +520,22 @@ def strip_private(text, replacement=' '):
             if not depth: out.append(replacement); pos = tag.end()
     out.append(replacement if depth else text[pos:])
     return ''.join(out)
+
+
+def leave_out_private(text, keep_lines=False):
+    """For text from elsewhere: (`text` with `(private)` for each private part that has its end, a sentence that says so, or '').
+
+    An end closes the last beginning that is open. A beginning without an end hides nothing, unlike in the notes:
+    Apple's system logs write a bare <private> for every value they hide, and the rest of such a log would be gone."""
+    begun, parts, out, pos = [], [], [], 0
+    for tag in PASTED_TAG_RE.finditer(text):
+        if not tag[1]: begun.append(tag.start())
+        elif begun: parts.append((begun.pop(), tag.end()))
+    for start, end in sorted(parts):
+        if start < pos: continue  # inside the one before
+        out += [text[pos:start], '(private)', '\n' * text.count('\n', start, end) if keep_lines else '']; pos = end
+    said = ['What stood between `<private>` and `</private>` was left out.'] * bool(parts) + ['A `<private>` without its end hides nothing here.'] * bool(begun)
+    return ''.join(out) + text[pos:], ' '.join(said)
 
 
 def _private_parts(text):
@@ -6142,7 +6159,9 @@ def digest_file(path, max_lines=60, root=None, focus=None):
     path = Path(path)
     raw = read_text(path, read_roots(root) if root is not None else None)
     out = {'file': redact(str(path)), 'bytes': len(raw), 'lines': raw.count('\n') + 1}
-    safe_raw = redact_private_keys(raw, keep_lines=True)  # redact spans before selecting individual lines
+    shown, said = leave_out_private(raw, keep_lines=True)
+    if said: out['private'] = said
+    safe_raw = redact_private_keys(shown, keep_lines=True)  # redact spans before selecting individual lines
     if focus is not None:
         pattern = _focus_pattern(focus)
         matches = []
@@ -6161,7 +6180,7 @@ def digest_file(path, max_lines=60, root=None, focus=None):
                 matches.append(f'L{i}: {snippet}')
         out['focus_matches'] = matches
     try:
-        out['json_shape'] = _shape(json.loads(raw))
+        out['json_shape'] = _shape(json.loads(shown))
         return out
     except RecursionError:
         out['json_shape'] = 'JSON nested too deeply to summarize'
@@ -6219,7 +6238,8 @@ def clipboard_text():
 
 def paste_save(root, text):
     if not isinstance(text, str): raise WsError('Paste input must be text; pass a text file or pipe text on stdin.')
-    text = redact(text)
+    shown, said = leave_out_private(text)
+    text = redact(shown)
     try: size = len(text.encode('utf-8'))
     except UnicodeEncodeError: raise WsError('Paste contains text that cannot be saved as UTF-8; remove the bad characters and retry.')
     if size > MAX_READ_BYTES: raise WsError('Paste exceeds 50 MB; save it to a file and run `ws digest` instead.')
@@ -6233,7 +6253,7 @@ def paste_save(root, text):
             suffix += 1
             path = inbox / f'{stamp}-{suffix}.log'
         atomic_write(path, text)
-    return {'path': path, 'digest': digest_file(path, root=root)}
+    return {'path': path, 'digest': {**digest_file(path, root=root), **({'private': said} if said else {})}}
 
 
 def prompt_is_large(prompt):
