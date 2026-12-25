@@ -94,13 +94,10 @@ ws remember "Use the retry wrapper, not raw requests"
 ```
 
 ```text
-{
-  "task": "my-first-task",
-  "remembered": "Use the retry wrapper, not raw requests"
-}
+Remembered in my-first-task: Use the retry wrapper, not raw requests
 ```
 
-Before you stop, save where you are, plus a dead end. The JSON below is an illustrative shape; the SHA in your run will differ:
+Before you stop, save where you are, plus a dead end:
 
 ```bash
 cd "${demo_dir:?do step 1 in this terminal first}" &&
@@ -111,11 +108,8 @@ ws checkpoint my-first-task --status in_progress \
 ```
 
 ```text
-{
-  "task": "my-first-task",
-  "status": "in_progress",
-  "sha": "445c8063314f4277d93a99271784c9f3caf2718ee2bb5719c88b373f8a0cb72f"
-}
+task: my-first-task
+status: in_progress
 ```
 
 `ws task show my-first-task` prints your saved record. Check these three sections:
@@ -162,10 +156,10 @@ python3 -c 'import json, os; print(json.dumps({"hook_event_name": "SessionStart"
 ```
 
 ```text
-"systemMessage": "Remembered: 1 decision · next: Add the retry test in tests/test_api.py"
+systemMessage: Remembered: 1 decision · next: Add the retry test in tests/test_api.py
 ```
 
-(The simulated JSON contains the brief in `additionalContext`; verify live delivery separately.)
+(Below that line the output holds the brief, as `additionalContext`; verify live delivery separately.)
 
 ## 5. Use the memory
 
@@ -213,6 +207,9 @@ ws start --undo
 
 ```text
 Removed repo wiring; private memory kept at ~/.ai-dev-workspace/demo-app
+Reconnect this memory with:
+  cd "$demo_dir"
+  ws start --workspace ~/.ai-dev-workspace/demo-app --assistants codex --no-import
 ```
 
 This removes unchanged managed repo wiring. If you want to reconnect later, use the exact commands printed after the undo; they name the saved workspace and selected assistants. The line `private memory kept at` tells you where your saved memory stays. The demo repo stays in the folder that `Demo ready:` printed in step 1 (`$demo_dir`). `ws` wrote nothing else in your home folder. To delete that memory too, run `ws start --undo --delete-memory` instead of `ws start --undo`: it names the folder and its task count and asks `[y/N]` first. If you already ran the undo, run the reconnect commands it printed, then this one. The demo repo folder stays; you can delete it yourself, and only the one from this run. Leave any earlier demo workspace alone; if you are not sure a folder came from this run, keep it.

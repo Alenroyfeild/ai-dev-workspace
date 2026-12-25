@@ -1,1 +1,0 @@
-Fixed: The line at session start now also comes when the whole private folder is gone, when `.ws-start.json` or `workspace.json` is damaged, and when the main folder of a linked worktree was renamed. It names the cause and the way back in the words of `ws brief`.

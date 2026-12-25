@@ -1,1 +1,0 @@
-Fixed: A message in which any line begins with `/private` is not captured, not only one that begins with it. A question, "not decided" and "haven't decided" no longer count as a decision, and a sentence that begins with `Decision:` is captured also when it holds the word "session".

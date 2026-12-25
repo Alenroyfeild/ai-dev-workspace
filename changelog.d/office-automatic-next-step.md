@@ -1,1 +1,0 @@
-Fixed: The sentence that ws itself writes into a new task no longer appears as your saved next step in `ws status`, the task list and the "start here" page. Where nobody saved a next step, none is shown.

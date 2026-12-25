@@ -15,7 +15,7 @@ ws start --undo
 ## Guidance
 Preview (Experimental command, outside the 1.0 promise): `ws update --check` reports the installation type, the local Git state and the manual choices you still have, without pulling or changing branches.
 With `WS_OFFLINE=1` the check skips the network and uses local refs only, and it says so in its first lines. A package install is told to run `pipx upgrade ai-dev-workspace` itself; `ws update` never runs pipx for you.
-To upgrade from beta.7, run `ws update`, then `ws upgrade --dry-run`, then `ws upgrade --yes`, then `ws start` in each repo.
+To upgrade from beta.7, run `ws update`, then in each repo `ws upgrade --dry-run`, `ws upgrade --yes` and `ws start`.
 Limits:
 The check reports; it does not decide for you, and it does not prove the update is safe for your own edits.
 Running assistant sessions and MCP servers keep the old code until you start a new session or reload.

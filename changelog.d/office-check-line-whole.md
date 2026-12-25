@@ -1,1 +1,0 @@
-Fixed: The brief always says that the last recorded check failed. When the passing and the failing command were both long, the line about them was cut in the middle, and just these words were gone; the start line and `ws resume` still said it.

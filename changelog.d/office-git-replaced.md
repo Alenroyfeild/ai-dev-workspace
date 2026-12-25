@@ -1,1 +1,0 @@
-Fixed: After you delete or replace `.git` in a connected project, `ws start` hides the files of its setup from Git again and names those that Git already tracks. Before, it said "Already set up", and the next `git add -A` took them along: hook and tool settings with folder names of your computer, no notes. `ws doctor` names such a project, and `ws start --undo` works there.

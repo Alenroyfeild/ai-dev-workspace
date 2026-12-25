@@ -119,7 +119,7 @@ Memory storage makes no background model calls. Task memory is plain Markdown yo
 
 Commands beyond the [core commands](COMMANDS.md#core) are [Experimental](EXPERIMENTAL.md) and may change or be removed.
 
-Updating? `ws update` updates the ws software (a package install prints the `pipx upgrade` command instead). Then `ws upgrade --dry-run` previews managed private-workspace updates and `ws upgrade --yes` applies them. Then run `ws start` in each repo to refresh its wiring. Running assistant sessions and MCP servers keep the old code until you start a new session or reload MCP connections.
+Updating? `ws update` updates the ws software (a package install prints the `pipx upgrade` command instead). Then, in each repo, `ws upgrade --dry-run` previews the updates of its private workspace, `ws upgrade --yes` applies them, and `ws start` refreshes the wiring. Running assistant sessions and MCP servers keep the old code until you start a new session or reload MCP connections.
 
 | Feature | Release status | What it does | Docs link |
 |---|---|---|---|

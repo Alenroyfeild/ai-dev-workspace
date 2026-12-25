@@ -4,11 +4,11 @@
 
 **Keep your notes, then check that the assistant can still find them.**
 
-1. Before updating, save your work and record `ws --version`, `ws doctor --text` and `ws brief`; the `Workspace:` line of the second one names the folder with your saved notes. Keep a separate verified backup as described below, including your repository and custom settings.
-2. Update ws using the package manager you originally used. If Python itself changed, use that manager's normal reinstall for the new interpreter. A `ws` that works in the terminal does not prove that the hooks still find it.
-3. Run `ws status --versions --text` to find the saved-notes folder on the `Workspace:` line. In that folder, preview `ws upgrade --dry-run` and review before applying. **Then run `ws start` once in each connected repository:** preview with `ws start --dry-run` first and confirm only intended changes; review custom files. With this version the first run writes new hook lines for Codex (approve them as in step 4) and usually for Claude Code; later runs leave them as they are. Later Python changes need this only for some installations (see below).
+1. Before updating, save your work in each connected project and record `ws --version`, `ws doctor --text` and `ws brief`; the `Workspace:` line of the second one names the folder with your saved notes. Keep a separate verified backup as described below, including your repository and custom settings.
+2. Close the sessions of your assistants first: a tool server of `ws` that still runs would mix the old and the new version, and a save through it can end with an error although the text was saved. Then update ws using the package manager you originally used. If Python itself changed, use that manager's normal reinstall for the new interpreter. A `ws` that works in the terminal does not prove that the hooks still find it.
+3. **Do this in each connected project.** Preview `ws upgrade --dry-run`, review it and apply it with `ws upgrade --yes`; it updates the private workspace of this project, the folder that `ws status --versions --text` names on the `Workspace:` line. Then run `ws start`: preview with `ws start --dry-run` first and confirm only intended changes; review custom files. With this version the first run writes new hook lines for Codex (approve them as in step 4) and usually for Claude Code; later runs leave them as they are. Later Python changes need this only for some installations (see below).
 4. Open a fresh Claude Code session and inspect its integration in the normal way. In Codex, changed hook definitions require approval again, and until then Codex skips them: type `/hooks`, review and approve the intended definitions, then [verify them in a fresh session](#verify-custom-hooks-in-a-fresh-session).
-5. Quick check: run `ws doctor --text`, `ws status --versions --text` and `ws brief`. Compare the task, decision and next action with your saved copy; compare the recorded check if you have one. Ask the fresh assistant about the task separately. If anything is missing or incorrect, stop affected work, keep both copies and follow the restore instructions below.
+5. Quick check in each project: run `ws doctor --text`, `ws status --versions --text` and `ws brief`. Compare the task, decision and next action with your saved copy; compare the recorded check if you have one. Ask the fresh assistant about the task separately. If anything is missing or incorrect, stop affected work, keep both copies and follow the restore instructions below.
 
 Configuration checks are not proof that a running assistant has received or read your notes.
 
@@ -48,7 +48,7 @@ The update check uses local refs and does not fetch. A local branch without a re
 
 ### Upgrade memory and refresh each repo
 
-From the workspace folder, preview first:
+Each connected project has a private workspace folder of its own, unless you gave several projects the same one. Do this for each folder: from the workspace folder or from its project, preview first:
 
 ```sh
 ws upgrade --dry-run
@@ -62,7 +62,7 @@ ws status --text
 ws stats
 ```
 
-For older wiring, migration output and status print `Repo wiring for <repo>: <old> -> run: cd <repo> && ws start`. From each code repo, run `ws start --dry-run`, inspect its preview, then run `ws start` and confirm. A workspace upgrade alone does not refresh repo hooks.
+For older wiring, migration output and status print `Repo wiring for <repo>: <old version>` and below it the two commands for that repo, `cd <repo>` and `ws start`. From each code repo, run `ws start --dry-run`, inspect its preview, then run `ws start` and confirm. A workspace upgrade alone does not refresh repo hooks.
 
 **If Python changes:** older hook commands may stop working. After this update, preview and run `ws start` once in each connected repo. With pipx, `uv tool` or a private environment, this version's hooks and tool server keep working if that environment is rebuilt with another Python at the same place. For other installs (such as `pip install --user`), repeat the refresh after each Python change. If a hook names a missing program, `ws brief` and `ws status` say so; saved notes remain.
 
@@ -80,7 +80,7 @@ If verification fails, stop affected sessions and keep the upgraded copies for c
 
 ### Go back to 0.4.2
 
-To keep using 0.4.2, install it with your original manager (pipx: `pipx install --force ai-dev-workspace==0.4.2`) and open a new session. No undo is needed: 0.4.2 reads this version's notes and setup. To remove `ws` from a project, first run `ws start --undo` there with the newer version, then downgrade. 0.4.2 cannot remove the new Codex, Cursor and Gemini CLI hook lines.
+To keep using 0.4.2, install it with your original manager (pipx: `pipx install --force ai-dev-workspace==0.4.2`) and open a new session. No undo is needed: 0.4.2 reads this version's notes and setup. Its `ws doctor` then says `no assistant connected`, and its `ws start` says that the setup is from a newer version and leaves it as it is; the brief and saving work. To remove `ws` from a project, first run `ws start --undo` there with the newer version, then downgrade. 0.4.2 cannot remove the new Codex, Cursor and Gemini CLI hook lines.
 
 ### Go back to a version older than 0.4.2
 

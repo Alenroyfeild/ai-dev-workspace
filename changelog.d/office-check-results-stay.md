@@ -1,1 +1,0 @@
-Fixed: `--note "Evidence=..."` keeps the results of `ws check` and replaces only your own text. Before, `ws checkpoint` deleted them, a failed check too, and `ws check` lost your text. The same command in two folders, or in another worktree, counts as two checks, and so do two long commands that differ only at their end.

@@ -1,1 +1,0 @@
-Fixed: In a folder whose `.git` Git itself does not accept, `ws` no longer calls it a repository and no longer advises `ws start`, which stops there. It names the folder and the Git command that says why.

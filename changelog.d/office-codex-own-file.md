@@ -1,1 +1,0 @@
-Fixed: When `.ws-start.json` is gone or damaged, the next `ws start` recognises the `.codex/config.toml` that it wrote, hides it from Git again and does not ask you to paste a block that is already there. When you paste the block into a Codex config of your own, the manual step is done for `ws start` and `ws doctor`.

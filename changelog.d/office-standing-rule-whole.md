@@ -1,1 +1,0 @@
-Fixed: The brief never cuts a standing rule (`ws lesson add "<rule>" --always`) in its middle, where it could lose its "except" and say the opposite. When a very long next step leaves no room for a rule, the brief says so and names `ws lesson list`. The last evidence of a closed task says of both runs whether they passed or failed.

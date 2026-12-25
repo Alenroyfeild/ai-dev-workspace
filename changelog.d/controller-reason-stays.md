@@ -1,1 +1,0 @@
-Fixed: When you replaced a decision, a `Reason:` line below it stayed behind: the brief and `ws pr-notes` showed it under another decision. It now goes with the replaced decision; the record keeps both. A note of your own that begins with "Replaced" no longer disappears from the brief.

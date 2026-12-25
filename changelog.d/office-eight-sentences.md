@@ -1,1 +1,0 @@
-Changed: Eight messages say in plain words what happened and what to do, among them: `ws check` when the test ran but its result could not be saved, a save that came after somebody else's, a last check that cannot be compared (before: "freshness unknown"), and the approval of hooks in Codex. JSON keys, headings and commands stay the same.

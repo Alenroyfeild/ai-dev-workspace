@@ -1,1 +1,0 @@
-Added: After `ws remember`, `ws checkpoint` and `ws check --next`, one sentence says when what you just saved does not fit whole in the brief that the next session gets, and names the command that shows it whole.

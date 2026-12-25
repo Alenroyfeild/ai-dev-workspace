@@ -75,6 +75,12 @@ Labels in the release sections below are as published in that release; the curre
 - When the tested code changes, the brief names your last `ws check` command as the first step.
 - `ws start` shows a shorter plan before its question; `--diff` adds the changed lines.
 - If `ws start` finds existing notes that do not seem to belong to this project, it reports "Existing notes found", keeps the notes unchanged and prints the next choices.
+- A check that failed stays named until the same command, or one that covers it, passes; `ws check` records a result also when no next step is saved.
+- A separate Git repository inside a connected project no longer shows or changes the notes of the outer one.
+- After you rename or move a project, `ws start` in its new place connects its notes again.
+- The hooks and the tool server keep working when pipx or `uv tool` rebuilds the environment of `ws` with another Python version. Run `ws start` once in each project after the update; Codex then asks you to approve the changed hooks.
+- A newest decision of up to 60 words (500 characters) stands whole in the brief; `ws remember`, `ws checkpoint` and `ws check --next` say when what you saved does not fit whole.
+- When the notes are older than 14 days, the start line, `ws brief` and `ws resume` say how old they are.
 - `uvx ai-dev-workspace demo` and `pipx run ai-dev-workspace demo` run the offline demo.
 - Full list: [CHANGELOG](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/CHANGELOG.md).
 
@@ -134,8 +140,8 @@ Labels in the release sections below are as published in that release; the curre
 
 - Experimental: `ws update --check` reports the installation type, local Git state and manual
   choices without pulling or changing branches. To upgrade: `ws update` (a package install
-  prints `pipx upgrade ai-dev-workspace`), then `ws upgrade --dry-run`, `ws upgrade --yes`
-  and `ws start` in each repo; running assistant sessions and MCP servers need a new
+  prints `pipx upgrade ai-dev-workspace`), then in each repo `ws upgrade --dry-run`,
+  `ws upgrade --yes` and `ws start`; running assistant sessions and MCP servers need a new
   session or a reload.
 - Experimental: `ws upgrade` prints a migration result block, and `ws doctor` flags half-migrated stores.
 - Stable: `ws start --undo --delete-memory` previews and, after confirmation, removes the

@@ -1,1 +1,0 @@
-Fixed: `ws paste`, `ws digest` and the hook for very long prompts leave out what stands between `<private>` and `</private>`, and say so. Before, they saved or printed it. A `<private>` without its end hides nothing there, because Apple system logs contain such marks; when they stand before a closed part, everything from the first of them is left out.

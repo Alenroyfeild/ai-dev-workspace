@@ -1,1 +1,0 @@
-Fixed: On Windows, `ws start` and `ws upgrade` no longer add a second reminder beside a wrapper of your own that already runs it, when the path to Python holds a space, `%`, `$` or another special character.

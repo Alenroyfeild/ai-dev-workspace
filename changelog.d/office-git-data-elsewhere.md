@@ -1,1 +1,0 @@
-Fixed: `ws start` also hides its files from Git again when Git keeps its data at another place than before (`git init --separate-git-dir`, or a linked worktree that became a repository of its own), and two `ws start` at the same time write the lines once. For a copied folder with a new `.git` it prints the two commands that give it notes of its own.

@@ -1,1 +1,0 @@
-Fixed: `ws checkpoint --note "Handoff=..."` keeps the decisions that you only said in earlier sessions, what `ws import native` brought, and the indented lines and the reason of each `Decision:`. Before, it deleted them without a word.

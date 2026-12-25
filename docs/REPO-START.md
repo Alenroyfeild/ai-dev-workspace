@@ -88,3 +88,7 @@ Notes stay when you delete or rename a project. If you then set up another proje
 same folder, `ws start` finds them. When they name commits and none of those is in your
 repository, it stops, changes nothing and prints two commands: one for a new project, one
 to go on with these notes. A folder that you name with `--workspace` is taken as your answer.
+If you delete only `.git` and begin a new repository in the same folder, the old notes still
+show there, also after `ws start`. Notes saved before the old project had its
+first commit name none: `ws start` goes on with them and prints the command for notes of
+their own. Use a new folder for a new project.

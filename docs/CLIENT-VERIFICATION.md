@@ -44,7 +44,7 @@ The VS Code rows below are about the older *Local* sessions, which VS Code remov
 ## 0.5.0 release coverage
 
 These labels describe the released integrations, not new live-session evidence. The Claude Code live check below dates from beta.7 and was not repeated for 0.5.0.
-The repo setup (`ws start`, no plugin) was tried live on macOS with the 0.5.0 candidate on 2026-12-23: a new session named the saved decision, the ruled-out approach and the next step in 10 of 10 Claude Code sessions in a second worktree, in 10 of 10 after `/compact` (Claude Code 2.1.354), and in 10 of 10 Codex sessions (Codex CLI 0.167.0, folder and hooks trusted by hand). These were small invented projects with one model for each client.
+The repo setup (`ws start`, no plugin) was tried live on macOS with earlier builds of 0.5.0 on 2026-12-23: a new session named the saved decision, the ruled-out approach and the next step in 10 of 10 Claude Code sessions in a second worktree, in 10 of 10 after `/compact` (Claude Code 2.1.354), and in 10 of 10 Codex sessions (Codex CLI 0.167.0, folder and hooks trusted by hand). These were small invented projects with one model for each client. On 2026-12-24, sessions with Claude Code 2.1.355 ran on macOS with a later build of 0.5.0 (13012748).
 The Codex rules file and the Gemini CLI guard hook added in 0.4.0 are fixture-tested only; neither was run in a live session.
 All plugin paths require the CLI and `ws start` in the target repo.
 
