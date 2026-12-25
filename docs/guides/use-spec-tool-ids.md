@@ -4,6 +4,8 @@ If you plan with [Spec Kit](https://github.com/github/spec-kit), [OpenSpec](http
 
 Task ids may use letters, digits, dot, dash and underscore, start with a letter or digit, and be at most 80 characters (`ws task new` rejects anything else).
 
+Use a repository that is connected already (see the [quick start](../../README.md#quick-start)). Connect it before you create the spec branch: `ws start` makes a task for the branch it runs on, and the ID that your planner chose is then still free.
+
 ## Spec Kit
 
 Spec Kit's `/speckit.specify` creates a numbered branch and a matching folder, for example branch `003-chat-system` and `specs/003-chat-system/` ([spec-driven.md](https://github.com/github/spec-kit/blob/main/spec-driven.md)). Use the branch name as the id and tie it to that branch:
@@ -11,7 +13,7 @@ Spec Kit's `/speckit.specify` creates a numbered branch and a matching folder, f
 ```sh
 ws task new 003-chat-system "Chat system" --branch 003-chat-system --repo .
 ws claim 003-chat-system
-ws checkpoint --status in_progress --next "Write the message model"
+ws checkpoint 003-chat-system --status in_progress --next "Write the message model"
 ```
 
 On that branch, `ws checkpoint` and `ws brief` without an id use this task. Caveat: if your branch has a slash (`feature/003-chat-system`), `ws` rejects it as an id; use the part after the slash and pass `--branch` with the full branch name.
