@@ -3921,7 +3921,9 @@ def _on_current_branch(root, task, elsewhere=None, meta=None, unsure=None):
     folder = None
     try:
         repo = (meta if meta is not None else task_read(root, task['id'], ['Objective'])['meta']).get('repo')
-        if not repo: return True  # saved for no repository
+        if not repo:  # it names a branch but no repository: the one checked out in this folder decides, when there is one
+            here = _branch_here(root); name = current_branch(here) if here else ''
+            return not name or name == task['branch']
         folder = repo_path(root, repo)
         if _without_git(folder): return True
         name = _read_head(inside(folder, read_roots(root))) if folder.exists() else _branch_instead(root)
