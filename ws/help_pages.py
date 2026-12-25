@@ -24,7 +24,7 @@ def compact(parser, daily):
                 '  ws checkpoint --status in_progress --next "Write totals test"\n'
                 '  ws brief\n'
                 '  ws check -- <your test command>\n'
-                'Preview setup first: ws start --dry-run.\n\n'
+                'Preview setup first: ws start --dry-run --assistants codex.\n\n'
                 'usage: ws [options] {' + ','.join(daily) + '}\n\nDaily:\n' + rows + '\n'
                 'Options: --workspace-root DIR selects memory; --version prints version; -h shows help.\n'
                 'Updating? `ws update`, then in each repo `ws upgrade --dry-run`, `ws upgrade --yes` and `ws start`.\n'
