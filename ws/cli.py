@@ -513,8 +513,8 @@ def _main(argv=None):
         for stream in (sys.stdin, sys.stdout, sys.stderr): getattr(stream, 'reconfigure', lambda **_: None)(encoding='utf-8')
     p = WsParser(prog='ws', description='AI Dev Workspace: shared memory and coordination for AI-assisted development.',
                  formatter_class=GroupedHelpFormatter,
-                 epilog='Updating? `ws update` updates the ws software; then `ws upgrade --dry-run` previews and `ws upgrade --yes` applies managed '
-                       'private-workspace updates; then `ws start` in each repo refreshes its wiring.\n'
+                 epilog='Updating? `ws update` updates the ws software; then in each repo `ws upgrade --dry-run` previews and `ws upgrade --yes` applies '
+                       'managed private-workspace updates, and `ws start` refreshes its wiring.\n'
                        'More: `ws help all` lists every command; `ws <command> --help` shows its options.')
     p.add_argument('--version', action='version', version=f"%(prog)s {core.kit_meta()['version']}")
     p.add_argument('--workspace-root', help='explicit workspace directory (also used by generated hooks)')
@@ -1479,6 +1479,7 @@ def _main(argv=None):
         elif a.cmd == 'digest':
             if a.local_summary and 'local-llm' not in core.config(root).get('packs', []):
                 raise core.WsError('Local summary requires the local-llm pack; run `ws pack add local-llm` first.')
+            if Path(a.file).parts[:1] == ('.ws',) and not Path(a.file).exists(): a.file = str(root / a.file)  # the hook for long prompts names a saved text from the private folder
             digest = core.digest_file(a.file, focus=a.focus)
             if a.local_summary:
                 try:

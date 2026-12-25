@@ -1,6 +1,9 @@
 import contextlib
 import io
 import json
+import os
+import random
+import re
 import shlex
 import subprocess
 import sys
@@ -57,7 +60,8 @@ class PasteGuardTests(unittest.TestCase):
         for raw, kept, said in (('error: a\n<private>error: hush</private>\nerror: b\n', 'error: a\n(private)\nerror: b\n', self.LEFT_OUT),
                                 ('a <private>hush <PRIVATE>hush</private> hush</private> b\n', 'a (private) b\n', self.LEFT_OUT),  # one inside another
                                 ('a </private> b <private>hush\nhush</private> c\n', 'a </private> b (private) c\n', self.LEFT_OUT),  # an end that closes nothing
-                                ('user <private> in\nerror: b <private>hush</private>\n', 'user <private> in\nerror: b (private)\n', self.LEFT_OUT + ' ' + self.OPEN),
+                                ('user <private> in\nerror: b <private>hush</private>\n', 'user (private)\n', self.LEFT_OUT),  # from the first mark that is open
+                                ('<private>\nhush\nuser <private> in\n</private>\nto <private>\n', '(private)\nto <private>\n', self.LEFT_OUT + ' ' + self.OPEN),  # a log inside a closed part
                                 ('<private-ip>10.0.0.5</private-ip>\n', '<private-ip>10.0.0.5</private-ip>\n', None),  # another name
                                 ('{"a": "<private>hush<\\/private>"}\n', '{"a": "(private)"}\n', self.LEFT_OUT), ('<private why="x">hush</ private > b\n', '(private) b\n', self.LEFT_OUT),
                                 ('error: a\n<private>error: b\n', 'error: a\n<private>error: b\n', self.OPEN), ('error: a\n', 'error: a\n', None)):
@@ -68,8 +72,17 @@ class PasteGuardTests(unittest.TestCase):
         """macOS and iOS write a bare <private> for each value that the system hides, and never an end."""
         log = ['user <private> signed in'] + [f'step {n} for <private>' for n in range(100)] + ['<Error>: Fatal error: index out of range in CartView.swift:88']
         digest, saved = self.paste('\n'.join(log) + '\n'); self.assertEqual(saved.splitlines(), log); self.assertEqual(digest['problems'], ['L102 (x1): <Error>: Fatal error: index out of range in CartView.swift:#'])
-        log.insert(50, '<private>my note: hush</private>'); digest, saved = self.paste('\n'.join(log) + '\n')
-        self.assertEqual(saved.splitlines(), log[:50] + ['(private)'] + log[51:]); self.assertTrue(digest['problems'][0].startswith('L103 '), digest)
+        log.insert(50, '<private>my note: hush</private>'); digest, saved = self.paste('\n'.join(log) + '\n')  # from the first mark to that end: too much is the safe side
+        self.assertEqual(saved.splitlines(), ['user (private)'] + log[51:]); self.assertIn('CartView.swift', digest['problems'][0])
+
+    def test_nothing_that_somebody_closed_shows(self):
+        rnd = random.Random(1225)
+        def part(deep=0): return '<private>' + ''.join(rnd.choice((lambda: 'hush', lambda: 'to <private>\n', lambda: part(deep + 1) if deep < 3 else '', lambda: '\n'))() for _ in range(rnd.randrange(5))) + 'hush</private>'
+        for _ in range(3000):
+            pieces = [rnd.choice((part, lambda: 'at <private>\n', lambda: 'seen\n'))() for _ in range(rnd.randrange(7))]; end = 'last <private> line'; text = ''.join(pieces) + end
+            shown = core.leave_out_private(text)[0]; self.assertNotIn('hush', shown, text); self.assertTrue(shown.endswith(end), text)
+            if 'hush' not in text: self.assertEqual(shown, text)
+            self.assertEqual(core.leave_out_private(text, keep_lines=True)[0].count('\n'), text.count('\n'))
 
     def test_the_hook_leaves_a_private_part_of_a_long_prompt_out(self):
         prompt = 'why does it fail?\n<private>hush</private>\n' + 'line\n' * 200
@@ -83,6 +96,17 @@ class PasteGuardTests(unittest.TestCase):
         digest = core.digest_file(path, root=self.root); self.assertEqual(digest['private'], self.LEFT_OUT); self.assertNotIn('hush', json.dumps(digest)); self.assertEqual(digest['problems'], ['L1 (x1): error: a', 'L4 (x1): error: b'])
         self.assertEqual([core.digest_file(path, root=self.root, focus=word)['focus_matches'] for word in ('hush', 'error')], [[], ['L1: error: a', 'L4: error: b']]); path.write_text('{"<private>hush</private>": 1}', encoding='utf-8')
         self.assertEqual(core.digest_file(path, root=self.root)['json_shape'], {'(private)': 'int'})
+
+    def test_the_command_that_the_hook_names_works_where_the_user_stands(self):
+        repo = Path(self.tmp.name) / 'my shop'; (repo / 'src/deep').mkdir(parents=True); subprocess.run(['git', 'init', '-q', str(repo)], check=True)
+        env = {**os.environ, 'HOME': self.tmp.name, 'USERPROFILE': self.tmp.name}; run = lambda *args, cwd=repo, **more: run_ws(*args, cwd=cwd, env=env, **more)
+        done = run('start', '--yes', '--no-import', '--assistants', 'claude'); self.assertEqual(done.returncode, 0, done.stderr)
+        said = run('paste', '--hook', input=json.dumps({'prompt': 'line\n' * 200 + 'Error: boom\n'})); command = re.search(r'`(ws digest \S+ --focus) ', said.stdout + said.stderr)[1]
+        for folder in (repo, repo / 'src/deep'):
+            with self.subTest(folder=folder.name):
+                got = run(*command.split()[1:], 'boom', cwd=folder); self.assertEqual(got.returncode, 0, got.stderr); self.assertEqual(json.loads(got.stdout)['focus_matches'], ['L201: Error: boom'])
+        own = repo / '.ws/inbox/mine.log'; own.parent.mkdir(parents=True); own.write_text('Error: mine\n', encoding='utf-8'); self.assertIn('Error: mine', run('digest', '.ws/inbox/mine.log').stdout)  # a file where you stand comes first
+        self.assertEqual(run('digest', '.ws/inbox/none.log').returncode, 2)
 
     def test_paste_bounds_stdin_read_before_saving(self):
         class TrackingInput(io.StringIO):

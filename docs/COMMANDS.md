@@ -124,7 +124,7 @@ Details:
 | `ws sessions search "<words>" [--root CLIENT=DIR]` | Search local Claude Code, Codex, Cursor and Gemini transcripts (redacted, read-only). `--root` uses explicit directories instead of the defaults. |
 | `ws import native [--client claude\|codex\|gemini\|all] [--task ID] [--yes]` | Preview memories your assistants saved natively (default client `all`). `--yes` copies them into the task Handoff. |
 | `ws import claude-mem --db FILE --project NAME [--apply]` | Preview (at most 50 observations) from a checkpointed claude-mem SQLite copy (`--db`) for one exact source project (`--project`); both are required. The source is never written. `--apply` shows the preview, then asks before saving private, unverified records. Details: [Advanced](ADVANCED.md#import-a-claude-mem-copy). |
-| `ws paste` | Save clipboard text (or piped stdin), redacted, in `.ws/inbox/` and print only its digest. What stands between `<private>` and `</private>` is left out, as in `ws digest`; without its end a `<private>` hides nothing here, because Apple's system logs contain such marks. |
+| `ws paste` | Save clipboard text (or piped stdin), redacted, in `.ws/inbox/` and print only its digest. What stands between `<private>` and `</private>` is left out, as in `ws digest`. A `<private>` without its end hides nothing here, because Apple's system logs contain such marks; when they stand before a closed part, everything from the first of them is left out. |
 | `ws digest <file> [--focus REGEX] [--local-summary]` | Show a bounded digest of a big log or JSON file. `--focus` shows matching lines first. |
 
 Details:
@@ -283,6 +283,7 @@ Details:
 
 Details:
 
+- `ws upgrade` works on the one private workspace of the project you are in; run it in each connected project.
 - `ws upgrade --dry-run` previews a per-file summary without writing (`--diff` adds the exact managed-file diffs). `ws upgrade` shows the same summary, asks before writing, backs up changed files under `.ws/backups/<UTC timestamp>/`, adds managed routing defaults (keeping root overrides) and creates an empty claim directory. Existing claims are never changed.
 - Managed Markdown blocks carry `ws:managed` markers with the kit version; managed hooks use `statusMessage: ws:managed:<event>:<kit version>`. Keep personal rules, settings and hooks outside them; their bytes are not changed.
 - Unmarked or ambiguous files (including routing files) produce `.ws-new` proposals, numbered if an earlier one was edited. Adopt them by hand, then rerun the dry run.

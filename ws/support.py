@@ -422,7 +422,7 @@ def feedback_notice(url, release):
                 upgrade = core.package_upgrade_command()
                 message += (f' For {upgrade.split()[0]}, run `{upgrade}`. '
                             'For a venv, reinstall from the original source with its pip. '
-                            'Then use `ws upgrade --yes` to apply workspace updates.')
+                            'Then use `ws upgrade --yes` in each repo to apply workspace updates.')
             else:
-                message += ' Run `ws update`, then `ws upgrade --yes` to apply workspace updates.'
+                message += ' Run `ws update`, then `ws upgrade --yes` in each repo to apply workspace updates.'
     return {'kind': 'fixed', 'message': message, 'suggest': 'ws update --check' if kit_issue else url}

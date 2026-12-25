@@ -525,16 +525,19 @@ def strip_private(text, replacement=' '):
 def leave_out_private(text, keep_lines=False):
     """For text from elsewhere: (`text` with `(private)` for each private part that has its end, a sentence that says so, or '').
 
-    An end closes the last beginning that is open. A beginning without an end hides nothing, unlike in the notes:
-    Apple's system logs write a bare <private> for every value they hide, and the rest of such a log would be gone."""
+    Apple's system logs write a bare <private> for every value they hide, and never an end. So a beginning without an end hides
+    nothing here, unlike in the notes: the rest of such a log would be gone. And an end closes the first beginning that is still
+    open, not the last: whatever bare marks a log adds, nothing that somebody closed can show. The price is a log from its first
+    bare mark to a closed part below it; hiding too much in a copy is the safe side."""
     begun, parts, out, pos = [], [], [], 0
     for tag in PASTED_TAG_RE.finditer(text):
         if not tag[1]: begun.append(tag.start())
-        elif begun: parts.append((begun.pop(), tag.end()))
-    for start, end in sorted(parts):
-        if start < pos: continue  # inside the one before
-        out += [text[pos:start], '(private)', '\n' * text.count('\n', start, end) if keep_lines else '']; pos = end
-    said = ['What stood between `<private>` and `</private>` was left out.'] * bool(parts) + ['A `<private>` without its end hides nothing here.'] * bool(begun)
+        elif len(parts) < len(begun): parts.append((begun[len(parts)], tag.end()))
+    for start, end in parts:
+        if start >= pos: out += [text[pos:start], '(private)']  # else it overlaps the one before: one part
+        if keep_lines: out.append('\n' * text.count('\n', max(start, pos), end))
+        pos = end
+    said = ['What stood between `<private>` and `</private>` was left out.'] * bool(parts) + ['A `<private>` without its end hides nothing here.'] * (len(begun) > len(parts) and begun[-1] >= pos)
     return ''.join(out) + text[pos:], ' '.join(said)
 
 
