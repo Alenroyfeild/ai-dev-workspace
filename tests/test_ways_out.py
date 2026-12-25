@@ -74,7 +74,7 @@ class UnknownTaskTests(Base):
         for args in (('checkpoint', 'T-11', '--status', 'in_progress', '--next', 'x'), ('task', 'show', 'T-11'), ('claim', 'T-11'), ('remember', 'x', '--task', 'T-11')):
             with self.subTest(args=args):
                 code, _, err = ws('--workspace-root', str(self.root), *args)
-                self.assertEqual(code, 2); self.assertIn('No task T-11. See your tasks with `ws task list`, or create it with `ws task new T-11 "<title>"`.', err)
+                self.assertEqual(code, 2); self.assertIn('Task T-11 was not found. Check the ID with `ws task list`. If it is a new task, create it with `ws task new T-11 "<title>"`.', err)
 
 
 class SetupTests(unittest.TestCase):

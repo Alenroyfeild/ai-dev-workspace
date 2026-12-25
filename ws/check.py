@@ -436,7 +436,7 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         else:
             detail = core.redact(str(cause))
         hint = ' Pass the words unquoted after --.' if len(command) == 1 and any(c.isspace() for c in command[0]) else ''
-        print(f'ws check: command did not start: {detail}; nothing ran and nothing was saved; the last recorded check stays as it was.{hint}', file=sys.stderr)
+        print(f'Check could not start: {detail}. Nothing ran or was saved; your last recorded check is unchanged.{hint}', file=sys.stderr)
         return 127
     note_values, own_lines, result_only = dict(notes or {}), '', not next_action
     text_given = note_values.get('Evidence')

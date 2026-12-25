@@ -281,7 +281,7 @@ class NewestTruth(Base):
         self.run_check('unit-suite')
         before = self.section('Evidence')
         said = self.ws('check', '--task', 'N-1', '--', 'no-such-runner-for-this-test', code=127).stderr
-        self.assertIn('the last recorded check stays as it was', said)
+        self.assertIn('your last recorded check is unchanged', said)
         self.assertEqual(self.section('Evidence'), before)
         self.assertIn('last recorded check still counts', self.views()['start'])
 

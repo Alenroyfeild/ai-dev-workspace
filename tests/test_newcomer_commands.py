@@ -9,7 +9,8 @@ from pathlib import Path
 
 CLI = Path(__file__).resolve().parents[1] / 'bin/ws'
 FILL = {'<your decision>': 'Totals are integer cents', '<exact next step>': 'Write the refund test', '<exact next action>': 'Write the refund test',
-        '<title>': 'Refund totals', '<ID>': 'T-1', '<word>': 'refund', '<words of the old one>': 'Prices', '<command>': f'"{sys.executable}" -c pass'}
+        '<title>': 'Refund totals', '<ID>': 'T-1', '<word>': 'refund', '<words of the old one>': 'Prices', '<command>': f'"{sys.executable}" -c pass',
+        '<your test command>': f'"{sys.executable}" -c pass'}
 WRONG = {  # what a person types -> the commands that the answer names
     'save Cents': ('ws remember "<your decision>"', 'ws checkpoint --status in_progress --next "<exact next step>"'),
     'note Cents': ('ws remember "<your decision>"', 'ws checkpoint --status in_progress --next "<exact next step>"'),
@@ -45,8 +46,8 @@ WRONG = {  # what a person types -> the commands that the answer names
     'checkpoint done': ('ws checkpoint --status in_progress --next "<exact next step>"', 'ws checkpoint --status done', 'ws remember "<your decision>"'),
     'task new': ('ws task new T-1 "<title>"', 'ws claim T-1'),
     'claim': ('ws task list', 'ws claim <ID>'),
-    'check': ('ws check --next "<exact next action>" -- <command>',),
-    'check --next Tests': ('ws check --next "<exact next action>" -- <command>',),
+    'check': ('ws check -- <your test command>', 'ws checkpoint --status in_progress --next "<exact next step>"'),
+    'check --next Tests': ('ws check -- <your test command>', 'ws checkpoint --status in_progress --next "<exact next step>"'),
 }
 
 
@@ -81,7 +82,7 @@ class NewcomerCommandTests(unittest.TestCase):
         self.assertIn('passed and recorded. Next step: not saved. Save it with: ws checkpoint fix --status in_progress --next "<exact next step>"', run.stderr)
         self.assertIn('git --version', self.ws('brief').stdout)
         missing = self.ws('check no-such-program-here')
-        self.assertEqual(missing.returncode, 127); self.assertIn('nothing ran and nothing was saved', missing.stderr)
+        self.assertEqual(missing.returncode, 127); self.assertIn('Nothing ran or was saved', missing.stderr)
 
     def test_every_named_command_works_as_it_stands(self):
         self.project()

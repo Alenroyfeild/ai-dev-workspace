@@ -111,7 +111,7 @@ def failed(client, exc, root=None):
     `root` is the private folder that the hook command names; when it is the trouble, the line says so."""
     text = str(exc)
     if root and (trouble := folder_trouble(root)): exc = core.WsError(trouble); text = trouble
-    if isinstance(exc, core.WsError) and text.startswith(('No workspace.json found', 'Hook input must be')): return {}
+    if isinstance(exc, core.WsError) and text.startswith(('No workspace found here', 'Hook input must be')): return {}
     if isinstance(exc, OSError): text = f'{shown(exc.filename or "a file")}: {exc.strerror or exc}. Next: check that path, then run `ws brief`.'
     elif not isinstance(exc, core.WsError): text = f'{type(exc).__name__}: {text}. Next: run `ws doctor`.'
     text = ' '.join(core.redact(core.printable(text)).split())

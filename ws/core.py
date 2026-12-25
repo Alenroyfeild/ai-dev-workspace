@@ -621,7 +621,7 @@ def find_root(start=None):
             return candidate
     shared = repository_workspace(path)  # last: a linked worktree uses its repository's setup
     if shared: return shared[0]
-    raise WsError('No workspace.json found here or above. In a git repo run `ws start`; otherwise `ws init <dir>`, or set WS_ROOT.')
+    raise WsError('No workspace found here. Open your connected Git project; for a new one, run `ws start`. Outside Git: `ws init <dir>`. Or select your existing workspace with WS_ROOT.')
 
 
 def _linked_root(candidate):
@@ -2421,7 +2421,7 @@ def claim_next(root, worker):
 
 
 def no_task(task_id):
-    return WsError(f'No task {task_id}. See your tasks with `ws task list`, or create it with `ws task new {task_id} "<title>"`.')
+    return WsError(f'Task {task_id} was not found. Check the ID with `ws task list`. If it is a new task, create it with `ws task new {task_id} "<title>"`.')
 
 
 def claimed_by_other(task_id, meta, first=''):
@@ -2513,11 +2513,11 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
     lock, but only the notes change. It is no checkpoint, so status, next action and the checkpoint fields stay as they are."""
     status = status_aliases(root).get(status.strip().lower(), status.strip().lower())
     if status not in STATUSES and not notes_only:
-        raise WsError(f'Status must be one of: {", ".join(STATUSES)}; pass one as the status (CLI: --status).')
+        raise WsError(f'Choose --status {", ".join(STATUSES[:-1])}, or {STATUSES[-1]}.')
     next_action = plain_text(next_action)
     refuse_placeholder_next(next_action)
     if status != 'done' and not next_action.strip() and not notes_only:
-        raise WsError('Next action is required: pass next (CLI: --next) with exactly what the next person or AI should do (optional for done).')
+        raise WsError('Save the next action with --next "<exact next step>". You can omit it for --status done.')
     if not task_id and not _saving_claim(root):  # before the lock: it takes the lock itself
         _adopt_branch_task(root, lambda record: refuse_private_notes(next_action, notes, record))
     with lock(root):
@@ -2606,7 +2606,7 @@ def claimed_task_id(root, task_id=None, how='pass --task <id>'):
         if not several and (hint := unread_hint(root, how)): raise WsError(hint)
         if len(several) > 1:
             raise WsError(f'No single claimed task: this branch has {len(several)} claimed tasks ({", ".join(several[:5])}); choose one ({how}).')
-        raise WsError(f'No single claimed task. Run {NEW_TASK_STEP}, then `ws claim <id>` (or {how}).')
+        raise WsError(f'No task selected for this save. Run `ws task list`, then `ws claim <id>`; create a task only if needed. Or {how}.')
     return task_id
 
 

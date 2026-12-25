@@ -227,7 +227,7 @@ class CheckWithoutNextTests(Base):
     def test_a_command_that_never_started_leaves_no_result(self):
         before = core.task_path(self.root, 'N-1').read_bytes()
         result = self.ws('check', '--task', 'N-1', '--', 'no-such-program-here')
-        self.assertEqual(result.returncode, 127); self.assertIn('nothing ran and nothing was saved', result.stderr)
+        self.assertEqual(result.returncode, 127); self.assertIn('Nothing ran or was saved', result.stderr)
         self.assertEqual(core.task_path(self.root, 'N-1').read_bytes(), before)
 
     def test_exit_3_of_the_test_is_not_the_exit_3_of_a_lost_save(self):

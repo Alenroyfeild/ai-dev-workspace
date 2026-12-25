@@ -75,7 +75,7 @@ class BranchTaskOnSaveTests(unittest.TestCase):
         (self.root / '.ws' / 'claims' / 'second-task.json').unlink()  # another machine's claim
         code, out, err = self.run_ws('remember', 'Nope')
         self.assertNotEqual(code, 0)
-        self.assertIn('No single claimed task', err)
+        self.assertIn('No task selected for this save', err)
 
     def test_detached_head_keeps_error(self):
         self.started()

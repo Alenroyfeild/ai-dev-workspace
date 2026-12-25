@@ -128,7 +128,7 @@ class MissingTaskTests(Base):
                            ('release_task', {'id': 'GHOST-9', 'worker': 'w', 'token': 't'}),
                            ('checkpoint', {'id': 'GHOST-9', 'status': 'done', 'next': 'x'}),
                            ('log_step', {'task': 'GHOST-9', 'step': 's', 'provider': 'p'})):
-            text = self.fails(name, args, 'No task GHOST-9')
+            text = self.fails(name, args, 'Task GHOST-9 was not found')
             self.assertNotIn(str(self.root), text)
         self.assertEqual(list(self.root.rglob('*GHOST*')), [])
 

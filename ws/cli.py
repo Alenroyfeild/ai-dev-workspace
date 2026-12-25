@@ -461,7 +461,7 @@ UNQUOTED = {'remember': _DECISION, 'checkpoint': _NEXT_STEP}
 def _extra_hint(found, extra):
     """What to type instead of words or options that the command does not know; '' when nothing is known about it."""
     command = getattr(found, 'cmd', None); example = UNQUOTED.get(command)
-    if not any(word.startswith('-') for word in extra): plain = f'Put the whole text in quotes: {example}.' if example else ''
+    if not any(word.startswith('-') for word in extra): plain = ''  # words alone: parse_args names the quotes
     else: plain = f'Without {extra[0]}: {example}.' if example and extra[0] in ('-m', '--message', '-t', '--text') else f'Its options: `ws {command} --help`.' if command else ''
     if command == 'start' and extra[0] in ('--disconnect', '--remove', '--uninstall', '--stop'): return 'To remove ws from this repo: `ws start --undo`.'
     if command == 'start':
@@ -484,8 +484,10 @@ class WsParser(argparse.ArgumentParser):
     def parse_args(self, args=None, namespace=None):
         found, extra = self.parse_known_args(args, namespace)
         if extra:
+            example = UNQUOTED.get(getattr(found, 'cmd', None)) if not any(word.startswith('-') for word in extra) else None
             hint = _extra_hint(found, extra)
-            self.error('unrecognized arguments: ' + ' '.join(extra) + (f'\n{hint}' if hint else ''))
+            self.error(f'Put the decision or next step in one pair of quotes. Example: {example}. Unrecognized words: {" ".join(extra)}.' if example
+                       else 'unrecognized arguments: ' + ' '.join(extra) + (f'\n{hint}' if hint else ''))
         return found
 
     def error(self, message):
@@ -934,7 +936,7 @@ def _main(argv=None):
                 root = core.find_root(a.workspace_root)
             except core.WsError as exc:
                 root = None
-                if not str(exc).startswith('No workspace.json found'): problem = str(exc)  # a broken repo link, not just "no workspace here"
+                if not str(exc).startswith('No workspace found here'): problem = str(exc)  # a broken repo link, not just "no workspace here"
             try:
                 report = core.doctor(root, a.mcp)
             except (OSError, ValueError, TypeError, AttributeError, KeyError) as exc:
@@ -1015,7 +1017,7 @@ def _main(argv=None):
             return 0
         try: root = core.find_root(a.workspace_root)
         except core.WsError as exc:
-            if a.cmd != 'pack' or not str(exc).startswith('No workspace.json found'): raise
+            if a.cmd != 'pack' or not str(exc).startswith('No workspace found here'): raise
             name = a.name or '<name>'  # a pack needs a workspace, which `ws start` creates
             raise core.WsError(f'No workspace.json found here or above. In a git repo run `ws start` first, then `ws pack {a.action} {name}` and `ws start` again to wire it; otherwise `ws init <dir>`, or set WS_ROOT.')
         explicit = (getattr(a, 'task', None) if a.cmd in ('remember', 'export') else
@@ -1453,16 +1455,16 @@ def _main(argv=None):
                 from . import check as check_command
                 if a.tail is not None and a.tail < 0: raise core.WsError('--tail needs a number of lines, 0 or more.')
                 return check_command.run(root, a.id, command, a.next, a.expected_sha, a.worker, a.token, notes, a.tail)
-            if a.status is None: raise core.WsError('Without a command, pass `--status`. To run a test: `ws check --next "<exact next action>" -- <command>`.')
+            if a.status is None: raise core.WsError('No check command was provided. Run `ws check -- <your test command>`. To save your place instead: `ws checkpoint --status in_progress --next "<exact next step>"`.')
             result = core.checkpoint(root, a.id, a.status, a.next or '', a.expected_sha, a.worker, a.token, notes); out(result)
             say_left_out(result['task'], a.next, *notes.values())
         elif a.cmd == 'checkpoint':
             if (bad := [n for n in a.note if '=' not in n]):
-                raise core.WsError(f'--note needs SECTION=TEXT, e.g. --note "Handoff=Decision: use Postgres"; got "{bad[0]}".')
+                raise core.WsError(f'Write a note as --note "Section=Text". Example: --note "Handoff=Decision: use Postgres". Got: "{bad[0]}".')
             notes = _notes(a.note)
             given = sys.argv[1:] if argv is None else argv  # in `--next write tests` the second word is taken for a task
             if a.id and a.next and {(a.next, a.id), ('--next=' + a.next, a.id)} & set(zip(given, given[1:])) and not core.task_path(root, a.id).exists():
-                raise core.WsError(f'No task {a.id}. If that word belongs to the next step, put the whole text in quotes: {_NEXT_STEP}. Your tasks: `ws task list`.')
+                raise core.WsError(f'Task {a.id} was not found. If that word belongs to the next step, put the whole text in quotes: {_NEXT_STEP}. Your tasks: `ws task list`.')
             result = core.checkpoint(root, a.id, a.status, a.next, a.expected_sha, a.worker, a.token, notes)
             out({k: v for k, v in result.items() if k != 'sha'} if human() else result)  # `ws task sha` prints it for a person
             if not a.id and (note := core.other_task_note(root, result['task'], 'ws checkpoint {id} --status in_progress --next "<exact next step>"')): print(note, file=sys.stderr)

@@ -1965,7 +1965,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
     selected = None
     if assistants is not None:
         if not assistants.strip(): raise core.WsError('No assistants given; valid: ' + ', '.join(name for name in setup.assistant_names() if name != 'ollama') + '.')
-        selected = setup.validate_assistants([name.strip().lower() for name in assistants.split(',')])
+        selected = setup.validate_assistants([name.strip().lower() for name in assistants.split(',')], command='start')
         if 'ollama' in selected: raise core.WsError('Ollama has no repo wiring; choose another assistant for ws start.')
     if why := core.unclear_tree('so nothing was set up or removed'): raise core.WsError(why)
     try: result = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, encoding='utf-8', errors='replace', timeout=10)

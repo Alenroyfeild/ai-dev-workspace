@@ -475,7 +475,7 @@ class SharedMemory(unittest.TestCase):
         try: code, _, err = self.ws_proc(wt, 'brief')
         finally: os.environ['PATH'] = old
         self.assertEqual(code, 2)
-        self.assertIn('No workspace.json', err)
+        self.assertIn('No workspace found here', err)
 
     # one branch is one task, however many folders hold it
     def test_same_branch_checked_out_twice_keeps_one_task(self):
