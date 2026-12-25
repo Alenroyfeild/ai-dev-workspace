@@ -1,0 +1,1 @@
+Added: `ws status` and `ws doctor` say when a task was saved again after an assistant last got its brief: `Codex: brief handed over 2 h ago for task T-1; newer notes saved 5 min ago`. Then a session that is still open may work with older notes.

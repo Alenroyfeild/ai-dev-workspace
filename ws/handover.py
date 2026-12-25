@@ -95,6 +95,15 @@ def _connected(root):
     return found
 
 
+def _saved_after(root, item):
+    """{'saved_after': time} when somebody saved in the task after its brief was handed over; {} when not, or when nobody can say."""
+    try:
+        saved = core._last_save(core.task_read(root, item['task'], ['Objective'])['meta'], ('remembered_at', 'checkpoint_at')) if item['task'] else None
+        if saved and saved > datetime.datetime.fromisoformat(item['at'].replace('Z', '+00:00')): return {'saved_after': saved.astimezone(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}
+    except (core.WsError, OSError, ValueError, OverflowError): pass
+    return {}
+
+
 def report(root):
     """Per connected assistant: the newest hand-over, or why there is none to show."""
     rows, damaged, unreadable = _entries(root)
@@ -107,7 +116,7 @@ def report(root):
         if client not in connected: continue
         mine = [{'task': r['task'], 'at': datetime.datetime.fromtimestamp(r['at'], datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ'),
                  'ws_version': r['ws']} for r in rows if r['client'] == client]
-        if mine: result[client] = {'state': 'recorded', **mine[0], 'other_tasks': [r for r in mine[1:] if r['task']][:2]}
+        if mine: result[client] = {'state': 'recorded', **mine[0], **_saved_after(root, mine[0]), 'other_tasks': [r for r in mine[1:] if r['task']][:2]}
         else: result[client] = {'state': 'unreadable' if unreadable or client in damaged else 'none'}
     return result
 
@@ -128,6 +137,7 @@ def lines(handovers):
         elif item['state'] == 'unreadable': out.append(f'{label}: unknown; the local hand-over record cannot be read')
         else:
             line = f"{label}: brief handed over {_age(item['at'])} " + (f"for task {item['task']}" if item['task'] else 'with no task selected')
+            if item.get('saved_after'): line += f"; newer notes saved {_age(item['saved_after'])}"
             others = ', '.join(f"{row['task']} {_age(row['at'])}" for row in item['other_tasks'])
             out.append(line + (f' (also {others})' if others else ''))
     return out
