@@ -46,3 +46,14 @@ class NeverSavedTests(Base):
         self.assertIn(saved[-1], brief); self.assertIn('Do not redo: Tried r0 r1', brief); self.assertLess(len(brief.split()), core.BRIEF_TOTAL_WORDS)
         without = core.brief(self.root) if 'Captured next step' not in brief else ''
         for text in saved: self.assertIn(' '.join(text.split()[:5]), without or brief)
+
+    def test_the_step_takes_no_room_that_a_saved_decision_needs(self):
+        words = lambda name, count: ' '.join(f'{name}{n}' for n in range(count))
+        for sizes, tried, step, there in (((47, 24, 55, 30), (), 34, True), ((36, 43, 37, 36), (10,), 33, False)):  # with 15 words of the step, and without it
+            with self.subTest(sizes=sizes):
+                self.tearDown(); self.setUp(); core.claim(self.root, 'T-1', 'synthetic'); saved = [f'Use {words(name, count)}' for name, count in zip('abcd', sizes)]
+                for text in saved: core.remember(self.root, text, 'T-1')
+                path = core.existing_task_path(self.root, 'T-1')
+                if tried: path.write_text(core.set_section(path.read_text(encoding='utf-8'), 'Do not redo', f'- Tried {words("r", tried[0])}'), encoding='utf-8')
+                brief = ' '.join(self.session(1, 'Always show the invoice ID first.', words('step', step)).split()); self.assertEqual('Captured next step (unverified):' in brief, there)
+                for text in saved: self.assertIn(text, brief)
