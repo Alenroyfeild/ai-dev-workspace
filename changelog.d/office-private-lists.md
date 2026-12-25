@@ -1,0 +1,1 @@
+Fixed: `ws needs-you`, `ws recap`, `ws task criteria`, the warning of `ws checkpoint --status done` and the assistant tool `find_task` leave out what stands between `<private>` and `</private>`. A private point under "Acceptance criteria" keeps its number and is named `(private)`.

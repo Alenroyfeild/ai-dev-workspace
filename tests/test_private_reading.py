@@ -18,7 +18,7 @@ class PrivateReadingTests(Base):
     def setUp(self):
         super().setUp()
         self.path = core.existing_task_path(self.root, 'T-1')
-        self.path.write_text(core.set_section(self.path.read_text(encoding='utf-8'), 'Handoff', HANDOFF), encoding='utf-8')
+        self.path.write_bytes(core.set_section(self.path.read_text(encoding='utf-8'), 'Handoff', HANDOFF).encode('utf-8'))  # with the line ends that ws writes, on Windows too
 
     def cli(self, *arguments):
         return subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1] / 'bin/ws'), '--workspace-root', str(self.root), *arguments],
@@ -49,6 +49,52 @@ class PrivateReadingTests(Base):
         core.claim(self.root, 'T-1', 'tester')  # the list names claimed tasks only
         uri = next(r['uri'] for r in self.ask('resources/list', {})['result']['resources'] if r['name'] == 'T-1')
         self.assertClean(json.dumps(self.ask('resources/read', {'uri': uri})), 'Use cents')
+
+    def fill(self, **sections):
+        text = self.path.read_text(encoding='utf-8')
+        for name, body in sections.items(): text = core.set_section(text, name.replace('_', ' '), body)
+        self.path.write_text(text, encoding='utf-8')
+
+    def test_the_list_of_tasks_leaves_them_out(self):
+        """`ws needs-you`, `ws status` and the tool `find_task` take the next step from this list."""
+        step = 'Write the export <private>for hiddenclient</private> weekly\n<private>\nask hiddenword\n</private>'
+        for state in ('review', 'blocked'):
+            with self.subTest(state):
+                core.checkpoint(self.root, 'T-1', state, 'Go on.'); self.fill(Next_action=step, Blockers='The key is missing <private>hiddenreason</private>' if state == 'blocked' else 'None yet.')
+                for arguments in (('needs-you',), ('needs-you', '--text'), ('task', 'list'), ('task', 'find', 'T-1'), ('status',), ('assist',)): self.assertClean(self.cli(*arguments).stdout)
+                self.assertClean(self.cli('needs-you').stdout, 'The key is missing' if state == 'blocked' else 'Write the export', 'weekly' if state == 'review' else '')
+                self.assertClean(json.dumps(self.ask('tools/call', {'name': 'find_task', 'arguments': {'ref': 'T-1'}})), 'Write the export')
+
+    def test_a_private_open_point_still_counts_as_open(self):
+        core.checkpoint(self.root, 'T-1', 'review', 'None.'); self.fill(Acceptance_criteria='- [x] It runs\n<private>\n- [ ] ask hiddenclient\n</private>')
+        found = json.loads(self.cli('needs-you').stdout); self.assertEqual([item['id'] for item in found['items']], ['T-1']); self.assertClean(json.dumps(found))
+
+    def test_a_task_with_something_private_open_is_not_called_finished(self):
+        failed = '- Check failed (exit 1): hiddenword at 1234567 on 2026-01-05T10:00:00Z'
+        for sections in ({'Blockers': '<private>hiddenclient must sign</private>'}, {'Next_action': 'None. <private>Ask for hiddenword</private>'}, {'Evidence': f'<private>\n{failed}\n</private>'}):
+            with self.subTest(sections):
+                self.tearDown(); self.setUp(); core.checkpoint(self.root, 'T-1', 'review', 'None.'); self.assertEqual(json.loads(self.cli('needs-you').stdout)['items'], [])
+                self.fill(**sections); found = json.loads(self.cli('needs-you').stdout); self.assertEqual([item['id'] for item in found['items']], ['T-1']); self.assertClean(json.dumps(found))
+
+    def test_a_private_point_counts_wherever_it_stands(self):
+        for body, told in (('- [x] It runs\n- [ ] <private>hiddenclient signs</private>', [(True, 'It runs'), (False, '(private)')]), ('- [ ] <private>hiddenclient signs</private>\n- [x] It runs', [(False, '(private)'), (True, 'It runs')]),
+                           ('- [x] <private>hiddenword</private> — evidence: seen\n- [ ]<private>hiddenword</private> odd\n- [ ] It runs', [(True, '(private)'), (False, 'It runs')]), ('Text first\n  - [ ] indented\n- [ ] It runs', [(False, 'It runs')])):
+            with self.subTest(body):
+                self.fill(Acceptance_criteria=body); self.assertEqual(core._criteria(self.path.read_text(encoding='utf-8')), told)
+        self.fill(Acceptance_criteria='- [x] It runs\n- [ ] <private>hiddenclient signs</private>'); core.claim(self.root, 'T-1', 'tester')
+        self.assertClean(core.brief(self.root, 'T-1'), 'Done when: 1 of 2 open.')
+        text = self.cli('checkpoint', 'T-1', '--status', 'done'); self.assertClean(text.stdout + text.stderr, '2. (private)')
+
+    def test_the_recap_leaves_them_out(self):
+        self.fill(Do_not_redo='- Retry in a loop\n<private>\n- call hiddenclient\n</private>\n- Poll <private>hiddenword</private> weekly', Failures='<private>\n- hiddenreason')
+        self.assertClean(self.cli('recap').stdout, 'Retry in a loop', 'Poll', 'Use cents')
+
+    def test_the_list_of_criteria_leaves_them_out_and_keeps_the_numbers(self):
+        self.fill(Acceptance_criteria='- [ ] It runs\n<private>\nlate\u2028now\u2028soon\n- [ ] ask hiddenclient\n</private>\n- [x] Export <private>hiddenword</private> weekly')
+        told = json.loads(self.cli('task', 'criteria', 'T-1').stdout); self.assertClean(json.dumps(told), 'It runs', 'weekly'); self.assertEqual([item['text'] for item in told['criteria']], ['It runs', '(private)', 'Export   weekly']); self.assertEqual((told['met'], told['total']), (1, 3))
+        core.claim(self.root, 'T-1', 'tester'); told = self.cli('task', 'criteria', 'T-1', 'pass', '2', '--evidence', 'asked'); self.assertEqual(told.returncode, 0, told.stderr); self.assertIn('- [x] ask hiddenclient — evidence: asked', self.path.read_text(encoding='utf-8'))
+        self.fill(Acceptance_criteria='- [ ] It runs\n<private>\n- [ ] ask hiddenclient', Evidence='<private>\n- Check failed (exit 1): hiddenword at 1234567 on 2026-01-05T10:00:00Z\n- Check passed (exit 0): hiddenreason at 1234567 on 2026-01-05T10:01:00Z\n</private>'); told = self.cli('checkpoint', 'T-1', '--status', 'done'); self.assertClean(told.stdout + told.stderr, '1. It runs; 2. (private)')
+        for text in (core.brief(self.root, 'T-1'), self.cli('resume', 'T-1').stdout): self.assertClean(text, 'Fix crash')
 
     def test_a_part_without_its_end_hides_the_sections_below_it(self):
         text = self.path.read_text(encoding='utf-8').replace('</private>\n', '\n').replace('<private>for hiddenclient</private>', '')

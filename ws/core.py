@@ -1894,7 +1894,7 @@ def task_list(root, metas=None):
         meta = parse_meta(text)
         tid = path.stem  # commands find a record by its file name; a wrong id line is for ws validate, not a reason to fail
         if not ID_RE.fullmatch(tid) or not ID_RE.fullmatch(meta.get('id', tid)): continue  # a stray or hand-edited file must not break every brief
-        title = re.search(r'^# (.+)$', text, re.M)
+        text = strip_private(text); title = re.search(r'^# (.+)$', text, re.M)  # these rows are printed, also by `ws needs-you` and `find_task`
         if metas is not None and meta.get('id', tid) == tid: metas[tid] = meta
         out.append({'id': tid, 'title': title.group(1) if title else path.stem,
                     'status': 'conflicted' if bad else meta.get('status', 'unknown'),
@@ -2505,7 +2505,7 @@ def _unmet_criteria_warning(task_id, text):
 def _stale_check_warning(root, task_id, text):
     """Warning (never a refusal) when done is saved and the newest passing check no longer matches the tree, or an earlier check failed
     and nothing that covers it has passed; '' when current or unknown."""
-    evidence = section(text, 'Evidence')
+    evidence = section(strip_private(text), 'Evidence')
     line = _check_freshness(root, task_id, evidence, ignore_workspace=True)
     return ' '.join(filter(None, ('' if line.endswith('still current.') or line.startswith(CHECK_FAILED) else line, _failed_earlier_line(evidence))))
 
@@ -4905,6 +4905,13 @@ CRITERION_RE = re.compile(r'^- \[( |x)\] (.+?)(?: — (?:evidence|failed): .*)?$
 
 
 def _criteria(text):
+    """(met, text) of each point; one in a <private> part keeps its number, which `pass N` needs, and not its words."""
+    hidden, lines = _inside_private(text), text.split('\n')
+    for n, line in enumerate(lines):
+        point, safe = CRITERION_RE.match(line), '' if n in hidden else strip_private(line); left = CRITERION_RE.match(safe)
+        if point: lines[n] = safe if left and left.group(2).strip() else f'{line[:6]}(private)'
+        else: lines[n] = line if line.startswith('## ') else '' if left else safe  # `pass N` does not count it either
+    text = '\n'.join(lines)
     return [(m.group(1) == 'x', m.group(2)) for m in map(CRITERION_RE.match, section(text, 'Acceptance criteria').splitlines()) if m]
 
 
@@ -7256,7 +7263,7 @@ def recap(root, since='7d'):
     from .check_age import CheckAge, fold
     tasks, check_age = [], CheckAge(root)
     for item in task_list(root):
-        record = task_read(root, item['id'], ['Handoff', 'Failures', 'Do not redo', 'Evidence'])
+        record = task_read(root, item['id'], ['Handoff', 'Failures', 'Do not redo', 'Evidence'], shown=True)
         updated = str(record.get('meta', {}).get('updated', ''))[:10]
         if updated < cutoff: continue
         # Captured blocks (also unterminated ones) are unverified guesses; placeholders and bullets are dropped as in pr_notes.

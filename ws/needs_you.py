@@ -61,12 +61,13 @@ def items(root):
         elif status in ('review', 'blocked'):
             try: record = core.task_read(root, task_id)['text']
             except core.WsError: record = None
-            sections = {name: core.section(record, name) for name in ('Next action', 'Blockers', 'Evidence')} if record else {}
+            raw, sections = ({name: core.section(text, name) for name in ('Next action', 'Blockers', 'Evidence')} for text in (record or '', core.strip_private(record or '')))
             next_action = sections.get('Next action') or task['next']
             check = {'check': said} if (said := check_age(task_id, sections.get('Evidence', ''), task['branch'])) else {}
             if status == 'review':
-                if (next_action.strip().lower().rstrip('.!') in FINISHED and not check and not _blockers(sections.get('Blockers'))
-                        and record and not _open(record)):
+                # whether it is finished is decided with the private parts, which are only not shown
+                if ((raw['Next action'] or next_action).strip().lower().rstrip('.!') in FINISHED and not check and not _blockers(raw['Blockers'])
+                        and record and not _open(record) and not check_age(task_id, raw['Evidence'], task['branch'])):
                     finished.append(dict(id=task_id, title=task['title']))
                     continue
                 found.append(dict(kind='review', id=task_id, title=task['title'], detail=_clip(next_action),
