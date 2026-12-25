@@ -151,7 +151,7 @@ class StartRepairTests(unittest.TestCase):
         (self.repo / CODEX).unlink()
         code, out, err = self.start()
         self.assertEqual(code, 0, out + err)
-        self.assertTrue(out.startswith('Already set up'), out)
+        self.assertTrue(out.startswith('Refreshed setup:'), out)
         self.assertTrue((self.repo / CODEX).is_file()); self.assertEqual(self.hook_states(), {'claude': 'ok', 'codex': 'ok'})
 
     def test_rerun_after_interrupted_first_setup_matches_a_clean_run(self):  # scenario C

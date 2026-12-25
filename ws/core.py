@@ -6485,7 +6485,7 @@ def digest_file(path, max_lines=60, root=None, focus=None):
     """Deterministic summary of a big file: JSON shape, or deduplicated error lines of a log."""
     path = Path(path)
     raw = read_text(path, read_roots(root) if root is not None else None)
-    out = {'file': redact(str(path)), 'bytes': len(raw), 'lines': raw.count('\n') + 1}
+    out = {'file': redact(str(path)), 'bytes': len(raw), 'lines': len(raw.splitlines())}
     shown, said = leave_out_private(raw, keep_lines=True)
     if said: out['private'] = said
     safe_raw = redact_private_keys(shown, keep_lines=True)  # redact spans before selecting individual lines
