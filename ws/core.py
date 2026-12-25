@@ -5375,7 +5375,7 @@ def _captured_clauses(block):
     if constraints.startswith('- '): clauses = [line.removeprefix('- ') for line in constraints.splitlines() if line.strip()]
     else: clauses = [clause for clause in _constraint_clauses(constraints) if clause.strip()]  # nothing said is no clause
     if not labelled: clauses.reverse()
-    return _split_capture_override_clauses(clauses), _without_said_results(step) if separator else None
+    return _split_capture_override_clauses([clause for clause in clauses if clause.strip()]), _without_said_results(step) if separator else None
 
 
 def _spoken_decisions(blocks, explicit, replaced=()):
@@ -5859,6 +5859,17 @@ def _brief_once(root, task_id=None, hint=False, state=None):
         if shown := longer.count('\nFrom branch ') - text.count('\nFrom branch '):
             summary = summary.replace(' · next: ws remember ', f" · {shown} decision{'s' * (shown > 1)} from earlier branches shown · next: ws remember ", 1)
         text = longer
+    # Explain capture-only context without competing for the room given to saved facts,
+    # including the earlier-branch decisions rendered above.
+    if captured:
+        chat_only = not (explicit or saved_next or hidden_next or (blockers and blockers != template_blockers)
+                         or any(sections[name].strip() for name in ('Evidence', 'Do not redo', 'Failures', 'Imported memory'))
+                         or native_lines or any(line.startswith('From branch ') for line in text.splitlines()))
+        no_check = not fresh and not still and not any(runs)
+        for line in (('Chat context only (unverified)' if chat_only else ''),
+                     ('No check result recorded.' if no_check else '')):
+            if line and len(f'{text} {line}'.split()) <= most - 1 and len(text) + len(line) + 1 < answers.LIMIT:
+                text += '\n' + line
     return text, summary
 
 
