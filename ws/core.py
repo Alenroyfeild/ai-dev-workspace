@@ -4195,6 +4195,9 @@ def _memory_check(root, task_id, meta, next_action, handoff=''):
     head = _task_git(root, task_id, 'rev-parse', 'HEAD').strip()
     if not re.fullmatch(r'[0-9a-f]{40,64}', saved) or not head: return ''
     if head != saved and _task_git(root, task_id, 'rev-list', '-n1', saved, '^' + head).strip():  # saved is not an ancestor of HEAD
+        if _task_git(root, task_id, 'rev-list', '-n1', head, '^' + saved).strip():  # HEAD has commits of its own: not only taken back
+            if len(set(_task_git(root, task_id, 'rev-parse', saved + '^{tree}', head + '^{tree}').split())) == 1: return ''  # the same files, for example another message
+            return f'Memory check: the commit of the saved checkpoint ({saved[:7]}) is not in this branch any more: amended, rebased or undone.'
         return f'Memory check: code is behind the saved checkpoint ({saved[:7]}); the work it describes may be undone.'
     # Against the working tree, so an uncommitted delete counts; -M reports a rename as old -> new.
     out = _task_git(root, task_id, 'diff', '--no-ext-diff', '--no-textconv', '-M', '--name-status', '-z', saved, '--').split('\0')

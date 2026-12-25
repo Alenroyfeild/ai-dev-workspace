@@ -56,6 +56,12 @@ class BriefStalenessTests(Base):
         self.assertIn(f'Memory check: code is behind the saved checkpoint ({saved}); the work it describes may be undone.', brief)
         self.assertNotIn('changed since', brief)
 
+    def test_an_amended_commit_is_not_undone_work(self):
+        repo = self.repo(); saved = self.git(repo, 'rev-parse', '--short=7', 'HEAD')
+        self.git(repo, 'commit', '-q', '--amend', '-m', 'a better message'); self.assertNotIn('Memory check', core.brief(self.root))  # the same files
+        (repo / 'other.py').write_text('v1\nmore\n', encoding='utf-8'); self.git(repo, 'commit', '-qa', '--amend', '-m', 'one line more'); brief = core.brief(self.root)
+        self.assertIn(f'Memory check: the commit of the saved checkpoint ({saved}) is not in this branch any more: amended, rebased or undone.', brief); self.assertNotIn('code is behind', brief)
+
     def test_more_than_three_lessons_are_counted_and_gone_paths_marked(self):
         repo = self.repo()
         for i in range(4): core.lesson_add(self.root, f'Publish daily output rule {i} avoids failures')
