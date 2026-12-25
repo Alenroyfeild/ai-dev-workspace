@@ -10,7 +10,7 @@ pipx install ai-dev-workspace
 
 Already installed? Skip reinstalling.
 
-*No pipx?* [Install pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html) (pipx 1.22 requires Python 3.11+). Python 3.9/3.10: use `uv`, your system pipx or the private environment below. If venv is missing, install your OS’s venv package (Debian/Ubuntu: `python3-venv`). This stops if `~/.ws` exists. After success, use `~/.ws/bin/ws` or add `export PATH="$HOME/.ws/bin:$PATH"` to `~/.zshrc` (bash: `~/.bashrc`) and reopen the terminal. For a real repo see the [README](../README.md#quick-start).
+*No pipx?* [Install pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html) (pipx 1.22 requires Python 3.11+). Already have uv? `uv tool install ai-dev-workspace`. On Python 3.9/3.10 use uv, your system pipx or the private environment below. If venv is missing, install your OS’s venv package (Debian/Ubuntu: `python3-venv`). This stops if `~/.ws` exists. After success, use `~/.ws/bin/ws` or add `export PATH="$HOME/.ws/bin:$PATH"` to `~/.zshrc` (bash: `~/.bashrc`) and reopen the terminal. For a real repo see the [README](../README.md#quick-start).
 
 ```sh
 if [ -e ~/.ws ] || [ -L ~/.ws ]; then echo "Stop: ~/.ws already exists, so nothing was changed." >&2; false
@@ -54,7 +54,7 @@ Demo ready: /var/folders/.../ws-tutorial.AbCd1234/demo-app
 
 Stop unless `Demo ready:` prints. Keep this shell (`$demo_dir`), and point Codex at that folder. The one-time commit identity does not change your Git config.
 
-The branch name becomes the task name. The local marker identifies this demo without adding anything to a commit.
+Here the task name is `my-first-task`; other branch names can map to different task IDs. The local marker identifies this demo without adding anything to a commit.
 
 ## 2. Connect the repo
 
@@ -66,9 +66,9 @@ cd "${demo_dir:?do step 1 in this terminal first}" &&
 ws start --assistants codex --no-import
 ```
 
-Review the preview; Enter declines. Check workspace and assistant in `Set up:`. For changed lines use `ws start --diff --assistants codex --no-import`; add `--dry-run` for the plan only. Configuration does not prove automatic recovery.
+Review the preview; Enter declines. Check workspace and assistant in `Set up:` or `Already set up:`. For changed lines use `ws start --diff --assistants codex --no-import`; add `--dry-run` for the plan only. `Codex: setup saved; verify in a fresh Codex session.` is not proof of recovery. You can save manually before hook approval.
 
-`configured (CLI not found)`? The repo files are in place, but the executable is not on PATH; continue with the manual `ws` commands below.
+`configured (CLI not found)`? Repo files are in place; the executable is not on PATH. So continue with the manual `ws` commands below.
 
 `ws` names the private workspace after the repo folder, so it is `~/.ai-dev-workspace/demo-app` here. If you ran this tutorial before and that folder still exists, `ws start` may report `Workspace belongs elsewhere or is not a workspace` or `Existing notes found`. Leave the earlier notes as they are and follow the printed command for a new project. The `Set up:` line then names your folder; wherever later steps show `~/.ai-dev-workspace/demo-app`, use the folder it printed.
 

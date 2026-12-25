@@ -15,27 +15,27 @@ First: run the last check again, the code changed since: ws check -- python3 -m 
 [![PyPI version](https://img.shields.io/badge/pypi-v0.5.0-blue)](https://pypi.org/project/ai-dev-workspace/) [![CI](https://github.com/Alenroyfeild/ai-dev-workspace/actions/workflows/test.yml/badge.svg)](https://github.com/Alenroyfeild/ai-dev-workspace/actions) [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) <!-- Demo GIF -->
 
 ## Quick start
-**Look first (optional, macOS/Linux).** `uvx --from ai-dev-workspace ws demo` ([uv](https://docs.astral.sh/uv/getting-started/installation/)) or `pipx run --spec ai-dev-workspace ws demo`. Runs a disposable example; no assistant or permanent install.
+Already have a Git repository and Codex? Skip the demo. **Optional demo (macOS/Linux):** `uvx --from ai-dev-workspace ws demo` ([uv](https://docs.astral.sh/uv/getting-started/installation/)) or `pipx run --spec ai-dev-workspace ws demo`. Disposable example, no assistant or permanent install.
 
-**1. Set up your repository.** Python 3.9+ and Git. Install once: [pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html) (Python 3.11+), `uv tool install ai-dev-workspace` or [Python alone](docs/TUTORIAL.md#1-install-and-make-a-demo-repo):
+**1. Set up your repository.** Python 3.9+ and Git. Install with [pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html) (Python 3.11+), or if uv is installed use `uv tool install ai-dev-workspace`; neither? [Python alone](docs/TUTORIAL.md#1-install-and-make-a-demo-repo):
 ```bash
 pipx install ai-dev-workspace
 ```
-`command not found: ws`? Run `pipx ensurepath` (uv: `uv tool update-shell`) and reopen the terminal. Codex alone is enough. Review the preview; Enter declines. Hooks read local session transcripts even with `--no-import`; the assistant provider receives the brief ([privacy](#privacy--safety)).
+`command not found: ws`? Run `pipx ensurepath` (uv: `uv tool update-shell`) and reopen the terminal. Codex alone is enough. Replace `path/to/your/repository` with your actual project folder (quote spaces), or run just the second line in its terminal. Review the repo and assistant in the preview; Enter declines. Hooks read local transcripts even with `--no-import`; the provider receives the brief ([privacy](#privacy--safety)).
 ```bash
 cd path/to/your/repository &&
 ws start --assistants codex
 ```
-Use your repo path. **configured (CLI not found)** means that this assistant is not installed here yet; your notes work without it. If setup finds notes that do not seem to belong to this project, it stops and prints both ways on. Generated files stay out of commits.
+Look for `Set up:` or `Already set up:` for your repo and assistant. `Codex: setup saved; verify in a fresh Codex session.` is not proof of delivery. Manual saves work before hook approval. **configured (CLI not found)** means that this assistant is not installed here yet; your notes work without it. If notes look unrelated, setup stops and prints its options. Generated files stay out of commits.
 
-**2. Save where you stop.** Only after setup confirms the intended repository, save your decision and next step (an open chat may not carry over):
+**2. Save where you stop.** Only after setup confirms the intended repository, replace both quoted placeholders with your actual decision and next action:
 ```bash
 ws remember "<your actual decision>" &&
 ws checkpoint --status in_progress --next "<your actual next step>" && ws brief
 ```
-Run tests with `ws check -- <your test command>`. A test that passes sets the task to `review`: it says that the test ran, not that your work is finished. Update the next step when it changes.
+Check both facts in `ws brief`; branch `feature/refunds` may use task ID `feature-refunds`. Run `ws check -- <your test command>`. A test that passes sets the task to `review`: it says that the test ran, not that your work is finished. Update the next step when it changes.
 
-**3. Verify recovery.** To see it work without an assistant, open a new terminal in the project and run `ws brief`. In Codex, trust the folder, type `/hooks`, review and approve `.codex/hooks.json` entries; reopen Codex and ask for your decision and next step. Until approved, the startup hook does not deliver the brief. If missing, use `ws brief` manually ([diagnosis](docs/TUTORIAL.md#4-session-2-what-the-next-assistant-sees)); this does not prove automatic recovery. [Tell us](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) how it went (public form; no private names or session text).
+**3. Verify recovery.** To see it work without an assistant, open a new terminal in the project and run `ws brief`. In Codex, trust the folder, type `/hooks`, review and approve `.codex/hooks.json` entries; reopen Codex and ask for your decision and next step. Until approved, the Codex startup hook does not deliver the brief. If missing, use `ws brief` manually ([diagnosis](docs/TUTORIAL.md#4-session-2-what-the-next-assistant-sees)); this does not prove automatic recovery. [Tell us](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) how it went (public form; no private names or session text).
 
 Using Claude Code instead? `--assistants claude`; both: `--assistants claude,codex`. [Claude-assisted setup](#let-claude-code-set-it-up). Preview only: `ws start --dry-run`.
 
@@ -72,7 +72,7 @@ Other installs: [Setup guide](docs/SETUP.md).
 
 ## Let Claude Code set it up
 
-Optional Claude Code setup (tested with Claude only). Review each step and approve hooks yourself.
+Optional: paste into Claude Code in your repo (tested with Claude only). Review each step and approve hooks yourself.
 ```text
 Set up ws (the PyPI package ai-dev-workspace) in this repository. It saves my decisions and my next step for a new session. Keep this order, and do not go on without my yes:
 1. Run `ws --version`. If it is missing, show me `pipx install ai-dev-workspace` and wait for my yes before you run it.
