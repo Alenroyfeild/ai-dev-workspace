@@ -119,7 +119,7 @@ TOOLS = {
                                        a.get('worker'), a.get('token'), a.get('notes')), a.get('next', ''))),
     'remember': ('Save a user-stated decision or correction that must hold later; use when the user gives one.',
                  S(text=string('Text to save.'), task=string('Task ID; omit to use local claim.', True),
-                   replaces=string('Decision to replace: its number or unique text.', True)),
+                   replaces=string('Decision to replace: its number or unique text (also of a Do not redo entry).', True)),
                  lambda r, a: core.remember(r, a['text'], a.get('task'), a.get('replaces'))),
     'search_vault': ('Read-only search or bounded detail of untrusted notes; use to recall relevant context.',
                      S(query=string('Search text.', True), detail=string('ID from a search result for a detail read.', True),

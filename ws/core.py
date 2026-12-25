@@ -2750,9 +2750,25 @@ def _as_newest_decision(head, decision):
     return '\n'.join(filter(None, (head, f'Decision: {decision}')))
 
 
-def _replace_decision(body, replaces, decision):
+def _rejected_entries(record):
+    """(section, numbers of its lines, text, whether it holds private words) of each approach that somebody rejected; not the failed checks."""
+    found = []
+    for name in ('Do not redo', 'Failures'):
+        body = section(record, name).replace('\r\n', '\n'); pieces, entries = _pieces(body, close=False), []
+        for n, piece in enumerate(pieces):
+            if entries and piece.strip() and _open_text(piece).startswith((' ', '\t')): entries[-1].append(n)
+            elif piece.strip(): entries.append([n])
+        listed = _list_items(rejected_only(_drop_captured(strip_private(body)), name))
+        for at in entries:
+            entry = '\n'.join(pieces[n] for n in at); shown = ' '.join(_list_items(strip_private(entry)))
+            if shown in listed and shown.lower().rstrip('.') not in ('none', 'none yet'): found.append((name, at, shown, bool(PRIVATE_TAG_RE.search(entry))))
+    return found
+
+
+def _replace_decision(body, replaces, decision, dead_ends=()):
     """Rewrite the one matched decision line of the Handoff as a `Replaced` line (readers skip it); one that was only said in a session
-    gets such a line above the sessions, which stay as they are. Returns (body, old text)."""
+    gets such a line above the sessions, which stay as they are. When no decision fits, `replaces` can name one of the rejected approaches.
+    Returns (body, old text, that approach or None)."""
     lines, found, said, gone, above, shown = body.split('\n'), [], [], _replaced_decisions(body), None, _private_as_spaces(body)
     for number, start, end in _handoff_entries(body):
         if not number: continue
@@ -2764,16 +2780,24 @@ def _replace_decision(body, replaces, decision):
     key, plain = replaces.strip(), lambda f: ' '.join(strip_private(f[2]).split())  # a private part is never printed
     if key.isascii() and key.isdigit(): hits = [f for f in found + said if f[1] == int(key)]  # the number that the brief shows
     else: hits = [f for f in found if key.lower() in plain(f).lower()] or list({_spoken_key(f[2]): f for f in said if key.lower() in f[2].lower()}.values())
+    retired = [end for end in dead_ends if key.lower() in end[2].lower()] if not hits and not (key.isascii() and key.isdigit()) else []
+    if len(retired) == 1:
+        name, _, old, private = retired[0]
+        if private: raise WsError(f'replaces (CLI: --replaces) {replaces!r} matches an entry under {name} that holds a private part; nothing saved. Change that entry in the task file.')
+        head, tail = _cut_handoff(body); at = now(); old = f'{name}: {old}'
+        return head + ('\n' if head else '') + f'Replaced {at[:10]} by: {decision[:60]} | was: {old} | at {at[11:19]}Z' + ('\n\n' + tail if tail else ''), old, retired[0]
     if len(hits) != 1:
         shown = hits if len(hits) > 1 else found + said
         listing = ' '.join(f'{f[1]}. {plain(f)}' for f in shown[:10]) or '(the task has no decisions)'
-        raise WsError(f'replaces (CLI: --replaces) {replaces!r} {"matches several decisions" if hits else "matches no decision"}; nothing saved. Use a number or longer text. Decisions: {listing}')
+        raise WsError(f'replaces (CLI: --replaces) {replaces!r} {"matches several decisions" if hits else "matches several rejected approaches" if retired else "matches no decision"}; nothing saved. '
+                      + ('Use longer text.' if retired else f'Use a number or longer text. Decisions: {listing}')
+                      + ''.join(f' {name}: {old}' + '.' * (not old.endswith('.')) for name, _, old, _ in (retired or dead_ends)[:10] if not hits))
     i, _, old, same = hits[0]
-    if same: return body, None  # replaced by itself
+    if same: return body, None, None  # replaced by itself
     at = now(); line = f'Replaced {at[:10]} by: {decision[:60]} | was: {old} | at {at[11:19]}Z'
-    if i is None: return f'{body[:above].rstrip()}\n{line}\n\n{body[above:]}'.lstrip('\n'), old
+    if i is None: return f'{body[:above].rstrip()}\n{line}\n\n{body[above:]}'.lstrip('\n'), old, None
     lines[i] = line
-    return '\n'.join(lines), plain(hits[0])
+    return '\n'.join(lines), plain(hits[0]), None
 
 
 def _cut_handoff(body):
@@ -2826,8 +2850,11 @@ def remember(root, text, task_id=None, replaces=None):
         old = None
         body = head + ('\n\n' + tail if tail else '')
         if replaces and replaces.strip():
-            body, old = _replace_decision(body, replaces, decision)
+            body, old, retired = _replace_decision(body, replaces, decision, _rejected_entries(original))
             head, tail = _cut_handoff(body)
+            if retired:
+                pieces = _pieces(section(original, retired[0]).replace('\r\n', '\n'), close=False)
+                original = set_section(original, retired[0], '\n'.join(piece for n, piece in enumerate(pieces) if n not in retired[1]).strip())
         # Decisions written by hand after a captured block are the newest ones, so the whole Handoff is reordered then.
         new = _as_newest_decision(body, decision) if _decision_texts(tail) else _as_newest_decision(head, decision) + ('\n\n' + tail if tail else '')
         saved = new == body

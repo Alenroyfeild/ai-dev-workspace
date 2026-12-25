@@ -74,6 +74,7 @@ Check that the corrected decision appears in the brief and the old one does not.
 
 - `--replaces` takes the number that stands before the earlier decision in the brief (`[2]`; the newest one stands there without a number), or text that matches exactly one. This can also be a decision that was only said in a session: the session stays in the task, and the brief no longer shows that sentence until it is said again. Text is looked for in the saved decisions first, and only then in the said ones. No match, or several, saves nothing and lists the candidates.
 - The old line stays in the task record as `Replaced <date> by: ... | was: ...` (see `ws task show <ID> --section Handoff`); the brief, checkpoints and recaps no longer treat it as a decision.
+- An approach under `Do not redo` can become right, for example with a new version. Say what holds now and name it by its text: `ws remember "use zod 4, it can wait for a request now" --replaces zod`. When no decision matches, the one entry of `Do not redo` (or the one failure that you wrote yourself) that matches goes to the same `Replaced` line, and the brief no longer shows it. An entry with a private part stays; change that one in the file.
 - Without `--replaces`, `ws remember` appends and keeps earlier notes; review the task's Handoff if old notes conflict.
 - The decision survives a checkpoint. Use `/handoff` or `ws checkpoint` to record the next action too.
 - With several claimed tasks, pass `--task <ID>`.
