@@ -2621,7 +2621,7 @@ def claimed_task_id(root, task_id=None, how='pass --task <id>'):
         if not several and (hint := unread_hint(root, how)): raise WsError(hint)
         if len(several) > 1:
             raise WsError(f'No single claimed task: this branch has {len(several)} claimed tasks ({", ".join(several[:5])}); choose one ({how}).')
-        raise WsError(f'No task selected for this save. Run `ws task list`, then `ws claim <id>`; create only if needed. Or {how}. Tools: `find_task`; pass task (remember) or id (checkpoint).')
+        raise WsError(f'No task selected for this save. Pick one: `ws task list`, then `ws claim <id>`. New work: `ws task new <id> "<title>"`. Or {how}. Tools: `find_task`; task (remember), id (checkpoint).')
     return task_id
 
 
