@@ -20,7 +20,7 @@ class ToolErrorWordsTests(Base):
     def test_checkpoint_status_and_next_name_tool_arguments(self):
         self.assertIn('Choose a status (CLI: --status): backlog, ready, in_progress, review, blocked, or done.',
                       self.answer('checkpoint', id='T-1', status='bogus', next='A test'))
-        self.assertIn('Save the next action: next (CLI: --next "<exact next step>"). You can omit it for status done.',
+        self.assertIn('Save the next action: next (CLI: --next "<exact next step>"). Example: --next "Add the refund test". You can omit it for status done.',
                       self.answer('checkpoint', id='T-1', status='in_progress'))
 
     def test_missing_task_has_tool_lookup(self):
