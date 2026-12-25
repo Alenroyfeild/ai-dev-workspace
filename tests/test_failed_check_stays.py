@@ -105,6 +105,26 @@ class FailedCheckStaysTests(Base):
                               ('git diff', 'git diff --quiet'), ('npm test -v', 'npm test'), ('jest -v', 'jest'), ('gradle test -v', 'gradle test'), ('python3 manage.py check_data --quiet', 'python3 manage.py check_data'), ('yarn lint --quiet', 'yarn lint'), ('go run . -v', 'go run .'), ('cargo run -q', 'cargo run'), ('cargo run test -q', 'cargo run test'), ('go test', 'go test ./...'), ('grep -v TODO app.py', 'grep TODO app.py'), ('make -q', 'make')):
             with self.subTest(other=other, failed=failed): self.assertEqual(self.earlier('-' + failed, '+' + other, '+true'), [failed])
 
+    def test_plain_pytest_settles_no_file_outside_the_testpaths_of_the_project(self):
+        """pytest reads `testpaths` when no path is named: then a plain run never touches the other folders."""
+        narrow = 'pytest tests/integration/test_pay.py::test_card'; folder = self.repo / 'app'; folder.mkdir()
+        def runs(failed, *passed): return '\n'.join([f'- Check failed (exit 1): {failed} at abcdef1 on 2026-12-01'] + [f'- Check passed (exit 0): {c} at abcdef1 on 2026-12-02' for c in passed])
+        def left(failed, *passed): return core.failed_earlier(runs(failed, *passed, 'true'), lambda: self.repo) == [failed]
+        for name, settings, outside in (('pytest.ini', '[pytest]\ntestpaths = tests/unit\n', True), ('pyproject.toml', '[tool.pytest.ini_options]\ntestpaths = [\n  "tests/unit",\n  "docs",\n]\n', True),
+                                        ('tox.ini', '[pytest]\ntestpaths =\n    docs\n    tests/unit\naddopts = -q\n', True), ('setup.cfg', '[tool:pytest]\ntestpaths = tests/un*\n', True),
+                                        ('pytest.ini', '[pytest]\ntestpaths = tests\n', False), ('pytest.ini', '[pytest]\ntestpaths = ./tests/integration/ tests/unit\n', False),
+                                        ('pytest.ini', '[pytest]\naddopts = -m "not slow"\n', False), ('pyproject.toml', '[tool.other]\n# testpaths = tests/unit\n', False)):
+            with self.subTest(name=name, settings=settings):
+                (self.repo / name).write_text(settings, encoding='utf-8')
+                self.assertEqual([left(narrow, 'pytest'), left('python3 -m ' + narrow, 'python3 -m pytest -q')], [outside, outside])
+                self.assertEqual([left('pytest tests/unit/test_a.py', 'pytest'), left(narrow, 'pytest', narrow), left('pytest -k card', 'pytest')], [False, False, False])  # inside; the same again; no path is named
+                (folder / name).write_text(settings, encoding='utf-8'); (self.repo / name).unlink()
+                self.assertEqual([left(narrow, 'pytest'), left('cd app && ' + narrow, 'cd app && pytest')], [False, outside]); (folder / name).unlink()  # the settings of the folder in which it ran
+        self.assertFalse(left(narrow, 'pytest'))  # without settings a plain run takes every folder
+        (self.repo / 'pytest.ini').write_text('[pytest]\ntestpaths = tests/unit\n', encoding='utf-8'); text = core.task_path(self.root, 'N-1')
+        text.write_text(core.set_section(text.read_text(encoding='utf-8'), 'Evidence', runs(narrow, 'pytest')), encoding='utf-8')
+        self.assertEqual(self.lines(), {view: [LINE + narrow + '.'] for view in self.lines()}); self.assertIn(', 1 earlier failed check not run again since', self.start())
+
     def test_an_option_can_ask_for_more_so_the_plain_command_does_not_settle_it(self):
         for plain, more in (('mypy', '--strict'), ('cargo test', '--all-features'), ('pytest', '--runslow'), ('ruff check', '--select ALL'), ('tsc', '-p tsconfig.test.json'), ('npm test', '-- --runInBand e2e'), ('pytest', 'tests --strict-markers')):
             with self.subTest(plain=plain, more=more): self.assertEqual(self.earlier(f'-{plain} {more}', '+' + plain, '+true'), [f'{plain} {more}']); self.assertEqual(self.earlier(f'-{plain} {more}', f'+{plain} {more}', '+true'), [])

@@ -245,7 +245,7 @@ def build(root, task_id=None, *, notices=None, mcp=False, state=None):
     evidence = core.section(safe, 'Evidence')
     lessons = _visible_lessons(root, safe_task)
     fresh = core._check_freshness(root, task['id'], evidence) if state is None else state
-    still = core._failed_earlier_line(evidence)
+    still = core._failed_earlier_line(evidence, lambda: core._task_repo(root, task['id']))
     notice_text = _notice_text(notices, mcp)
     team = _team_context(root, safe_title, action, handoff)
     rejected, rejected_less, rejected_short = _rejected(safe, task['id'], mcp)

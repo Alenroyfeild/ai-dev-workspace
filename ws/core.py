@@ -2566,7 +2566,7 @@ def _stale_check_warning(root, task_id, text):
     and nothing that covers it has passed; '' when current or unknown."""
     evidence = section(strip_private(text), 'Evidence')
     line = _check_freshness(root, task_id, evidence, ignore_workspace=True)
-    return ' '.join(filter(None, ('' if line.endswith('still current.') or line.startswith(CHECK_FAILED) else line, _failed_earlier_line(evidence))))
+    return ' '.join(filter(None, ('' if line.endswith('still current.') or line.startswith(CHECK_FAILED) else line, _failed_earlier_line(evidence, lambda: _task_repo(root, task_id)))))
 
 
 NEW_TASK_STEP = '`ws task list` to see task IDs, or `ws task new <id> "<title>"` to create one'
@@ -4644,15 +4644,16 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False, suggest=Fa
         return ''
 
 
-def failed_earlier(evidence):
+def failed_earlier(evidence, repo=None):
     """The commands whose newest recorded run failed, newest first, without the newest run of all: that one has its own line.
-    A later pass settles a failure when it ran the same command or one that covers it; a pass of any other command says nothing about it."""
+    A later pass settles a failure when it ran the same command or one that covers it; a pass of any other command says nothing about it.
+    `repo` gives the project's folder when it is asked for: its settings can keep plain `pytest` away from a file."""
     records = [m for m in map(_CHECK_EVIDENCE_RE.match, (l.strip() for l in evidence.splitlines())) if m]
     failed = {}
     for record in records:  # in the order of the last runs
         failed.pop(record['cmd'], None)
         if record['kind'] == 'failed': failed[record['cmd']] = record
-        else: failed = {command: run for command, run in failed.items() if not _covers(record['cmd'], command)}
+        else: failed = {command: run for command, run in failed.items() if not _covers(record['cmd'], command, repo)}
     return [command for command, run in reversed(list(failed.items())) if run is not records[-1]]
 
 
@@ -4671,7 +4672,19 @@ _LOUDER_WORDS = {'go': {'test', 'vet', 'build'}, 'cargo': {'test', 'check', 'cli
 _ONLY_LESS = re.compile(r'-[ktxs]|-vv+|--|--lf|--last-failed|--ff|--tb=.*')  # any other option may ask for more: `mypy --strict`
 
 
-def _covers(wide, narrow):
+def _outside_testpaths(folder, named):
+    """Whether plain `pytest` in this folder leaves out one of the named files: with `testpaths` in its settings it runs those places only."""
+    for name in ('pytest.ini', '.pytest.ini', 'pyproject.toml', 'tox.ini', 'setup.cfg'):
+        try: found = re.search(r'(?m)^[ \t]*testpaths[ \t]*=[ \t]*(\[[^\]]*\]|.*(?:\n[ \t]+\S.*)*)', read_text(folder / name))
+        except (OSError, ValueError, WsError): continue
+        if found:
+            clean = lambda path: path.split('::')[0].replace('\\', '/').removeprefix('./').rstrip('/')
+            places = [clean(place) for place in re.findall(r"""[^\s\[\]"',]+""", found[1])]
+            return bool(places) and not all(any(place in ('', '.') or fnmatch.fnmatch(clean(path), place) or fnmatch.fnmatch(clean(path), place + '/*') for place in places) for path in named)
+    return False
+
+
+def _covers(wide, narrow, repo=None):
     """Does a pass of `wide` answer for `narrow`? Yes when the words of `wide` begin `narrow`: `pytest` runs what `pytest tests/test_a.py` runs.
     Only for a program that runs everything when nothing is named, and not when `narrow` has an option more that may be stricter."""
     if long_command(narrow) or wide == narrow: return wide == narrow  # nobody can see what its end asks for
@@ -4695,18 +4708,20 @@ def _covers(wide, narrow):
     if narrow == wide: return True  # the same, only with more or less printed
     rest = called[2:] if called[1:2] == ['run'] else called[1:]
     if program not in _RUNS_ALL and (program not in _RUNS_TEST or rest[:1] != ['test']): return False
-    named, more = [part for part in rest[program in _RUNS_TEST:] if not part.startswith('-')], iter(narrow[len(wide):])
+    named, more, files = [part for part in rest[program in _RUNS_TEST:] if not part.startswith('-')], iter(narrow[len(wide):]), []
     for part in more:
         if part in ('-k', '-t') and part not in wide: next(more, None)  # chooses among the same tests; of two the last one counts
         elif part.startswith('-'):
             if not _ONLY_LESS.fullmatch(part): return False
         elif named or re.match(r'\.\.|[/~]|[A-Za-z]:[/\\]', part): return False  # one place more, or one outside this folder
-    return True
+        else: files.append(part)
+    if program not in ('pytest', 'py.test') or not files or not (folder := repo and repo()): return True
+    return not _outside_testpaths(Path(folder) / (wide[1] if wide[0] == 'cd' and wide[2:3] == ['&&'] else ''), files)
 
 
-def _failed_earlier_line(evidence):
+def _failed_earlier_line(evidence, repo=None):
     """The line of the brief and of `ws resume` about them; '' when there is none."""
-    names = [_clean_command(command) for command in failed_earlier(evidence)]
+    names = [_clean_command(command) for command in failed_earlier(evidence, repo)]
     return CHECK_OPEN + ', '.join(names[:2]) + (f' (+{len(names) - 2} more)' if names[2:] else '') + '.' if names else ''
 
 
@@ -5541,7 +5556,7 @@ def _brief_once(root, task_id=None, hint=False, state=None):
         command = _clean_command(runs[-1]['cmd'])
         if not command.endswith('…') and fresh.startswith(tuple(f'{start} {command}{end}' for start in (CHECK_FRESH + ':', CHECK_INFO) for end in (' at ', ';'))):
             evidence_lines = [line for line, run in zip(evidence_lines, runs) if not run]
-    still = _failed_earlier_line(sections['Evidence'])
+    still = _failed_earlier_line(sections['Evidence'], lambda: _task_repo(root, task['id']))
     fields += [(handoff_label, explicit, 75),
                ('Memory check:', memory_check.removeprefix('Memory check: ').strip(), 60),
                ('Next action:', shown_next, max(45, len(shown_next.split())) if len(shown_next) <= 400 else 45),

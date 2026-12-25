@@ -1,0 +1,1 @@
+Fixed: A failed `pytest tests/integration/test_a.py` stays named after a plain `pytest` that passes, when `testpaths` in the settings of the project keeps the plain run away from that file. Before, the brief no longer named the failure, although that test did not run again.
