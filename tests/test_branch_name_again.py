@@ -258,6 +258,13 @@ class BranchNameAgainTests(unittest.TestCase):
         self.git('branch', '-m', 'fix', 'fix-v2')
         self.assertEqual(self.current(), second); self.assertIn('Second try', core.brief(self.root)); self.assertIn('Drill the holes', core.brief(self.root))
 
+    def test_a_new_version_that_takes_the_old_name_and_the_old_one_each_keep_their_notes(self):
+        first = self.notes(); self.git('switch', '-qc', 'fix-new'); self.ws('remember', 'Second try'); second = self.current(); self.assertNotEqual(first, second)
+        self.git('switch', '-q', 'fix'); self.ws('remember', 'The clamp helps')  # saved after the new version began
+        self.git('branch', '-m', 'fix', 'fix-old'); self.git('branch', '-m', 'fix-new', 'fix')  # the log of the new version goes back to before the change of names
+        self.git('switch', '-q', 'fix-old'); self.assertEqual(self.current(), first); said = core.brief(self.root); self.assertIn(OLD, said); self.assertNotIn('Its earlier notes are in', said)
+        self.git('switch', '-q', 'fix'); self.assertEqual(self.current(), second); self.assertIn('Second try', core.brief(self.root))
+
     def test_notes_saved_on_the_new_branch_do_not_follow_the_renamed_one(self):
         task = self.notes(); self.git('branch', '-m', 'fix', 'fix-old'); self.git('switch', '-q', self.main)
         self.git('switch', '-qc', 'fix'); self.ws('remember', 'Second try'); self.ws('checkpoint', '--status', 'in_progress', '--next', 'Drill the holes')
