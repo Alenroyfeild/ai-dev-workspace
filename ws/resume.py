@@ -243,6 +243,9 @@ def build(root, task_id=None, *, notices=None, mcp=False, state=None):
     age = '' if record.get('conflicted') else core.saved_age(meta, original_action, core.section(safe, 'Handoff'))
     checkpoint = _clean(meta.get('checkpoint_at', ''), 70) or 'Not recorded'
     count = _clean(meta.get('checkpoint_count', '0'), 12)
+    opened_automatically = original_action.strip() == core.BRANCH_NEXT and meta.get('checkpoint_count') == '1'
+    checkpoint_line = ('Last checkpoint: Not saved yet (branch task opened automatically)' if opened_automatically
+                       else f'Last checkpoint: {checkpoint} (count {count})')
     handoff = core.current_handoff(core.section(safe, 'Handoff'))
     evidence = core.section(safe, 'Evidence')
     lessons = _visible_lessons(root, safe_task)
@@ -277,7 +280,7 @@ def build(root, task_id=None, *, notices=None, mcp=False, state=None):
              next_line(400),
              blockers_line(300),
              *([f'Do not redo: {rejected}'] if rejected else []),
-             f'Last checkpoint: {checkpoint} (count {count})',
+             checkpoint_line,
              long := handoff_line(1600),  # shorter below when the page is full
              evidence_line(200),
              *([fresh] if fresh else []),
