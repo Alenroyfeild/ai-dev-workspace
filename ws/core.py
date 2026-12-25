@@ -2931,7 +2931,7 @@ def pr_notes(root, task_id=None, link=True):
                            ('Checks', body('Checks')), ('Open items', body('Blockers'))):
         if value: parts.append(f'#### {heading}\n{value}')
     if not decisions and not body('Checks'):
-        parts.append('No decisions or checks saved yet. Save one with `ws remember "<decision>"`.')
+        parts.append('No decisions saved yet. Save one with `ws remember "<decision>"`.')
     if link: parts.append(f'<sub>Decisions recorded with [ai-dev-workspace]({PROJECT_URL}).</sub>')
     markdown = localize_paths(redact(strip_private('\n\n'.join(parts), '')), root)
     return {'task': task_id, 'decisions': sum(1 for d in decisions if d.startswith('- ')), 'markdown': markdown + '\n'}
