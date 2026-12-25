@@ -175,7 +175,8 @@ def empty_branch(root, task, *, include_start=False):
                and action in ('', core.section(template, 'Next action')))
     if not (auto or starter): return False
     sections = {line[3:].strip() for line in (text + '\n' + template).splitlines() if line.startswith('## ')} - {'Next action'}
-    return all(core.section(text, name) == core.section(template, name) for name in sections)
+    unused = lambda name: core.section(template, name) if name != 'Blockers' else ''  # `ws task new` leaves the template's "None yet." out
+    return all(core.section(text, name) in (core.section(template, name), unused(name)) for name in sections)
 
 
 def recent(root, repo=None, *, ignore_task=None):
