@@ -272,6 +272,18 @@ class SavingKeepsAllTests(Base):
         self.fill(Do_not_redo='- Cron is late <private>says hush</private>\n- Kafka'); self.save('dead end')
         self.assertEqual(self.section('Do not redo'), '- Kafka\n- Cron is late <private>says hush</private>')
 
+    def test_a_private_part_over_two_sections_stays_private_in_the_second(self):
+        names = [name for name in ('Evidence', 'Findings', 'Checks', 'Blockers', 'Next action', 'Handoff', 'Do not redo', 'Failures')]
+        for first, second in zip(names, names[1:]):
+            for command in (('checkpoint', 'T-1', '--status', 'in_progress', '--next', 'Go on.', '--note', f'{first}=a new line'), ('check', '--task', 'T-1', '--next', 'Go on.', '--', 'git', '--version')):
+                if first not in core.NOTE_SECTIONS and '--note' in command: command = command[:-2]
+                with self.subTest(first, command=command[0]):
+                    self.tearDown(); self.setUp(); self.fill(**{first.replace(' ', '_'): '- plain\n<private>\n- hush one', second.replace(' ', '_'): '- hush two\n</private>\n- open'})
+                    for _ in range(2): self.ws(*command)
+                    text = core.read_exact(core.existing_task_path(self.root, 'T-1')); self.assertNotIn('hush', core.strip_private(text))
+                    if second != 'Next action': self.assertIn('- open', core.strip_private(text)); self.assertIn('hush two', text); self.assertEqual(text.count('<private>'), 1)
+                    elif '--note' in command: self.assertIn('Go on.', core.strip_private(text)); self.assertNotIn('<private>', text)  # its end is replaced too: a mark would hide the rest of the record
+
     def test_a_note_brings_no_private_words_and_keeps_the_marks_of_a_session(self):
         block = '<!-- ws:captured:0123456789abcdef -->\n### Captured 2026-01-05 (unverified transcript)\nseen\n<!-- /ws:captured -->'
         for name in ('Do not redo', 'Failures', 'Evidence', 'Findings', 'Blockers', 'Handoff'):

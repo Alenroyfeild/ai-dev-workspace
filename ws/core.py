@@ -1709,6 +1709,12 @@ def set_section(text, name, body):
     return text.rstrip('\n') + f'\n\n## {name}\n{body}\n'
 
 
+def _put_section(text, name, body):
+    """set_section; a private part that begins in the old section and ends in a later one still begins here, else its rest could be read."""
+    marked = set_section(text, name, body + '\n<private>')
+    return marked if _left_open(section(text, name)) and not _left_open(body) and not _left_open(marked) else set_section(text, name, body)
+
+
 SPACES_REMOVED_WARNING = 'this text looks like its spaces were removed; check what you pasted'
 
 
@@ -2495,7 +2501,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
         if 'checkpoint_commit' in values:  # uncommitted edits at checkpoint, so brief can tell when they vanish
             values['checkpoint_dirty'] = json.dumps([n for n in _task_git(root, task_id, 'diff', '--name-only', '-z', 'HEAD', '--').split('\0') if n][:20])
         text = set_meta(text, {'updated': values['updated']} if notes_only else values)
-        if not notes_only: text = set_section(text, 'Next action', next_action)
+        if not notes_only: text = _put_section(text, 'Next action', next_action)
         for name, body in (notes or {}).items():
             if name not in NOTE_SECTIONS:
                 raise WsError(f'Unknown section {name}; use one of the valid note sections as a key in notes (CLI: --note "<section>=text"). Valid note sections: {", ".join(NOTE_SECTIONS)}.')
@@ -2507,7 +2513,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
                 # Decisions saved with `ws remember` outlive Handoff rewrites; editing the file is how to drop one.
                 body = _handoff_note(section(text, name), body)
             else: body = _plain_beside_private(body) if name in ('Do not redo', 'Failures', 'Evidence') else plain_text(body, keep_capture=True)
-            text = set_section(text, name, body)
+            text = _put_section(text, name, body)
         atomic_write(path, text)
         if not notes_only:
             from . import closed_followup
