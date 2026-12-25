@@ -31,7 +31,7 @@ class CliPolishTests(unittest.TestCase):
         short = self.run_ws('--help')
         self.assertEqual(short.returncode, 0, short.stderr)
         usage = next(line for line in short.stdout.splitlines() if line.startswith('usage:'))
-        self.assertIn('{demo,start,status,resume,brief,task,claim,checkpoint,remember,search,lesson,doctor}', usage)
+        self.assertEqual(usage, 'usage: ws [options] COMMAND ...')
         self.assertNotIn('init', usage)
         for command in ('start', 'status', 'task', 'claim', 'checkpoint', 'search', 'lesson', 'doctor'):
             self.assertIn('    ' + command, short.stdout)

@@ -17,7 +17,7 @@ def compact(parser, daily):
                 '  ws task find T-1\n'
                 '  ws claim T-1\n'
                 '  ws checkpoint T-1 --status done\n\n'
-                'usage: ws [options] {' + ','.join(daily) + '}\n\nDaily:\n' + rows + '\n'
+                'usage: ws [options] COMMAND ...\n\nDaily:\n' + rows + '\n'
                 'Options: --workspace-root DIR selects memory; --version prints version; -h shows help.\n'
                 'Updating? `ws update`, then in each repo `ws upgrade --dry-run`, `ws upgrade --yes` and `ws start`.\n'
                 'More: `ws help all` lists every command; `ws COMMAND --help` shows options.\n')
