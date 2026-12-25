@@ -8,15 +8,23 @@ def compact(parser, daily):
         choices = next(a.choices for a in parser._actions if isinstance(a, argparse._SubParsersAction))
         actions = next(a._choices_actions for a in parser._actions if isinstance(a, argparse._SubParsersAction))
         descriptions = {a.dest: a.help for a in actions}
-        rows = ''.join(f'    {name:<12}{descriptions[name]}\n' for name in daily if name in choices)
+        short = {'start': 'connect a repo to private memory', 'remember': 'save a decision',
+                 'checkpoint': 'save status and next step', 'brief': 'recover saved context',
+                 'check': 'run and record a check', 'demo': 'try it offline in a disposable workspace',
+                 'resume': 'read a fuller handoff', 'status': 'workspace overview',
+                 'task': 'find or read task records', 'claim': 'select a task',
+                 'search': 'search saved snippets', 'lesson': 'save or find a reusable lesson',
+                 'doctor': 'check setup'}
+        rows = ''.join(f'    {name:<12}{short.get(name, descriptions[name])}\n' for name in daily if name in choices)
         rows += ('    needs-you   what is waiting on you\n'
                  '    task criteria  "done when" points\n')
-        return ('Examples:\n'
-                '  ws start --dry-run\n'
-                '  ws resume\n'
-                '  ws task find T-1\n'
-                '  ws claim T-1\n'
-                '  ws checkpoint T-1 --status done\n\n'
+        return ('Examples: first week in a Git project\n'
+                '  ws start --assistants codex\n'
+                '  ws remember "Use integer cents"\n'
+                '  ws checkpoint --status in_progress --next "Write totals test"\n'
+                '  ws brief\n'
+                '  ws check -- <your test command>\n'
+                'Preview setup first: ws start --dry-run.\n\n'
                 'usage: ws [options] {' + ','.join(daily) + '}\n\nDaily:\n' + rows + '\n'
                 'Options: --workspace-root DIR selects memory; --version prints version; -h shows help.\n'
                 'Updating? `ws update`, then in each repo `ws upgrade --dry-run`, `ws upgrade --yes` and `ws start`.\n'

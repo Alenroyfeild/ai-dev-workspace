@@ -39,7 +39,7 @@ def _block_prompt(client, reason):
     return 0
 
 
-DAILY_COMMANDS = ('demo', 'start', 'status', 'resume', 'brief', 'task', 'claim', 'checkpoint', 'remember', 'search', 'lesson', 'doctor')
+DAILY_COMMANDS = ('start', 'remember', 'checkpoint', 'brief', 'check', 'demo', 'status', 'resume', 'task', 'claim', 'search', 'lesson', 'doctor')
 
 
 class GroupedHelpFormatter(argparse.HelpFormatter):
