@@ -71,7 +71,7 @@ ws brief
 
 Check that the corrected decision appears in the brief and the old one does not. You can also ask your assistant to save it with the MCP `remember` tool and its `replaces` argument, then confirm with `ws brief`. A correction made only in chat is not a reliable saved record.
 
-- `--replaces` takes the number that stands before the earlier decision in the brief (`[2]`; the newest one stands there without a number), or text that matches exactly one. No match, or several, saves nothing and lists the candidates.
+- `--replaces` takes the number that stands before the earlier decision in the brief (`[2]`; the newest one stands there without a number), or text that matches exactly one. This can also be a decision that was only said in a session: the session stays in the task, and the brief no longer shows that sentence until it is said again. Text is looked for in the saved decisions first, and only then in the said ones. No match, or several, saves nothing and lists the candidates.
 - The old line stays in the task record as `Replaced <date> by: ... | was: ...` (see `ws task show <ID> --section Handoff`); the brief, checkpoints and recaps no longer treat it as a decision.
 - Without `--replaces`, `ws remember` appends and keeps earlier notes; review the task's Handoff if old notes conflict.
 - The decision survives a checkpoint. Use `/handoff` or `ws checkpoint` to record the next action too.

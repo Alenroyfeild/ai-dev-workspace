@@ -32,8 +32,8 @@ def _latest(value, limit):
                     if tail_size + added > limit - 2: break
                     tail.insert(0, word); tail_size += added
                 return '… ' + ' '.join(tail)
-            if line.startswith('Decision:'):  # never an older one without this one, which may have changed it
-                if limit - used - 4 >= 60 and not any(l.startswith('Decision:') for l in selected): selected.insert(0, _clean(line, limit - used - 5))
+            if core._ITEM_RE.match(line):  # never an older one without this one, which may have changed it
+                if limit - used - 4 >= 60 and not any(map(core._ITEM_RE.match, selected)): selected.insert(0, _clean(line, limit - used - 5))
                 break
             continue
         selected.insert(0, line); used += size
@@ -50,7 +50,7 @@ def _left_out(handoff, shown, where):
     """How many saved decisions the shown part of the handoff does not hold, and where they are; '' when it holds all."""
     lines = [' '.join(l.split()) for l in core.redact(core._drop_captured(handoff)).splitlines()]
     here = f'; {shown.removeprefix("… ")};'
-    more = sum(l.startswith('Decision:') and f'; {l};' not in here for l in lines)
+    more = sum(bool(core._ITEM_RE.match(l)) and f'; {l};' not in here for l in lines)
     return f' (+{more} more decision{"s" * (more > 1)}: {where})' if more else ''
 
 
@@ -251,7 +251,11 @@ def build(root, task_id=None, *, notices=None, mcp=False, state=None):
     rejected, rejected_less, rejected_short = _rejected(safe, task['id'], mcp)
     where = 'read_task tool, section Handoff' if mcp else f'ws task show {task["id"]} --section Handoff'
     def handoff_line(room):
+        own, said = core._drop_captured(handoff).strip(), '\n'.join(block for _, block in core._CAPTURED_RE.findall(handoff))
         shown = _latest(handoff, room)
+        if said and own and shown.startswith('… '):  # not all of it: first what somebody saved, then what was only said in sessions
+            shown = _latest(own, room); rest = room - len(shown) - 2
+            if rest > 60: shown += '; ' + _latest(said, rest)
         return f'Handoff: {"[includes unverified capture] " if "<!-- ws:captured:" in handoff else ""}{shown or "None"}{_left_out(handoff, shown, where)}'
     next_line = lambda room: f'Next action: {_clean(action, room) if saved_action else "Not saved yet"}'
     blockers_line = lambda room: f'Blockers: {_clean(core.section(safe, "Blockers"), room) or "None"}'

@@ -487,7 +487,7 @@ class _CleanStream:
 def _notes(given):
     """The texts of `--note SECTION=TEXT` by section; of two for the same section the second goes below the first."""
     notes = {}
-    for name, text in (note.split('=', 1) for note in given): notes[name] = f'{notes[name]}\n{text}' if name in notes else text
+    for name, text in (note.split('=', 1) for note in given): notes[name] = f'{notes[name]}\n{text}' if notes.get(name, '').strip(' .\n').lower() not in ('', 'none', 'none yet') else text
     return notes
 
 
@@ -1400,7 +1400,8 @@ def _main(argv=None):
                 if a.tail is not None and a.tail < 0: raise core.WsError('--tail needs a number of lines, 0 or more.')
                 return check_command.run(root, a.id, command, a.next, a.expected_sha, a.worker, a.token, notes, a.tail)
             if a.status is None: raise core.WsError('Without a command, pass `--status`. To run a test: `ws check --next "<exact next action>" -- <command>`.')
-            out(core.checkpoint(root, a.id, a.status, a.next or '', a.expected_sha, a.worker, a.token, notes))
+            result = core.checkpoint(root, a.id, a.status, a.next or '', a.expected_sha, a.worker, a.token, notes); out(result)
+            say_left_out(result['task'], a.next, *notes.values())
         elif a.cmd == 'checkpoint':
             if (bad := [n for n in a.note if '=' not in n]):
                 raise core.WsError(f'--note needs SECTION=TEXT, e.g. --note "Handoff=Decision: use Postgres"; got "{bad[0]}".')
@@ -1410,7 +1411,7 @@ def _main(argv=None):
             if not a.id and (note := core.other_task_note(root, result['task'], 'ws checkpoint {id} --status in_progress --next "<exact next step>"')): print(note, file=sys.stderr)
             if warning := checkpoint_warning.done_next_warning(result, a.next): print(warning, file=sys.stderr)
             if result['status'] == 'done' and (hint := native.goal_hint(root, a.id)): print(hint, file=sys.stderr)  # stderr keeps stdout JSON clean
-            elif result['status'] != 'done': say_left_out(result['task'], a.next, *notes.values())
+            say_left_out(result['task'], *((a.next, *notes.values()) if result['status'] != 'done' else ()), typed=[a.next, *notes.values()])
         elif a.cmd == 'remember':
             result = core.remember(root, a.text, a.task, a.replaces)
             said = ('Already saved in' if 'already_saved' in result else 'Remembered in') + f" {result['task']}: {result['remembered']}"

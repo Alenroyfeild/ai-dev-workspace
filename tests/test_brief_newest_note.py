@@ -108,11 +108,97 @@ class NewestNoteTests(Base):
     def test_the_number_in_the_brief_is_the_number_for_replaces(self):
         self.hand('- Decision: the shop only sells in euro, prices are shown with tax on every page and in every mail', 'Decided: ' + FOUR[1], 'A plain note.', *('Decision: ' + one for one in (FOUR[0], FOUR[2], FOUR[3])))
         self.session('Decided: the header is blue.'); shown = next(line for line in self.brief().splitlines() if 'the cart lives in Redis' in line); number = shown.split(']')[0].lstrip('['); self.assertEqual(number, '3')
-        with self.assertRaisesRegex(core.WsError, r'matches no decision.* 1\. the shop only sells .* 2\. prices are .* 3\. the cart .* 4\. guests .* 5\. refunds '): core.remember(self.root, 'x is y', 'T-1', replaces='6')
+        with self.assertRaisesRegex(core.WsError, r'matches no decision.* 1\. the shop only sells .* 2\. prices are .* 3\. the cart .* 4\. guests .* 5\. refunds .* 6\. Decided: the header is blue'): core.remember(self.root, 'x is y', 'T-1', replaces='7')
         core.remember(self.root, 'the cart lives in Postgres', 'T-1', replaces=number); body = core.section(core.task_read(self.root, 'T-1')['text'], 'Handoff')
         self.assertIn(' | was: ' + FOUR[0], body); self.assertIn('Decision: ' + FOUR[2], body); self.assertNotIn('Redis', self.brief())
         core.remember(self.root, 'the shop sells in euro and dollar', 'T-1', replaces='only sells in euro'); self.assertNotIn('only sells in euro', self.brief())
         self.assertIn(core.task_item(self.root, 'T-1', 2), ['Decision: ' + FOUR[2]])
+
+    def test_a_decision_below_a_session_can_be_replaced_too(self):
+        core.remember(self.root, FOUR[0], 'T-1'); self.session('Decided: the header is blue.')
+        self.hand(core.section(core.task_read(self.root, 'T-1')['text'], 'Handoff'), 'Decision: the footer is green'); core.remember(self.root, 'the logo is round', 'T-1')
+        self.assertIn('the footer is green', core.task_item(self.root, 'T-1', 3)); core.remember(self.root, 'the footer is red', 'T-1', replaces='3')
+        core.remember(self.root, 'the logo is a square', 'T-1', replaces='the logo is round'); text = self.flat()
+        for part in ('the footer is red', 'the logo is a square', 'the header is blue', FOUR[0]): self.assertIn(part, text)
+        for part in ('the footer is green', 'the logo is round'): self.assertNotIn(part, text)
+
+    def test_replacing_by_a_decision_that_is_saved_already(self):
+        self.hand('- Decision: the cart lives in Redis', 'Decision: the cart lives in Postgres'); done = core.remember(self.root, 'the cart lives in Postgres', 'T-1', replaces='Redis')
+        self.assertEqual(done.get('replaced'), 'the cart lives in Redis'); self.assertNotIn('Redis', self.brief()); self.assertIn('the cart lives in Postgres', self.brief())
+        self.hand('- Decided: the cart lives in Postgres'); self.assertNotIn('replaced', core.remember(self.root, 'the cart lives in Postgres', 'T-1', replaces='Postgres')); self.assertIn('the cart lives in Postgres', self.brief())  # by itself
+
+    def test_a_decision_with_a_second_line_is_replaced_by_its_first_line_alone(self):
+        self.hand('Decision: the cart lives in Postgres', '  only for guests'); done = core.remember(self.root, 'the cart lives in Postgres', 'T-1', replaces='Postgres')
+        self.assertEqual(done.get('replaced'), 'the cart lives in Postgres'); self.assertNotIn('only for guests', self.brief())
+
+    def test_a_private_part_is_never_printed_and_hides_no_note(self):
+        for part in (('Decision: the shop is for sale',), ('- Decision: the shop is for sale',), ('The shop is for sale.', '', 'Nobody knows it yet.')):
+            with self.subTest(part):
+                self.hand(*('Decision: ' + one for one in FOUR), '<private>', *part, '</private>', NOTE); text = self.flat(); self.assertIn(NOTE, text); self.assertNotIn('for sale', text)
+                with self.assertRaises(core.WsError) as refused: core.remember(self.root, 'x', 'T-1', replaces='for sale')
+                self.assertNotIn('sale', str(refused.exception).split('nothing saved', 1)[1]); self.assertEqual([item for item in core._handoff_items(core.task_read(self.root, 'T-1')['text']) if 'sale' in item], [])
+
+    def test_a_long_note_gets_shorter_before_a_rejected_approach_loses_its_place(self):
+        say = lambda name, count: name + ' ' + ' '.join(f'{name}{n}' for n in range(count - 1))
+        for older in (1, 5):
+            for note in (12, 40, 75):
+                with self.subTest(older=older, note=note):
+                    tried = [say(f't{n}x', 30) for n in range(4)]; newest = 'Decision: ' + say('new', 25)
+                    self.save(**{'Do not redo': '\n'.join('- ' + entry for entry in tried)}); self.hand(*('Decision: ' + say(f'older{n}', 28) for n in range(older)), newest, say('note', note)); text = core.brief(self.root, 'T-1'); flat = ' '.join(text.split())
+                    for entry in tried: self.assertIn(entry, flat)
+                    self.assertIn(newest, flat); self.assertIn(say('note', min(note, 25)), flat); self.assertLessEqual(len(text.split()), core.BRIEF_TOTAL_WORDS)
+
+    def test_a_note_gives_way_before_a_decision_does(self):
+        say = lambda name, count: name + ' ' + ' '.join(f'{name}{n}' for n in range(count - 1))
+        older = ['Decision: ' + say(f'old{n}x', 20) for n in range(3)]; self.hand(*older, 'Decision: ' + say('new', 45), '', say('note', 75) + '.'); text = self.flat()
+        for line in (*older, 'Decision: ' + say('new', 45), say('note', 45)): self.assertIn(line, text)
+
+    def test_the_newest_entry_stands_there_beside_everything_that_is_long(self):
+        say = lambda name, count: name + ' ' + ' '.join(f'{name}{n}' for n in range(count - 1))
+        for tried, step in ((30, 5), (60, 20)):
+            with self.subTest(tried=tried, step=step):
+                self.save(say('go', step) + '.', **{'Do not redo': '\n'.join('- ' + say(f't{n}x', tried) for n in range(5)), 'Blockers': say('b', 60) + '.'})
+                self.hand('Decision: ' + say('old', 70), '', say('between', 4) + '.', '', '**Decision:** ' + say('new', 120)); text = self.flat()
+                self.assertIn(say('new', 5), text); self.assertIn(say('b', 5), text); self.assertIn('ws task show T-1 --section "Do not redo"', text)
+
+    def test_what_stands_beside_a_newer_note_and_after_many_sessions(self):
+        """Sizes at which another order of the same rules loses something."""
+        say = lambda name, count: name + ' ' + ' '.join(f'{name}{n}' for n in range(count - 1))
+        def text(newest, older, note=0, tried=0, said=0, blocker=0, step=5):
+            self.tearDown(); self.setUp(); self.save(say('go', step) + '.', **{'Do not redo': '\n'.join('- ' + say(f't{n}x', 20) for n in range(tried)) or 'None', 'Blockers': say('b', blocker) + '.' if blocker else 'None yet.'})
+            self.hand(*('Decision: ' + say(f'old{n}x', size) for n, size in enumerate(older)), 'Decision: ' + say('new', newest), *(['', say('note', note) + '.'] if note else [])); [self.session(f'Decided: {say(f"said{n}x", 12)}.') for n in range(said)]
+            return self.flat()
+        flat = text(12, [30] * 5, said=3); self.assertIn('Decided: ' + say('said2x', 5), flat)
+        for n in range(5): self.assertIn(say(f'old{n}x', 30), flat)  # an older session gives way to what was saved
+        shown = re.findall(r'\[(\d+)\]', flat); self.assertEqual(shown, sorted(shown, key=int, reverse=True)); self.assertGreater(len(shown), 5)
+        flat = text(12, [12] * 2, note=75, tried=2, blocker=60)
+        for part in (say('t0x', 20), say('t1x', 20), say('new', 12), say('note', 25)): self.assertIn(part, flat)
+        flat = text(30, [12] * 3, note=75, tried=1, blocker=60, step=40)
+        for part in (say('b', 60), say('t0x', 20), say('new', 30), say('note', 25), say('go', 40)): self.assertIn(part, flat)
+
+    def test_a_private_part_without_an_end_reaches_to_the_end(self):
+        self.hand('Decision: ' + FOUR[0], '<private>', 'Decision: the shop is for sale', 'Decision: Ann knows it')
+        with self.assertRaises(core.WsError) as refused: core.remember(self.root, 'x', 'T-1', replaces='7')
+        self.assertIn('1. the cart lives in Redis', str(refused.exception)); self.assertNotRegex(str(refused.exception) + self.brief(), 'for sale|Ann')
+
+    def test_a_private_word_inside_a_decision_is_not_printed(self):
+        self.hand('Decision: pay with <private>Ann</private> only in euro', 'Decision: the logo is round', '', '### Captured 2026-12-01 without an end')
+        with self.assertRaises(core.WsError) as refused: core.remember(self.root, 'x', 'T-1', replaces='Ann')
+        self.assertIn('1. pay with only in euro', str(refused.exception)); self.assertNotIn('Ann', str(refused.exception).split('nothing saved')[1])
+        self.assertEqual(core.remember(self.root, 'pay in dollar', 'T-1', replaces='1')['replaced'], 'pay with only in euro'); self.assertIn('| was: pay with <private>Ann</private> only in euro', core.task_read(self.root, 'T-1')['text'])
+
+    def test_an_own_heading_and_a_pasted_line_mark_hide_no_note(self):
+        for lines in (('', '### Imported orders', '', NOTE), (NOTE.replace('. ', '.\u2028', 1),)):
+            with self.subTest(lines): self.hand(*('Decision: ' + one for one in FOUR), *lines); self.assertIn(' '.join(NOTE.split()), self.flat())
+
+    def test_a_long_note_is_cut_only_when_there_is_no_room(self):
+        self.hand('Decision: ' + ' '.join(f'd{n}' for n in range(67)), '', ' '.join(f'n{n}' for n in range(62)) + '.'); text = self.flat(); self.assertIn('n61.', text); self.assertIn('d66', text); self.assertNotIn('[truncated', text)
+
+    def test_a_replaced_decision_stays_away_when_its_session_goes_on_after_midnight(self):
+        self.session('Decided: the cart lives in Redis.', day='2026-12-20')
+        with mock.patch.object(core, 'now', lambda: '2026-12-20T20:00:00+00:00'): core.remember(self.root, 'the cart lives in Postgres', 'T-1', replaces='Redis')
+        self.count -= 1; self.session('Decided: the cart lives in Redis.', 'Always run the linter.', day='2026-12-21'); text = self.brief()
+        self.assertNotIn('Redis', text); self.assertIn('Always run the linter.', text); self.assertIn('### Captured 2026-12-20 ', core.task_read(self.root, 'T-1')['text'])
 
     def test_a_long_blocker_is_cut_and_not_gone(self):
         blocker = ('Do not run the migration yet: the owner of the live database must first make a copy and say yes in writing, because the last run deleted the orders of two days. '
@@ -123,6 +209,13 @@ class NewestNoteTests(Base):
         self.assertRegex(text, r'(?m)^Blockers: Do not run the migration yet: the owner .*\[…\]'); self.assertIn('Next action: Run the migration', text); self.assertIn('[truncated: see task record]', text)
         self.save(step, Blockers='Wait for the owner.'); self.assertIn('Blockers: Wait for the owner.', self.brief())
         self.save(step, Blockers=' '.join(f'reason{n}' for n in range(100))); text = self.brief(); self.assertIn('Blockers: reason0', text); self.assertIn('step49', text)  # it leaves the next step its room
+
+    def test_the_tools_and_resume_know_every_form_of_a_decision(self):
+        long = 'the cart lives in Postgres and not in Redis any more, ' + ' '.join(f'because{n}' for n in range(40))
+        for form in ('- Decision: ', 'Decided: ', 'Decision: '):
+            with self.subTest(form):
+                self.hand('Decision: ' + FOUR[0], form + long); page = resume.build(self.root, 'T-1', mcp=True); self.assertTrue('the cart lives in Postgres' in page or '+2 more decisions' in page, page)
+                if FOUR[0] in page: self.assertIn('the cart lives in Postgres', page)
 
     def test_the_tools_and_resume_name_the_newest_decision_before_older_ones(self):
         newest = ('the cart does not live in Redis any more but in Postgres, in the table cart_lines, because Redis lost the carts of two days when the machine was started again; '

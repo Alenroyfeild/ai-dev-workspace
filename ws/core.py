@@ -6,6 +6,7 @@ server and tests share one implementation.
 import bisect
 import contextlib
 import io
+import itertools
 import ast
 import base64
 import datetime
@@ -518,6 +519,41 @@ def strip_private(text, replacement=' '):
             if not depth: out.append(replacement); pos = tag.end()
     out.append(replacement if depth else text[pos:])
     return ''.join(out)
+
+
+def _private_parts(text):
+    """(start, end) of every <private> span, nesting included; one without its end reaches to the end of the text."""
+    hidden, depth, start = [], 0, 0
+    for tag in PRIVATE_TAG_RE.finditer(text):
+        if not tag[1]: start, depth = start if depth else tag.start(), depth + 1
+        elif depth:
+            depth -= 1
+            if not depth: hidden.append((start, tag.end()))
+    return hidden + [(start, len(text))] * bool(depth)
+
+
+def _private_as_spaces(text):
+    """The text with every <private> span as spaces: nothing of it can be read, and every other place stays the same."""
+    for at, end in _private_parts(text): text = text[:at] + re.sub(r'[^\r\n]', ' ', text[at:end]) + text[end:]
+    return text
+
+
+def _inside_private(text):
+    """Numbers of the lines that begin inside a private part."""
+    at, line, inside = 0, 0, set()
+    for start, end in _private_parts(text):
+        line += text.count('\n', at, start); within = text.count('\n', start, end); inside.update(range(line + 1, line + within + 1)); line += within; at = end
+    return inside
+
+
+def _pieces(text):
+    """The lines of a text; the lines that one private part spans stay together, and a part without its end gets one."""
+    parts, inside, pieces = _private_parts(text), _inside_private(text), []
+    for n, line in enumerate(text.split('\n')):
+        if n in inside: pieces[-1] += '\n' + line
+        else: pieces.append(line)
+    if parts and _private_parts(text + '\n')[-1][1] > len(text): pieces[-1] += '\n' + '</private>' * sum(1 if not tag[1] else -1 for tag in PRIVATE_TAG_RE.finditer(text[parts[-1][0]:]))
+    return pieces
 
 
 def plain_text(text, keep_capture=False):
@@ -2186,6 +2222,7 @@ def task_read(root, task_id, sections=None):
 
 
 _CAPTURED_START = ('### Captured ', '<!-- ws:captured:')
+_IMPORTED_RE = re.compile(r'### Imported \d{4}-\d\d-\d\d \(unverified')  # as `ws import native` writes it; another heading is a person's own
 _ITEM_RE = re.compile(r'\s*(?:[-*]\s*)?(?:decision|decided|correction)\s*:\s*', re.I)
 _ENTRY_RE = re.compile(r'^(?:<!-- ws:captured:[^\r\n]* -->\r?\n)?### Captured [^\r\n]*\r?\n.*?^<!-- /ws:captured -->[^\r\n]*|^[^\r\n]+', re.M | re.S)
 
@@ -2193,11 +2230,12 @@ _ENTRY_RE = re.compile(r'^(?:<!-- ws:captured:[^\r\n]* -->\r?\n)?### Captured [^
 def _handoff_entries(body):
     """(number, start, end) of each entry of a Handoff, in record order. Decision lines and captured sessions are numbered: the number of
     the brief, of `ws task show --item` and of `--replaces`. A note in other words has 0; it ends at an empty line or a bold label. Indented lines belong
-    to the entry above. The reason of a decision, a replaced decision and what `ws import native` wrote are no entries."""
+    to the entry above. The reason of a decision, a replaced decision, a private part and what `ws import native` wrote are no entries."""
+    body = _private_as_spaces(body)
     entries, number, kind, end, imported, heading = [], 0, '', 0, False, False
     for m in _ENTRY_RE.finditer(body):
         line, apart, end = m.group(0), body.count('\n', end, m.start()) > 1, m.end()
-        imported = imported or line.startswith('### Imported ')
+        imported = imported or bool(_IMPORTED_RE.match(line))
         inner = line[0] in ' \t'
         if line.startswith(_CAPTURED_START) or _ITEM_RE.match(line):
             number += 1; entries.append([number, m.start(), end]); kind = 'captured' if line.startswith(_CAPTURED_START) else 'item'
@@ -2422,16 +2460,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
             if name == 'Handoff':
                 warn_if_spaces_look_removed(body)
                 # Decisions saved with `ws remember` outlive Handoff rewrites; editing the file is how to drop one.
-                # So do their indented lines and reasons, and the blocks from sessions and imports, unless the new text brings them itself.
-                blocks = re.compile(r'<!-- ws:captured:.*?<!-- /ws:captured -->|^### Imported [^\n]*\n.*?<!-- /ws:imported -->', re.S | re.M)
-                outside = lambda s, blocks=blocks: blocks.sub('', s).splitlines()
-                present, saved, kept, keep = {l.strip() for l in outside(body)}, section(text, name), [], False
-                for line in outside(saved):
-                    if line.startswith(('Decision: ', 'Replaced ')): keep = line.strip() not in present
-                    elif line.strip() and not line.startswith((' ', '\t', 'Reason:')): keep = False
-                    if keep and line.strip(): kept.append(line)
-                told = [block for block in blocks.findall(saved) if block.split('\n')[0].strip() not in body]
-                body = '\n\n'.join(filter(None, ['\n'.join(filter(None, [*kept, plain_text(body, keep_capture=True).strip()])), *told]))
+                body = _handoff_note(section(text, name), body)
             else: body = plain_text(body, keep_capture=True)
             text = set_section(text, name, body)
         atomic_write(path, text)
@@ -2534,6 +2563,35 @@ def other_task_note(root, used, command):
 
 
 _REPLACED_RE = re.compile(r'Replaced \d{4}-\d\d-\d\d by: ')  # as `_replace_decision` writes it
+_CAPTURED_RE = re.compile(r'### Captured (\d{4}-\d\d-\d\d)?[^\n]*\n(.*?)\n<!-- /ws:captured -->', re.S)
+
+
+def _replaced_decisions(handoff):
+    """(time, text) of each decision that was replaced and not said again since; a line of 0.4.2 has only the day."""
+    found = re.findall(r'(?m)^Replaced (\d{4}-\d\d-\d\d) by: .*? \| was: (?!.* \| said again \d{4}-\d\d-\d\d$)(.*?)(?: \| at (\d\d:\d\d:\d\d)Z)?$', handoff)
+    return [(f'{day}T{at}+00:00' if at else day, was) for day, was, at in found]
+
+
+def _spoken_key(text):
+    """A sentence from a session without what only says that it is a decision."""
+    return ' '.join(re.sub(r'(?i)^.*?\bdecided\b\s*(?::|to\b|that\b)?|^\s*(?:decision|correction)\s*:', '', text, count=1).casefold().strip(' .;\n').split())
+
+
+def _was_replaced(day, clause, replaced):
+    """Whether a sentence that was said on `day` is a decision that was replaced on that day or later, or the first sentence of one."""
+    key = _spoken_key(clause)
+    same = lambda text: any(was == key or was.startswith(key + '. ') for was in (_spoken_key(text), ' '.join(text.casefold().strip(' .;\n').split())))
+    return bool(key) and any((day or '') <= until and same(text) for until, text in replaced)
+
+
+def _said_after(stamp, replaced, saved):
+    """Whether a message of the chat is newer than a replacement; None when nobody can say. Where only the day of the replacement is
+    known (0.4.2), it was made on that day and not after the last decision was `saved`."""
+    try:
+        said = datetime.datetime.fromisoformat(stamp.replace('Z', '+00:00')); day = said.astimezone(datetime.timezone.utc).date().isoformat()
+        if 'T' not in replaced and day != replaced: return day > replaced
+        return said >= datetime.datetime.fromisoformat(replaced if 'T' in replaced else saved) + datetime.timedelta(seconds=1) or (False if 'T' in replaced else None)
+    except (AttributeError, TypeError, ValueError): return None
 
 
 def drop_replaced(text):
@@ -2559,6 +2617,39 @@ def _decision_texts(body):
     return [' '.join(t.split()) for t in texts]
 
 
+_BLOCK_RE = re.compile(r'<!-- ws:captured:.*?<!-- /ws:captured -->|^' + _IMPORTED_RE.pattern + r'[^\n]*\n.*?<!-- /ws:imported -->', re.S | re.M)
+
+
+def _handoff_note(saved, note):
+    """The Handoff after a note: the note, below the decisions with their indented lines and reasons, above what was imported and what a
+    person said in sessions. What the note brings itself stands there once; a decision that it only repeats keeps its other lines.
+    A private part stays private, and the reader of the note never had it: a decision in it stays, whatever the note says."""
+    def open_text(piece): return re.sub(r'(?i)</?\s*private\b[^>]*>', '', piece).strip('\n')
+    def key(line): line = ' '.join(strip_private(line).split()); return 'Decision: ' + _ITEM_RE.sub('', line, count=1).strip() if _ITEM_RE.match(line) else line
+    def below(line): return open_text(line).startswith((' ', '\t', 'Reason:'))
+    parts = _private_parts(saved)
+    def within(at): return any(start < at < end for start, end in parts)
+    def gap(block): return '' if within(block.start()) == within(block.end()) else '</private>' if within(block.start()) else '<private>'
+    note, entries, kept = plain_text(note, keep_capture=True).strip(), [], []
+    blocks = {block[0]: '<private>\n' * within(block.start()) + block[0] + '\n</private>' * within(block.end()) for block in _BLOCK_RE.finditer(saved)}  # with the ends of a private part around it
+    for block in blocks: note = note.replace(plain_text(block, keep_capture=True), block)  # sent back as it was read
+    for line in filter(str.strip, _pieces(_BLOCK_RE.sub(gap, saved).replace('\r\n', '\n'))):
+        if any(_ITEM_RE.match(l) or l.startswith('Replaced ') for l in open_text(line).split('\n')): entries.append([line])
+        elif not below(line): entries.append([])  # a note: the new one takes its place
+        elif entries and entries[-1]: entries[-1].append(line)
+    lines = note.split('\n'); outside = _BLOCK_RE.sub(lambda block: '\n' * block[0].count('\n'), note).split('\n')  # the same lines without the blocks
+    for first, *rest in filter(None, entries):
+        at = next((n for n, line in enumerate(outside, 1) if key(line) == key(first)), 0) if key(first) else 0
+        if not at: kept += [first, *rest]; continue
+        if open_text(first) != first: lines[at - 1] = first  # with its private words
+        own = list(itertools.takewhile(below, outside[at:])); cut = next((n for n, line in enumerate(rest) if line.startswith('Reason:')), len(rest))
+        reason = [] if any(line.startswith('Reason:') for line in own) else rest[cut:]; indented = [] if own and not own[0].startswith('Reason:') else rest[:cut]
+        for text in (lines, outside): text[at:at + len(own)] = [*indented, *text[at:at + len(own)], *reason]
+    said = lambda block: not block.startswith('<!--') or bool(_captured_clauses('\n'.join(block.split('\n')[2:-1]))[0])
+    told = [whole for block, whole in blocks.items() if block.split('\n')[0].strip() not in note and said(block)]
+    return '\n\n'.join(filter(None, ['\n'.join(filter(None, [*kept, '\n'.join(lines)])), *told]))
+
+
 def _as_newest_decision(head, decision):
     """Put the decision last, where readers look for the newest: one already saved moves there with its own lines, a new one is added."""
     lines, texts = head.split('\n'), _decision_texts(head)
@@ -2574,31 +2665,45 @@ def _as_newest_decision(head, decision):
     return '\n'.join(filter(None, (head, f'Decision: {decision}')))
 
 
-def _replace_decision(head, replaces, decision):
-    """Rewrite the one matched decision line as a `Replaced` line (readers skip it); returns (head, old text)."""
-    lines = head.split('\n')
-    found = [(head.count('\n', 0, start), number, _ITEM_RE.sub('', head[start:end].split('\n')[0], count=1).strip())
-             for number, start, end in _handoff_entries(head) if number and not head.startswith(_CAPTURED_START, start)]
-    key = replaces.strip()
-    if key.isascii() and key.isdigit(): hits = [f for f in found if f[1] == int(key)]  # the number that the brief shows
-    else: hits = [f for f in found if key.lower() in f[2].lower()]
+def _replace_decision(body, replaces, decision):
+    """Rewrite the one matched decision line of the Handoff as a `Replaced` line (readers skip it); one that was only said in a session
+    gets such a line above the sessions, which stay as they are. Returns (body, old text)."""
+    lines, found, said, gone, above, shown = body.split('\n'), [], [], _replaced_decisions(body), None, _private_as_spaces(body)
+    for number, start, end in _handoff_entries(body):
+        if not number: continue
+        if not body.startswith(_CAPTURED_START, start):
+            text = _ITEM_RE.sub('', body[start:end], count=1); found.append((body.count('\n', 0, start), number, text.split('\n')[0].strip(), ' '.join(text.split()) == decision))
+        elif session := _CAPTURED_RE.search(shown[start:end]):
+            above = start if above is None else above; day, block = session.groups()
+            said += [(None, number, ' '.join(clause.split()), _spoken_key(clause) == _spoken_key(decision)) for clause in _captured_clauses(block)[0] if _is_captured_decision_clause(clause) and not _was_replaced(day, clause, gone)]
+    key, plain = replaces.strip(), lambda f: ' '.join(strip_private(f[2]).split())  # a private part is never printed
+    if key.isascii() and key.isdigit(): hits = [f for f in found + said if f[1] == int(key)]  # the number that the brief shows
+    else: hits = [f for f in found if key.lower() in plain(f).lower()] or list({_spoken_key(f[2]): f for f in said if key.lower() in f[2].lower()}.values())
     if len(hits) != 1:
-        shown = hits if len(hits) > 1 else found
-        listing = ' '.join(f'{f[1]}. {f[2]}' for f in shown[:10]) or '(the task has no decisions)'
+        shown = hits if len(hits) > 1 else found + said
+        listing = ' '.join(f'{f[1]}. {plain(f)}' for f in shown[:10]) or '(the task has no decisions)'
         raise WsError(f'replaces (CLI: --replaces) {replaces!r} {"matches several decisions" if hits else "matches no decision"}; nothing saved. Use a number or longer text. Decisions: {listing}')
-    i, _, old = hits[0]
-    if _decision_texts('\n'.join(lines[i:]))[:1] == [decision]: return head, None  # replaced by itself
-    lines[i] = f'Replaced {now()[:10]} by: {decision[:60]} | was: {old}'
-    return '\n'.join(lines), old
+    i, _, old, same = hits[0]
+    if same: return body, None  # replaced by itself
+    at = now(); line = f'Replaced {at[:10]} by: {decision[:60]} | was: {old} | at {at[11:19]}Z'
+    if i is None: return f'{body[:above].rstrip()}\n{line}\n\n{body[above:]}'.lstrip('\n'), old
+    lines[i] = line
+    return '\n'.join(lines), plain(hits[0])
+
+
+def _cut_handoff(body):
+    """(text before the captured blocks, the blocks). A private part around the first one, or one without an end, goes with them: nobody
+    would see what is saved below its `<private>`."""
+    mark = body.find('<!-- ws:captured:'); mark = len(body) if mark < 0 else mark
+    mark = next((start for start, end in _private_parts(body + '\n') if start < mark < end), mark)
+    return body[:mark].strip(), body[mark:]
 
 
 def _split_handoff(original):
     """Split a record's Handoff into (stripped text before the captured blocks, the blocks); the template placeholder counts as empty."""
-    body = section(original, 'Handoff')
-    mark = body.find('<!-- ws:captured:')
-    head, tail = (body, '') if mark < 0 else (body[:mark], body[mark:])
+    head, tail = _cut_handoff(section(original, 'Handoff'))
     placeholder = section((KIT / 'template/vault/Templates/Task.md').read_text(encoding='utf-8'), 'Handoff')
-    return ('' if head.strip() == placeholder else head.strip()), tail
+    return ('' if head == placeholder else head), tail
 
 
 def remember(root, text, task_id=None, replaces=None):
@@ -2624,8 +2729,10 @@ def remember(root, text, task_id=None, replaces=None):
             raise claimed_by_other(task_id, meta)
         head, tail = _split_handoff(original)
         old = None
-        if replaces and replaces.strip(): head, old = _replace_decision(head, replaces, decision)
         body = head + ('\n\n' + tail if tail else '')
+        if replaces and replaces.strip():
+            body, old = _replace_decision(body, replaces, decision)
+            head, tail = _cut_handoff(body)
         # Decisions written by hand after a captured block are the newest ones, so the whole Handoff is reordered then.
         new = _as_newest_decision(body, decision) if _decision_texts(tail) else _as_newest_decision(head, decision) + ('\n\n' + tail if tail else '')
         saved = new == body
@@ -4631,6 +4738,7 @@ def _saved_lines(value, allowance):
 CAPTURED_STEP_WORDS = 40  # a captured next step is stored and shown whole up to this size
 BRIEF_WORDS = 240  # a brief without a task
 BLOCKER_WORDS = 40  # of a longer blocker that does not fit whole
+NOTE_WORDS = 25  # of a note newer than the newest decision, when a rejected approach would lose its place to more of it
 PART_WORDS = 40  # of a rejected approach that does not fit whole; the rest of the room is for decisions
 BRIEF_TOTAL_WORDS = 280  # the hook output: brief plus the exact checkpoint commands (resume.brief_with_commands)
 CAPTURE_CONSTRAINT_PREFIX = f'Captured last session (unverified): {CAPTURE_CONSTRAINT_LABEL}'
@@ -4876,10 +4984,8 @@ def rejected_where(task_id):
     return lambda name: f'ws task show {shlex.quote(task_id)}' + (f' --section "{name}"' if ' ' in name else f' --section {name}' if name else '')
 
 
-def _dead_ends(sections, template, room, where, chars=10 ** 6):
-    """Approaches already tried and rejected, so the next session (any assistant) does not retry them, in at most `room` words and `chars` characters.
-    All of them when they fit. Else the newest of each section first, whole: the last thing that failed is the likeliest to be tried
-    again; the newest of all at least with its first sentences. The rest is counted; `where(section)` names what shows it whole."""
+def _dead_end_entries(sections, template):
+    """(texts, [(section, entry)]) of what was tried and rejected, the newest entry of each section first."""
     bodies, entries = [], []
     for name in ('Do not redo', 'Failures'):
         body = rejected_only(_drop_captured(sections[name]), name).strip()
@@ -4890,6 +4996,14 @@ def _dead_ends(sections, template, room, where, chars=10 ** 6):
                 if own and line[:1] in ' \t': own[-1] += ' ' + line.strip()  # continues the entry above
                 else: own.append(line.strip().lstrip('-* ').strip())
             entries += [(name, entry) for entry in reversed(own)]
+    return bodies, entries
+
+
+def _dead_ends(sections, template, room, where, chars=10 ** 6):
+    """Approaches already tried and rejected, so the next session (any assistant) does not retry them, in at most `room` words and `chars` characters.
+    All of them when they fit. Else the newest of each section first, whole: the last thing that failed is the likeliest to be tried
+    again; the newest of all at least with its first sentences. The rest is counted; `where(section)` names what shows it whole."""
+    bodies, entries = _dead_end_entries(sections, template)
     if not entries: return ''
     fits = lambda texts: sum(len(t.split()) for t in texts) <= room and sum(len(t) + 2 for t in texts) <= chars
     if fits(bodies): return _shown_dead_ends('\n\n'.join(bodies))
@@ -4991,14 +5105,13 @@ def _captured_clauses(block):
 def _spoken_decisions(blocks, explicit, replaced=()):
     """For each captured session, oldest first, the decisions that no later session said again and nobody saved by hand. `replaced`
     holds (day, text) of decisions that were replaced: one that was said on that day or before does not come back."""
-    def plain(text): return ' '.join(re.sub(r'(?i)^.*?\bdecided\b\s*(?::|to\b|that\b)?|^\s*(?:decision|correction)\s*:', '', text, count=1).casefold().strip(' .;\n').split())
     seen, saved, found = set(), ' '.join(explicit.casefold().split()), []
     for day, block in reversed(blocks):
         kept = []
         for clause in reversed(_captured_clauses(block)[0]):
-            key = plain(clause)
+            key = _spoken_key(clause)
             if not key or not _is_captured_decision_clause(clause) or key in seen or key in saved: continue
-            if any(day <= until and key in ' '.join(text.casefold().split()) for until, text in replaced): continue
+            if _was_replaced(day, clause, replaced): continue
             seen.add(key); kept.insert(0, clause)
         found.insert(0, kept)
     return found
@@ -5187,17 +5300,17 @@ def _brief_once(root, task_id=None, hint=False, state=None):
     sessions = re.findall(r'### Captured ([^\n]*)\n(.*?)\n<!-- /ws:captured -->', handoff, re.S)
     captured = [block for _, block in sessions]
     # `ws import native` blocks are unverified context, never the user's own decisions.
-    native_pattern = r'### Imported [^\n]*\n(.*?)\n<!-- /ws:imported -->'
+    native_pattern = _IMPORTED_RE.pattern + r'[^\n]*\n(.*?)\n<!-- /ws:imported -->'
     native_lines = [l.removeprefix('- ') for block in re.findall(native_pattern, handoff, re.S) for l in block.splitlines() if l.strip()]
     explicit = _drop_captured(re.sub(native_pattern, '', re.sub(capture_pattern, '', handoff, flags=re.S), flags=re.S)).strip()
     placeholder = section((KIT / 'template/vault/Templates/Task.md').read_text(encoding='utf-8'), 'Handoff')
     explicit = explicit if explicit != placeholder else ''
-    replaced = re.findall(r'(?m)^Replaced (\d{4}-\d\d-\d\d) by: .*? \| was: (.*)', explicit)
+    replaced = _replaced_decisions(explicit)
     explicit = drop_replaced(explicit).strip()
     decisions = [clause for clause in _constraint_clauses(explicit) if _is_decision_clause(clause)]
     constraint_items = []; earlier_items = []; spoken = []; truncated = False; captured_step = ''; plan_warning = ''; remembered = sum(1 for d in decisions if _is_counted_decision_clause(d)); unverified_count = 0
     if captured:
-        clauses, step = _captured_clauses(captured[-1])
+        clauses, step = _captured_clauses(captured[-1]); clauses = [clause for clause in clauses if not _was_replaced(sessions[-1][0][:10], clause, replaced)]
         constraints = '\n'.join(clauses)
         correction = next((clause for clause in reversed(clauses) if _CAPTURE_CORRECTION.match(clause)), '')
         history = clauses.copy()
@@ -5316,15 +5429,20 @@ def _brief_once(root, task_id=None, hint=False, state=None):
     finished = lambda *parts: _place_done_when('\n'.join(filter(None, parts)), fields, most - 1)
     saved = [' '.join(explicit[start:end].split()) for number, start, end in _handoff_entries(explicit) if number and explicit.startswith('Decision: ', start)]
     def decisions_whole(text): return sum(line in ' '.join(text.split()) for line in saved)
-    items, body = [], _handoff_body(record['text'])
+    items, body, shown_safe = [], _handoff_body(record['text']), '\n'.join(safe.splitlines())
     for number, start, end in _handoff_entries(body):
-        item = body[start:end] if number else strip_private(body[start:end].replace('\r\n', '\n')).strip()
-        if number or item and item in explicit: items.append((number, item))
+        item = '\n'.join(strip_private(body[start:end]).splitlines())
+        if number or item.strip() and item.strip() in explicit: items.append((number, item if number else item.strip()))
     beside = max(40, min(75, 100 - len(saved[-1].split()))) if saved else 75  # words for a newer note: it leaves the newest decision its room
     below = 13 + 8 * any(not number for number, _ in items) + len(split_hint.split())  # for the list of older items, which gives way to the lines above it
     def put_together(fields, listed):
+        text = one_way(fields, listed, beside)
+        if not listed or beside == 75 or items[-1][0] or len(items[-1][1].split()) <= beside: return text
+        wide = one_way(fields, listed, 75)  # a longer note, when no decision has to give way to it
+        return wide if decisions_whole(wide) >= decisions_whole(text) else text
+    def one_way(fields, listed, beside):
         if listed:
-            visible = [(i, item) for i, item in items if item.replace('\r\n', '\n') in safe]
+            visible = [(i, item) for i, item in items if item in shown_safe]
             latest = next(((i, item) for i, item in reversed(visible) if not item.startswith(_CAPTURED_START)), None)
             newer_note = bool(latest and not latest[0])
             cut_note = newer_note and len(latest[1].split()) > beside
@@ -5355,7 +5473,10 @@ def _brief_once(root, task_id=None, hint=False, state=None):
                 latest = None
                 base = opening([f for f in primary if f[0] != handoff_label], dead_ends)
             candidates = [(i, item) for i, item in reversed(visible) if i and (not latest or i != latest[0])]
-            index, whole = [], []
+            newest_said = next((c for c in candidates if c[1].startswith(_CAPTURED_START)), None)  # then what somebody saved, then older sessions
+            newest_saved = newer_note and next((c for c in candidates if not c[1].startswith(_CAPTURED_START)), None)  # beside a newer note it stands here, whole
+            candidates.sort(key=lambda c: 0 if c is newest_saved else 1 if c is newest_said else 2 + c[1].startswith(_CAPTURED_START))
+            index, whole, numbers = [], [], []
             told = list(zip(captured, spoken))  # two sessions can hold the same words: the newer one is asked first
             def fits(lines, *more):  # words and characters: a text cut at its end would lose the way to the older items
                 text = '\n'.join(filter(None, [note, base, *lines, *more, to_notes(len(notes)), split_hint]))
@@ -5373,9 +5494,12 @@ def _brief_once(root, task_id=None, hint=False, state=None):
                 full = redact(strip_private(value)).split()
                 head = f'[{number}] {date.group() + " " if date else ""}'
                 start = lambda count, head=head, words=words, full=full: head + ' '.join(words[:count]) + ('…' if len(full) > len(words[:count]) else '')
-                line = next((l for l in map(start, range(min(8, len(words)), 0, -1)) if fits([*index, l], pointer)), '')  # with the pointer, which may be needed
+                before = index if not quoted or (number, item) == newest_said else [w if ' unverified: ' not in w else l for w, l in zip(whole, index)]  # an older session leaves saved ones their room
+                lines = [head + ' '.join(full)] * ((number, item) == newest_saved and len(full) <= 75) + [start(n) for n in range(min(8, len(words)), 0, -1)]
+                line = next((l for l in lines if fits([*before, l], pointer)), '')  # with the pointer, which may be needed
                 if not line: break
-                index.append(line); whole.append(head + ' '.join(full) if not quoted or kept else line)  # other captured text stays short
+                index.append(line); whole.append(head + ' '.join(full) if not quoted or kept else line); numbers.append(number)  # other captured text stays short
+            index, whole = ([lines[n] for n in sorted(range(len(index)), key=lambda n: -numbers[n])] for lines in (index, whole))  # they stand there newest first
             omitted = sum(number > 0 for number, _ in items) - len(index) - int(bool(latest and latest[0]))
             # Room that is left finishes cut items, the shortest missing part first; then the newest one still cut gets the rest.
             if not omitted and fits(whole): index = whole
@@ -5424,10 +5548,22 @@ def _brief_once(root, task_id=None, hint=False, state=None):
     if not listed and (decisions_whole(text) < len(saved) or not newest_there(text) and not only_note):
         other = put_together(fields, True)
         if not newest_there(text) and newest_there(other) and not only_note or newest_whole(other) and decisions_whole(other) >= decisions_whole(text): text, listed = other, True
-    if not newest_there(text):
-        less = lambda room: [(p, rejected(room), n) if p == 'Do not redo:' and v else (p, v, n) for p, v, n in fields]
-        for tried in (less(room - 8 - min(75, len(last.split()))),) if only_note and not listed else (less(room - below - long_step), less(0)):
-            if newest_there(other := put_together(tried, listed or not only_note)): text, fields, listed = other, tried, listed or not only_note; break
+    refused = [' '.join(entry.split()[:5]) for _, entry in _dead_end_entries(sections, template)[1]]
+    def named_refused(text): return sum(entry in ' '.join(text.split()) for entry in refused)
+    less = lambda room: [(p, rejected(room), max(n, room)) if p == 'Do not redo:' and v else (p, v, n) for p, v, n in fields]
+    if only_note and not listed:
+        if not newest_there(text) and newest_there(other := put_together(less(room - 8 - min(75, len(last.split()))), False)): text = other
+    elif not newest_there(text) or listed and last and not last.startswith('Decision:') and named_refused(text) < len(refused):
+        # A note newer than the newest decision needs room as well. It gets shorter before a rejected approach goes, and an older decision goes first.
+        first_lines = [part.strip(' …') for line in text.splitlines() if line.startswith(BRIEF_FIRST) for part in line.split('[…]')]  # one that is cut here may stand whole there
+        def rank(other, words): return all(line in other for line in first_lines), named_refused(other), words, decisions_whole(other)
+        tries = [(rank(text, 100), text, fields)] if newest_there(text) else []
+        for left in range(room + 50, -10, -10):
+            tried = less(max(0, left))
+            layouts = (75, put_together(tried, True)), (NOTE_WORDS, one_way(tried, True, NOTE_WORDS))
+            tries += [(rank(other, words), other, tried) for words, other in layouts if newest_there(other)]
+            if tries and tries[-1][0][:2] >= (True, named_refused(rejected(max(0, left - 10)))): break  # less room names no more of them
+        if tries: _, text, fields = max(tries, key=lambda t: t[0]); listed = True
     # The details of the check are the last thing that keeps its place: they go when a decision fits instead. Its state stays.
     if fresh and (evidence or output) and decisions_whole(text) < len(saved) and all(map(_CHECK_EVIDENCE_RE.match, map(str.strip, evidence.splitlines()[-2:]))):
         shorter = put_together([f for f in fields if f[0] not in details], listed)
@@ -5531,6 +5667,7 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
     except (OSError, ValueError, AttributeError):
         pass  # Unreadable config keeps the default: capture on.
     decisions, summaries, summary, worked, recognized = [], [], '', False, False
+    spoken = {}  # when each of the decisions was said last
     source = None
     followup = None
     try:
@@ -5593,12 +5730,14 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
                     text = localize_paths(redact(strip_private(text)), root)
                     # Session mechanics ("in this session only investigate") are not product decisions;
                     # numbered decisions in one sentence become separate items so none is clipped away.
+                    before = len(decisions)
                     decisions.extend(item for sentence in _split_capture_override_clauses(_constraint_clauses(text))
                                      if (re.search(r'\b(must|do not|decided|only|always|never)\b|^\s*decision\s*:(?!.*\?\s*\Z)', sentence, re.I)
                                          or _CAPTURE_CORRECTION.match(sentence)
                                          or followup and re.search(r'^(?:Correction|Actually|Next (?:step|action))\b|\binstead\b', sentence, re.I))
                                      and (re.match(r'\s*decision\s*:', sentence, re.I) or not re.search(r'\bsession\b', sentence, re.I))
                                      for item in re.split(r';?\s+(?=\(\d+\)\s)', sentence))
+                    spoken.update((_spoken_key(item), entry.get('timestamp')) for item in decisions[before:])
         # Newest assistant message that still has text once private spans are cut. What it says about test results is left out below.
         summary = next(filter(str.strip, (localize_paths(redact(strip_private(text)), root) for text in reversed(summaries))), '')
         # Claude Stop can include its latest message before the transcript is fully updated.
@@ -5677,13 +5816,22 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
     earlier = [line[2:] for line in own.group().splitlines() if line.startswith('- ')] if own and clipped else []
     block = block_of(compose(earlier) if earlier else body)
     if own and clipped and own.group().split('\n')[2:] == block.split('\n')[2:]: block = own.group()  # only the date would move
+    if own and (was := _CAPTURED_RE.search(own.group())) and was[1] and any(_was_replaced(was[1], clause, _replaced_decisions(section_text)) for clause in _captured_clauses(was[2])[0]):
+        block = block.replace(f'### Captured {now()[:10]}', f'### Captured {was[1]}', 1)  # else a decision that was replaced since then would count as said again
     if not (decisions or summary or earlier):  # the last words were only a test result: an older step of this session is no longer its last word
         if not own: return 'no_work_or_memory'
         block = ''
+    old, new = (_captured_clauses('\n'.join(b.split('\n')[2:]))[0] if b else [] for b in (own and own.group(), block))
+    gone = {clause: max((at for at, was in _replaced_decisions(section_text) if _was_replaced('', clause, [(at, was)])), default=None) for clause in new}
+    after = {clause: _said_after(spoken.get(_spoken_key(clause)), at, parse_meta(original).get('remembered_at')) for clause, at in gone.items()}
+    again = [clause for clause in new if after[clause] or after[clause] is None and own and _spoken_key(clause) not in map(_spoken_key, old)]  # what was replaced before is meant again
+    if not own and (days := [at[:10] for clause, at in gone.items() if after[clause] is False]):
+        block = block.replace(f'### Captured {now()[:10]}', f'### Captured {min(days)}', 1)  # said before, captured only now
     if own:
         section_text = section_text[:own.start()] + block + section_text[own.end():]
     else:
         section_text = section_text.rstrip('\n') + '\n\n' + block
+    section_text = '\n'.join(f'{line} | said again {now()[:10]}' if any(_was_replaced('', clause, _replaced_decisions(line)) for clause in again) else line for line in section_text.split('\n'))
     text = text[:match.start()] + section_text + text[match.end():]
     if text != original: atomic_write(path, text)
     if source and client == 'codex':
