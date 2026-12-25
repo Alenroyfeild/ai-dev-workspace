@@ -74,6 +74,7 @@ class HookLauncherTests(unittest.TestCase):
                     with mock.patch.object(core, 'python_command', return_value=python):
                         for command in commands(core.memory_hooks(self.root, client)): self.assertTrue(command.startswith(core.command_line([str(script)])), command)
 
+    @unittest.skipIf(core.WINDOWS, 'needs tcsh')
     @unittest.skipUnless(shutil.which('tcsh'), 'needs tcsh')
     def test_in_a_c_shell_a_missing_ws_stops_nothing_either(self):
         with mock.patch.dict(os.environ, SHELL=shutil.which('tcsh')), mock.patch.object(core, 'KIT', self.base / 'gone'), mock.patch.object(core, 'python_command', return_value=sys.executable):

@@ -3,7 +3,7 @@ import json
 import subprocess
 import unittest
 
-from test_doctor_instruction_files import Case, POSIX, RULE
+from test_doctor_instruction_files import Case, RULE
 from testutil import seeded_repo
 from ws import codex_rules, core
 
@@ -54,7 +54,7 @@ class UndoTrackedTests(Case):
         self.left(self.undo(repo), COPILOT)
         self.assertEqual((repo / COPILOT).read_bytes(), text)
 
-    @unittest.skipUnless(POSIX, 'needs symlinks')
+    @unittest.skipIf(core.WINDOWS, 'needs symlinks')
     def test_a_tracked_symlink_in_place_of_the_claude_rule_does_not_stop_undo(self):
         repo = self.start(clients='claude')
         (repo / RULE).unlink()
