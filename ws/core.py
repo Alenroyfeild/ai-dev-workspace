@@ -4812,11 +4812,47 @@ def _constraint_budget(clauses, limit, multiline=False):
 CAPTURE_CONSTRAINT_LABEL = 'User constraints (oldest first; later lines override earlier):'
 CAPTURE_CORRECTION_LABEL = 'Latest user correction (captured, unverified):'
 _CAPTURE_CORRECTION = re.compile(r'^(?:Correction(?: [^:\n]{1,100})?:\s*|Actually(?:,\s*|\s+))[^\s.!?]', re.I)
+# A conversational negation is not itself a rule. Keep the older expanded form,
+# admit contractions at an imperative clause boundary, and decline common non-rules.
+_CAPTURE_NEGATION = re.compile(r"\b(?:(?P<expanded>do\s+not)|(?P<contracted>don['’]?t))\b", re.I)
+_CAPTURE_NEGATIVE_BOUNDARY = re.compile(r"(?:^\s*(?:[-*]\s+)?|,\s*|\b(?:and|but|also|so)\s+)(?:(?:please|and|but|also|so)\s+)*$", re.I)
+_CAPTURE_NON_RULE = re.compile(r"^(?:worry|panic|hurry|mind|forget(?!\s+(?:to|that)\b)|know|think|believe|be(?=\s+(?:sad|sorry|afraid|silly|shy|surprised)\b)|you|"
+                               r"get me wrong|tell me|ask me|quote me)\b", re.I)
+_CAPTURE_QUESTION_START = re.compile(
+    r"^\s*(?:[-*]\s+)?(?:(?:why|how|what|when|where|who|which)\s+"
+    r"(?:do|does|did|can|could|will|would|should|must|is|are|was|were|don['’]?t)\b|"
+    r"(?:should|must|does|did|is|are|was|were)\s+(?:we|i|you|it|they|this|that|there)\b|"
+    r"(?:can|could|would|do)\s+(?:we|i|they)\b|(?:do|don['’]?t)\s+you\b)", re.I)  # "do this ...", "can you ..." are orders
+
+
+def _capture_question(clause):
+    if re.match(r'\s*(?:decision|correction)\s*:', clause, re.I): return clause.rstrip().endswith('?')  # the button says "Really?" is a decision
+    if _CAPTURE_QUESTION_START.match(clause) and not re.search(r'[.!]\W*$', clause): return True
+    return bool(re.search(r"\?[\s\"'”’`*_)\]]*$", clause)) and not re.search(r',|^\W*but\b', clause, re.I)  # "never use floats, ok?" is a rule
+
+
+def _capture_negative_rule(clause, *, decision=False):
+    if _capture_question(clause): return False
+    for match in _CAPTURE_NEGATION.finditer(clause):
+        before, after = clause[:match.start()], clause[match.end():].strip()
+        boundary = _CAPTURE_NEGATIVE_BOUNDARY.search(before)
+        if match['contracted'] and not boundary: continue
+        # Legacy expanded descriptions remain context; count only an imperative or a stated team rule.
+        if decision and not (boundary or match['expanded'] and re.search(r'\bwe\s*$', before, re.I)): continue
+        after = re.sub(r'^,\s*[^,]{1,100},\s*', '', after)
+        after = re.sub(r'^(?:(?:always|ever|just|simply)\s+)+', '', after, flags=re.I)
+        if not re.match(r'\w', after) or _CAPTURE_NON_RULE.match(after): continue
+        if re.search(r'\b(?:i|we|you|they|he|she|it)\s*$', before, re.I) and re.match(r'(?:have|remember|understand)\b', after, re.I): continue
+        return True
+    return False
+
+
 def _split_capture_override_clauses(clauses):
     """Separate a late corrective clause joined by 'but' so it can survive a tight budget whole."""
     result = []
-    cue = re.compile(r'\bbut\s+(?=(?:(?:we|i)\s+)?(?:must|should|need|have to|will|only|never|always|decided|use|keep|preserve|avoid)\b)', re.I)
+    cue = re.compile(r"\bbut\s+(?=(?:(?:we|i)\s+)?(?:must|should|need|have to|will|only|never|always|decided|use|keep|preserve|avoid|do\s+not|don['’]?t)\b)", re.I)
     for clause in clauses:
+        if _capture_question(clause): continue
         if _CAPTURE_CORRECTION.match(clause):
             result.append(clause)
             continue
@@ -5315,8 +5351,8 @@ def _is_counted_decision_clause(clause):
 
 
 def _is_captured_decision_clause(clause):
-    if clause.rstrip().endswith('?'): return False  # a question, whatever it begins with
-    if re.match(r'\s*(?:decision|correction)\s*:', clause, re.I) or _CAPTURE_CORRECTION.match(clause): return True
+    if _capture_question(clause): return False  # a question, whatever it begins with
+    if re.match(r'\s*(?:decision|correction)\s*:', clause, re.I) or _CAPTURE_CORRECTION.match(clause) or _capture_negative_rule(clause, decision=True): return True
     return bool(re.search(r'\bdecided\b', clause, re.I)) and not re.search(r"(?:\bnot|n['’]t|\bnever)\s+(?:\w+\s+)?decided\b", clause, re.I)
 
 
@@ -5967,7 +6003,8 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
                     # numbered decisions in one sentence become separate items so none is clipped away.
                     before = len(decisions)
                     decisions.extend(item for sentence in _split_capture_override_clauses(_constraint_clauses(text))
-                                     if (re.search(r'\b(must|do not|decided|only|always|never)\b|^\s*decision\s*:(?!.*\?\s*\Z)', sentence, re.I)
+                                     if (_capture_negative_rule(sentence)
+                                         or re.search(r'\b(must|decided|only|always|never)\b|^\s*decision\s*:', sentence, re.I)
                                          or _CAPTURE_CORRECTION.match(sentence)
                                          or followup and re.search(r'^(?:Correction|Actually|Next (?:step|action))\b|\binstead\b', sentence, re.I))
                                      and (re.match(r'\s*decision\s*:', sentence, re.I) or not re.search(r'\bsession\b', sentence, re.I))
