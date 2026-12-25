@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 (2026-12-28)
+## 0.5.0 (2026-12-26)
 
 `ws` is a command-line tool that helps Claude Code and Codex continue unfinished work from notes saved on your computer.
 
