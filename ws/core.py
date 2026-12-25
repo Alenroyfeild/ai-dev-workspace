@@ -1875,6 +1875,10 @@ def task_new(root, task_id, title, objective='', branch='', repo=''):
     text = set_meta(text, {'id': task_id, 'format': TASK_FORMAT, 'branch': branch, 'repo': repo, 'scope': 'private'})
     if objective:
         text = set_section(text, 'Objective', plain_text(objective))
+    # The stock template's placeholder is not an explicit blocker note.
+    # Older task records are left alone, including deliberately saved "None yet.".
+    if section(text, 'Blockers') == 'None yet.':
+        text = set_section(text, 'Blockers', '')
     with lock(root):
         if path.exists(): raise WsError(f'Task {task_id} already exists: {path.relative_to(root)}; use ws claim {task_id}, or choose another ID.')
         atomic_write(path, text)
@@ -4990,6 +4994,8 @@ def _bounded_brief(fields, truncated=False, verbatim=None, budget=BRIEF_WORDS, i
         if not clipped: continue
         separator = '\n' if prefix in verbatim and '\n' in clipped else ' '
         line = (prefix + separator + clipped).strip().replace(DONE_WHEN_HERE, ' ')  # saved text never makes the mark
+        if prefix == f'Task {value}:' and clipped == value:
+            line = prefix[:-1]  # identical task ID and title need only be displayed once
         char_limit = LINE_CHARS.get(prefix, 200 if prefix.startswith('Task ') else 0)
         if char_limit and len(line) > char_limit:
             line = _clip_chars(line, char_limit)

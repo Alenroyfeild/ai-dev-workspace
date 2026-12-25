@@ -367,7 +367,7 @@ def left_out(root, task_id, saved, typed=None):
 
 def brief_with_commands(root, text):
     """Append exact checkpoint commands without changing existing brief prose."""
-    match = re.search(r'^Task ([A-Za-z0-9][A-Za-z0-9._-]{0,79}):', text, re.M)
+    match = re.search(r'^Task ([A-Za-z0-9][A-Za-z0-9._-]{0,79})(?::|$)', text, re.M)
     if not match: return text
     task_id = match.group(1)
     try: record = core.task_read(root, task_id)
