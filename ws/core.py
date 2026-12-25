@@ -5230,7 +5230,7 @@ def _spoken_decisions(blocks, explicit, replaced=(), rules=False):
         for clause in reversed(_captured_clauses(block)[0]):
             key = _spoken_key(clause)
             if not key or not (_is_captured_decision_clause(clause) or rules and _STANDING_RE.search(clause) and not clause.rstrip().endswith('?')) or key in seen or key in saved: continue
-            if _was_replaced(day, clause, replaced): continue
+            if _was_replaced(day, clause, replaced) or _PRIVATE_MARK_RE.search(clause): continue  # somebody marked it in the file later
             seen.add(key); kept.insert(0, clause)
         found.insert(0, kept)
     return found
@@ -5431,7 +5431,7 @@ def _brief_once(root, task_id=None, hint=False, state=None):
     decisions = [clause for clause in _constraint_clauses(explicit) if _is_decision_clause(clause)]
     constraint_items = []; earlier_items = []; spoken = []; truncated = False; captured_step = ''; plan_warning = ''; remembered = sum(1 for d in decisions if _is_counted_decision_clause(d)); unverified_count = 0
     if captured:
-        clauses, step = _captured_clauses(captured[-1]); clauses = [clause for clause in clauses if not _was_replaced(sessions[-1][0][:10], clause, replaced)]
+        clauses, step = _captured_clauses(captured[-1]); clauses = [clause for clause in clauses if not _was_replaced(sessions[-1][0][:10], clause, replaced) and not _PRIVATE_MARK_RE.search(clause)]
         constraints = '\n'.join(clauses)
         correction = next((clause for clause in reversed(clauses) if _CAPTURE_CORRECTION.match(clause)), '')
         history = clauses.copy()
@@ -5608,7 +5608,7 @@ def _brief_once(root, task_id=None, hint=False, state=None):
                 if quoted:  # a captured session: its decisions, else the first other thing that the person said; both say that nobody saved them
                     block = next(iter(re.findall(capture_pattern, item.replace('\r\n', '\n'), re.S)), '')
                     at = next((n for n in range(len(told) - 1, -1, -1) if told[n][0] == block), None); kept = told.pop(at)[1] if at is not None else []
-                    said = (' '.join(kept) or next((c for c in _captured_clauses(block)[0] if not _is_captured_decision_clause(c)), '')).strip(' \t\r\n-')
+                    said = (' '.join(kept) or next((c for c in _captured_clauses(block)[0] if not _is_captured_decision_clause(c) and not _PRIVATE_MARK_RE.search(c)), '')).strip(' \t\r\n-')
                     value = said and 'unverified: ' + said
                 clause = re.split(r'(?<=[.!?])\s+|\n', value, maxsplit=1)[0]
                 words = redact(strip_private(clause)).split()

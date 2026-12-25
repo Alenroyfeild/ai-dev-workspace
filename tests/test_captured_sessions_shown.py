@@ -39,6 +39,15 @@ class CapturedSessionsShownTests(Base):
         self.assertRegex(text, r'(?m)^Captured in earlier sessions \(unverified\): Do not use Decimal for money\.$'); self.assertIn(importer, text)
         self.assertEqual(text.count(money), 1)
 
+    def test_a_rule_that_somebody_marked_private_in_the_file_is_not_in_the_brief(self):
+        for sessions in (1, 2, 4):  # the newest one, the line of the earlier ones, the list
+            with self.subTest(sessions=sessions):
+                self.tearDown(); self.setUp(); core.remember(self.root, 'Orders live in Postgres', 'T-1'); secret = 'Never mail the draft to Acme.'
+                for said in (secret, 'Do not touch the importer.', 'Never call the bank twice.', 'Always round down.')[:sessions]: self.session(said)
+                self.assertIn('Acme', self.brief()); path = core.task_path(self.root, 'T-1'); path.write_text(path.read_text(encoding='utf-8').replace(secret, secret + ' #private'), encoding='utf-8')
+                text = self.brief(); self.assertNotIn('Acme', text); self.assertIn('Orders live in Postgres', text)
+                if sessions > 1: self.assertIn('Do not touch the importer.', text)
+
     def test_a_rule_that_is_said_twice_stands_there_once(self):
         for _ in range(2): self.session('Never send the mails from this script.')
         self.assertEqual(self.brief().count('Never send the mails'), 1)
