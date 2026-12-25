@@ -138,6 +138,26 @@ Details:
 - `ws digest` scans the first 4096 characters per line with a bounded regex. `--local-summary` needs the `local-llm` pack.
 - Prompt-size guard: `ws connect` installs a hook for Claude Code (`UserPromptSubmit`), Codex (`UserPromptSubmit`), Cursor (`beforeSubmitPrompt`) and Gemini CLI (`BeforeAgent`). Prompts over 150 lines or 12 KB are saved redacted in `.ws/inbox/` and blocked. Send a short question with the excerpt, or put `!raw` alone on the first line to bypass. Hook docs: [Claude Code](https://code.claude.com/docs/en/hooks), [Codex](https://learn.chatgpt.com/docs/hooks), [Cursor](https://cursor.com/docs/hooks), [Gemini CLI](https://github.com/google-gemini/gemini-cli/blob/main/docs/hooks/reference.md).
 
+#### Search more clients
+
+`ws sessions search "words"` searches Claude/Codex plus Gemini session JSON and
+JSONL under ~/.gemini/tmp, and Cursor JSONL transcripts under ~/.cursor/projects
+(including JSONL saved with a .txt extension). To use the directory supplied by
+a Cursor hook, run `ws sessions search "words" --root cursor="/path/to/transcripts"`.
+Repeat --root for multiple clients; explicit roots replace the default set.
+
+Gemini patches/rewinds are replayed by the capture adapter; removed/old message
+text is excluded. New clients return conversation text, excluding tool results
+and thoughts. Malformed, unreadable, symlinked and over-50-MB files are skipped.
+Results retain date/tool/session_file/snippet, redaction and the 20-hit limit.
+Cursor's JSONL shape is read by a fixture-tested adapter, not a guaranteed public schema;
+plain-text exports and editor databases are not supported. Live clients remain
+unverified; no sessions are created or modified by search.
+
+Official references: [Cursor hooks and transcript_path](https://cursor.com/docs/hooks),
+[Gemini session storage](https://geminicli.com/docs/cli/session-management/),
+[Gemini recording formats](https://github.com/google-gemini/gemini-cli/blob/main/packages/core/src/services/chatRecordingService.ts).
+
 ### Team sharing
 
 Nothing is shared automatically. Every step previews first. Only a confirmed `ws sync` pushes, and only records you approved for sharing.
