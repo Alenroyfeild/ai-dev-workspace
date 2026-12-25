@@ -33,6 +33,24 @@ class CapturedSessionsShownTests(Base):
         self.assertRegex(text, r'(?m)^Captured in earlier sessions \(unverified\): .*integer cents\.$')
         self.assertEqual(text.count(CENTS), 1)
 
+    def test_a_rule_that_was_only_said_stays_in_a_short_brief(self):
+        core.remember(self.root, 'Orders live in Postgres', 'T-1'); money, importer = 'Do not use Decimal for money.', 'Do not touch the legacy importer.'
+        self.session(money); self.assertIn(money, self.brief()); self.session(importer); text = self.brief()
+        self.assertRegex(text, r'(?m)^Captured in earlier sessions \(unverified\): Do not use Decimal for money\.$'); self.assertIn(importer, text)
+        self.assertEqual(text.count(money), 1)
+
+    def test_a_rule_that_is_said_twice_stands_there_once(self):
+        for _ in range(2): self.session('Never send the mails from this script.')
+        self.assertEqual(self.brief().count('Never send the mails'), 1)
+
+    def test_a_rule_that_was_saved_by_hand_and_a_question_do_not_come_back(self):
+        for said, saved in (('Always sort by town.', 'Always sort by town'), ('Should we never sort by name?', '')):
+            with self.subTest(said):
+                self.tearDown(); self.setUp(); self.session(said)
+                if saved: core.remember(self.root, saved, 'T-1')
+                self.session('Never mail it.'); text = self.brief(); self.assertNotIn('[2]', text)  # the short form, without the list
+                self.assertEqual(text.count(said[:-1]), 1 if saved else 0); self.assertNotIn('Captured in earlier sessions', text)
+
     def test_a_decision_that_is_written_as_ws_writes_it_is_kept(self):
         for said, name in (('Decision: the queue is called {}.', 'billing'), ('decision : the queue is called {}.', 'ledger'), ('Please add the totals line.\nDecision: the queue is called {}.', 'invoices')):
             with self.subTest(said): self.session(said.format(name)); self.assertIn(f'the queue is called {name}.', self.brief())

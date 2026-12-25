@@ -5212,15 +5212,18 @@ def _captured_clauses(block):
     return _split_capture_override_clauses(clauses), _without_said_results(step) if separator else None
 
 
-def _spoken_decisions(blocks, explicit, replaced=()):
-    """For each captured session, oldest first, the decisions that no later session said again and nobody saved by hand. `replaced`
-    holds (day, text) of decisions that were replaced: one that was said on that day or before does not come back."""
+_STANDING_RE = re.compile(r"\b(?:never|always|avoid|do not|don['’]t)\b", re.I)  # holds after the session too; "read the readme first" does not
+
+
+def _spoken_decisions(blocks, explicit, replaced=(), rules=False):
+    """For each captured session, oldest first, the decisions (with `rules` also "never ...", "do not ...") that no later session said again and nobody
+    saved by hand. `replaced` holds (day, text) of decisions that were replaced: one said on that day or before does not come back."""
     seen, saved, found = set(), ' '.join(explicit.casefold().split()), []
     for day, block in reversed(blocks):
         kept = []
         for clause in reversed(_captured_clauses(block)[0]):
             key = _spoken_key(clause)
-            if not key or not _is_captured_decision_clause(clause) or key in seen or key in saved: continue
+            if not key or not (_is_captured_decision_clause(clause) or rules and _STANDING_RE.search(clause) and not clause.rstrip().endswith('?')) or key in seen or key in saved: continue
             if _was_replaced(day, clause, replaced): continue
             seen.add(key); kept.insert(0, clause)
         found.insert(0, kept)
@@ -5437,9 +5440,9 @@ def _brief_once(root, task_id=None, hint=False, state=None):
         fields.append((CAPTURE_CONSTRAINT_PREFIX, brief_constraints, 95))
         truncated |= len(' '.join(history).split()) > 95
         spoken = _spoken_decisions([(head[:10], block) for head, block in sessions], explicit, replaced)
-        earlier_items = [clause for kept in spoken[:-1] for clause in kept]
+        earlier_items = [clause for kept in _spoken_decisions([(head[:10], block) for head, block in sessions], explicit, replaced, rules=True)[:-1] for clause in kept]
         fields.append((CAPTURE_EARLIER_PREFIX, '; '.join(earlier_items), 95))
-        unverified_count = sum(1 for clause in clauses if _is_captured_decision_clause(clause)) + len(earlier_items)
+        unverified_count = sum(1 for clause in clauses if _is_captured_decision_clause(clause)) + sum(map(len, spoken[:-1]))
         remembered += unverified_count
         if step is not None:
             captured_step = step
