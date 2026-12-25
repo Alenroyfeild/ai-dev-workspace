@@ -59,6 +59,7 @@ def _prune(path, task_id):
         except OSError: pass
 
 
+_MARKS = (core.PRIVATE_TAG_RE, core.PASTED_TAG_RE)  # text waits while either sees an open <private>: the first also takes one that goes on in the next line
 _SEAM_TAIL = 512  # longer than any closing </private ...> tag or private-key END ending
 
 
@@ -69,10 +70,12 @@ def _is_open(text):
         end = text.find(f"-----END {' '.join(begin[1].split())}-----", begin.end())
         if end < 0: return 'key'
         pos = end
-    depth = 0
-    for tag in core.PRIVATE_TAG_RE.finditer(text):
-        depth = depth + 1 if not tag[1] else max(0, depth - 1)
-    return 'private' if depth > 0 else ''
+    for marks in _MARKS:
+        depth = 0
+        for tag in marks.finditer(text):
+            depth = depth + 1 if not tag[1] else max(0, depth - 1)
+        if depth: return 'private'
+    return ''
 
 
 def _stays_open(state, tail, line):
@@ -82,7 +85,7 @@ def _stays_open(state, tail, line):
         seam = tail[-9:] + line
         return 'KEY-----' not in seam and 'BLOCK-----' not in seam
     if state != 'private': return False
-    return '>' not in line or not any(tag[1] and tag.end() > len(tail) for tag in core.PRIVATE_TAG_RE.finditer(tail + line))
+    return '>' not in line or not any(tag[1] and tag.end() > len(tail) for marks in _MARKS for tag in marks.finditer(tail + line))
 
 
 class _Seams:
@@ -155,10 +158,11 @@ class _Seams:
 
 
 class _Redactor:
-    """Redact streamed text with core.redact + strip_private. Those work on a whole text, and every pattern except
+    """Redact streamed text with core.redact + leave_out_private. Those work on a whole text, and every pattern except
     two is confined to one line, so complete lines are redacted one by one. The two multi-line ones (private-key
     blocks, <private> spans) are held back until closed, up to BLOCK_CAP; past that the rest of the output is
-    dropped and replaced by one marker (fail closed)."""
+    dropped and replaced by one marker (fail closed). A <private> that is still open when the output ends hides nothing: a
+    system log of Apple is full of them."""
 
     def __init__(self):
         self.held, self.size = [], 0  # lines of a block still open, joined only when it may have closed
@@ -191,7 +195,7 @@ class _Redactor:
         return text
 
     def _redact(self, text):
-        safe = core.strip_private(text)
+        safe = core.leave_out_private(text, mark=' ')[0]
         earlier, full = self.earlier.frames(safe), self.full.frames(safe)
         if [ending for _, ending in earlier] != [ending for _, ending in full]:  # one view hid a line break: hide it all
             return '[REDACTED]' + (earlier[-1][1] if earlier else '')  # no line end the earlier view did not print

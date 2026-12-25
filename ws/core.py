@@ -522,8 +522,8 @@ def strip_private(text, replacement=' '):
     return ''.join(out)
 
 
-def leave_out_private(text, keep_lines=False):
-    """For text from elsewhere: (`text` with `(private)` for each private part that has its end, a sentence that says so, or '').
+def leave_out_private(text, keep_lines=False, mark='(private)'):
+    """For text from elsewhere: (`text` with `mark` for each private part that has its end, a sentence that says so, or '').
 
     Apple's system logs write a bare <private> for every value they hide, and never an end. So a beginning without an end hides
     nothing here, unlike in the notes: the rest of such a log would be gone. And an end closes the first beginning that is still
@@ -534,7 +534,7 @@ def leave_out_private(text, keep_lines=False):
         if not tag[1]: begun.append(tag.start())
         elif len(parts) < len(begun): parts.append((begun[len(parts)], tag.end()))
     for start, end in parts:
-        if start >= pos: out += [text[pos:start], '(private)']  # else it overlaps the one before: one part
+        if start >= pos: out += [text[pos:start], mark]  # else it overlaps the one before: one part
         if keep_lines: out.append('\n' * text.count('\n', max(start, pos), end))
         pos = end
     said = ['What stood between `<private>` and `</private>` was left out.'] * bool(parts) + ['A `<private>` without its end hides nothing here.'] * (len(begun) > len(parts) and begun[-1] >= pos)
