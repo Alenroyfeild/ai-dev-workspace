@@ -92,7 +92,7 @@ class NewSituationsTests(Base):
         self.assertIn('Invoice IDs remain stable.',before)
         self.ws('checkpoint',tid,'--status','in_progress','--next','Write invoice test.',cwd=repo)
         after=self.ws('resume',tid,cwd=repo)
-        self.assertIn('(count 2)',after);self.assertIn('Next action: Write invoice test.',after)
+        self.assertRegex(after,r'(?m)^Last checkpoint: \d{4}-\d\d-\d\d\S*$');self.assertIn('Next action: Write invoice test.',after)
         self.say(4,'before and after checkpoint',[l for text in (before,after) for l in text.splitlines() if l.startswith('Last checkpoint:')])
 
     def test_05_literal_help_preview_matches_assistant(self):

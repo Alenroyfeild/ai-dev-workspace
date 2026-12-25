@@ -44,7 +44,7 @@ class ResumeCheckpointTests(Base):
         text = self.ws('resume',self.task)
         self.assertIn('Last checkpoint: Not saved yet (branch task opened automatically)',text)
         self.assertIn('Next action: Not saved yet',text)
-        self.assertNotIn('(count 1)',text)
+        self.assertNotIn('(count ',text)
         self.assertEqual(before,self.path.read_bytes())
 
     def test_capture_does_not_become_checkpoint_then_real_save_is_shown(self):
@@ -57,7 +57,7 @@ class ResumeCheckpointTests(Base):
         self.assertEqual(before,self.path.read_bytes())
         self.ws('checkpoint',self.task,'--status','in_progress','--next','Write invoice test.')
         after = self.ws('resume',self.task)
-        self.assertIn('Last checkpoint:',after)
+        self.assertRegex(after,r'(?m)^Last checkpoint: \d{4}-\d\d-\d\d\S*$')
         self.assertNotIn('branch task opened automatically',after)
-        self.assertIn('(count 2)',after)
+        self.assertNotIn('(count ',after)
         self.assertIn('Next action: Write invoice test.',after)

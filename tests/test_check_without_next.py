@@ -84,12 +84,27 @@ class CheckWithoutNextTests(Base):
         self.assertEqual(now['Evidence'].count('- Check passed'), 1)
 
     def test_a_given_or_saved_next_step_works_as_before(self):
-        self.assertIn('Check passed; task status saved as review.', self.check('pass', '--next', 'Ask for review.').stderr)
+        result = self.check('pass', '--next', 'Ask for review.')
+        self.assertIn('Check passed; task status saved as review. Review the work; if it is finished: ws checkpoint N-1 --status done\n', result.stderr)
         after, now = self.record(); self.assertEqual((now['Next action'], after['status'], after['checkpoint_count']), ('Ask for review.', 'review', '1'))
         failed = self.check('raise SystemExit(1)').stderr
         self.assertIn('checkpoint saved with status in_progress', failed)
         self.assertNotIn('Check passed; task status saved as review.', failed)
         self.assertEqual(self.record()[1]['Next action'], 'Ask for review.')
+
+    def test_review_message_names_the_task_when_two_share_the_branch(self):
+        core.task_new(self.root, 'N-2', 'Other work', repo='repo', branch='main')
+        core.claim(self.root, 'N-2', 'synthetic')
+        core.checkpoint(self.root, 'N-2', 'in_progress', 'Keep other task open.')
+        before = core.task_read(self.root, 'N-2')['sha']
+        result = self.check('pass', '--next', 'Look at the work.')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        command = 'ws checkpoint N-1 --status done'
+        self.assertIn(command + '\n', result.stderr)
+        finished = self.ws(*command.split()[1:])
+        self.assertEqual(finished.returncode, 0, finished.stderr)
+        self.assertEqual(core.task_read(self.root, 'N-1', ['Next action'])['meta']['status'], 'done')
+        self.assertEqual(core.task_read(self.root, 'N-2')['sha'], before)
 
     def test_an_empty_next_is_refused_before_the_run(self):
         ran = self.root / 'ran.txt'

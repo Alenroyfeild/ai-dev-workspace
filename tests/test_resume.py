@@ -29,6 +29,12 @@ class ResumeTests(Base):
         return server.handle(self.root, {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
                                          'params': {'name': 'brief', 'arguments': arguments}})
 
+    def test_checkpoint_timestamp_without_unexplained_count(self):
+        result = run_ws('--workspace-root', self.root, 'resume', 'T-1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Last checkpoint:', result.stdout)
+        self.assertNotIn('(count ', result.stdout)
+
     def test_one_result_contains_task_checkpoint_lessons_notices_and_commands(self):
         result = run_ws('--workspace-root', self.root, 'resume', 'T-1')
         self.assertEqual(result.returncode, 0, result.stderr)

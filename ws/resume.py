@@ -244,10 +244,9 @@ def build(root, task_id=None, *, notices=None, mcp=False, state=None):
     saved_action = _saved_action(action, meta)
     age = '' if record.get('conflicted') else branch_start.ABOUT[branch_start.verdict(root, task['id'], meta)] or core.saved_age(meta, original_action, core.section(safe, 'Handoff'))
     checkpoint = _clean(meta.get('checkpoint_at', ''), 70) or 'Not recorded'
-    count = _clean(meta.get('checkpoint_count', '0'), 12)
     opened_automatically = original_action.strip() == core.BRANCH_NEXT and meta.get('checkpoint_count') == '1'
     checkpoint_line = ('Last checkpoint: Not saved yet (branch task opened automatically)' if opened_automatically
-                       else f'Last checkpoint: {checkpoint} (count {count})')
+                       else f'Last checkpoint: {checkpoint}')
     handoff = core.current_handoff(core.section(safe, 'Handoff'))
     evidence = core.section(safe, 'Evidence')
     lessons = _visible_lessons(root, safe_task)
