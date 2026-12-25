@@ -631,10 +631,10 @@ def _main(argv=None):
                      'a changed token refuses the release. A token left locally before the task write grants no claim.')
     s.add_argument('--worker', help='label for this session (default: $USER)')
     s = t.add_parser('find', help='find tasks by ID, branch or title'); s.add_argument('ref', help='ID, branch or title text')
-    s = t.add_parser('fix-status', help='rename imported status spellings (complete, in-progress, queued...) to standard ones; preview unless --yes'); s.add_argument('--yes', action='store_true')
+    s = t.add_parser('fix-status', help='map imported statuses (complete, in-progress, queued...) to standard ones; preview unless --yes'); s.add_argument('--yes', action='store_true')
     s = t.add_parser('split-log', help='move old material out of a long task record into Tasks/logs/<ID>.log.md; --dry-run previews')
     s.add_argument('id'); s.add_argument('--dry-run', action='store_true'); s.add_argument('--worker'); s.add_argument('--token')
-    s = t.add_parser('criteria', help='acceptance criteria as a fixed checklist: add items, then mark them pass/fail with evidence')
+    s = t.add_parser('criteria', help='fixed acceptance checklist: add criteria, mark pass/fail with evidence')
     s.add_argument('id'); s.add_argument('step', nargs='?', default='list', choices=('list', 'add', 'pass', 'fail'))
     s.add_argument('value', nargs='?', default='', help='criterion text (add) or number (pass/fail)'); s.add_argument('--evidence', default='')
     s = t.add_parser('sha', help='print the task record\'s current sha (pass it as --expected-sha)'); s.add_argument('id')
@@ -651,19 +651,17 @@ def _main(argv=None):
     s.add_argument('--worker', help='default: the worker that claimed it here'); s.add_argument('--token', help='default: the token saved by ws claim')
     valid_notes = ', '.join(core.NOTE_SECTIONS)
     check = sub.add_parser('check', help='run a check and save its result',
-                           description='Run a command, stream at most 64 KiB of output, then save its result. '
-                                       'With a next action, saved or given with --next, that is a checkpoint; without one only the result is saved. '
-                                       'Without a command, use the plain checkpoint options.')
+                           description='Run a command, stream up to 64 KiB of output, then save its result. A saved next action or one given with --next makes a checkpoint; without one, save only the result. No command? Use checkpoint options.')
     check.add_argument('--task', dest='id', help='task ID (default: your only claimed task)')
-    check.add_argument('--next', default=None, help='exact next action; defaults to the saved one, and without one only the result is saved')
+    check.add_argument('--next', default=None, help='exact next action (default: saved action); with none, save only the result')
     check.add_argument('--status', choices=core.STATUSES, help='required when no command is supplied')
     check.add_argument('--expected-sha'); check.add_argument('--worker'); check.add_argument('--token')
-    check.add_argument('--tail', type=int, default=None, metavar='N', help='print only the last N lines; the full output goes to Tasks/logs/<ID>.check-<stamp>.txt')
+    check.add_argument('--tail', type=int, default=None, metavar='N', help='last N lines only; full output in Tasks/logs/<ID>.check-<stamp>.txt')
     check.add_argument('--note', action='append', default=[], metavar='SECTION=TEXT')
     check.add_argument('command', nargs=argparse.REMAINDER, help='command after --')
 
     s = sub.add_parser('checkpoint', help='save task status and next action',
-                       description='Save task status, next action, and optional notes. Status aliases such as complete/completed and wip/in-progress are accepted; saved statuses are canonical.', formatter_class=argparse.RawDescriptionHelpFormatter,
+                       description='Save status, next action and optional notes. Aliases like complete/completed and wip/in-progress map to canonical statuses.', formatter_class=argparse.RawDescriptionHelpFormatter,
                        epilog='Examples:\n  ws checkpoint --status in_progress --next "Write the migration"\n'
                               '  ws checkpoint fix-login --status done --note "Do not redo=Session cookies break mobile"\n\n'
                               'Valid note sections: ' + valid_notes)
@@ -674,7 +672,7 @@ def _main(argv=None):
 
     s = sub.add_parser('remember', help='save one decision in the current task for the next session')
     s.add_argument('text', help='the decision, e.g. "use Postgres, not SQLite"'); s.add_argument('--task', metavar='ID', help='task to save into (default: your only claimed task)')
-    s.add_argument('--replaces', metavar='N|TEXT', help='earlier decision this replaces: its number in the brief, or text matching exactly one')
+    s.add_argument('--replaces', metavar='N|TEXT', help='earlier decision: its brief number or text matching exactly one')
     s.add_argument('--team', action='store_true', help='also preview sharing it with the linked team'); s.add_argument('--yes', action='store_true', help='apply the team preview without asking'); s.add_argument('--author', help='name for the team copy')
     s = sub.add_parser('pr-notes', help="print the task's decisions and checks as a PR-description block")
     s.add_argument('id', nargs='?', help='task (default: your only claimed task or the current branch task)')
@@ -1374,7 +1372,7 @@ def _main(argv=None):
                 if a.section or a.start_here: raise core.WsError('--item cannot be combined with --section or --start-here.')
                 sys.stdout.buffer.write(core.printable(core.task_item(root, a.id, a.item)).encode('utf-8'))
             elif getattr(a, 'start_here', False):
-                if a.section: raise core.WsError('--start-here prints the whole page; drop --section, or use --section without --start-here.')
+                if a.section: raise core.WsError('--start-here prints the whole page; use it or --section, not both.')
                 out(core.start_here(root, a.id).rstrip('\n'))
             else:
                 for name in a.section or ():
@@ -1404,7 +1402,7 @@ def _main(argv=None):
                 from . import check as check_command
                 if a.tail is not None and a.tail < 0: raise core.WsError('--tail needs a number of lines, 0 or more.')
                 return check_command.run(root, a.id, command, a.next, a.expected_sha, a.worker, a.token, notes, a.tail)
-            if a.status is None: raise core.WsError('Without a command, pass `--status`. To run a test: `ws check --next "<exact next action>" -- <command>`.')
+            if a.status is None: raise core.WsError('No command? Pass `--status`. To run a test: `ws check --next "<exact next action>" -- <command>`.')
             result = core.checkpoint(root, a.id, a.status, a.next or '', a.expected_sha, a.worker, a.token, notes); out(result)
             say_left_out(result['task'], a.next, *notes.values())
         elif a.cmd == 'checkpoint':
