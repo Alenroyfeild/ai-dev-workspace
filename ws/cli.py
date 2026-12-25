@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -834,7 +835,7 @@ def _main(argv=None):
                 following += ' (' + result['branch'] + '); work normally and save a checkpoint before stopping.'
                 if result['task'] and core.save_needs_claim(result['root'], result['repo'], result['branch'], result['task']): following = f"task {result['task']} ({result['branch']}); run `ws claim {result['task']}` before you save."
                 if result.get('several'): following = f"several open tasks ({result['branch']}); `ws task list` shows them. Name one by its ID when you save."
-                if result.get('finished'): following = f"all tasks saved for branch {result['branch']} are done; `ws task list` shows them. For new work: `ws task new <id> \"<title>\"`, then `ws claim <id>`."
+                if result.get('finished'): following = f"all tasks saved for branch {result['branch']} are done; `ws task list` shows them. For new work: `ws task new <id> \"<title>\" --branch {shlex.quote(result['branch'])}`, then `ws claim <id>`."
                 if failed:  # name what failed first, and offer only the assistants that are wired
                     names = {'claude': 'Claude', 'codex': 'Codex', 'cursor': 'Cursor', 'vscode': 'VS Code', 'gemini': 'Gemini', 'antigravity': 'Antigravity'}
                     broken = ', '.join(f'{names.get(c, c)} ({name})' for c, name in failed.items())

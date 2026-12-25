@@ -73,7 +73,8 @@ class RepoDotTests(unittest.TestCase):
         self.ok(place, 'checkpoint', '--status', 'in_progress', '--next', 'Go on'); self.assertEqual(core.task_read(self.notes, 'pay', ['Next action'])['sections']['Next action'].strip(), 'Go on')
         self.ok(place, 'checkpoint', 'pay', '--status', 'done', '--note', 'Evidence=read it again'); said = self.start(place)
         self.assertIn('Next: all tasks saved for branch pay are done;', said); self.assertNotIn('several', said); self.assertNotIn('no saved task', said)
-        self.ok(place, 'task', 'new', 'PAY-2', 'The next one'); self.ok(place, 'claim', 'PAY-2'); self.ok(place, 'checkpoint', '--status', 'in_progress', '--next', 'Begin'); self.assertIn('Begin', self.ok(place, 'brief'))  # as that line says
+        self.assertIn('`ws task new <id> "<title>" --branch pay`, then `ws claim <id>`', said); self.ok(place, 'task', 'new', 'PAY-2', 'The next one', '--branch', 'pay'); self.ok(place, 'claim', 'PAY-2'); self.ok(place, 'checkpoint', '--status', 'in_progress', '--next', 'Begin'); self.assertIn('Begin', self.ok(place, 'brief'))  # as that line says
+        self.assertIn('Next: task PAY-2 (pay); work normally', self.start(place))
 
     def test_beside_a_finished_task_the_brief_promises_no_save_that_is_refused(self):
         self.folders(); place = self.repository('chat'); self.start(place, '--workspace', str(self.notes)); test_same_place.git(place, 'switch', '-q', '-c', 'pay')
