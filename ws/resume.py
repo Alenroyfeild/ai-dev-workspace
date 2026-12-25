@@ -257,7 +257,8 @@ def build(root, task_id=None, *, notices=None, mcp=False, state=None):
             shown = _latest(own, room); rest = room - len(shown) - 2
             if rest > 60: shown += '; ' + _latest(said, rest)
         return f'Handoff: {"[includes unverified capture] " if "<!-- ws:captured:" in handoff else ""}{shown or "None"}{_left_out(handoff, shown, where)}'
-    next_line = lambda room: f'Next action: {_clean(action, room) if saved_action else "Not saved yet"}'
+    unsaved = 'Saved text hidden by private markers.' if not action and _saved_action(original_action, meta) else 'Not saved yet'
+    next_line = lambda room: f'Next action: {_clean(action, room) if saved_action else unsaved}'
     blockers_line = lambda room: f'Blockers: {_clean(core.section(safe, "Blockers"), room) or "None"}'
     def evidence_line(room):
         """The newest entries, and where the others are. The fingerprint of the tested files tells a reader nothing."""

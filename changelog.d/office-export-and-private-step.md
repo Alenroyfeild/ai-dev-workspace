@@ -1,0 +1,1 @@
+Fixed: `ws export --handoff` no longer prints a decision that you replaced since. `ws resume` and the assistant tool `brief` say "Saved text hidden by private markers." when the whole next step is private; before, they said "Not saved yet".

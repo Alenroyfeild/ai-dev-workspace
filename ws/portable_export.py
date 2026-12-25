@@ -132,7 +132,7 @@ def _render(root, task_id, goal=None):
     rejected = '\n\n'.join(filter(None, (section('Do not redo'), core.rejected_only(section('Failures')))))
     add('Do not redo', core._shown_dead_ends(rejected) or 'None recorded.', quoted=True)
     add('Last evidence', section('Evidence'), quoted=True)
-    handoff = _handoff_parts(section('Handoff'))
+    handoff = _handoff_parts(core.current_handoff(section('Handoff')))
     imported = handoff['Imported context (unverified)']
     handoff['Imported context (unverified)'] = '\n\n'.join(filter(None, (imported, section('Imported memory'))))
     for label, value in handoff.items():
