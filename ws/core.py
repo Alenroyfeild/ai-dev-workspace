@@ -2880,7 +2880,7 @@ def _handoff_note(saved, note):
     blocks = {block[0]: '<private>\n' * within(block.start()) + block[0] + '\n</private>' * within(block.end()) for block in _BLOCK_RE.finditer(saved)}  # with the ends of a private part around it
     for block, whole in blocks.items():  # sent back as it stands in the file, or as it was read; the private part leaves an empty line then
         read = next((read for each in (block, without_marked(strip_private(whole))) if (read := plain_text(each, keep_capture=True).strip()) and read in note), '')
-        if read: note = re.sub(re.escape(read) + r'(?:\n[ \t]+(?=\n))*' * (whole != block), lambda _: whole, note)
+        if read: note = re.sub(re.escape(read) + r'(?:\n[ \t]+(?=\n))*' * (whole != block), lambda _, whole=whole: whole, note)
     for line in filter(str.strip, _pieces(_BLOCK_RE.sub(gap, saved).replace('\r\n', '\n'))):
         if any(_ITEM_RE.match(l) or l.startswith('Replaced ') for l in (*_open_text(line).split('\n'), strip_private(line).strip())): entries.append([line])
         elif not below(line): entries += [[]] * bool(strip_private(line).strip())  # a note: the new one takes its place. A private line between a decision and its reason is none
@@ -4266,6 +4266,9 @@ def _rename_candidate(root, repo, current, again=False):
     return old, found[0][0]['id']
 
 
+RENAMED_RE = re.compile(r'(?m)^Branch renamed \S+ to \S+ \(\d{4}-\d\d-\d\d\)\.$')  # ws wrote it: no note of the user
+
+
 def _follow_rename(root, task, old, current):
     """Point the task at the renamed branch and log it in the Handoff, under the workspace lock."""
     with lock(root):
@@ -5573,13 +5576,16 @@ def _spoken_decisions(blocks, explicit, replaced=(), rules=False):
     return found
 
 
-def _summary_line(task_id, count, next_action, saved_context=False, unverified_count=0, age='', context_words=''):
+NOT_CHAT = ('From branch ', 'Standing rule: ', 'Done when: ', 'Lesson: ', 'Lessons: ', 'Repeated lesson: ', 'Team ')  # lines of a brief that somebody saved
+
+
+def _summary_line(task_id, count, next_action, saved_context=False, unverified_count=0, age='', context_words='', criteria=False):
     _BRIEF_GIT.task = task_id  # both task paths of the brief end here; kept for the hand-over record
     lead, noun = 'Remembered: ', f"{count} decision{'s' * (count != 1)}" if count else ''
     if unverified_count and noun: noun += f' ({unverified_count} unverified)'
     next_text = ' '.join(redact(next_action).split())
     if not noun and not next_text:
-        return f'Remembered: {context_words or "saved context"} · next not saved' + (f' · {age}' if age else '') if saved_context else f'No saved memory yet for {task_id} · next: ws remember "<decision>" or /handoff'
+        return f'Remembered: {context_words or "saved context"} · next not saved' + (f' · {age}' if age else '') if saved_context else f'{"No decision or next step saved yet" if criteria else "No saved memory yet"} for {task_id} · next: ws remember "<decision>" or /handoff'
     if age: noun = ' · '.join(filter(None, (noun, age)))
     if not next_text: return lead + noun
     sep = ' · ' if noun else ''
@@ -5674,6 +5680,8 @@ def _branch_hint(root):
         record = task_read(root, task, ['Next action'])
         if record.get('conflicted'): return conflict_hint(root, task)
         if record['meta'].get('status') == 'done': return _done_branch_task_text(root, task, name)
+        if record['meta'].get('claimed_by') and not _local_claim_matches(root, task, record['meta']):
+            return f'Branch {name} has task {task}, claimed by {shown(record["meta"]["claimed_by"])}: `ws claim {task}` says how to take it over.'
         if not capture or save_needs_claim(root, here, name, task): return f'Branch {name} has task {task}: run ws claim {task}.'
         return f'Branch {name} has task {task}: the next ws remember or ws checkpoint claims it, or run ws claim {task}.'
     if not capture:
@@ -5706,7 +5714,7 @@ def _brief_once(root, task_id=None, hint=False, state=None):
     if open_tasks and sole_local_claim(root) not in {t['id'] for t in open_tasks}:
         open_hint = _open_task_claims(open_tasks)
         if task and task['branch'] and _holding_work(root, [task]):  # the list stands in for its brief: say where that is
-            open_hint = f'Task {task["id"]} of this branch has saved notes too: `ws resume {task["id"]}`. ' + open_hint
+            open_hint = f'Task {task["id"]} belongs to this branch too: `ws resume {task["id"]}`. ' + open_hint
         task = None
     if task_id: task = next((t for t in task_list(root) if t['id'] == task_id), None)
     def others_line(task_id=''):
@@ -5772,7 +5780,7 @@ def _brief_once(root, task_id=None, hint=False, state=None):
     native_lines = [l.removeprefix('- ') for block in re.findall(native_pattern, handoff, re.S) for l in block.splitlines() if l.strip()]
     explicit = _drop_captured(re.sub(native_pattern, '', re.sub(capture_pattern, '', handoff, flags=re.S), flags=re.S)).strip()
     placeholder = section((KIT / 'template/vault/Templates/Task.md').read_text(encoding='utf-8'), 'Handoff')
-    explicit = explicit if explicit != placeholder else ''
+    explicit = explicit if explicit != placeholder and RENAMED_RE.sub('', explicit).strip() else ''
     replaced = _replaced_decisions(explicit)
     explicit = drop_replaced(explicit).strip()
     decisions = [clause for clause in _constraint_clauses(explicit) if _is_decision_clause(clause)]
@@ -5859,9 +5867,10 @@ def _brief_once(root, task_id=None, hint=False, state=None):
         status_at = next(i for i, field in enumerate(fields) if field[0] == 'Status:')
         fields.insert(status_at + 1, ('Claim:', display_claim(claim), 12))
     fields += [('', line, 18) for line in others_line(task['id'])]
-    from . import knowledge
+    from . import knowledge, resume
     blockers = sections['Blockers'].strip()
-    saved_context = bool(explicit or captured or hidden_next or (blockers and blockers != template_blockers))
+    hidden_text = any(resume._private_only(raw, safe, name) for name in ('Blockers', 'Handoff'))
+    saved_context = bool(explicit or captured or hidden_next or hidden_text or (blockers and blockers != template_blockers))
     if not saved_context and not saved_next:
         fields += knowledge.onboarding_fields(root)
     else:
@@ -5871,7 +5880,6 @@ def _brief_once(root, task_id=None, hint=False, state=None):
     lessons = relevant_lessons(root, task)
     fields += [('Lesson:', line, 25) for line in lessons[:3]]
     if len(lessons) > 3: fields.append(('Lessons:', f'{len(lessons) - 3} more (ws lesson search)', 8))
-    from . import resume
     # The hook appends the checkpoint commands, which repeat the next action: keep brief plus commands under the total.
     commands = ' '.join(resume.command_lines(resume.checkpoint_commands(task['id'], next_action if saved_next else '', unsaved=task['status'] in resume.OFFER_NEXT and not saved_next and not hidden_next, once=True, status=task['status'])))
     most = BRIEF_TOTAL_WORDS - len(commands.split())
@@ -6048,12 +6056,12 @@ def _brief_once(root, task_id=None, hint=False, state=None):
     saved_parts = ', '.join(part for part, exists in (('handoff', explicit), ('blockers', blockers and blockers != template_blockers),
                             ('rejected approach', captured and (sections['Do not redo'].strip() or sections['Failures'].strip())),
                             ('evidence', captured and sections['Evidence'].strip())) if exists)
-    context_words = ', '.join(filter(None, (f'saved {saved_parts}' if saved_parts else '', 'unverified chat' if captured else '')))
+    context_words = ', '.join(filter(None, (f'saved {saved_parts}' if saved_parts else '', 'unverified chat' if captured else ''))) or ('text hidden by private markers' if hidden_text else '')
     # If several sources plus the age need more room, keep the provenance and
     # the missing-next fact rather than overloading the startup notification.
     if len(f'Remembered: {context_words} · next not saved{f" · {age}" if age else ""}'.split()) > 15:
         context_words = ', '.join(filter(None, ('saved notes' if saved_parts else '', 'unverified chat' if captured else '')))
-    summary = _summary_line(task['id'], remembered, shown_next if saved_next or hidden_next else '', saved_context, unverified_count, age, context_words)
+    summary = _summary_line(task['id'], remembered, shown_next if saved_next or hidden_next else '', saved_context, unverified_count, age, context_words, bool(_criteria(raw)))
     if found := earlier_branch.for_task(root, task['id'], raw, meta):
         longer = earlier_branch.add(text, found, most - 1, answers.LIMIT)
         if shown := longer.count('\nFrom branch ') - text.count('\nFrom branch '):
@@ -6064,7 +6072,7 @@ def _brief_once(root, task_id=None, hint=False, state=None):
     if captured:
         chat_only = not (explicit or saved_next or hidden_next or (blockers and blockers != template_blockers)
                          or any(sections[name].strip() for name in ('Evidence', 'Do not redo', 'Failures', 'Imported memory'))
-                         or native_lines or any(line.startswith(('From branch ', 'Standing rule: ')) for line in text.splitlines()))
+                         or native_lines or any(line.startswith(NOT_CHAT) for line in text.splitlines()))
         line = 'Chat context only (unverified)'
         if chat_only and len(f'{text} {line}'.split()) <= most - 1 and len(text) + len(line) + 1 < answers.LIMIT:
             text += '\n' + line

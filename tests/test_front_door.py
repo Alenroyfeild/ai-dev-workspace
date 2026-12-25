@@ -8,10 +8,10 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class FrontDoorTests(unittest.TestCase):
-    def test_walkthrough_precedes_more_link_within_80_lines(self):
+    def test_walkthrough_precedes_the_next_pages_within_80_lines(self):
         lines = (ROOT / 'README.md').read_text(encoding='utf-8').splitlines()
-        more = next((i for i, line in enumerate(lines) if line.startswith('More:')), None)
-        self.assertIsNotNone(more, 'add the More: link after the walkthrough')
+        more = next((i for i, line in enumerate(lines) if line.startswith('**Three starting points:**')), None)
+        self.assertIsNotNone(more, 'add the links to the next pages after the walkthrough')
         self.assertLessEqual(more + 1, 80)
         first = '\n'.join(lines[:more])
         for command in ('uvx --from ai-dev-workspace ws demo', 'pipx run --spec ai-dev-workspace ws demo',

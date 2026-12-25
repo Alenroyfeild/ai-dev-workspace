@@ -175,6 +175,8 @@ def empty_branch(root, task, *, include_start=False):
                and action in ('', core.section(template, 'Next action')))
     if not (auto or starter): return False
     sections = {line[3:].strip() for line in (text + '\n' + template).splitlines() if line.startswith('## ')} - {'Next action'}
+    if core.RENAMED_RE.sub('', core.section(text, 'Handoff')).strip() == core.section(template, 'Handoff').strip():
+        text = core.set_section(text, 'Handoff', core.section(template, 'Handoff'))  # only what ws wrote itself when the branch was renamed
     unused = lambda name: core.section(template, name) if name != 'Blockers' else ''  # `ws task new` leaves the template's "None yet." out
     return all(core.section(text, name) in (core.section(template, name), unused(name)) for name in sections)
 
