@@ -82,24 +82,25 @@ OFFER_NEXT = ('ready', 'in_progress')  # a done, review or blocked task is not a
 LONG_STEP = 12  # words; in the brief the command of a longer next step does not say it a second time
 
 
-def checkpoint_commands(task_id, action, unsaved=False, once=False):
+def checkpoint_commands(task_id, action, unsaved=False, once=False, *, status="in_progress"):
     """Render executable commands only when the complete action fits safely.
-    unsaved=True: nothing is saved yet, so offer the in_progress form with the same placeholder `ws claim` shows."""
+    unsaved=True: nothing is saved yet, so offer the in_progress form with the same placeholder `ws claim` shows. Preserve blocked when the saved step is being kept."""
     ident = shlex.quote(task_id)
     done = f'ws checkpoint {ident} --status done'
-    if unsaved and not action: return [f'ws checkpoint {ident} --status in_progress --next "<exact next step>"', done]
+    save_status = 'blocked' if status == 'blocked' else 'in_progress'
+    if unsaved and not action: return [f'ws checkpoint {ident} --status {save_status} --next "<exact next step>"', done]
     if not isinstance(action, str) or not action.strip() or len(action) > 400 or core.LINE_BREAK_RE.search(action) or any(ord(c) < 32 or ord(c) == 127 for c in action):
         return [done]
     if core.strip_private(action) != action or core.redact(action) != action:
         return [done]
-    if once and len(action.split()) > LONG_STEP: return [f'ws checkpoint {ident} --status in_progress --next "<exact next step>"', done]
+    if once and len(action.split()) > LONG_STEP: return [f'ws checkpoint {ident} --status {save_status} --next "<exact next step>"', done]
     if core.WINDOWS:
         # Avoid shell expansion in cmd/PowerShell; ambiguous actions remain read-only.
         if re.search(r'[\"\'`$%&|<>^!]', action): return [done]
         rendered = subprocess.list2cmdline([action])
     else:
         rendered = shlex.quote(action)
-    return [f'ws checkpoint {ident} --status in_progress --next {rendered}', done]
+    return [f'ws checkpoint {ident} --status {save_status} --next {rendered}', done]
 
 
 def command_lines(commands):
@@ -290,7 +291,7 @@ def build(root, task_id=None, *, notices=None, mcp=False, state=None):
              f'Notices: {notice_text}{refresh}']
     eligible = not record.get('conflicted') and (not meta.get('claimed_by') or core._local_claim_matches(root, task['id'], meta))
     commands = checkpoint_commands(task['id'], original_action if saved_action and action == original_action else '',
-                                   unsaved=meta.get('status') in OFFER_NEXT and not _saved_action(original_action, meta)) if eligible else []
+                                   unsaved=meta.get('status') in OFFER_NEXT and not _saved_action(original_action, meta), status=status) if eligible else []
     if mcp and not core.WINDOWS: commands = [_mcp_command(command) for command in commands]
     elif mcp: commands = [_mcp_command(command) if '--next' not in command or '<exact next step>' in command else 'checkpoint tool with the saved next action' for command in commands]
     lines += command_lines(commands)
@@ -298,7 +299,8 @@ def build(root, task_id=None, *, notices=None, mcp=False, state=None):
         lines.append('Checkpoint: unavailable until the task conflict or claim is resolved.')
     elif meta.get('status') == 'done': pass  # a done task needs no in_progress command; the done line stands alone
     elif not saved_action and (len(commands) < 2 or meta.get('status') in OFFER_NEXT and not _saved_action(original_action, meta)):
-        lines.append('Checkpoint: no next action saved yet; checkpoint status in_progress with the real next step before stopping.')
+        save_status = 'blocked' if status == 'blocked' else 'in_progress'
+        lines.append(f'Checkpoint: no next action saved yet; checkpoint status {save_status} with the real next step before stopping.')
     elif len(commands) < 2:
         lines.append('Checkpoint: exact command unavailable; review the saved next action first.')
     output = '\n'.join(lines)
@@ -391,7 +393,7 @@ def brief_with_commands(root, text):
     if meta.get('claimed_by') and not core._local_claim_matches(root, task_id, meta): return text
     action, original = core.section(safe, 'Next action'), core.section(raw, 'Next action')
     commands = checkpoint_commands(task_id, original if _saved_action(action, meta) and action == original else '',
-                                   unsaved=meta.get('status') in OFFER_NEXT and not _saved_action(original, meta), once=True)
+                                   unsaved=meta.get('status') in OFFER_NEXT and not _saved_action(original, meta), once=True, status=meta.get('status','unknown'))
     suffix = command_lines(commands)
     lines = text.splitlines()
     def words(): return len(('\n'.join(lines + suffix)).split())

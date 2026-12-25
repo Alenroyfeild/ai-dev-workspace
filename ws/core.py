@@ -5681,7 +5681,7 @@ def _brief_once(root, task_id=None, hint=False, state=None):
     if len(lessons) > 3: fields.append(('Lessons:', f'{len(lessons) - 3} more (ws lesson search)', 8))
     from . import resume
     # The hook appends the checkpoint commands, which repeat the next action: keep brief plus commands under the total.
-    commands = ' '.join(resume.command_lines(resume.checkpoint_commands(task['id'], next_action if saved_next else '', unsaved=task['status'] in resume.OFFER_NEXT and not saved_next and not hidden_next, once=True)))
+    commands = ' '.join(resume.command_lines(resume.checkpoint_commands(task['id'], next_action if saved_next else '', unsaved=task['status'] in resume.OFFER_NEXT and not saved_next and not hidden_next, once=True, status=task['status'])))
     most = BRIEF_TOTAL_WORDS - len(commands.split())
     # One limit for everything: the start text with its commands stays under BRIEF_TOTAL_WORDS. The count of open points always has its room,
     # also when there is none: so a point never costs another line a word (_place_done_when).
