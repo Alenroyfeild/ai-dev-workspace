@@ -52,7 +52,7 @@ class CliErrorTests(Base):
     def test_no_claimed_task_errors_say_how_to_get_an_id(self):
         code, err = self.ws('remember', 'use Postgres')
         self.assertEqual(code, 2)
-        for text in ('ws task list', 'ws claim <id>', 'create a task only if needed'): self.assertIn(text, err)
+        for text in ('ws task list', 'ws claim <id>', 'create only if needed'): self.assertIn(text, err)
         self.assertIn('ws task new <id> "<title>"', core.brief(self.root))
 
     def test_checkpoint_defaults_the_id_to_the_only_claimed_task(self):

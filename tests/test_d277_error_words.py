@@ -44,8 +44,8 @@ class ErrorWordsTests(Base):
         self.assert_error(('remember', 'Use cents'), 'No task selected for this save.')
 
     def test_bad_status_and_missing_next(self):
-        self.assert_error(('checkpoint', 'T-1', '--status', 'bogus', '--next', 'go'), 'Choose --status backlog, ready, in_progress, review, blocked, or done.')
-        self.assert_error(('checkpoint', 'T-1', '--status', 'in_progress'), 'Save the next action with --next "<exact next step>". You can omit it for --status done.')
+        self.assert_error(('checkpoint', 'T-1', '--status', 'bogus', '--next', 'go'), 'Choose a status (CLI: --status): backlog, ready, in_progress, review, blocked, or done.')
+        self.assert_error(('checkpoint', 'T-1', '--status', 'in_progress'), 'Save the next action: next (CLI: --next "<exact next step>"). You can omit it for status done.')
 
     def test_bad_note(self):
         self.assert_error(('checkpoint', 'T-1', '--status', 'in_progress', '--next', 'go', '--note', 'nosplit'), 'Write a note as --note "Section=Text".')

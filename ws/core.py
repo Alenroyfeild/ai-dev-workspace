@@ -2421,7 +2421,7 @@ def claim_next(root, worker):
 
 
 def no_task(task_id):
-    return WsError(f'Task {task_id} was not found. Check the ID with `ws task list`. If it is a new task, create it with `ws task new {task_id} "<title>"`.')
+    return WsError(f'Task {task_id} was not found. Check the ID with `ws task list`. If it is a new task, create it with `ws task new {task_id} "<title>"`. Tools: `find_task`, then `new_task` if available and needed.')
 
 
 def claimed_by_other(task_id, meta, first=''):
@@ -2513,11 +2513,11 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
     lock, but only the notes change. It is no checkpoint, so status, next action and the checkpoint fields stay as they are."""
     status = status_aliases(root).get(status.strip().lower(), status.strip().lower())
     if status not in STATUSES and not notes_only:
-        raise WsError(f'Choose --status {", ".join(STATUSES[:-1])}, or {STATUSES[-1]}.')
+        raise WsError(f'Choose a status (CLI: --status): {", ".join(STATUSES[:-1])}, or {STATUSES[-1]}.')
     next_action = plain_text(next_action)
     refuse_placeholder_next(next_action)
     if status != 'done' and not next_action.strip() and not notes_only:
-        raise WsError('Save the next action with --next "<exact next step>". You can omit it for --status done.')
+        raise WsError('Save the next action: next (CLI: --next "<exact next step>"). You can omit it for status done.')
     if not task_id and not _saving_claim(root):  # before the lock: it takes the lock itself
         _adopt_branch_task(root, lambda record: refuse_private_notes(next_action, notes, record))
     with lock(root):
@@ -2606,7 +2606,7 @@ def claimed_task_id(root, task_id=None, how='pass --task <id>'):
         if not several and (hint := unread_hint(root, how)): raise WsError(hint)
         if len(several) > 1:
             raise WsError(f'No single claimed task: this branch has {len(several)} claimed tasks ({", ".join(several[:5])}); choose one ({how}).')
-        raise WsError(f'No task selected for this save. Run `ws task list`, then `ws claim <id>`; create a task only if needed. Or {how}.')
+        raise WsError(f'No task selected for this save. Run `ws task list`, then `ws claim <id>`; create only if needed. Or {how}. Tools: `find_task`; pass task (remember) or id (checkpoint).')
     return task_id
 
 
