@@ -1,9 +1,9 @@
 # AI Dev Workspace
-**Lost a decision or your next step after compaction or a new session?** Save it once with `ws`: a new session on that Git branch can start with it, and with what not to retry. If it does not, `ws brief` shows it. Local Markdown, for Claude Code and Codex.
+**Tired of explaining your Git branch again in every new session?** Set `ws` up once in your project and approve its hooks. After that, Claude Code or Codex runs the commands for you: a new session can start with your branch's saved notes, and is told to save your decisions and next step. An assistant can miss something, so for what matters, say "save this with ws". Local Markdown files.
 
 **For you if** you switch between Claude Code and Codex, or come back to unfinished branches. **Not for you if** native resume or a `HANDOFF.md` that you keep up to date already gives you what you need. [Compare options](#compared-with). Saving makes no background model calls.
 
-**Did your tests pass before or after the last edit?** Run them with `ws check -- <your test command>`. If files change later, `ws brief` says so:
+**Did your tests pass before or after the last edit?** Ask your assistant to run them through `ws check`, or type `ws check -- <your test command>`. If files change later, `ws brief` says so:
 
 ```text
 Next action: Write the refund test
@@ -21,29 +21,28 @@ First: run the last check again, the code changed since: ws check -- python3 -m 
 ```bash
 pipx install ai-dev-workspace
 ```
-`command not found: ws`? Run `pipx ensurepath` (uv: `uv tool update-shell`), open a new terminal. Choose Codex below; use `--assistants claude` for Claude Code or `--assistants claude,codex` for both. Review the preview; Enter declines. Hooks read local session transcripts even with `--no-import`; the provider receives the brief ([privacy](#privacy--safety)).
+`command not found: ws`? Run `pipx ensurepath` (uv: `uv tool update-shell`), open a new terminal. Choose Codex below; use `--assistants claude` for Claude Code or `--assistants claude,codex` for both. Review the preview; Enter declines. Preview only: `ws start --dry-run`. Hooks read local session transcripts even with `--no-import`; the provider receives the brief ([privacy](#privacy--safety)).
 ```bash
 cd path/to/your/repository &&
 ws start --assistants codex
 ```
 Use your repo path; generated files stay out of commits. **configured (CLI not found)** means that this assistant is not installed here yet; your notes work without it. If it finds notes that do not seem to belong to this project, it stops and prints both ways on.
 
-**2. Save where you stop.** Only after setup confirms the intended repository, save a decision and next step yourself (an open chat may not carry over):
+**2. Let your assistant save.** Only after setup confirms the intended repository, open a new session in it (an open chat may not carry over). In Codex, first trust the folder, type `/hooks`, review and approve `.codex/hooks.json` entries, then open another new session; until then, Codex gets neither your notes nor the instruction to save. Work as usual. Before you stop, write in the chat: **"Save this decision and my next step with ws, and what did not work. Then tell me what you saved."** Allow `ws` when the assistant asks. Or type it yourself:
 ```bash
 ws remember "<your actual decision>" &&
 ws checkpoint --status in_progress --next "<your actual next step>" && ws brief
 ```
-Run tests: `ws check -- <your test command>`. A test that passes sets the task to `review`: it says that the test ran, not that your work is finished. Update a completed next step explicitly.
+For tests, write "Run my tests through ws check" or type `ws check -- <your test command>`. A test that passes sets the task to `review`: it says that the test ran, not that your work is finished. When a next step is finished, ask your assistant to save the new one.
 
-**3. Verify recovery.** To see it work without an assistant, open a new terminal in the project and run `ws brief`. In Codex, trust the folder, type `/hooks`, review and approve `.codex/hooks.json` entries, then reopen the session. Until approved, the Codex startup hook does not deliver the brief. In either assistant, open a fresh session on the same branch and ask for your decision and next step. Missing? Run `ws brief` ([diagnosis](docs/TUTORIAL.md#4-session-2-what-the-next-assistant-sees)). [Tell us](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) how recovery went (public form; no private names or session text).
-
-[Claude-assisted setup](#let-claude-code-set-it-up); Codex needs no Claude install. Preview only: `ws start --dry-run`.
+**3. Come back another day.** Open a fresh session on the same branch and ask: "What did we decide, and what comes next?" Missing? Write "Run ws brief and tell me" ([diagnosis](docs/TUTORIAL.md#4-session-2-what-the-next-assistant-sees)). To see it work without an assistant, open a new terminal in the project and run `ws brief`. [Tell us](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) how recovery went (public form; no private names or session text).
 
 ![Offline simulation, no live assistant: a decision saved under Claude Code shows up in the brief that Codex starts from (animation)](https://raw.githubusercontent.com/Alenroyfeild/ai-dev-workspace/main/docs/demo.gif)
 
-More: [Tutorial](docs/TUTORIAL.md) · [CLI commands](docs/COMMANDS.md) · [Advanced usage](docs/ADVANCED.md).
+More: [Tutorial](docs/TUTORIAL.md) · [CLI commands](docs/COMMANDS.md) · [Advanced usage](docs/ADVANCED.md). [Claude-assisted setup](#let-claude-code-set-it-up); Codex needs no Claude install.
 
 ## Everyday commands
+Run `ws start` yourself, once in each repository. Your assistant can run `remember`, `checkpoint`, `check` and `brief` for you; type them if you prefer.
 
 | Command | What it does |
 |---|---|
