@@ -17,25 +17,25 @@ First: run the last check again, the code changed since: ws check -- python3 -m 
 ## Quick start
 **Look first.** On macOS/Linux: `uvx --from ai-dev-workspace ws demo` ([uv](https://docs.astral.sh/uv/getting-started/installation/)), or `pipx run --spec ai-dev-workspace ws demo`. No permanent install or assistant; it saves and removes an example, not your tests.
 
-**1. Set up your repository.** Python 3.9+ and Git. Install once: [pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html) (Python 3.11+), `uv tool install ai-dev-workspace` or [Python alone](docs/TUTORIAL.md#1-install-and-make-a-demo-repo):
+**1. Set up your repository.** You need Git and Python 3.9+. Install `ws` in one of three ways: with uv, run `uv tool install ai-dev-workspace`; without either tool, use [Python alone](docs/TUTORIAL.md#1-install-and-make-a-demo-repo); with [pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html) (needs Python 3.11+), run:
 ```bash
 pipx install ai-dev-workspace
 ```
-`command not found: ws`? Run `pipx ensurepath` (uv: `uv tool update-shell`), open a new terminal. Choose Codex below; use `--assistants claude` for Claude Code or `--assistants claude,codex` for both. Review the preview; Enter declines. Preview only: `ws start --dry-run`. Hooks read local session transcripts even with `--no-import`; the provider receives the brief ([privacy](#privacy--safety)).
+`command not found: ws`? Run `pipx ensurepath` (uv: `uv tool update-shell`), open a new terminal. Choose Codex below; use `--assistants claude` for Claude Code or `--assistants claude,codex` for both. Check that the preview names your repository, then type `y` and Enter to accept; Enter alone declines. Preview only: `ws start --dry-run`. **Know before you accept:** the hooks read local session transcripts, even with `--no-import`, and the provider of your assistant receives the brief ([privacy](#privacy--safety)).
 ```bash
 cd path/to/your/repository &&
 ws start --assistants codex
 ```
-Use your repo path; generated files stay out of commits. **configured (CLI not found)** means that this assistant is not installed here yet; your notes work without it. If it finds notes that do not seem to belong to this project, it stops and prints both ways on.
+Use your repo path; generated files stay out of commits. `Set up:` or `Already set up:` means that it worked; if the same line says `manual step pending`, also do the step printed further up. **configured (CLI not found)** means that this assistant is not installed here yet; your notes work without it. Until then, type the `ws` commands yourself. If it finds notes that do not seem to belong to this project, it stops and shows your options.
 
-**2. Let your assistant save.** Only after setup confirms the intended repository, open a new session in it (an open chat may not carry over). In Codex, first trust the folder, type `/hooks`, review and approve `.codex/hooks.json` entries, then open another new session; until then, Codex gets neither your notes nor the instruction to save. Work as usual. Before you stop, write in the chat: **"Save this decision and my next step with ws, and what did not work. Then tell me what you saved."** Allow `ws` when the assistant asks. Or type it yourself:
+**2. Let your assistant save.** Only after setup confirms the intended repository, open a new session in it (an open chat may not carry over). In Claude Code, trust the project when it asks. In Codex, trust the folder, type `/hooks`, review the entries and approve only the ones that start `ws`, then open another new session; until then, Codex gets neither your notes nor the instruction to save. Work as usual. Before you stop, write in the chat: **"Save this decision and my next step with ws, and what did not work. Then tell me what you saved."** If the assistant asks before it runs a `ws` command, look at the command and approve it. Or type it yourself:
 ```bash
 ws remember "<your actual decision>" &&
 ws checkpoint --status in_progress --next "<your actual next step>" && ws brief
 ```
-For tests, write "Run my tests through ws check" or type `ws check -- <your test command>`. A test that passes sets the task to `review`: it says that the test ran, not that your work is finished. When a next step is finished, ask your assistant to save the new one.
+Something did not work? Add `--note "Do not redo=<what failed, and why>"` before `&& ws brief`. For tests, write "Run my tests through ws check" or type `ws check -- <your test command>`. A passing test says only that it ran, not that your work is finished, even when the task then shows `review`. When a next step is finished, ask your assistant to save the new one.
 
-**3. Come back another day.** Open a fresh session on the same branch and ask: "What did we decide, and what comes next?" Missing? Write "Run ws brief and tell me" ([diagnosis](docs/TUTORIAL.md#4-session-2-what-the-next-assistant-sees)). To see it work without an assistant, open a new terminal in the project and run `ws brief`. [Tell us](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) how recovery went (public form; no private names or session text).
+**3. Come back another day.** Open a fresh session on the same branch and ask: "What did we decide, and what comes next?" Missing? Write "Run ws brief and tell me" ([diagnosis](docs/TUTORIAL.md#4-session-2-what-the-next-assistant-sees)). What was never saved is not there: say it again and ask the assistant to save it. To see it work without an assistant, open a new terminal in the project and run `ws brief`. [Tell us](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) how recovery went (public form; no private names or session text).
 
 ![Offline simulation, no live assistant: a decision saved under Claude Code shows up in the brief that Codex starts from (animation)](https://raw.githubusercontent.com/Alenroyfeild/ai-dev-workspace/main/docs/demo.gif)
 
