@@ -8,12 +8,12 @@ def compact(parser, daily):
         choices = next(a.choices for a in parser._actions if isinstance(a, argparse._SubParsersAction))
         actions = next(a._choices_actions for a in parser._actions if isinstance(a, argparse._SubParsersAction))
         descriptions = {a.dest: a.help for a in actions}
-        short = {'start': 'connect a repo to private memory', 'remember': 'save a decision',
-                 'checkpoint': 'save status and next step', 'brief': 'recover saved context',
-                 'check': 'run and record a check', 'demo': 'try it offline in a disposable workspace',
-                 'resume': 'read a fuller handoff', 'status': 'workspace overview',
-                 'task': 'find or read task records', 'claim': 'select a task', 'release': 'give a claimed task back',
-                 'search': 'search saved snippets', 'lesson': 'save or find a reusable lesson',
+        short = {'start': 'connect project to saved task notes', 'remember': 'save a decision',
+                 'checkpoint': 'save status and next step', 'brief': 'read the short saved summary',
+                 'check': 'run a test and save its result', 'demo': 'try offline in a temporary folder',
+                 'resume': 'read fuller notes to continue', 'status': 'summary of saved tasks',
+                 'task': 'find or read task records', 'claim': 'select a task', 'release': 'give task back (does not delete it)',
+                 'search': 'search saved text', 'lesson': 'save or find a reusable lesson',
                  'doctor': 'check setup'}
         rows = ''.join(f'    {name:<12}{short.get(name, descriptions[name])}\n' for name in daily if name in choices)
         rows += ('    needs-you   what is waiting on you\n'

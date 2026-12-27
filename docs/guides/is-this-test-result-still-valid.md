@@ -22,7 +22,7 @@ The command and commit identify a recorded run. The saved next step stayed the s
 
 After editing the invoice source, the same brief said:
 
-> Last passing check (information only): python3 -m unittest -q at 02c3f3f, the files now differ from the ones it tested; not verified now.
+> Last passing check (possibly outdated): python3 -m unittest -q at 02c3f3f, the files now differ from the ones it tested; not verified now.
 
 Run the test again, then read the brief:
 

@@ -39,7 +39,7 @@ class BuildKit(build_py):
 
 
 setup(name='ai-dev-workspace', version=package_version(json.loads((ROOT / 'kit.json').read_text())['version']),
-      description='Local Markdown task notes for Claude Code and Codex: read saved Git-branch decisions, next steps, and what not to retry.',
+      description='Local Markdown handoffs for Claude Code and Codex: saved decisions, the next step, and what not to retry, for each Git branch.',
       # PyPI cannot resolve repo-relative links, so README links point at the release branch on GitHub.
       long_description=re.sub(r'\]\((?!https?:|#|mailto:)([^)\s]+)\)', lambda m: '](' + REPO + '/blob/main/' + m[1] + ')',
                               (ROOT / 'README.md').read_text(encoding='utf-8')), long_description_content_type='text/markdown',

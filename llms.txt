@@ -1,6 +1,6 @@
 # AI Dev Workspace
 
-> Set up ws once per Git project (install, run `ws start`, review and approve the hooks yourself). Then Claude Code or Codex is instructed to run ws for you; for important facts ask explicitly: ask “Save this decision and my next step with ws, and what did not work” or “Run my tests through ws check”. A fresh session can receive local Markdown notes; assistants can miss a save or startup delivery. Verify with `ws brief` yourself if needed. Install with `pipx install ai-dev-workspace` (current pipx needs Python 3.11+), `uv tool install ai-dev-workspace`, or the Python-alone setup guide. Python 3.9+ CLI (`ws`) and local stdio MCP server; MIT licensed.
+> Set up ws once per Git project (install, run `ws start`, review and approve the hooks yourself). Then Claude Code or Codex is instructed to run ws for you; for important facts, ask explicitly: “Save this decision and my next step with ws, and what did not work” or “Run my tests through ws check”. A fresh session can receive local Markdown notes; assistants can miss a save or startup delivery. Verify with `ws brief` yourself if needed. Install with `pipx install ai-dev-workspace` (current pipx needs Python 3.11+), `uv tool install ai-dev-workspace`, or the Python-alone setup guide. Python 3.9+ CLI (`ws`) and local stdio MCP server; MIT licensed.
 
 ## Core command reference
 

@@ -98,3 +98,5 @@ yourself rather than relying on capture. No recorded check is not a pass.
 
 Read your brief first, save the shortest useful decision and next step, and
 run the real check. That's the habit.
+
+More: [Is this test result still valid?](is-this-test-result-still-valid.md) · [Keep a long task short](keep-a-long-task-short.md) · [When you do not need ws](when-you-do-not-need-ws.md)
