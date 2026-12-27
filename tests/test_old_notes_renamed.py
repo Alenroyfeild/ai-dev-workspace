@@ -26,7 +26,7 @@ class OldNotesRenamedTests(unittest.TestCase):
         self.go(folder); self.git('init', '-q', cwd=folder); (folder / 'a.txt').write_text(text + '\n'); self.git('add', 'a.txt', cwd=folder); self.git('commit', '-qm', text, cwd=folder)
 
     def renamed(self, undo=True):
-        os.chdir(self.repo); self.shop.rename(self.store); rmtree_owned(self.store / '.git', self.store); self.project(self.store, 'one'); self.git('commit', '-q', '--allow-empty', '-m', 'began anew', cwd=self.store)
+        os.chdir(self.repo); self.shop.rename(self.store); rmtree_owned(self.store / '.git', self.store); self.project(self.store, 'one again'); self.git('commit', '-q', '--allow-empty', '-m', 'began anew', cwd=self.store)
         if undo: self.good('start', '--undo')
 
     def answer(self, *said, args=()):

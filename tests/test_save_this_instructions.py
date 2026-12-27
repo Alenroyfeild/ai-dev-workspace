@@ -5,14 +5,12 @@ from ws import repo
 
 class SaveThisInstructionTests(unittest.TestCase):
     def assert_save(self, text, command):
-        for phrase in ('save this with ws', 'Save this decision and my next step with ws, and what did not work.',
-                       'Run my tests through ws check.', 'confirmed decision',
-                       'next step and what failed and why', 'Do not redo=',
-                       'what was actually saved', 'what could not be saved',
-                       'authorized project tests', 'result actually recorded'):
+        for phrase in ('save this with ws', 'same command', '`remember` for each confirmed decision',
+                       '`checkpoint` for the next step and what failed and why', 'Do not redo=',
+                       'show the saved lines', 'what could not be saved',
+                       'run tests through ws check', '`check -- <test command>`', 'only the recorded result'):
             self.assertIn(phrase, text)
-        for cmd in ('remember', 'checkpoint', 'check -- <test command>'):
-            self.assertIn(f'`{command} {cmd}`', text)
+        self.assertIn(f'`{command} checkpoint`', text)
 
     def test_rule_file_and_startup_context_share_instruction(self):
         command='python3 "/example kit/bin/ws" --workspace-root "/example memory"'
@@ -21,6 +19,9 @@ class SaveThisInstructionTests(unittest.TestCase):
                 text=repo.memory_instructions('/example memory', command, at_start)
                 self.assert_save(text, command)
                 self.assertEqual('At session start' in text, at_start)
+                # Every new session reads this text: the long command stands in it once (twice with `brief`), not once per sentence.
+                self.assertEqual(text.count(command), 2 if at_start else 1)
+                self.assertLessEqual(len(text.replace(command, 'ws').split()), 140)
         # Codex gets the same generated text without the initial brief request.
         self.assertEqual(repo.memory_instructions('X', 'ws', True).split('Follow the current request.',1)[1],
                          repo.memory_instructions('X', 'ws', False).split('Follow the current request.',1)[1])

@@ -1105,10 +1105,9 @@ def memory_instructions(where, command, at_start=True):
     first = f'At session start, run `{command} brief` unless saved task memory is already in context. ' if at_start else ''
     return (f'{RULES_MARK.decode()}{where}\n{first}Follow the current request. Save verified decisions and next actions with `{command} checkpoint`.\n'
             'When the user states a decision or corrects an earlier one, call the MCP `remember` tool with it; for a correction, say what it replaces.\n'
-            f'When asked to "save this with ws" or "Save this decision and my next step with ws, and what did not work.", save the confirmed decision with `{command} remember`, '
-            f'and the next step and what failed and why with `{command} checkpoint` (use --note "Do not redo=<what failed and why>"). '
-            'Say in one line what was actually saved, or what could not be saved.\n'
-            f'When asked "Run my tests through ws check.", run authorized project tests through `{command} check -- <test command>`; report only the result actually recorded.\n')
+            'Asked to "save this with ws": same command, `remember` for each confirmed decision, `checkpoint` for the next step and what failed and why '
+            '(--note "Do not redo=..."); show the saved lines or say what could not be saved.\n'
+            'Asked to run tests through ws check: `check -- <test command>`; report only the recorded result.\n')
 
 
 def repo_instructions(root, at_start=True):

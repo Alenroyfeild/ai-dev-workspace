@@ -1,5 +1,6 @@
 """Without an ID, saving picks the task the briefs show: the one claim holding work, not only a sole claim."""
 import json
+import re
 import sys
 import unittest
 from unittest import mock
@@ -60,8 +61,8 @@ class SavePicksLikeBriefTests(unittest.TestCase):
         self.saved_into(task)
 
     def briefs_show(self, task):
-        self.assertIn('Task %s:' % task, self.hook(self.a, 'brief', 'SessionStart'))
-        self.assertIn('Task %s:' % task, self.ok(self.ws(self.a, 'brief')))
+        for said in (self.hook(self.a, 'brief', 'SessionStart'), self.ok(self.ws(self.a, 'brief'))):
+            self.assertRegex(said, r'Task %s(:|\\n|\n)' % re.escape(task))  # a task without a title of its own has no colon
         self.assertIn('Task: %s ' % task, self.mcp(self.a, 'brief', {}))
 
     def placeholder(self):
