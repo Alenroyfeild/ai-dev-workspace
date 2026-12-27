@@ -1588,13 +1588,14 @@ def _main(argv=None):
             if result['status'] == 'done' and (hint := native.goal_hint(root, a.id)): print(hint, file=sys.stderr)  # stderr keeps stdout JSON clean
             say_left_out(result['task'], *((a.next, *notes.values()) if result['status'] != 'done' else ()), typed=[a.next, *notes.values()])
         elif a.cmd == 'remember':
-            result = core.remember(root, a.text, a.task, a.replaces)
+            result = core.remember(root, a.text, a.task, a.replaces); corrects = result.pop('if_it_corrects', '')
             said = ('Already saved in' if 'already_saved' in result else 'Remembered in') + f" {result['task']}: {result['remembered']}"
             said += f" (replaced: {result['replaced']})" if 'replaced' in result else ' (nothing changed)' if 'already_saved' in result else ''
             if human() and not a.team and set(result) == {'task', 'remembered'}:
                 out(f"Saved to task: {result['task']}\nDecision: {save_line(result['remembered'])}\nSee saved notes: {see_notes(a.task)}")
             else:
                 out(said if human() else result)
+            if corrects: print(corrects.replace(' (MCP: replaces)', ''), file=sys.stderr)  # stderr keeps stdout JSON clean
             if not a.task and (note := core.other_task_note(root, result['task'], 'ws remember "<decision>" --task {id}')): print(note, file=sys.stderr)
             if 'already_saved' not in result: say_left_out(result['task'], result['remembered'], typed=[a.text])
             if a.team:

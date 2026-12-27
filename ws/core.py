@@ -2994,6 +2994,10 @@ def _name_commit(root, task_id, meta):
     if re.fullmatch(r'[0-9a-f]{40,64}', head): atomic_write(path, json.dumps({**local, 'git_head': head, 'repo': meta.get('repo', '')}) + '\n')
 
 
+# How people begin a correction. ws never guesses which decision is meant: both stay, and the answer says how to replace the old one.
+CORRECTS = re.compile(r"(?i)\W*(?:no[,.:;]|no longer\b|not any ?more\b|actually\b|instead\b|rather\b|forget\b|change\b|back to\b|correction\b|never ?mind\b|scratch that\b|on second thought\b|we(?:'ve| have)? changed\b|final decision\b)")
+
+
 def remember(root, text, task_id=None, replaces=None):
     """Save one explicit decision in the task's Handoff, where the brief lists decisions (before captured blocks)."""
     if marked_private(text) or text.lstrip().lower().startswith('/private'):
@@ -3032,7 +3036,9 @@ def remember(root, text, task_id=None, replaces=None):
             text = set_meta(set_section(original, 'Handoff', new), branch_start.at_save(root, task_id, meta, meta.get('status') == 'done'))
             atomic_write(path, set_meta(text, {'updated': now(), 'remembered_at': now()})); _name_commit(root, task_id, meta)
         refresh_native(root, locked=True)  # also when unchanged: it repairs a stale client file and writes only differences
-    return {'task': task_id, 'remembered': decision, **({'replaced': old} if old is not None else {}), **({'already_saved': True} if saved and old is None else {})}
+    both = old is None and not saved and CORRECTS.match(decision) and any(text != decision for text in _decision_texts(body))
+    return {'task': task_id, 'remembered': decision, **({'replaced': old} if old is not None else {}), **({'already_saved': True} if saved and old is None else {}),
+            **({'if_it_corrects': 'The earlier decisions still count too. If this replaces one, save it again with --replaces "<words of the old one>" (MCP: replaces).'} if both else {})}
 
 
 PROJECT_URL = 'https://github.com/Alenroyfeild/ai-dev-workspace'

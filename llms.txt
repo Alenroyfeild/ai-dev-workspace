@@ -1,6 +1,6 @@
 # AI Dev Workspace
 
-> Set up ws once per Git project (install, run `ws start`, review and approve the hooks yourself). Then Claude Code or Codex is instructed to run ws for you: ask “Save this decision and my next step with ws, and what did not work” or “Run my tests through ws check”. A fresh session can receive local Markdown notes; assistants can miss a save or startup delivery. Verify with `ws brief` yourself if needed. Install `pipx install ai-dev-workspace`. Python 3.9+ CLI (`ws`) and local stdio MCP server; MIT licensed.
+> Set up ws once per Git project (install, run `ws start`, review and approve the hooks yourself). Then Claude Code or Codex is instructed to run ws for you; for important facts ask explicitly: ask “Save this decision and my next step with ws, and what did not work” or “Run my tests through ws check”. A fresh session can receive local Markdown notes; assistants can miss a save or startup delivery. Verify with `ws brief` yourself if needed. Install with `pipx install ai-dev-workspace` (current pipx needs Python 3.11+), `uv tool install ai-dev-workspace`, or the Python-alone setup guide. Python 3.9+ CLI (`ws`) and local stdio MCP server; MIT licensed.
 
 ## Core command reference
 
@@ -13,11 +13,11 @@ Ten core commands: `ws start`, `ws remember`, `ws checkpoint`, `ws brief`, `ws c
 - Claude Code and Codex have historical macOS [live sessions](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/MEASUREMENTS.md#claude-and-cross-assistant-runs-2026-10-09).
   Cursor (now called Grok Build), Copilot (older Local sessions in VS Code), Gemini CLI (company licenses and paid API keys) and Antigravity are fixture-tested (CI).
   Linux: CI only; no live session on record. Windows: CI only.
-- Only saved information is remembered; automatic transcript capture is best-effort.
-- A maintained HANDOFF.md or native resume may be sufficient; skip this tool if either already gives you what you need.
+- The brief reads saved task facts. Automatic capture looks for cue words, misses most everyday-worded decisions and is unverified; check the saved notes.
+- A maintained HANDOFF.md, native resume or stable project rules may be sufficient; skip this tool if those already give you what you need.
 - Memory saves make no background model calls. Approved hooks may read local transcripts for best-effort unverified capture (including with --no-import); the brief goes to your assistant provider. Set "capture": false in workspace.json to turn automatic capture off. Separate release/issue notices may check GitHub; WS_OFFLINE=1 disables those checks. Redaction is best-effort, not a promise that no data leaves the machine.
 - Ask your assistant to save the decision, next action and failed approach, then ask what it saved; verify `ws brief` on the same branch in a fresh session or yourself in a terminal. Codex receives startup notes and instructions only after hook approval. Plain `ws start --undo` keeps private memory; uninstalling the CLI does not delete saved notes.
-- `ws check` compares project files, not ignored files, outside settings or versions of packages/interpreters. A saved pass is not a guarantee of correctness; rerun the test after relevant changes.
+- `ws check` compares project files, not ignored files, outside settings or versions of packages/interpreters. A recorded pass does not guarantee correctness or task completion, even when status becomes review. Run the test again after relevant changes. With no saved or supplied next step, a check records the result without changing status.
 - The December 9 synthetic paired comparison against a plain handoff passed 30/30 vs 27/30 at 1.33x total tokens; its difference interval 0.00–0.23 includes zero. No general productivity or token-savings promise.
 - Repository version labels describe the document's release edition, not proof that a package is currently available. Verify the published package separately and use `ws --version` for the installed version.
 
