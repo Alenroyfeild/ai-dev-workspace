@@ -49,13 +49,13 @@ Run `ws start` yourself, once in each repository. Your assistant can run `rememb
 | `ws start` | Set `ws` up in this repository; shows the plan and asks first |
 | `ws remember "<decision>"` | Save one decision for this branch. To correct an earlier one, add `--replaces "<words of the old one>"` |
 | `ws checkpoint --status in_progress --next "<exact next step>"` | Save status and the exact next step. Add `--note "Do not redo=<what failed, and why>"` to save what not to retry |
-| `ws check -- <your test command>` | Run a test and save its result; if files change later, `ws brief` says so. `--next "<exact next step>"` before the `--` saves your next step with it |
-| `ws brief` | Compact saved decisions, next action, blockers and rejected approaches; see `ws task show <ID>` for full notes (the brief names the ID) |
+| `ws check -- <your test command>` | Run a test and save its result. `ws brief` reports later file changes. Add `--next "<exact next step>"` before `--` to save the next step too |
+| `ws brief` | Read a short summary of decisions, next step, blockers and what not to retry. The brief names the ID for full notes: `ws task show <ID>` |
 | `ws start --undo` | Remove the setup again; your notes are kept |
 
 ## Results
 
-With no saved memory, a fresh Claude Code session met all six earlier decisions in 0 of 5 runs; with `ws`, in 5 of 5 (2026-10-06, synthetic repo). Against a plain Markdown handoff there is no clear win: 30 of 30 isolated paired trials passed with `ws`, 27 of 30 with the plain handoff (the interval of the difference, 0.00 to 0.23, includes 0), at 1.33x its total tokens (2026-12-09; one synthetic task, one model, one Mac).
+With no saved memory, a fresh Claude Code session met all six earlier decisions in 0 of 5 runs; with `ws`, in 5 of 5 (2026-10-06, synthetic repo). Against a plain Markdown handoff there is no clear win. In 30 isolated paired trials, `ws` passed 30 and the plain handoff passed 27. The interval of the difference, 0.00 to 0.23, includes 0. `ws` used 1.33x the plain handoff's total tokens (2026-12-09; one synthetic task, one model, one Mac).
 Method, costs and limits: [handoff vs plain Markdown](docs/MEASUREMENTS.md#handoff-as-written-vs-plain-markdown-2026-12-09) · [decisions across sessions](docs/MEASUREMENTS.md#decisions-made-in-conversation-survive-into-the-next-session-2026-10-06) · [bench/README.md](bench/README.md), which also keeps the earlier runs where a plain handoff did better.
 
 ## Compatibility
@@ -65,7 +65,7 @@ Method, costs and limits: [handoff vs plain Markdown](docs/MEASUREMENTS.md#hando
 | Claude Code | supported, tested live on macOS | CI-tested; [live sessions](docs/MEASUREMENTS.md#claude-and-cross-assistant-runs-2026-10-09) |
 | Codex | supported, tested live on macOS | CI-tested; [live sessions](docs/MEASUREMENTS.md#claude-and-cross-assistant-runs-2026-10-09) |
 
-Cursor (Grok Build), Copilot (older VS Code Local sessions), Gemini CLI (company licenses/paid API keys) and Antigravity: fixture-tested hook/config files, no live sessions on record. Linux and Windows: CI only. [Feedback](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) · [Experimental features](docs/EXPERIMENTAL.md) · [Client verification](docs/CLIENT-VERIFICATION.md).
+For Cursor (Grok Build), Copilot (older VS Code Local sessions), Gemini CLI (company licenses/paid API keys) and Antigravity, we tested example hook and config files. No live sessions are on record. Linux and Windows: CI only. [Feedback](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) · [Experimental features](docs/EXPERIMENTAL.md) · [Client verification](docs/CLIENT-VERIFICATION.md).
 
 Other installs: [Setup guide](docs/SETUP.md).
 
@@ -89,7 +89,7 @@ Set up ws (the PyPI package ai-dev-workspace) in this repository. It saves my de
 
 [Tutorial: one task, two sessions](docs/TUTORIAL.md).
 
-- **Switch Claude Code ↔ Codex mid-task:** save a checkpoint, then continue with a bounded brief from the saved task memory; client context can differ ([guide](docs/guides/share-memory-claude-code-codex.md)).
+- **Switch Claude Code ↔ Codex mid-task:** save a checkpoint, then read the short, bounded brief in the other assistant. The rest of its context may differ ([guide](docs/guides/share-memory-claude-code-codex.md)).
 
 ## Features
 
@@ -97,7 +97,7 @@ Set up ws (the PyPI package ai-dev-workspace) in this repository. It saves my de
 
 ## How it works
 
-ws saves the task’s notes in local Markdown files. A new session can read a short summary of them. Keep native project rules; verify fresh-session recovery. [Architecture and storage](docs/OVERVIEW.md#how-it-works).
+ws saves the task’s notes in local Markdown files. A new session can read a short summary of them. Keep your existing project rules. Check that a fresh session can read what you saved. [Architecture and storage](docs/OVERVIEW.md#how-it-works).
 
 ## Compared with
 
@@ -110,10 +110,10 @@ ws saves the task’s notes in local Markdown files. A new session can read a sh
 
 ## Known limits
 
-- **Capture is best-effort:** Save important decisions with `ws remember` and next steps with `ws checkpoint`. Automatic capture looks for cue words, misses most everyday-worded decisions and is unverified; check the saved notes.
-- **What `ws check` compares:** the files of the project. Ignored files, settings outside the project and another version of Python or of a package are not noticed; only a new run shows them.
+- **Capture is best-effort:** Save important decisions with `ws remember` and next steps with `ws checkpoint`. Automatic capture looks for cue words. It misses most decisions phrased in everyday language and is unverified. Check the saved notes.
+- **What `ws check` compares:** the files of the project. It does not notice ignored files, settings outside the project, or a different Python or package version. Rerun the test to check those changes.
 - **Which folder may use a task:** without a task ID, `ws` picks none in a Git repository the workspace does not list (also a submodule or repository inside a connected project), in a new clone or with a broken link where `ws start` ran, on a detached HEAD, or with several claims on the branch. This prevents mix-ups; it is not access control. A repository listed by hand and never connected with `ws start` is recognised by its path alone.
-- **Removed worktrees:** once a task is released, `ws start` in a new folder does not mention it. Find it with `ws task list` and read it with `ws task show <ID>`.
+- **Removed worktrees:** After you release a task, `ws start` in a new folder does not mention it. Use `ws task list` to find its ID, then `ws task show <ID>` to read it.
 - **Guards are a safety net:** Pattern matching blocks common risky commands and secrets in commands or written files, but is not an unbypassable security boundary.
 
 ## Privacy & safety
@@ -125,13 +125,14 @@ ws saves the task’s notes in local Markdown files. A new session can read a sh
 
 ## Experimental
 
-[Optional tools, previews and their limits](docs/EXPERIMENTAL.md). **Updating?** Upgrade the CLI with your original install method. Then in each connected repo preview `ws upgrade --dry-run`, apply it with `ws upgrade --yes`, and run `ws start`. [Updating and checking versions](docs/UPGRADE-CHECK.md). Running assistants need a new session or reloaded MCP after changes.
+[Optional tools, previews and their limits](docs/EXPERIMENTAL.md). **Updating?** Upgrade the CLI with your original install method. Then for each connected repo: preview with `ws upgrade --dry-run`, review the changes, apply with `ws upgrade --yes`, and run `ws start`. [Updating and checking versions](docs/UPGRADE-CHECK.md). Running assistants need a new session or reloaded MCP after changes.
 
 ## Documentation
 
 **Start here:** [Overview](docs/OVERVIEW.md) · [Tutorial](docs/TUTORIAL.md) · [Concepts](docs/CONCEPTS.md).
 
 **Look something up**
+- [All guides by topic](docs/README.md).
 - Setup and examples: [Setup guide](docs/SETUP.md) · [Demo walkthrough](docs/DEMO.md) · [Cross-client guide](docs/guides/share-memory-claude-code-codex.md) · [When you do not need ws](docs/guides/when-you-do-not-need-ws.md).
 - Reference: [CLI commands](docs/COMMANDS.md) · [Packs catalog](docs/PACKS.md) · [Skills distribution](docs/SKILLS.md) · [MCP server](docs/MCP.md) · [Advanced usage](docs/ADVANCED.md) · [Windows support](docs/WINDOWS.md).
 - Specific problems: [Claude Code forgot what we decided after /compact](docs/guides/claude-code-forgot-after-compact.md) · [Keep decisions without background AI](docs/guides/keep-decisions-without-background-ai.md) · [Stop retrying dead ends](docs/guides/stop-retrying-failed-approaches.md) · [Keep the next step through compaction](docs/guides/keep-the-next-step-through-compaction.md) · [Ten habits for clear briefs](docs/guides/get-better-results-with-fewer-tokens.md).
