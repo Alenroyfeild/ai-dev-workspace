@@ -328,7 +328,7 @@ Every line in this section is opt-in. `ws` does not write these settings: copy w
 
 If your agent keeps pasting huge test or build logs into its context, use one of these.
 
-- Run the command through `ws check`. When an assistant reads the output, only the first 2 KiB, the lines that may name a failure and the last lines print, then the path of the log. The full output is redacted as it streams and saved in `Tasks/logs/<ID>.check-<UTC stamp>.txt` (the newest 5 per task are kept). `--tail N` prints only the last N lines.
+- Run the command through `ws check`. When an assistant reads the output, only the first 2 KiB, the lines that may name a failure and the last lines print, then the path of the log. Every such long check leaves a file on your disk: the full output is redacted as it streams (redaction can miss a secret) and saved in `Tasks/logs/<ID>.check-<UTC stamp>.txt` (the newest 5 per task are kept). `--tail N` prints only the last N lines.
 
   ```bash
   ws check -- pytest -v
