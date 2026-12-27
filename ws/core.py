@@ -5156,6 +5156,7 @@ def _saved_lines(value, allowance):
 
 CAPTURED_STEP_WORDS = 40  # a captured next step is stored and shown whole up to this size
 BRIEF_WORDS = 240  # a brief without a task
+BALANCED_CHARS = 200_000  # of a record: every layout that is tried reads it again, and a hook has seconds (a hundred days are about 20,000)
 BLOCKER_WORDS = 40  # of a longer blocker that does not fit whole
 NOTE_WORDS = 25  # of a note newer than the newest decision, when a rejected approach would lose its place to more of it
 PART_WORDS = 40  # of a rejected approach that does not fit whole; the rest of the room is for decisions
@@ -6075,7 +6076,7 @@ def _brief_once(root, task_id=None, hint=False, state=None):
     # A long list of failed approaches should not crowd out the latest saved choices.
     # Keep the existing layout when the three older choices already fit, or when there
     # is only one rejected approach. Use the same whole-entry renderer for smaller rooms.
-    if listed and len(saved) > 1 and len(refused) > 1:
+    if listed and len(saved) > 1 and len(refused) > 1 and len(record['text']) <= BALANCED_CHARS:
         older = [(number, ' '.join(item.split())) for number, item in items
                  if number and ' '.join(item.split()) in saved[:-1] and item in shown_safe][-3:][::-1]
         def recent_choices(candidate):

@@ -1,4 +1,6 @@
 """Ordinary saved decision and rejected-approach balance in a long task."""
+from unittest import mock
+
 from test_ws import Base
 from ws import answers, core, resume
 
@@ -47,6 +49,12 @@ class LongDecisionBrief(Base):
         self.assertIn('Do not redo:', text)
         self.assertNotIn('older items:', text)
     def test_newer_note(self): self.verify(24, note=True)
+
+    def test_a_huge_record_is_not_laid_out_again_and_again(self):
+        with mock.patch.object(core, '_dead_ends', wraps=core._dead_ends) as dead_ends, mock.patch.object(core, 'BALANCED_CHARS', 1000): self.sample(40)
+        few = dead_ends.call_count
+        with mock.patch.object(core, '_dead_ends', wraps=core._dead_ends) as dead_ends: self.sample(40)
+        self.assertLess(few, dead_ends.call_count)
 
     def test_a_chat_that_hooks_captured_changes_nothing_about_it(self):
         chat = ('<!-- ws:captured:claude:session-1 -->\n### Captured 2026-12-20 10:00 (claude session-1)\nUnverified local extraction.\n'
