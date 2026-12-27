@@ -45,7 +45,7 @@ class OldNotesRenamedTests(unittest.TestCase):
         for undo in (True, False):
             with self.subTest(undo=undo):
                 self.again(); self.renamed(undo); code, said, asked = self.answer('y', 'y'); self.assertEqual(code, 0, said); self.assertGreaterEqual(asked, 1)
-                for part in ('These notes were saved for ', 'code/shop, which is no longer there: 1 task, the newest ', 'next step "Add the price test"', 'This repository has none of the commits they name.', 'Answer yes only if it is the same project.'): self.assertIn(part, said)
+                for part in ('These notes were saved for ', f'code{os.sep}shop, which is no longer there: 1 task, the newest ', 'next step "Add the price test"', 'This repository has none of the commits they name.', 'Answer yes only if it is the same project.'): self.assertIn(part, said)
                 self.assertNotIn('hush', said); brief = self.good('brief'); self.assertIn('amounts are cents', brief); self.assertIn('Add the price test', brief); self.assertEqual(self.open_files(), [])
                 self.assertNotIn(str(self.shop) + '"', (self.notes / 'workspace.json').read_text(encoding='utf-8')); self.good('start', '--yes', '--no-import'); self.good('start', '--undo'); self.assertEqual(self.open_files(), [])
 
@@ -65,7 +65,7 @@ class OldNotesRenamedTests(unittest.TestCase):
 
     def test_the_old_folder_is_still_there(self):
         os.chdir(self.repo); shutil.copytree(self.shop, self.store); rmtree_owned(self.store / '.git', self.store); self.project(self.store, 'two'); self.good('start', '--undo'); before = self.state()
-        code, said, asked = self.answer('y'); self.assertEqual((code, asked), (2, 0), said); self.assertIn('These notes belong to ', said); self.assertIn('code/shop, which is still there', said); self.assertEqual(self.state(), before)
+        code, said, asked = self.answer('y'); self.assertEqual((code, asked), (2, 0), said); self.assertIn('These notes belong to ', said); self.assertIn(f'code{os.sep}shop, which is still there', said); self.assertEqual(self.state(), before)
 
     def test_a_disk_that_is_not_there_is_no_renamed_folder(self):
         self.renamed(); os.chdir(self.repo); away = self.store.parent.parent / 'work'; self.store.rename(away); self.store.parent.rename(self.store.parent.with_name('unplugged')); self.go(away); self.store = away; before = self.state()

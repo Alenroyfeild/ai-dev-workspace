@@ -2,6 +2,7 @@
 import codecs
 import collections
 import datetime
+import errno
 import functools
 import glob
 import os
@@ -238,12 +239,18 @@ class _Display:
         if self.closed: return
         try:
             operation(*args)
-        except BrokenPipeError:
+        except OSError as exc:
+            if not self.reader_gone(exc): raise
             self.closed = True
             # Discard buffered bytes as well, or Python may retry their flush
             # during shutdown and replace the check's real exit status.
             try: sys.stdout.close()
-            except BrokenPipeError: pass
+            except OSError as again:
+                if not self.reader_gone(again): raise
+
+    @staticmethod
+    def reader_gone(exc):
+        return isinstance(exc, BrokenPipeError) or core.WINDOWS and exc.errno == errno.EINVAL  # Windows calls a closed pipe an invalid argument
 
 
 def _stream(command):

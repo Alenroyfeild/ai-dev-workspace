@@ -13,6 +13,7 @@ class RecordedPrNotesTests(Base):
         super().setUp()
         self.repo = self.root / 'fixture'
         seeded_repo(self.repo, 'main', {'code.txt': 'original\n'})
+        subprocess.run(['git', 'config', 'core.autocrlf', 'false'], cwd=self.repo, check=True, capture_output=True)  # Git on Windows else commits other bytes than were tested
         core.task_new(self.root, 'R-1', 'Refund rounding', branch='main', repo=str(self.repo))
         core.claim(self.root, 'R-1', 'fixture')
         core.checkpoint(self.root, 'R-1', 'in_progress', 'Inspect rounding',

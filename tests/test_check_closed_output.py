@@ -1,11 +1,14 @@
 """A reader such as head may close stdout without cancelling a check."""
+import errno
+import io
 import os
 import subprocess
 import sys
 from pathlib import Path
+from unittest import mock
 
 from test_ws import Base
-from ws import core
+from ws import check, core
 
 
 class ClosedOutputTests(Base):
@@ -56,6 +59,18 @@ class ClosedOutputTests(Base):
             log = max((core.vault(self.root) / 'Tasks/logs').glob('T-1.check-*.txt'))
             self.assertIn('line 499', log.read_text(encoding='utf-8'))
             self.assertIn(log.relative_to(self.root).as_posix(), saved['sections']['Evidence'])
+
+    def test_windows_names_a_closed_reader_an_invalid_argument(self):
+        def write(*_): raise OSError(errno.EINVAL, 'Invalid argument')
+        for windows, stdout in ((True, io.StringIO()), (False, io.StringIO())):
+            with self.subTest(windows=windows), mock.patch.object(core, 'WINDOWS', windows), mock.patch('sys.stdout', stdout):
+                display = check._Display()
+                if windows:
+                    display.call(write, 'x'); display.call(write, 'y'); self.assertTrue(display.closed)
+                else:
+                    with self.assertRaises(OSError): display.call(write, 'x')  # elsewhere it is a real fault
+        with mock.patch.object(core, 'WINDOWS', True), self.assertRaises(OSError):
+            check._Display().call(lambda: (_ for _ in ()).throw(OSError(errno.ENOSPC, 'No space left')))
 
     def test_stream_pass_after_reader_closes(self):
         self.run_with_closed_reader(0)
