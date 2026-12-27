@@ -47,7 +47,8 @@ class PatientSave(unittest.TestCase):
         self.root = Path(folder.name).resolve() / 'w'
         env = mock.patch.dict(os.environ, {'HOME': folder.name, 'USERPROFILE': folder.name, 'WS_OFFLINE': '1'}); env.start(); self.addCleanup(env.stop)
         core.init(self.root, 'busy'); core.task_new(self.root, 'T-1', 'Busy', repo='', branch='')
-        wait = mock.patch.object(core, 'LOCK_WAIT', 0.4); wait.start(); self.addCleanup(wait.stop)
+        for name, value in (('LOCK_WAIT', 0.4), ('PATIENT_TIMES', 5)):
+            wait = mock.patch.object(core, name, value); wait.start(); self.addCleanup(wait.stop)
 
     @contextlib.contextmanager
     def held(self, seconds):
@@ -71,6 +72,13 @@ class PatientSave(unittest.TestCase):
         self.assertEqual(code, 0, said)
         self.assertIn('Keep amounts in cents', core.task_path(self.root, 'T-1').read_text(encoding='utf-8'))
         self.assertEqual(core.PATIENCE.times, 1)  # the next caller in this process has the short wait again
+
+    def test_a_save_over_mcp_waits_as_long(self):
+        from mcp import server
+        with self.held(1.0):
+            answer = server.handle(self.root, {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': 'remember', 'arguments': {'task': 'T-1', 'text': 'Keep amounts in cents'}}})
+        self.assertFalse(answer['result']['isError'], answer); self.assertEqual(core.PATIENCE.times, 1)
+        self.assertIn('Keep amounts in cents', core.task_path(self.root, 'T-1').read_text(encoding='utf-8'))
 
     def test_a_save_that_waited_in_vain_is_refused_and_says_so(self):
         with self.held(3.0): code, said = self.ws('remember', '--task', 'T-1', 'Never arrives')

@@ -122,7 +122,7 @@ class CheckWithoutNextTests(Base):
                 core.task_new(self.root, task, 'At the same time', repo='repo', branch='main'); core.claim(self.root, task, 'synthetic')
                 jobs = [subprocess.Popen([*ws, *args], cwd=self.repo, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, encoding='utf-8') for args in (
                     ('check', '--task', task, '--', sys.executable, '-c', f'"turn {turn}"'), ('checkpoint', task, '--status', 'in_progress', '--next', step), ('remember', '--task', task, words))]
-                said = [job.communicate(timeout=60)[1] for job in jobs]
+                said = [job.communicate(timeout=120)[1] for job in jobs]
                 self.assertEqual([job.returncode for job in jobs], [0, 0, 0], said)
                 text = core.task_path(self.root, task).read_text(encoding='utf-8')
                 self.assertIn(f'turn {turn}', core.section(text, 'Evidence')); self.assertIn(words, core.section(text, 'Handoff'))

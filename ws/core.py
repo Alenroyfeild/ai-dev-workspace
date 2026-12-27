@@ -1725,7 +1725,8 @@ def atomic_write(path, text):
 # Hooks time out at 10 s, so wait less than that for another update to finish.
 LOCK_WAIT = 4.0
 # A save that a person or an assistant typed has no such limit: on a slow Windows machine three saves at once took longer than 4 s, and one was refused.
-PATIENCE = threading.local()  # .times: this command waits so many times LOCK_WAIT (cli.PATIENT)
+PATIENCE = threading.local()  # .times: this command waits so many times LOCK_WAIT (cli.PATIENT, every MCP tool)
+PATIENT_TIMES = 10 if WINDOWS else 5  # an update asks Git up to nine questions under the lock, and on Windows each may take git_timeout()
 
 
 @contextlib.contextmanager

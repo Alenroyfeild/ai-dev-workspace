@@ -1313,7 +1313,7 @@ def _main(argv=None):
                 out('\n'.join(lines))
             else: out(res)
             return 0
-        if a.cmd in PATIENT: core.PATIENCE.times = 5
+        if a.cmd in PATIENT: core.PATIENCE.times = core.PATIENT_TIMES
         if a.cmd in ('status', 'brief') and not getattr(a, 'hook', False):
             from . import repo as wiring
             if gone := wiring.hooks_without_program(root): print(gone, file=sys.stderr)

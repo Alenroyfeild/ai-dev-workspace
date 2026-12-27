@@ -260,7 +260,9 @@ def _dispatch(root, msg, root_capable=False):
         try:
             if root is None:
                 return {'jsonrpc': '2.0', 'id': mid, 'result': {'content': [{'type': 'text', 'text': NO_WORKSPACE}], 'isError': True}}
-            value = TOOLS[name][2](root, args)
+            core.PATIENCE.times = core.PATIENT_TIMES  # no hook calls a tool: a save waits for another session as a typed one does
+            try: value = TOOLS[name][2](root, args)
+            finally: core.PATIENCE.times = 1
             if name in MCP_MORE:
                 from ws.answers import read_result
                 value = read_result(value, MCP_MORE[name])
