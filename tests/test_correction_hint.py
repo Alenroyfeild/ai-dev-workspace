@@ -27,7 +27,8 @@ class CorrectionHintTests(unittest.TestCase):
 
     def test_ordinary_corrections_get_the_hint_and_nothing_is_replaced_by_itself(self):
         for n, text in enumerate(('No, use amber for the cover.', 'Forget violet; the cover is amber.', 'Actually, the cover must be amber.',
-                                  'Change the cover from violet to amber.', 'Back to the first idea: amber cover.', 'We changed our mind: amber.')):
+                                  'Change the cover from violet to amber.', 'Back to the first idea: amber cover.', 'We changed our mind: amber.',
+                                  'I changed my mind: use amber.', 'Replace violet with amber.', 'Switch from violet to amber.', 'Revise the earlier colour choice to amber.', 'We decided against violet; use amber.')):
             with self.subTest(text=text):
                 result = core.remember(self.root, text, self.task(f'C-{n}', OLD))
                 self.assertIn('--replaces', result['if_it_corrects'])

@@ -2996,7 +2996,7 @@ def _name_commit(root, task_id, meta):
 
 
 # How people begin a correction. ws never guesses which decision is meant: both stay, and the answer says how to replace the old one.
-CORRECTS = re.compile(r"(?i)\W*(?:no[,.:;]|no longer\b|not any ?more\b|actually\b|instead\b|rather\b|forget\b|change\b|back to\b|correction\b|never ?mind\b|scratch that\b|on second thought\b|we(?:'ve| have)? changed\b|final decision\b)")
+CORRECTS = re.compile(r"(?i)\W*(?:no[,.:;]|no longer\b|not any ?more\b|actually\b|instead\b|rather\b|forget\b|change\b|back to\b|correction\b|never ?mind\b|scratch that\b|on second thought\b|(?:we|I)(?:'ve| have)? changed\b|final decision\b|replace\b|switch(?:ing)? from\b|revise the earlier\b|we decided against\b)")
 
 
 def remember(root, text, task_id=None, replaces=None):
