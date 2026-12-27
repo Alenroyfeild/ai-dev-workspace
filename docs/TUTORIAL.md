@@ -66,7 +66,7 @@ cd "${demo_dir:?do step 1 in this terminal first}" &&
 ws start --assistants codex --no-import
 ```
 
-Review the preview; Enter declines. Check workspace and assistant in `Set up:` or `Already set up:`. For changed lines use `ws start --diff --assistants codex --no-import`; add `--dry-run` for the plan only. `Codex: setup saved; verify in a fresh Codex session.` is not proof of recovery. You can save manually before hook approval.
+Review the preview; Enter declines. Check workspace and assistant in `Set up:`, `Already set up:` or `Refreshed setup:`. For changed lines use `ws start --diff --assistants codex --no-import`; add `--dry-run` for the plan only. `Codex: setup saved; verify in a fresh Codex session.` is not proof of recovery. You can save manually before hook approval.
 
 `configured (CLI not found)`? Repo files are in place; the selected assistant executable is not on PATH. If `ws` is installed, continue with the manual `ws` commands below.
 
@@ -188,7 +188,7 @@ ws pr-notes
 
 To include the last recorded check and whether project files changed since, run `ws pr-notes --recorded-check`. It retains handwritten Checks; it does not rerun tests or prove coverage.
 
-For a standup (`--since 7d` is the default):
+For a standup (`--since 7d` is the default; the dates below are examples):
 
 ```bash
 ws recap

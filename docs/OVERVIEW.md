@@ -129,7 +129,7 @@ Updating? `ws update` updates the ws software (a package install prints the `pip
 
 | Feature | Release status | What it does | Docs link |
 |---|---|---|---|
-| `ws demo` | Stable | Creates an isolated sandbox repo to test commands safely | [Tutorial](TUTORIAL.md) |
+| `ws demo` | Stable | Runs a disposable example repo without starting a live assistant | [Tutorial](TUTORIAL.md) |
 | `ws lesson review` | Stable | Read-only list of lessons with old date stamps (`--days N`); changes or deletes nothing | [Commands](COMMANDS.md#search-and-lessons) |
 | Native imports | Stable | Reads existing Claude and Codex memory files (`ws import native`) | [Commands](COMMANDS.md#import-existing-memory) |
 
