@@ -84,7 +84,7 @@ os.execv({shutil.which('git')!r}, [{shutil.which('git')!r}, *args])
                 if document.name == 'TUTORIAL.md':  # the real install needs the network; ws is already on PATH here
                     block = (code_block(document, 'Run the offline demo:') + code_block(document, 'Now make a fresh demo repo') + block
                              + code_block(document, '## 3. Session 1: save a decision and a next step')
-                             + code_block(document, 'Before you stop, save where you are')
+                             + code_block(document, 'The following is the manual fallback for saving where you are')
                              + code_block(document, '## 4. Session 2: what the next assistant sees'))
                 result = subprocess.run(['/bin/bash', '-e', '-c', block], cwd=cwd,
                                         env=env, input='y\n', text=True, capture_output=True, timeout=30)
@@ -206,7 +206,7 @@ os.execv({shutil.which('git')!r}, [{shutil.which('git')!r}, *args])
     def test_save_blocks_stop_when_setup_not_completed(self):
         tutorial = KIT / 'docs/TUTORIAL.md'
         blocks = [code_block(tutorial, '## 3. Session 1: save a decision and a next step'),
-                  code_block(tutorial, 'Before you stop, save where you are')]
+                  code_block(tutorial, 'The following is the manual fallback for saving where you are')]
         with tempfile.TemporaryDirectory() as temp:
             base = Path(temp).resolve()
             (base / '.git').mkdir()
