@@ -5,7 +5,7 @@ from ws import repo
 
 class SaveThisInstructionTests(unittest.TestCase):
     def assert_save(self, text, command):
-        for phrase in ('save this with ws', 'same command', '`remember` for each confirmed decision',
+        for phrase in ('save this with ws', 'same command', '`remember` instead of `checkpoint` for each confirmed decision',
                        '`checkpoint` for the next step and what failed and why', 'Do not redo=',
                        'show the saved lines', 'what could not be saved',
                        'run tests through ws check', '`check -- <test command>`', 'only the recorded result'):
