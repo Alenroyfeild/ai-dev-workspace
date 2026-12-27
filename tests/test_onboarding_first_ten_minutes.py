@@ -26,14 +26,14 @@ class FirstTenMinutesTests(unittest.TestCase):
             'Use your repo path; generated files stay out of commits.',
             'Open a fresh session on the same branch',
             'type `y` and Enter to accept; Enter alone declines.',
-            '`Set up:` or `Already set up:` means that it worked',
+            '`Set up:`, `Refreshed setup:` or `Already set up:` means that it worked',
             'Only after setup confirms the intended repository',
             'Or type it yourself:',
             'ws remember "<your actual decision>"',
             'ws checkpoint --status in_progress --next "<your actual next step>"',
         ):
             with self.subTest(phrase=phrase): self.assertIn(phrase, text)
-        self.assertLess(text.index('`Set up:` or `Already set up:`'), text.index('ws remember'))
+        self.assertLess(text.index('`Set up:`, `Refreshed setup:` or'), text.index('ws remember'))
         self.assertLess(text.index('type `y` and Enter to accept'), text.index('ws remember'))
         self.assertLess(text.index('Or type it yourself:'), text.index('ws remember'))
         self.assertIn('until then, Codex gets neither your notes nor the instruction to save.', text)

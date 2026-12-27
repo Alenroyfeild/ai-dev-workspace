@@ -21,6 +21,20 @@ Proof on 2026-10-11: seven protocol tests use real stdio subprocesses, including
 
 Contract sources: [base fields and errors](https://modelcontextprotocol.io/specification/2026-07-28/basic), [discovery](https://modelcontextprotocol.io/specification/2026-07-28/server/discover), [versioning](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning), [schema](https://github.com/modelcontextprotocol/modelcontextprotocol/blob/main/schema/2026-07-28/schema.ts). Actual assistant wire versions must be checked separately; an SDK dependency or transport listing is not proof.
 
+## Everyday task tools
+
+Use the server's `tools/list` result as the current input reference. These are the ordinary task tools in a connected workspace.
+
+| Tool | What it does | Required input; common options |
+|---|---|---|
+| `brief` | Read the short saved task summary, next action and lessons. | None; optional `id`. |
+| `find_task` | Find a task by title, branch or ticket. | `ref` |
+| `read_task` | Read selected saved sections or a numbered item. | `id`; optional `sections` or `item`. |
+| `remember` | Save an explicit user decision. Name the old decision when correcting it. | `text`; optional `task`, `replaces`. |
+| `checkpoint` | Save status, next action and notes. | `status`; common options `id`, `next`, `notes`. |
+
+A correction hint is not a replacement. Use `replaces` explicitly and read the saved notes to verify the result.
+
 ## Workflows through MCP
 
 Clients without workspace skills can discover `handoff`, `pickup` and `lesson`

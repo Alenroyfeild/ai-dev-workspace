@@ -26,7 +26,7 @@ pipx install ai-dev-workspace
 cd path/to/your/repository &&
 ws start --assistants codex
 ```
-Use your repo path; generated files stay out of commits. `Set up:` or `Already set up:` means that it worked; if the same line says `manual step pending`, also do the step printed further up. **configured (CLI not found)** means that this assistant is not installed here yet; your notes work without it. Until then, type the `ws` commands yourself. If it finds notes that do not seem to belong to this project, it stops and shows your options.
+Use your repo path; generated files stay out of commits. `Set up:`, `Refreshed setup:` or `Already set up:` means that it worked; if the same line says `manual step pending`, also do the step printed further up. **configured (CLI not found)** means that this assistant is not installed here yet; your notes work without it. Until then, type the `ws` commands yourself. If it finds notes that do not seem to belong to this project, it stops and shows your options.
 
 **2. Let your assistant save.** Only after setup confirms the intended repository, open a new session in it (an open chat may not carry over). In Claude Code, trust the project when it asks. In Codex, trust the folder, type `/hooks`, review the entries and approve only the ones that start `ws`, then open another new session; until then, Codex gets neither your notes nor the instruction to save. Work as usual. Before you stop, write in the chat: **"Save this decision and my next step with ws, and what did not work. Then tell me what you saved."** If the assistant asks before it runs a `ws` command, look at the command and approve it. Or type it yourself:
 ```bash
@@ -47,7 +47,7 @@ Run `ws start` yourself, once in each repository. Your assistant can run `rememb
 | Command | What it does |
 |---|---|
 | `ws start` | Set `ws` up in this repository; shows the plan and asks first |
-| `ws remember "<decision>"` | Save one decision or correction for this branch |
+| `ws remember "<decision>"` | Save one decision for this branch. To correct an earlier one, add `--replaces "<words of the old one>"` |
 | `ws checkpoint --status in_progress --next "<exact next step>"` | Save status and the exact next step. Add `--note "Do not redo=<what failed, and why>"` to save what not to retry |
 | `ws check -- <your test command>` | Run a test and save its result; if files change later, `ws brief` says so. `--next "<exact next step>"` before the `--` saves your next step with it |
 | `ws brief` | Compact saved decisions, next action, blockers and rejected approaches; see `ws task show <ID>` for full notes (the brief names the ID) |

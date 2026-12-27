@@ -36,6 +36,18 @@ Agent terms used in this repository, in plain words. Each term points to the `ws
 | Worktree | A separate checkout of the repo, so a builder's edits do not touch yours. | `git worktree list` |
 | Permission mode | How the harness asks before tool calls, for example `default` or `dontAsk`. | `permissionMode:` in an agent definition |
 
+## Everyday workspace words
+
+| Term | Meaning | Where to see it |
+|---|---|---|
+| Saved decision | A choice explicitly recorded in the task. | `ws remember`, `ws brief` |
+| Correction | A new decision that replaces an earlier one when you identify it explicitly. A hint alone does not replace it. | `ws remember --replaces` |
+| Next action | The one saved step to take when you return; it can be older than a newer decision. | `ws checkpoint --next`, `ws brief` |
+| Earlier check passed | A saved result from an earlier run, not a new test result. | `ws brief` |
+| Possibly outdated | The saved result may no longer match the files, or ws cannot verify it now. | `ws brief` |
+| Older items | Saved decisions or captured text not shown in the short brief; the brief points to the full record. | `ws task show <ID> --item N` |
+| Review | A task status that can follow a passing recorded check; it is not proof the work is finished. | `ws check`, `ws task list` |
+
 ## Checking agents
 
 | Term | Meaning | Where to see it |
