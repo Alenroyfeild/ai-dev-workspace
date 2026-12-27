@@ -1,1 +1,1 @@
-Added: `ws pr-notes --recorded-check` adds the last recorded check and whether the saved files changed; your handwritten checks stay.
+Added: `ws pr-notes --recorded-check` adds the last recorded check and whether recorded project files have changed since (yes, no or unknown); your handwritten checks stay.

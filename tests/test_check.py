@@ -30,6 +30,7 @@ class CheckFuseTests(Base):
         result = run_ws('--workspace-root', self.root, 'check', '--task', 'T-1', '--', sys.executable,
                         '-c', 'print("check failed"); raise SystemExit(7)')
         self.assertEqual(result.returncode, 7)
+        self.assertIn('Check failed (exit 7); checkpoint saved with status in_progress.', result.stderr)
         saved = core.task_read(self.root, 'T-1', ['Failures', 'Next action'])
         self.assertEqual(saved['meta']['status'], 'in_progress')
         self.assertIn('exit code 7', saved['sections']['Failures'])

@@ -124,7 +124,7 @@ class BranchTaskOnSaveTests(unittest.TestCase):
         path = core.task_path(self.root, 'second-task'); before = path.read_bytes()
         code, out, err = self.run_ws('remember', 'x')
         self.assertNotEqual(code, 0)
-        self.assertIn('Task second-task for branch second-task is done. To reopen it: ws checkpoint second-task --status in_progress --next "<next step>"; for new work, create a branch.', err)
+        self.assertIn('Task second-task for branch second-task is done. To reopen it: ws checkpoint second-task --status in_progress --next "<next step>"; for new work, create a branch. To read what it saved: ws task show second-task.', err)
         self.assertEqual(path.read_bytes(), before)
         code, out, err = self.run_ws('checkpoint', 'second-task', '--status', 'in_progress', '--next', 'Again')
         self.assertEqual(code, 0, err)
@@ -158,7 +158,13 @@ class BranchTaskOnSaveTests(unittest.TestCase):
         core.claim(self.root, 'second-task', 'me')
         self.assertEqual(self.run_ws('checkpoint', '--status', 'done', '--next', 'Merged')[0], 0)
         core.release(self.root, 'second-task', None, None)
-        self.assertEqual(core._branch_hint(self.root), 'Task second-task for branch second-task is done. To reopen it: ws checkpoint second-task --status in_progress --next "<next step>"; for new work, create a branch.')
+        self.assertEqual(core._branch_hint(self.root), 'Task second-task for branch second-task is done. To reopen it: ws checkpoint second-task --status in_progress --next "<next step>"; for new work, create a branch. To read what it saved: ws task show second-task.')
+        path = core.task_path(self.root, 'second-task')
+        before = path.read_bytes()
+        code, out, err = self.run_ws('task', 'show', 'second-task')
+        self.assertEqual(code, 0, err)
+        self.assertIn('Merged', out)
+        self.assertEqual(path.read_bytes(), before)
 
 
 if __name__ == '__main__':

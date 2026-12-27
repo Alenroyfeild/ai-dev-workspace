@@ -37,6 +37,20 @@ class ErrorWordsTests(Base):
         self.assert_error(('remember', 'Use', 'cents'), 'Put the decision or next step in one pair of quotes.')
         self.assert_error(('remember', 'Use cents', '--frob'), 'unrecognized arguments: --frob')
 
+    def test_brief_with_task_id_gives_read_hint_without_selecting(self):
+        path = core.task_path(self.root, 'T-1')
+        before = path.read_bytes()
+        hint = 'For the task on this branch, use `ws brief`. To read another task, use `ws task show <ID>`.'
+        for word in ('T-1', 'not-a-task'):
+            with self.subTest(word=word):
+                code, error = self.ws('brief', word)
+                self.assertEqual(code, 2)
+                self.assertIn('unrecognized arguments: ' + word, error)
+                self.assertIn(hint, error)
+        self.assertEqual(path.read_bytes(), before)
+        self.assertFalse(core.task_path(self.root, 'not-a-task').exists())
+        self.assert_error(('brief', '--frob'), 'Its options: `ws brief --help`.')
+
     def test_missing_task(self):
         self.assert_error(('task', 'show', 'NONE'), 'Task NONE was not found. Check the ID')
 

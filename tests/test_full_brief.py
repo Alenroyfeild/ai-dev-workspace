@@ -256,7 +256,7 @@ class FullBriefTests(Base):
         for sizes, mark, step, (count, name, shown), evidence, there in (
                 ((40, 40, 40), 'reconciliation', 12, (90, 't', whole), mixed, []),  # the newest is longer than its line: nothing gives way, and it stands there once
                 ((8, 8, 8, 8), 'c', 12, (120, 't', whole), mixed, [1, 2, 3]),  # the list would show one only
-                ((8, 8, 40), 'c', 70, (90, 't', whole), '', [2]),  # the list would show the two old ones and cut the newest
+                ((8, 8, 40), 'c', 70, (90, 't', whole), '', [1, 2]),  # without the empty blocker placeholder, one more older decision fits whole
                 ((40, 40, 40), 'c', 70, (90, 't', begins), '', [0, 1, 2]),
                 ((20, 20, 20, 20), 'c', 110, (102, 't', begins), '', [0, 1, 2, 3]),  # the next step is shown with more than 45 words
                 ((40, 40, 40), 'c', 70, (60, 'infrastructure', named), mixed, [1, 2]),
@@ -268,6 +268,10 @@ class FullBriefTests(Base):
                 text = self.save(step=words(step, 's'), Do_not_redo=note, Evidence=evidence)
                 self.assertEqual(self.rejected(text), 'Do not redo: ' + shown(count, name))
                 self.assertEqual([n for n, size in enumerate(sizes) if words(size, f'{mark}{n}x') in text], there)
+                if sizes == (8, 8, 40):
+                    self.assertIn('Next action: ' + words(step, 's') + '\n', text)
+                if name == 'infrastructure':
+                    self.assertIn('Last evidence (saved):', text)
                 self.assertEqual(text.count(f'{mark}{len(sizes) - 1}x1 '), 1)
 
     def test_little_room_shows_the_first_words_of_one_more_decision(self):

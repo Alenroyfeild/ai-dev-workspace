@@ -1,5 +1,7 @@
 # How to write better prompts for Claude Code and Codex: ten habits
 
+After you install ws, run ws start and approve the hooks, your assistant is instructed to run the ws commands for you. Ask it to save the decision and next step, run your tests through ws check, and tell you what it saved. The commands below are a reference if you prefer typing, not requirements to memorize; verify important saves.
+
 A good request names the outcome, the context, the limits and how to tell that it is done. You can use these ten habits without any tool. Where `ws` (`ai-dev-workspace`) has a command for one, the guide names it: `ws` keeps a task record outside the chat, so you can write a tight brief, keep it, and check the result without a model. It has no token-saving mode, and this guide makes no savings promise; section 3 shows how to measure your own.
 
 Plan limits and model names change. Check what your plan and machine actually offer before you pick a tier.

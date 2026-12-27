@@ -1,1 +1,1 @@
-Changed: The first `ws start` in a terminal shows a shorter plan with every file by name, and says what works while the assistant is not installed; `ws upgrade` ends with the next step.
+Changed: A fresh terminal setup without imports shows a compact plan naming each file and explains what works while the assistant is not installed; in a terminal, `ws upgrade` ends with the next step.

@@ -1,6 +1,6 @@
 # Your first handoff
 
-Save a decision, next step and rejected approach, then recover them in a fresh Codex session. No Claude Code or real project needed. Already installed? [Make a demo repo](#make-a-demo-repo).
+Set up ws once in the demo repo and approve the assistant hooks yourself. After that, ask your assistant to save a decision, next step and rejected approach; it is instructed to run ws for you. No commands to learn for everyday saves; the manual examples below also work without an assistant. Recovery is best-effort. No Claude Code or real project needed. Already installed? [Make a demo repo](#make-a-demo-repo).
 
 ## 1. Install and make a demo repo
 
@@ -85,7 +85,7 @@ Empty output. Your repo is still clean.
 
 ## 3. Session 1: save a decision and a next step
 
-Ask the assistant to save your decision, then verify with `ws brief`; automatic capture is best-effort. Or type the decision yourself:
+If using Codex, trust the demo folder, type `/hooks`, review and approve the entries yourself, then open a fresh session on this branch. Until then Codex receives neither the startup brief nor its ws instructions. Tell it the decision, next step and rejected approach from the examples below, then say “Save this decision and my next step with ws, and what did not work. Then tell me what you saved.” Ask “Run my tests through ws check” when you have a test to run. Verify the actual saved facts with `ws brief`; automatic capture is best-effort. Without an assistant (or before hook approval), type the decision yourself:
 
 ```bash
 cd "${demo_dir:?do step 1 in this terminal first}" &&
@@ -99,7 +99,7 @@ Decision: Use the retry wrapper, not raw requests
 See saved notes: ws brief
 ```
 
-Before you stop, save where you are, plus a dead end:
+The following is the manual fallback for saving where you are and a dead end; do not repeat a save your assistant already made:
 
 ```bash
 cd "${demo_dir:?do step 1 in this terminal first}" &&
@@ -109,9 +109,13 @@ ws checkpoint my-first-task --status in_progress \
   --note "Do not redo=Raw requests were tried; they duplicate writes"
 ```
 
+In a terminal, the confirmation looks like this (piped output is JSON):
+
 ```text
-task: my-first-task
-status: in_progress
+Saved to task: my-first-task
+Status: in_progress
+Next: Add the retry test in tests/test_api.py
+See saved notes: ws resume my-first-task
 ```
 
 `ws task show my-first-task` prints your saved record. Check these three sections:
@@ -131,7 +135,7 @@ The "Do not redo" section is saved in the task, and the session-start brief belo
 
 ## 4. Session 2: what the next assistant sees
 
-Open the demo in Codex, trust the folder, type `/hooks`, review and approve the entries, then reopen on the same branch. Ask for `my-first-task` and the three saved facts. Missing? Run `ws doctor`, then `ws brief`; share only relevant lines. Manual recovery does not prove the hook ran.
+Open a fresh Codex session in the demo on the same branch after approving the hooks as in step 3. Ask for `my-first-task` and the three saved facts. Missing? Ask the assistant “Run ws brief and tell me,” or run `ws doctor` and `ws brief` yourself; share only relevant lines. Manual recovery does not prove the hook ran.
 
 ```bash
 ws brief
@@ -181,6 +185,8 @@ ws pr-notes
 
 <sub>Decisions recorded with [ai-dev-workspace](https://github.com/Alenroyfeild/ai-dev-workspace).</sub>
 ```
+
+To include the last recorded check and whether project files changed since, run `ws pr-notes --recorded-check`. It retains handwritten Checks; it does not rerun tests or prove coverage.
 
 For a standup (`--since 7d` is the default):
 

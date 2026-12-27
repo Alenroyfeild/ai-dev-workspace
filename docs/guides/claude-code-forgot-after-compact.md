@@ -1,5 +1,7 @@
 # Claude Code forgot what we decided after /compact: what to do
 
+If ws is already connected and Claude Code’s hooks are approved, say “Save this decision and my next step with ws, and what did not work.” Ask what was saved; if it misses something, ask it to run ws brief or type the command yourself. The native remedies below still work without ws.
+
 `/compact` replaces the conversation with a summary, and so does the automatic compaction of a long session. A decision that was only said in the chat can be missing from that summary. A decision in the right file can be loaded again.
 
 ## Now

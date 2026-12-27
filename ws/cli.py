@@ -502,6 +502,8 @@ UNQUOTED = {'remember': _DECISION, 'checkpoint': _NEXT_STEP}
 def _extra_hint(found, extra):
     """What to type instead of words or options that the command does not know; '' when nothing is known about it."""
     command = getattr(found, 'cmd', None); example = UNQUOTED.get(command)
+    if command == 'brief' and len(extra) == 1 and not extra[0].startswith('-'):
+        return 'For the task on this branch, use `ws brief`. To read another task, use `ws task show <ID>`.'
     if not any(word.startswith('-') for word in extra): plain = ''  # words alone: parse_args names the quotes
     else: plain = f'Without {extra[0]}: {example}.' if example and extra[0] in ('-m', '--message', '-t', '--text') else f'Its options: `ws {command} --help`.' if command else ''
     if command == 'start' and extra[0] in ('--disconnect', '--remove', '--uninstall', '--stop'): return 'To remove ws from this repo: `ws start --undo`.'
@@ -564,6 +566,17 @@ def _notes(given):
     notes = {}
     for name, text in (note.split('=', 1) for note in given): notes[name] = f'{notes[name]}\n{text}' if notes.get(name, '').strip(' .\n').lower() not in ('', 'none', 'none yet') else text
     return notes
+
+
+def command_error_message(exc, command):
+    """User-facing wording only; the failed operation and exit code are unchanged."""
+    message = str(exc)
+    if isinstance(exc, core.WorkspaceBusy) and command == 'remember':
+        return ('Another workspace update is running; nothing was saved. '
+                'Next: run the same command again in a moment.')
+    if isinstance(exc, core.WsError) and not any(hint in message.lower() for hint in ('`ws ', 'run ws ', 'see ws ', 'next:')):
+        message += ('' if message.endswith(('.', '!', '?', ':')) else '.') + f' Next: run `ws {command} --help`.'
+    return message
 
 
 def main(argv=None):
@@ -905,6 +918,21 @@ def _main(argv=None):
                 if result.get('new_memory'): out(f"{result['root']} was empty, so this is a NEW memory. {repo.EMPTY_CHECK}")
                 if result['already'] and a.assistants is None and not {'claude', 'codex'}.issubset(result['assistants']):
                     out('To add assistants, run ws start --assistants claude,codex (include the assistants you want).')
+                # A finished branch record is not necessarily the task the brief selected.
+                # Ask the existing brief formatter for its selected ID, without changing the selection or setup.
+                brief_selected = False
+                if result['already'] and not a.dry_run and not result.get('partial') and not result.get('unconfigured') and result['task']:
+                    try:
+                        root = Path(result['root'])
+                        record = core.task_read(root, result['task'], ['Next action'])
+                        if not record.get('conflicted') and record['meta'].get('status') == 'done':
+                            core.brief_and_summary(root)
+                            selected_task = core.brief_task()
+                            if selected_task and selected_task != result['task']:
+                                result = dict(result, task=selected_task, several=False, finished=False)
+                                brief_selected = True
+                    except (core.WsError, OSError, ValueError):
+                        pass
                 recover = f"; if a new session does not mention task {result['task']}, run ws brief here and paste only the lines the assistant needs" if result['task'] else ''
                 failed = result.get('unconfigured') or {}
                 ready = [c.split(' ')[0] for c in result['assistants'] if c.split(' ')[0] not in failed]
@@ -924,6 +952,18 @@ def _main(argv=None):
                 following = 'task ' + result['task'] if result['task'] else 'no saved task'
                 following += ' (' + result['branch'] + '); work normally and save a checkpoint before stopping.'
                 if result['task'] and core.save_needs_claim(result['root'], result['repo'], result['branch'], result['task']): following = f"task {result['task']} ({result['branch']}); run `ws claim {result['task']}` before you save."
+                if terminal and not a.dry_run and not result.get('partial') and not failed and not result['task']:
+                    following = f"no saved task ({result['branch']}); run ws brief here for the next save step."
+                if terminal and not a.dry_run and not result.get('partial') and not failed and result['task']:
+                    # The selected record is already known; only its display status is needed here.
+                    # If it changed or cannot be read, keep the existing setup message.
+                    try:
+                        record = core.task_read(Path(result['root']), result['task'], ['Next action'])
+                        if not record.get('conflicted') and record['meta'].get('status') == 'done':
+                            following = core._done_branch_task_text(Path(result['root']), result['task'], result['branch'])
+                    except (core.WsError, OSError, ValueError):
+                        pass
+                if brief_selected: following = f"task {result['task']} (selected by ws brief); name it when saving a checkpoint."
                 if result.get('several'): following = f"several open tasks ({result['branch']}); `ws task list` shows them. Name one by its ID when you save."
                 if result.get('finished'): following = f"all tasks found for branch {result['branch']} are done; `ws task list` shows every task. For new work: `ws task new <id> \"<title>\" --branch {shlex.quote(result['branch'])}`, then `ws claim <id>`."
                 if failed:  # name what failed first, and offer only the assistants that are wired
@@ -1006,9 +1046,7 @@ def _main(argv=None):
             from . import claude_settings, rules_audit
             report['claude_settings'] = claude_settings.observe(Path.cwd())
             report['broad_allows'] = rules_audit.broad_allows()  # user-level allows apply to every project; advice only, the verdict stays
-            # Keep the optional product catalog opt-in through ws tools in both output modes.
-            report = {key: value for key, value in report.items()
-                      if key not in ('recommended', 'toolbox', 'tools')}
+            # Keep the documented JSON fields for scripts; text_doctor leaves the catalog to ws tools.
             if a.json and not a.text: print(json.dumps(core.printable_tree(report), indent=2, ensure_ascii=False))
             elif a.text or human():
                 if not report.get('workspace') and not report.get('workspace_error') and report.get('core', {}).get('git'):
@@ -1688,9 +1726,7 @@ def _main(argv=None):
         elif isinstance(exc, UnicodeDecodeError):
             exc = core.WsError(f'A file is not valid UTF-8 ({exc.reason}). Next: fix or remove the bad bytes in the file named by the command, then retry.')
         if not isinstance(exc, (core.WsError, json.JSONDecodeError)): raise
-        message = str(exc)
-        if isinstance(exc, core.WsError) and not any(hint in message.lower() for hint in ('`ws ', 'run ws ', 'see ws ', 'next:')):
-            message += ('' if message.endswith(('.', '!', '?', ':')) else '.') + f' Next: run `ws {a.cmd} --help`.'
+        message = command_error_message(exc, a.cmd)
         print(f'ws: {message}', file=sys.stderr)
         if not isinstance(exc, core.WsError):
             print('If this looks like a bug in ws, record it: ws feedback add "<what you ran and saw>" --kind bug', file=sys.stderr)

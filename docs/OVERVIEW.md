@@ -13,7 +13,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](../LICENSE)
 ![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue)
 
-**Your AI assistant picks up where it left off: tasks, decisions and lessons in Markdown you own.**
+**Set ws up once per project and approve the hooks: your assistant is instructed to save decisions and next steps in Markdown you own.**
 
 Shared memory for **Claude Code and Codex**, with historical [live session results](MEASUREMENTS.md); Cursor, GitHub Copilot and Gemini CLI are fixture-tested (CI). In the recorded Claude-to-Codex runs, decisions carried across sessions. Plain files in a folder you own, a small CLI (`ws`) and an MCP server. No account, no telemetry, nothing to install beyond Python 3.9+ and git.
 
@@ -55,7 +55,7 @@ The decision was captured from the conversation and the session-start brief brou
 
 ## Quick start
 
-The [README](../README.md#quick-start) sets `ws` up in your own repository and saves a decision and the next step; it also has an offline demo for a first look. The [tutorial](TUTORIAL.md) does the same in a disposable repo. Advanced installs and client-specific setup are in [SETUP.md](SETUP.md).
+The [README](../README.md#quick-start) walks you through installing, running `ws start` and approving hooks yourself. After that say “Save this decision and my next step with ws, and what did not work. Then tell me what you saved.” Ask “Run my tests through ws check” for tests. No commands to learn for everyday work; assistants can miss a save, so verify what was saved with `ws brief`. The [tutorial](TUTORIAL.md) also offers a manual exercise in a disposable repo. Advanced installs and client-specific setup are in [SETUP.md](SETUP.md).
 
 ## What you get
 

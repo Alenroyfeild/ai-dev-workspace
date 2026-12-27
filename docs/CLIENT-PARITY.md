@@ -8,6 +8,8 @@ How to edit:
 - A cell names the form (events, files, keys) or says `Gap: <why, and what covers it>`.
 - Verification status per client (live-tested, fixture-tested) stays in [Client verification](CLIENT-VERIFICATION.md).
 
+For optional hook packs, set up the repository with `ws start` before adding a pack; run `ws start` again afterward to preview and review the updated setup.
+
 | Mechanism | Claude Code | Codex | Notes |
 |---|---|---|---|
 | `hook:brief` Session-start brief | `SessionStart`, from the plugin (`hooks/claude-hooks.json`) or the repo hook `ws start` writes | `SessionStart`, from the plugin (`hooks/codex-hooks.json`) or the repo hook `ws start` writes | Context output is capped at 10,000 characters for both (`tests/test_client_context_caps.py`). |

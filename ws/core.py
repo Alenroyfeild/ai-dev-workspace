@@ -5660,7 +5660,7 @@ def _save_outlook(root):
 def _done_branch_task_text(root, task, name):
     from . import branch_start
     unsure = branch_start.older(root, task, task_read(root, task, ['Next action'])['meta'])  # Git cannot tell whether this one is new: the person can
-    return (f'Task {task} for branch {name} is done. To reopen it: ws checkpoint {task} --status in_progress --next "<next step>"; for new work, create a branch.'
+    return (f'Task {task} for branch {name} is done. To reopen it: ws checkpoint {task} --status in_progress --next "<next step>"; for new work, create a branch. To read what it saved: ws task show {task}.'
             + (f' If this branch is new: ws checkpoint {task} --status done, then save again.' if unsure else ''))
 
 
@@ -5973,7 +5973,9 @@ def _brief_once(root, task_id=None, hint=False, state=None):
                 head = f'[{number}] {date.group() + " " if date else ""}'
                 start = lambda count, head=head, words=words, full=full: head + ' '.join(words[:count]) + ('…' if len(full) > len(words[:count]) else '')
                 before = index if not quoted or (number, item) == newest_said else [w if ' From chat (unverified): ' not in w else l for w, l in zip(whole, index)]  # an older session leaves saved ones their room
-                lines = [head + ' '.join(full)] * ((number, item) == newest_saved and len(full) <= 75) + [start(n) for n in range(min(10 if quoted else 8, len(words)), 3 if quoted else 0, -1)]  # the chat label has three words and stays whole
+                # A label without any of the decision is not a preview; leave the item in the omitted count.
+                minimum = 3 if quoted else 1 if value.startswith('Decision: ') else 0
+                lines = [head + ' '.join(full)] * ((number, item) == newest_saved and len(full) <= 75) + [start(n) for n in range(min(10 if quoted else 8, len(words)), minimum, -1)]
                 line = next((l for l in lines if fits([*before, l], pointer)), '')  # with the pointer, which may be needed
                 if not line: break
                 index.append(line); whole.append(head + ' '.join(full) if not quoted or kept else line); numbers.append(number)  # other captured text stays short
@@ -6042,6 +6044,18 @@ def _brief_once(root, task_id=None, hint=False, state=None):
             tries += [(rank(other, words), other, tried) for words, other in layouts if newest_there(other)]
             if tries and tries[-1][0][:2] >= (True, named_refused(rejected(max(0, left - 10)))): break  # less room names no more of them
         if tries: _, text, fields = max(tries, key=lambda t: t[0]); listed = True
+    # An unusually long rejected approach can consume the character budget even when the
+    # word budget permits it. If that hides all saved evidence, prefer its explicit
+    # read-before-retry route when it restores evidence without sacrificing a decision
+    # or an already visible priority field.
+    if evidence and len(dead_ends) > answers.LIMIT // 2 and 'Last evidence (saved):' not in text:
+        shorter_fields = less(PART_WORDS)
+        shorter = put_together(shorter_fields, listed)
+        priority = [line for line in text.splitlines() if line.startswith((*BRIEF_FIRST, CHECK_FRESH, CHECK_FAILED, CHECK_AGAIN, CHECK_OPEN))]
+        if ('Last evidence (saved):' in shorter and 'Do not redo: ' in shorter
+                and newest_there(shorter) and decisions_whole(shorter) >= decisions_whole(text)
+                and all(line in shorter for line in priority)):
+            text, fields = shorter, shorter_fields
     # The details of the check are the last thing that keeps its place: they go when a decision fits instead. Its state stays.
     if fresh and (evidence or output) and decisions_whole(text) < len(saved) and all(map(_CHECK_EVIDENCE_RE.match, map(str.strip, evidence.splitlines()[-2:]))):
         shorter = put_together([f for f in fields if f[0] not in details], listed)

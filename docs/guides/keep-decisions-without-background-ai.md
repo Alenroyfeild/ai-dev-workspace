@@ -1,5 +1,7 @@
 # Claude Code lost context after a restart: how to keep saved decisions between sessions without a background AI
 
+Once you install ws, run ws start and approve the hooks, ask the assistant to save the decision and next step with ws and tell you what it saved. No daily commands to learn. The example below is the manual equivalent; it requires no live assistant and does not prove automatic recovery.
+
 Each Claude Code session begins with a fresh context. `CLAUDE.md` and Claude's own auto memory carry knowledge over ([Claude memory docs](https://code.claude.com/docs/en/memory)), so put a rule that always holds in `CLAUDE.md` first. For decisions that belong to one task, two tools go further, in different ways: [claude-mem](https://github.com/thedotmack/claude-mem) and `ai-dev-workspace`. Pick on how you want memory made, not on a scoreboard.
 
 ## How they differ

@@ -1,5 +1,7 @@
 # Claude Code with Git worktrees: how to share memory between them
 
+Connect and approve hooks in each checkout yourself. Afterwards ask the assistant to save the decision and next step with ws, and verify the branch and task it actually saved. The command examples below are the manual alternative; startup recovery is best-effort.
+
 Claude Code's own auto memory is already shared by all worktrees of a repository ([Claude memory docs](https://code.claude.com/docs/en/memory)).
 If you also want the decisions and next step you save, per branch, in Markdown you own and readable by Codex,
 use `ws` (AI Dev Workspace): run `ws start` in the main checkout and once in each worktree.

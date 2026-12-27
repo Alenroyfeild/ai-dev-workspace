@@ -1,5 +1,7 @@
 # My first week with ws
 
+Set up ws and approve the selected hooks yourself once per checkout. In daily work ask your assistant to save your decision and next step, run tests through ws check, and say what was saved. Below are the equivalent manual commands for an offline demonstration, not a required daily routine.
+
 You are working on a shop. On Monday you decide cart totals use integer cents.
 Tuesday you move to refunds. When you return to the cart, don't reconstruct
 the decision from yesterday's chat: ask the local task record.

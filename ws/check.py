@@ -228,6 +228,24 @@ CARRY_CAP = 8192  # longest stretch of earlier CR-ended segments searched for a 
 _SEGMENT_RE = re.compile(rb'[^\r\n]*(?:\r\n|\n|\r)')  # a line, ended by LF, CRLF or a lone CR (a progress bar rewriting itself)
 
 
+class _Display:
+    """Only the output reader went away; do not cancel the test or its save."""
+
+    def __init__(self):
+        self.closed = False
+
+    def call(self, operation, *args):
+        if self.closed: return
+        try:
+            operation(*args)
+        except BrokenPipeError:
+            self.closed = True
+            # Discard buffered bytes as well, or Python may retry their flush
+            # during shutdown and replace the check's real exit status.
+            try: sys.stdout.close()
+            except BrokenPipeError: pass
+
+
 def _stream(command):
     """Stream child output, redacted segment by segment, up to MAX_OUTPUT bytes; drain the rest and return its exit code.
     A segment ends at a line break or a lone CR; a partial line shows when it ends or the command exits. A line over
@@ -237,12 +255,13 @@ def _stream(command):
     except OSError as exc:
         raise CommandNotStarted(exc) from exc
     output = getattr(sys.stdout, 'buffer', None)
+    display = _Display()
     decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
     redactor = _Redactor()
     state = {'total': 0, 'truncated': False}
 
     def write(text):
-        if not text or state['truncated']: return
+        if not text or state['truncated'] or display.closed: return
         data = text.encode('utf-8')
         remaining = MAX_OUTPUT - state['total']
         if len(data) > remaining:
@@ -250,17 +269,17 @@ def _stream(command):
             while cut > 0 and (data[cut] & 0xC0) == 0x80: cut -= 1  # never end inside a multi-byte character
             data, state['truncated'] = data[:cut], True
         state['total'] += len(data)
-        if output is None: sys.stdout.write(data.decode('utf-8', 'replace'))
-        else: output.write(data)
+        if output is None: display.call(sys.stdout.write, data.decode('utf-8', 'replace'))
+        else: display.call(output.write, data)
 
     def flush():
-        (output or sys.stdout).flush()
+        display.call((output or sys.stdout).flush)
 
     fd = process.stdout.fileno()
     pending, over = bytearray(), False  # pending: the unfinished last line; it never grows past LINE_CAP
     try:
         while (chunk := os.read(fd, PIECE)):
-            if state['truncated']: continue  # nothing more is printed: drain without redacting
+            if state['truncated'] or display.closed: continue  # nothing more is printed: drain without redacting
             if over:  # past the line cap: discard until the line ends
                 found = _BREAK_RE.search(chunk)
                 if not found: continue
@@ -276,19 +295,19 @@ def _stream(command):
                 end = max(pending.rfind(b'\n'), pending.rfind(b'\r')) + 1
                 done = bytes(pending[:end]); del pending[:end]
                 for match in _SEGMENT_RE.finditer(done):
-                    if state['truncated']: break
+                    if state['truncated'] or display.closed: break
                     segment = match[0]
                     write(redactor.feed(LINE_DROPPED + '\n' if len(segment) > LINE_CAP else decoder.decode(segment)))
             flush()
-        if not state['truncated']:
+        if not state['truncated'] and not display.closed:
             if pending: write(redactor.feed(decoder.decode(bytes(pending), final=True)))
             write(redactor.finish())
     finally:
         process.stdout.close()
-    if state['truncated']:
+    if state['truncated'] and not display.closed:
         marker = '\n[ws check output truncated after 65536 bytes]\n'
-        if output: output.write(marker.encode())
-        else: sys.stdout.write(marker)
+        if output: display.call(output.write, marker.encode())
+        else: display.call(sys.stdout.write, marker)
     flush()
     return process.wait()
 
@@ -343,9 +362,10 @@ def _stream_tail(root, task_id, command, tail):
     _prune(path, task_id)
     root_path = Path(root).resolve()
     relative = path.relative_to(root_path).as_posix() if root_path in path.parents else path.as_posix()
-    if shown: sys.stdout.write(''.join(f'{line}\n' for line in shown))
-    sys.stdout.write(f'full output: {relative} ({state["lines"]} lines)\n')
-    sys.stdout.flush()
+    display = _Display()
+    if shown: display.call(sys.stdout.write, ''.join(f'{line}\n' for line in shown))
+    display.call(sys.stdout.write, f'full output: {relative} ({state["lines"]} lines)\n')
+    display.call(sys.stdout.flush)
     return code, relative
 
 
@@ -494,6 +514,8 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
             print(f'ws check: {f"failed (exit {code})" if code else "passed"} and recorded.{step}', file=sys.stderr)
         elif code == 0 and status == 'review':
             print(f'Check passed; task status saved as review. Review the work; if it is finished: ws checkpoint {task_id} --status done', file=sys.stderr)
+        elif code != 0:
+            print(f'Check failed (exit {code}); checkpoint saved with status {status}.', file=sys.stderr)
         else: print(f'ws check: checkpoint saved with status {status}.', file=sys.stderr)
         if code == 0 and not given and step_before_run and next_action == step_before_run and status == 'review':
             print(f'Next step unchanged. To change it: ws checkpoint {task_id} --status in_progress --next "<exact next step>".', file=sys.stderr)

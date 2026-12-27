@@ -1,5 +1,7 @@
 # How to keep your next step when Claude Code or Codex compacts the conversation
 
+After you install ws, run ws start and approve the hooks, ask your assistant to save the current decision and next step with ws before compaction. Ask what it actually saved. Typing the commands below is an alternative, and ws brief is the fallback if the new context misses a fact.
+
 Compaction replaces a long conversation with a summary, and a new session starts without it. Either way the assistant can lose the plan or retry a dead end. Ways that need no extra tool are in [Claude Code forgot what we decided after /compact](claude-code-forgot-after-compact.md); this page shows the way with `ws`. `ai-dev-workspace` keeps the next action, decisions and dead ends in a task record outside the chat, so a fresh brief can bring them back. It does not stop compaction, and it makes no model calls.
 
 ## What the hooks do

@@ -3,6 +3,7 @@ import contextlib
 import io
 import json
 import os
+import subprocess
 import unittest
 from unittest import mock
 
@@ -121,3 +122,152 @@ class SetupTerminalCopyTests(unittest.TestCase):
         self.assertEqual(code, 0, err)
         self.assertIn('Codex: configured (CLI not found)', out)
         self.assertNotIn('Private files (', err)
+
+    def test_finished_branch_start_matches_brief_without_writes(self):
+        self.assertEqual(self.invoke('start', '--assistants', 'codex', '--no-import', answer='y')[0], 0)
+        root = core.find_root(self.repo)
+        task = 'feature-synthetic'
+        code, _, err = self.invoke('checkpoint', task, '--status', 'done')
+        self.assertEqual(code, 0, err)
+        original = core.task_path(root, task).read_bytes()
+        code, brief, err = self.invoke('brief')
+        self.assertEqual(code, 0, err)
+        expected = 'Task feature-synthetic for branch feature/synthetic is done. To reopen it: ws checkpoint feature-synthetic --status in_progress --next "<next step>"; for new work, create a branch. To read what it saved: ws task show feature-synthetic.'
+        self.assertIn(expected, brief)
+        code, out, err = self.invoke('start', answer='y')
+        self.assertEqual(code, 0, err)
+        self.assertIn('Next: ' + expected, out)
+        self.assertNotIn('work normally', out)
+        self.assertIn('CLI not found on PATH', out)
+        self.assertEqual(core.task_path(root, task).read_bytes(), original)
+        code, piped, err = self.invoke('start', answer='y', terminals=False)
+        self.assertEqual(code, 0, err)
+        self.assertIn('Next: task feature-synthetic (feature/synthetic); work normally and save a checkpoint before stopping.', piped)
+        with mock.patch.dict(os.environ, WS_JSON='1'):
+            code, json_mode, err = self.invoke('start', answer='y')
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json_mode, piped)
+        self.assertEqual(core.task_path(root, task).read_bytes(), original)
+        code, _, err = self.invoke('checkpoint', task, '--status', 'in_progress', '--next', 'Write a new test.')
+        self.assertEqual(code, 0, err)
+        code, out, err = self.invoke('start', answer='y')
+        self.assertEqual(code, 0, err)
+        self.assertIn('Next: task feature-synthetic (feature/synthetic); work normally and save a checkpoint before stopping.', out)
+        self.assertNotIn(' is done.', out)
+
+    def test_start_names_open_claimed_task_instead_of_finished_branch_record(self):
+        self.assertEqual(self.invoke('start', '--assistants', 'codex', '--no-import', answer='y')[0], 0)
+        root = core.find_root(self.repo)
+        task = 'feature-synthetic'
+        for args in (('remember', 'Use integer totals'),
+                     ('task', 'new', 'DEMO-1', 'Demo'),
+                     ('claim', 'DEMO-1'),
+                     ('checkpoint', 'DEMO-1', '--status', 'in_progress', '--next', 'Write a demo test'),
+                     ('checkpoint', task, '--status', 'done')):
+            code, _, err = self.invoke(*args)
+            self.assertEqual(code, 0, err)
+        original = {p: core.task_path(root, p).read_bytes() for p in (task, 'DEMO-1')}
+        code, brief, err = self.invoke('brief')
+        self.assertEqual(code, 0, err)
+        self.assertIn('Task DEMO-1:', brief)
+        self.assertIn('Write a demo test', brief)
+        for terminal in (True, False):
+            with self.subTest(terminal=terminal):
+                code, out, err = self.invoke('start', '--yes', '--no-import', terminals=terminal)
+                self.assertEqual(code, 0, err)
+                self.assertIn('Next: task DEMO-1 (selected by ws brief); name it when saving a checkpoint.', out)
+                self.assertNotIn('Next: task feature-synthetic', out)
+                self.assertNotIn('Next: Task feature-synthetic', out)
+                self.assertNotIn('mention task feature-synthetic', out)
+        with mock.patch.dict(os.environ, WS_JSON='1'):
+            code, json_mode, err = self.invoke('start', '--yes', '--no-import')
+            self.assertEqual(code, 0, err)
+            self.assertEqual(json_mode, out)  # the last output above was piped
+        for p, before in original.items():
+            self.assertEqual(core.task_path(root, p).read_bytes(), before)
+        code, _, err = self.invoke('checkpoint', 'DEMO-1', '--status', 'done')
+        self.assertEqual(code, 0, err)
+        code, brief, err = self.invoke('brief')
+        self.assertEqual(code, 0, err)
+        self.assertNotIn('Task DEMO-1:', brief)
+        code, out, err = self.invoke('start', '--yes', '--no-import')
+        self.assertEqual(code, 0, err)
+        self.assertIn('Next: Task feature-synthetic for branch feature/synthetic is done.', out)
+
+    def test_new_branch_without_task_points_to_the_brief_only_in_terminal(self):
+        self.assertEqual(self.invoke('start', '--assistants', 'codex', '--no-import', answer='y')[0], 0)
+        subprocess.run(['git', 'switch', '-q', '-c', 'feature/receipts'], check=True)
+        code, out, err = self.invoke('start', answer='y')
+        self.assertEqual(code, 0, err)
+        self.assertIn('Next: no saved task (feature/receipts); run ws brief here for the next save step.', out)
+        self.assertNotIn(' is done.', out)
+        code, brief, err = self.invoke('brief')
+        self.assertEqual(code, 0, err)
+        self.assertIn('the first ws remember or ws checkpoint creates and claims it', brief)
+
+        old = 'Next: no saved task (feature/receipts); work normally and save a checkpoint before stopping.'
+        code, piped, err = self.invoke('start', answer='y', terminals=False)
+        self.assertEqual(code, 0, err)
+        self.assertIn(old, piped)
+        with mock.patch.dict(os.environ, WS_JSON='1'):
+            code, json_mode, err = self.invoke('start', answer='y')
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json_mode, piped)
+        code, preview, err = self.invoke('start', '--dry-run')
+        self.assertEqual(code, 0, err)
+        self.assertIn(old, preview)
+
+    def test_new_branch_partial_result_keeps_repair_guidance(self):
+        self.assertEqual(self.invoke('start', '--assistants', 'codex', '--no-import', answer='y')[0], 0)
+        subprocess.run(['git', 'switch', '-q', '-c', 'feature/receipts'], check=True)
+        from ws import repo
+        saved = {}
+        real_start = repo.start
+
+        def record(*args, **kwargs):
+            result = real_start(*args, **kwargs)
+            saved.update(result)
+            return result
+
+        with mock.patch.object(repo, 'start', side_effect=record):
+            self.assertEqual(self.invoke('start', answer='y')[0], 0)
+        self.assertFalse(saved['task'])
+        for flag, expected in (
+                ('several', 'Next: several open tasks (feature/receipts); `ws task list` shows them. Name one by its ID when you save.'),
+                ('finished', 'Next: all tasks found for branch feature/receipts are done; `ws task list` shows every task.')):
+            with self.subTest(flag=flag), mock.patch.object(repo, 'start', return_value=dict(saved, **{flag: True})):
+                code, out, err = self.invoke('start', answer='y')
+                self.assertEqual(code, 0, out + err)
+                self.assertIn(expected, out)
+                self.assertNotIn('run ws brief here for the next save step', out)
+        saved.update(partial=True, unconfigured={'codex': '.codex/hooks.json'})
+        with mock.patch.object(repo, 'start', return_value=saved):
+            code, out, err = self.invoke('start', answer='y')
+        self.assertEqual(code, 2, out + err)
+        self.assertIn('Next: fix Codex (.codex/hooks.json), then run ws start --yes; no saved task (feature/receipts); work normally and save a checkpoint before stopping.', out)
+        self.assertNotIn('run ws brief here for the next save step', out)
+
+    def test_partial_finished_setup_keeps_existing_repair_guidance(self):
+        # Exercise the footer only with a normal synthetic partial result.
+        # Do not alter or simulate any actual client configuration file.
+        self.assertEqual(self.invoke('start', '--assistants', 'claude,codex', '--no-import', answer='y')[0], 0)
+        self.assertEqual(self.invoke('checkpoint', 'feature-synthetic', '--status', 'done')[0], 0)
+        from ws import repo
+        saved = {}
+        real_start = repo.start
+
+        def record(*args, **kwargs):
+            result = real_start(*args, **kwargs)
+            saved.update(result)
+            return result
+
+        with mock.patch.object(repo, 'start', side_effect=record):
+            code, _, err = self.invoke('start', answer='y')
+            self.assertEqual(code, 0, err)
+        self.assertEqual(saved['task'], 'feature-synthetic')
+        saved.update(partial=True, unconfigured={'codex': '.codex/hooks.json'})
+        with mock.patch.object(repo, 'start', return_value=saved):
+            code, out, err = self.invoke('start', answer='y')
+        self.assertEqual(code, 2, out + err)
+        self.assertIn('Next: fix Codex (.codex/hooks.json), then run ws start --yes;', out)
+        self.assertNotIn(' is done.', out)

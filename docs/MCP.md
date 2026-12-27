@@ -2,6 +2,8 @@
 
 Run `python3 mcp/server.py --root /path/to/workspace` over newline-delimited stdio. Only protocol messages go to stdout. CLI and MCP share the same task files, path checks and write safeguards.
 
+Registering the MCP server alone does not set up a repository: follow the [Quick start](../README.md#quick-start), check the brief, and verify it in a new session.
+
 | Era | Connection | Result behavior |
 |---|---|---|
 | 2025-11-25, 2025-06-18 | `initialize`, then ordinary requests; notifications receive no reply | Legacy envelopes and `ping`; unknown proposed versions negotiate 2025-11-25 |

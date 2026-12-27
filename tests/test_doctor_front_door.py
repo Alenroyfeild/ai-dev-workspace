@@ -48,7 +48,7 @@ class DoctorFrontDoorTests(unittest.TestCase):
                         self.assertIn(row['url'], instruction)
                         self.assertNotIn(' | ', instruction)
 
-    def test_json_doctor_has_no_optional_catalog_but_tools_keeps_it(self):
+    def test_json_doctor_and_tools_keep_optional_catalog(self):
         catalog = [{'name': 'optional-example', 'install': {'claude': 'example install'}}]
         report = dict(self.report, recommended=catalog, toolbox=catalog, tools=catalog,
                       tool_profile='standard')
@@ -65,7 +65,11 @@ class DoctorFrontDoorTests(unittest.TestCase):
                     self.assertTrue(result['valid'])
                     self.assertEqual(result['tool_profile'], 'standard')
                     for key in ('recommended', 'toolbox', 'tools'):
-                        self.assertNotIn(key, result)
+                        self.assertIn(key, result)
+                        self.assertEqual(result[key], catalog)
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(cli.main(['doctor', '--text']), 0)
+                self.assertNotIn('optional-example', out.getvalue())
             with contextlib.redirect_stdout(io.StringIO()) as out:
                 self.assertEqual(cli.main(['tools']), 0)
                 self.assertEqual(json.loads(out.getvalue()), catalog)
