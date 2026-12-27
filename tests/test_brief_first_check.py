@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 AGAIN = 'First: run the last check again, the code changed since: '
 STEP = AGAIN + 'ws check -- git diff --stat'  # through `ws check`: only then the new result is recorded
-INFO = 'Last passing check (information only): '
+INFO = 'Last passing check (possibly outdated): '
 
 
 class Setup(Base):

@@ -46,13 +46,13 @@ class BriefCheckFreshTests(Base):
         repo = self.setup_task()
         short = self.git(repo, 'rev-parse', '--short=7', 'HEAD')
         self.commit(repo, 'b.py', 'v1\n'); self.commit(repo, 'a.py', 'v2\n')
-        self.assertEqual(self.lines(), [f'Last passing check (information only): python -m unittest at {short}, 2 commits and 2 files changed since; not verified now.'])
+        self.assertEqual(self.lines(), [f'Last passing check (possibly outdated): python -m unittest at {short}, 2 commits and 2 files changed since; not verified now.'])
 
     def test_one_commit_one_file_is_singular(self):
         repo = self.setup_task()
         short = self.git(repo, 'rev-parse', '--short', 'HEAD')
         self.commit(repo, 'a.py', 'v2\n')
-        self.assertEqual(self.lines(), [f'Last passing check (information only): python -m unittest at {short}, 1 commit and 1 file changed since; not verified now.'])
+        self.assertEqual(self.lines(), [f'Last passing check (possibly outdated): python -m unittest at {short}, 1 commit and 1 file changed since; not verified now.'])
 
     def test_dirty_tree_is_not_current(self):
         repo = self.setup_task()
@@ -81,7 +81,7 @@ class BriefCheckFreshTests(Base):
                 seeded_repo(repo, 'main', {'example.txt': 'fixture'})
                 path.write_text(core.set_meta(record, {'repo': label}), encoding='utf-8')
                 with mock.patch.object(core.Path, 'cwd', return_value=repo):  # no commit is missing: there was none
-                    self.assertEqual(self.lines(), ['Last passing check (information only): python -m unittest; cannot tell whether it still matches these files (no commit was recorded with it); not verified now.'])
+                    self.assertEqual(self.lines(), ['Last passing check (possibly outdated): python -m unittest; cannot tell whether it still matches these files (no commit was recorded with it); not verified now.'])
 
     def test_a_check_before_the_first_commit_misses_no_commit(self):
         repo = self.root / 'new'; repo.mkdir(); self.git(repo, 'init', '-q', '-b', 'main'); (repo / 'a.py').write_text('x = 1\n', encoding='utf-8')
@@ -166,7 +166,7 @@ class BriefCheckFreshTests(Base):
                                      cwd=repo, capture_output=True, text=True, timeout=120, env={**os.environ, 'WS_OFFLINE': '1'})
                 self.assertEqual(out.returncode, 0, out.stderr)
                 context = json.loads(out.stdout)['hookSpecificOutput']['additionalContext']
-                self.assertIn('Last passing check (information only): python -m unittest at ', context)  # the detail line gives way to a decision
+                self.assertIn('Last passing check (possibly outdated): python -m unittest at ', context)  # the detail line gives way to a decision
                 self.assertIn(self.RERUN, context)
                 self.assertLess(len(context.partition('\n\nPrivate task memory: ')[0].split()), core.BRIEF_TOTAL_WORDS)  # Codex gets fixed rules after it
 
@@ -198,7 +198,7 @@ class BriefCheckFreshTests(Base):
     def test_short_form_keeps_the_warning_when_the_budget_is_full(self):
         self.full_task('Decision: ' + ' '.join(['detail'] * 70) + '.')
         text = core.brief(self.root, 'CF-1')
-        self.assertIn('Last passing check (information only): python -m unittest at ', text)  # the detail line gives way to a decision
+        self.assertIn('Last passing check (possibly outdated): python -m unittest at ', text)  # the detail line gives way to a decision
         self.assertIn(self.RERUN, text)
         self.assertLess(len(resume.brief_with_commands(self.root, text).split()), core.BRIEF_TOTAL_WORDS)
 

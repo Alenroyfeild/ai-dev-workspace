@@ -5161,7 +5161,7 @@ CHECK_FRESH = 'Last passing check'  # how every line of _check_freshness starts,
 CHECK_FAILED = 'Last recorded check failed'  # and this one, when no pass is there to compare
 CHECK_OPEN = 'Failed earlier, not run again since: '  # what is known, not that something is broken now: neither its command nor one that covers it has passed
 CHECK_AGAIN = 'First: run the last check again, the code changed since: '
-CHECK_INFO = f'{CHECK_FRESH} (information only):'
+CHECK_INFO = f'{CHECK_FRESH} (possibly outdated):'  # said before the command: a reader took the old pass for a result of today
 CHECK_COMMAND_CHARS = 160  # `ws check` keeps this much of a command in Evidence
 LONG_MARK = 12  # characters at the end of a longer one: `…#` and what tells it from others with the same beginning
 long_command = re.compile(r'…#[0-9a-f]{10}\Z').search
@@ -5843,7 +5843,10 @@ def _brief_once(root, task_id=None, hint=False, state=None):
     if imported: fields.append(('Imported context (unverified):', imported, 35))
     named = still + (fresh if CHECK_FAILED.lower() in fresh.lower() else '')
     failed_now = lambda line: (m := _CHECK_EVIDENCE_RE.match(line.strip())) and m['kind'] == 'failed' and _clean_command(m['cmd']) in named
-    evidence = '\n'.join(_display_check_evidence(line) for line in evidence_lines if not failed_now(line))  # the state of the check names it already
+    old = fresh.startswith((CHECK_INFO, CHECK_AGAIN, CHECK_FRESH + "'s"))  # the receipt can stand above that line
+    passed = lambda line: old and (m := _CHECK_EVIDENCE_RE.match(line.strip())) and m['kind'] == 'passed'  # never a line that a person wrote
+    shown = lambda line: _display_check_evidence(line).replace('Check passed (', 'Earlier check passed (', 1) if passed(line) else _display_check_evidence(line)
+    evidence = '\n'.join(shown(line) for line in evidence_lines if not failed_now(line))  # the state of the check names it already
     failed = next((run.string for run in reversed(runs) if run and failed_now(run.string)), '')
     output = re.search(r' \(full output: ([^()]+)\)$', failed)
     if output: fields.append((FAILED_OUTPUT, output[1], len(output[1].split())))

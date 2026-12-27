@@ -352,7 +352,7 @@ class FullBriefTests(Base):
 
     def test_details_of_the_check_go_before_a_decision_does(self):
         passed = '- Check passed (exit 0): python3 -m pytest tests/test_totals.py at 0000000 on 2026-12-23T20:31:17Z'
-        state = 'Last passing check (information only): python3 -m pytest tests/test_totals.py at 0000000, 1 commit and 1 file changed since; not verified now.'
+        state = 'Last passing check (possibly outdated): python3 -m pytest tests/test_totals.py at 0000000, 1 commit and 1 file changed since; not verified now.'
         for decisions, size, line, shown in ((2, 20, state, False), (9, 20, state, False), (9, 20, '', True), (1, 70, state, False)):
             with self.subTest(decisions=decisions, state=bool(line)), mock.patch.object(core, '_check_freshness', return_value=line):
                 self.tearDown(); self.setUp()
@@ -362,6 +362,16 @@ class FullBriefTests(Base):
         proof = 'The bank answers in two seconds'  # evidence that is no check is no detail of one
         self.tearDown(); self.setUp()
         self.assertIn(proof, self.save(decisions=9, size=20, Evidence=proof))
+
+    def test_a_receipt_of_an_old_check_says_that_it_is_an_earlier_one(self):
+        command = 'python3 -m pytest ' + ' '.join(f'tests/test_{n}_totals_of_invoices.py' for n in range(12))  # too long for the state line, so its receipt stays
+        shown = core._clean_command(command); self.assertTrue(shown.endswith('…'))
+        for state, words_ in ((f'Last passing check (possibly outdated): {shown} at 1234567, 1 commit and 1 file changed since; not verified now.', 'Earlier check passed (exit 0)'),
+                              ("Last passing check's commit is not in this repo; not verified.", 'Earlier check passed (exit 0)'),
+                              (f'Last passing check: {shown} at 1234567, still current.', '- Check passed (exit 0)'), ('', '- Check passed (exit 0)')):
+            with self.subTest(state=state[:40]), mock.patch.object(core, '_check_freshness', return_value=state):
+                self.tearDown(); self.setUp()
+                self.assertIn(f'Last evidence (saved): {"" if words_[0] == "-" else "- "}{words_}', self.save(Evidence=f'- Check passed (exit 0): {command} at 1234567 on 2026-12-23T20:31:17Z'))
 
     # --- always there ---
 
