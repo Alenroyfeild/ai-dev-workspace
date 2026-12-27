@@ -33,7 +33,7 @@ ws checkpoint --status in_progress --next "Try the batch endpoint" \
 
 ## Check what survives
 
-Print the brief the next session will receive:
+Read the saved task brief yourself:
 
 ```sh
 ws brief

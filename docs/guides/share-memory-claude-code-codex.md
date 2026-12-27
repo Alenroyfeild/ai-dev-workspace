@@ -17,7 +17,7 @@ git switch -c fix-auth-refresh &&
 ws start --assistants claude,codex --no-import
 ```
 
-`ws start` shows a preview for exactly these two assistants and asks before it writes; Enter declines. The branch is the task. If the branch already exists, leave out `-c`.
+`ws start` shows a preview for exactly these two assistants and asks before it writes; Enter declines. The branch is the task; `ws brief` shows its ID. If the branch already exists, leave out `-c`.
 
 *Without pipx:* create a private environment in `~/.ws`. This stops without changing anything if `~/.ws` already exists. Add `~/.ws/bin` to your `PATH` after the command succeeds.
 
@@ -86,7 +86,7 @@ With its hooks trusted, Codex's startup hook builds a brief from the same saved 
 - The active task and the saved token-renewal rule.
 - The next action left by Claude Code ("Implement token refresh in client.py").
 
-Both tools read the same saved task. If the note is missing, check the branch and run `ws brief`.
+Both tools can read the same saved task. If the note is missing, check the branch and run `ws brief`.
 
 ## 4. Inspect or remove
 

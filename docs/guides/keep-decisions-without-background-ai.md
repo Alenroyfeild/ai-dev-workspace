@@ -34,7 +34,7 @@ Handoff (explicitly saved): Decision: Prices are integer cents
 Next action: Add the rate limit to /login
 ```
 
-Remove everything with `ws start --undo`.
+Remove the repository setup with `ws start --undo`. Your saved notes are kept.
 
 ## Bring claude-mem observations over
 

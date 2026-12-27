@@ -55,7 +55,7 @@ Run `ws start` yourself, once in each repository. Your assistant can run `rememb
 
 ## Results
 
-With no saved memory, a fresh Claude Code session met all six earlier decisions in 0 of 5 runs; with `ws`, in 5 of 5 (2026-10-06, synthetic repo). Against a plain Markdown handoff there is no clear win. In 30 isolated paired trials, `ws` passed 30 and the plain handoff passed 27. The interval of the difference, 0.00 to 0.23, includes 0. `ws` used 1.33x the plain handoff's total tokens (2026-12-09; one synthetic task, one model, one Mac).
+With no saved memory, a fresh Claude Code session passed all six checks of earlier decisions in 0 of 5 runs; with `ws`, in 5 of 5 (2026-10-06, synthetic repo). Against a plain Markdown handoff there is no clear win. In 30 isolated paired trials, `ws` passed 30 and the plain handoff passed 27. The interval of the difference, 0.00 to 0.23, includes 0. `ws` used 1.33x the plain handoff's total tokens (2026-12-09; one synthetic task, one model, one Mac).
 Method, costs and limits: [handoff vs plain Markdown](docs/MEASUREMENTS.md#handoff-as-written-vs-plain-markdown-2026-12-09) · [decisions across sessions](docs/MEASUREMENTS.md#decisions-made-in-conversation-survive-into-the-next-session-2026-10-06) · [bench/README.md](bench/README.md), which also keeps the earlier runs where a plain handoff did better.
 
 ## Compatibility

@@ -18,12 +18,17 @@ ws start --assistants claude
 ws remember "Store totals as integer cents."
 ```
 
-Add a worktree, set it up too, and save there. The `&&` stops at the first command that fails, so nothing is saved for the wrong branch:
+Add a worktree and set it up too. The `&&` stops at the first command that fails:
 
 ```sh
 git worktree add -b search ../app-search &&
 cd ../app-search &&
-ws start --assistants claude &&
+ws start --assistants claude
+```
+
+Check that the setup names the new worktree. If you answer no to the preview, nothing is set up. Then save:
+
+```sh
 ws remember "Search uses the existing index." &&
 ws checkpoint --status in_progress --next "Add the index test." &&
 ws brief
