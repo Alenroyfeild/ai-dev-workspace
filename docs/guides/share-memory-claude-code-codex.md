@@ -110,3 +110,5 @@ Your saved notes remain intact in `~/.ai-dev-workspace/<repo-name>` until you de
 - **Local files, not a database:** Memory lives in plain Markdown files you control. There is no background AI daemon, vector database, or hosted sync service.
 - **Capture is best-effort:** Explicit CLI commands (`ws remember`, `ws task new`, `ws checkpoint`) are deterministic. Automatic capture of decisions from chat transcripts is best-effort.
 - **Client verification:** Claude Code and Codex have historical [live session results](../MEASUREMENTS.md). Linux: CI only; no live session on record. Windows: CI only. Cursor, Copilot (VS Code), Gemini CLI, and Antigravity are fixture-tested (CI); [live reports welcome](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=bug.yml).
+
+See the [Two assistants, one project](two-assistants-one-project.md) manual example.

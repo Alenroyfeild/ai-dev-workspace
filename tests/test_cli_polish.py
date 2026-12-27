@@ -144,8 +144,9 @@ class CliPolishTests(unittest.TestCase):
         lines = readme.splitlines()
         self.assertLessEqual(len(lines), 180)
         first_17 = '\n'.join(lines[:17])  # who it is for and one real result, then the Quick start
-        self.assertIn('**Lost a decision or your next step after compaction or a new session?** Save it once with `ws`: a new session '
-                      'on that Git branch can start with it, and with what not to retry. If it does not, `ws brief` shows it. Local Markdown, for Claude Code and Codex.', first_17)
+        self.assertIn('**Tired of explaining your Git branch again in every new session?** Set `ws` up once in your project and approve its hooks. '
+                      'After that, Claude Code or Codex runs the commands for you: a new session can start with your branch\'s saved notes, and is told to '
+                      'save your decisions and next step. An assistant can miss something, so for what matters, say "save this with ws". Local Markdown files.', first_17)
         self.assertIn('## Quick start', first_17)
         self.assertIn('ws check -- ', first_17)
         self.assertIn('<!-- Demo GIF -->', readme)

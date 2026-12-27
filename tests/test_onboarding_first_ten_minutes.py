@@ -19,24 +19,29 @@ class FirstTenMinutesTests(unittest.TestCase):
     def test_seven_stops_have_clear_next_actions(self):
         text = quick_start()
         for phrase in (
-            'Disposable example, no assistant.',
-            '- **Claude Code:** trust the folder',
-            '- **Codex:** trust the folder, type `/hooks`',
-            'Or uv: `uv tool install ai-dev-workspace`. Neither?',
-            'Choose your repo path and branch.',
-            '`y` accepts, Enter declines',
-            'Look for `Set up:` with your repo',
-            'put your own decision and next step between the quotes; this works before you approve hooks',
+            'No permanent install or assistant; it saves and removes an example, not your tests.',
+            'In Claude Code, trust the project when it asks.',
+            'In Codex, trust the folder, type `/hooks`',
+            'with uv, run `uv tool install ai-dev-workspace`; without either tool, use [Python alone]',
+            'Use your repo path; generated files stay out of commits.',
+            'Open a fresh session on the same branch',
+            'type `y` and Enter to accept; Enter alone declines.',
+            '`Set up:` or `Already set up:` means that it worked',
+            'Only after setup confirms the intended repository',
+            'Or type it yourself:',
+            'ws remember "<your actual decision>"',
+            'ws checkpoint --status in_progress --next "<your actual next step>"',
         ):
             with self.subTest(phrase=phrase): self.assertIn(phrase, text)
-        self.assertLess(text.index('Look for `Set up:`'), text.index('ws remember'))
-        self.assertLess(text.index('`y` accepts'), text.index('ws remember'))
-        self.assertIn('Until then Codex starts without the brief.', text)
+        self.assertLess(text.index('`Set up:` or `Already set up:`'), text.index('ws remember'))
+        self.assertLess(text.index('type `y` and Enter to accept'), text.index('ws remember'))
+        self.assertLess(text.index('Or type it yourself:'), text.index('ws remember'))
+        self.assertIn('until then, Codex gets neither your notes nor the instruction to save.', text)
 
     def test_opening_and_results_position(self):
         text = (ROOT / 'README.md').read_bytes()
         opening = text.split(b'## Quick start', 1)[0]
-        self.assertEqual(hashlib.sha256(opening).hexdigest(), 'dcce3cd2d3ad5032bf65e9668a4e173ceb50b2864dae660dd9f5f9a415c2e7ed')
+        self.assertEqual(hashlib.sha256(opening).hexdigest(), '4750d229a88b647aa7610c4fddfb463ef8b5c7b904f972d01c6d7dbc3898c3b5')
         self.assertLessEqual(text[:text.index(b'## Results')].count(b'\n') + 1, 57)
 
     def test_normal_quickstart_commands_work_in_synthetic_project(self):

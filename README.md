@@ -83,7 +83,7 @@ Set up ws (the PyPI package ai-dev-workspace) in this repository. It saves my de
 
 ## Plugin and videos
 
-[Client installs and plugin previews](docs/INSTALL-BY-CLIENT.md) · [Two unfinished branches in 25 seconds (video)](https://youtu.be/-ARPb5tfL9I) · [Video lessons (published editions)](docs/video/README.md#watch-published-videos). The plugin route still needs the CLI and repo setup; it is not an official directory approval.
+[Client installs and plugin previews](docs/INSTALL-BY-CLIENT.md) · [Two unfinished branches in 25 seconds (video)](https://youtu.be/-ARPb5tfL9I) · [Video lessons (published editions)](docs/video/README.md#watch-published-videos). The plugin alone is not enough. Install ws and set it up in your project. The plugin is not an official directory listing.
 
 ## Example
 
@@ -97,7 +97,7 @@ Set up ws (the PyPI package ai-dev-workspace) in this repository. It saves my de
 
 ## How it works
 
-Git branch task → local Markdown → bounded brief on demand or via reviewed hooks. Keep native project rules; verify fresh-session recovery. [Architecture and storage](docs/OVERVIEW.md#how-it-works).
+ws saves the task’s notes in local Markdown files. A new session can read a short summary of them. Keep native project rules; verify fresh-session recovery. [Architecture and storage](docs/OVERVIEW.md#how-it-works).
 
 ## Compared with
 
@@ -110,7 +110,7 @@ Git branch task → local Markdown → bounded brief on demand or via reviewed h
 
 ## Known limits
 
-- **Capture is best-effort:** Explicit CLI commands (`ws remember`, `ws checkpoint`) are deterministic; automatic capture looks for cue words, misses most everyday-worded decisions and is unverified.
+- **Capture is best-effort:** Save important decisions with `ws remember` and next steps with `ws checkpoint`. Automatic capture looks for cue words, misses most everyday-worded decisions and is unverified; check the saved notes.
 - **What `ws check` compares:** the files of the project. Ignored files, settings outside the project and another version of Python or of a package are not noticed; only a new run shows them.
 - **Which folder may use a task:** without a task ID, `ws` picks none in a Git repository the workspace does not list (also a submodule or repository inside a connected project), in a new clone or with a broken link where `ws start` ran, on a detached HEAD, or with several claims on the branch. This prevents mix-ups; it is not access control. A repository listed by hand and never connected with `ws start` is recognised by its path alone.
 - **Removed worktrees:** once a task is released, `ws start` in a new folder does not mention it. Find it with `ws task list` and read it with `ws task show <ID>`.

@@ -22,6 +22,8 @@ git status --short
 git diff --stat
 ```
 
+If Git opens a pager, press `q` to leave it.
+
 Open the other assistant in the same folder and say:
 
 > Read HANDOFF.md, check it against git status and git diff, then continue with the next step.
@@ -70,3 +72,5 @@ It does not overwrite an existing file. Delete it after use, so you do not commi
 - You move rarely: the plain file above is enough.
 - You stay with one assistant: reopen the same conversation ([Claude Code sessions](https://code.claude.com/docs/en/sessions),
   [Codex commands](https://learn.chatgpt.com/docs/developer-commands)).
+
+See the [Two assistants, one project](two-assistants-one-project.md) manual example.
