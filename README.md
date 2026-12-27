@@ -103,9 +103,9 @@ ws saves the task’s notes in local Markdown files. A new session can read a sh
 
 | Alongside | What it gives you | What `ws` adds |
 |---|---|---|
-| Built-in automatic memory (Claude Code auto memory, Codex memories) | Assistant-specific editable notes (Codex: off until enabled) | One branch brief: next action, decisions, blockers, `Do not redo:`. [Import existing memory](docs/COMMANDS.md#import-existing-memory) |
+| Built-in automatic memory (Claude Code auto memory, Codex memories) | Notes of one assistant, saved or generated; settings differ by client | One branch brief: next action, decisions, blockers, `Do not redo:`. [Import existing memory](docs/COMMANDS.md#import-existing-memory) |
 | Built-in memory files (CLAUDE.md, AGENTS.md) | Shared project rules (including `AGENTS.md`) | The state of one task on one branch |
-| A plain HANDOFF.md | Manual notes; it did well in earlier runs ([bench/README.md](bench/README.md)) | The brief of this branch, and whether your last recorded check still counts |
+| A plain HANDOFF.md | Manual notes; it did well in earlier runs ([bench/README.md](bench/README.md)) | The brief of this branch, and whether the files of your last recorded check still match |
 | [claude-mem](https://github.com/thedotmack/claude-mem) | Hook-based AI summaries, searchable SQLite, intentional notes | Your Markdown, no background memory model calls, branch next steps and dead ends ([guide](docs/guides/keep-decisions-without-background-ai.md)) |
 
 ## Known limits

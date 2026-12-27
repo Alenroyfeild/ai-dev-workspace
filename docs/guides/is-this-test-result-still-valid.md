@@ -22,7 +22,9 @@ The command and commit identify a recorded run. The saved next step stayed the s
 
 After editing the invoice source, the same brief said:
 
-> Last passing check (possibly outdated): python3 -m unittest -q at 02c3f3f, the files now differ from the ones it tested; not verified now.
+> First: run the last check again, the code changed since: ws check -- python3 -m unittest -q
+
+Where ws cannot name a command that is safe to repeat, for example on another computer, the line begins with "Last passing check (possibly outdated)" instead.
 
 Run the test again, then read the brief:
 
