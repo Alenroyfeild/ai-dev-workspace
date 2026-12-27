@@ -6072,6 +6072,37 @@ def _brief_once(root, task_id=None, hint=False, state=None):
     if fresh and (evidence or output) and decisions_whole(text) < len(saved) and all(map(_CHECK_EVIDENCE_RE.match, map(str.strip, evidence.splitlines()[-2:]))):
         shorter = put_together([f for f in fields if f[0] not in details], listed)
         if decisions_whole(shorter) > decisions_whole(text): text = shorter
+    # A long list of failed approaches should not crowd out the latest saved choices.
+    # Keep the existing layout when the three older choices already fit, or when there
+    # is only one rejected approach. Use the same whole-entry renderer for smaller rooms.
+    if listed and len(saved) > 1 and len(refused) > 1:
+        older = [(number, ' '.join(item.split())) for number, item in items
+                 if number and ' '.join(item.split()) in saved[:-1] and item in shown_safe][-3:][::-1]
+        def recent_choices(candidate):
+            flat = ' '.join(candidate.split())
+            return sum(value in flat or any(line.startswith(f'[{number}] ') and
+                       ' '.join(value.split()[:4]) in line for line in candidate.splitlines())
+                       for number, value in older)
+        best_count = recent_choices(text)
+        if best_count < len(older):
+            priority = [line for line in text.splitlines() if line.startswith(
+                (*BRIEF_FIRST, CHECK_FRESH, CHECK_FAILED, CHECK_AGAIN, CHECK_OPEN, handoff_label))]
+            # A newer note's existing layout already trades its own length for whole entries.
+            # Do not remove a completely shown rejected list just to add an older preview beside it.
+            keep_all_rejected = bool(last and not last.startswith('Decision:') and named_refused(text) == len(refused))
+            # Reduce only the rejected-entry budget. The first successful layout
+            # retains the most space for whole rejected entries and their read pointer.
+            for left in range(room - 5, -5, -5):
+                value = rejected(max(0, left))
+                tried = [(p, value, len(value.split())) if p == 'Do not redo:' else (p, v, n) for p, v, n in fields]
+                other = put_together(tried, True)
+                count = recent_choices(other)
+                if (count > best_count and newest_there(other) and all(line in other for line in priority)
+                        and 'Do not redo:' in other and 'ws task show' in other
+                        and (not keep_all_rejected or named_refused(other) == len(refused))):
+                    text, fields, best_count = other, tried, count
+                    if best_count == len(older): break
+
     if listed and captured_step and not saved_next:  # nobody saved a step: the one said last tells where the work stopped, if nothing saved goes for it
         said_step = True; kept = lambda text: (newest_there(text), named_refused(text), decisions_whole(text))
         for count in (CAPTURED_STEP_WORDS, 15):
