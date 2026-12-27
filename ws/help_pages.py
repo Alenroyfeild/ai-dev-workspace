@@ -49,7 +49,7 @@ def compact(parser, daily):
                 '  ws checkpoint T-1 --status in_progress --next "Test input"\n'
                 '  ws checkpoint T-1 --status review --next "Review PR" --note "Evidence=Tests pass"\n\n'
                 'ID defaults to your only local claim.\n'
-                '--status STATUS  required; aliases (complete, wip) save canonical status\n'
+                '--status STATUS  required; complete means done, wip means in_progress\n'
                 '--next TEXT      required unless status resolves to done\n'
                 '--note NAME=TEXT repeat to save notes\n'
                 'Statuses: ' + ', '.join(core.STATUSES) + '\n'
