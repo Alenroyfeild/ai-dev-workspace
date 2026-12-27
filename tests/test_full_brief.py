@@ -373,6 +373,12 @@ class FullBriefTests(Base):
                 self.tearDown(); self.setUp()
                 self.assertIn(f'Last evidence (saved): {"" if words_[0] == "-" else "- "}{words_}', self.save(Evidence=f'- Check passed (exit 0): {command} at 1234567 on 2026-12-23T20:31:17Z'))
 
+    def test_a_newer_failure_beside_an_old_pass_keeps_its_own_words(self):
+        state = 'Last passing check (possibly outdated): pytest at 1234567, the files now differ from the ones it tested; not verified now; the last recorded check failed: ruff check.'
+        with mock.patch.object(core, '_check_freshness', return_value=state):
+            text = self.save(decisions=2, Evidence='- Check passed (exit 0): pytest at 1234567 on 2026-12-23T20:31:17Z\n- Check failed (exit 1): ruff check at 1234567 on 2026-12-23T20:41:17Z')
+        self.assertIn(state, text); self.assertNotIn('- Check passed (exit 0): pytest', text)
+
     # --- always there ---
 
     def test_the_state_of_the_check_is_there_however_full_it_is(self):
