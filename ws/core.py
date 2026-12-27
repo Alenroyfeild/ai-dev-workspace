@@ -1724,12 +1724,14 @@ def atomic_write(path, text):
 
 # Hooks time out at 10 s, so wait less than that for another update to finish.
 LOCK_WAIT = 4.0
+# A save that a person or an assistant typed has no such limit: on a slow Windows machine three saves at once took longer than 4 s, and one was refused.
+PATIENCE = threading.local()  # .times: this command waits so many times LOCK_WAIT (cli.PATIENT)
 
 
 @contextlib.contextmanager
 def _hold(lock_path):
     with lock_path.open('a+b') as stream:
-        deadline = time.monotonic() + LOCK_WAIT  # hooks and MCP calls overlap; a short wait beats dropping a save
+        deadline = time.monotonic() + LOCK_WAIT * getattr(PATIENCE, 'times', 1)  # hooks and MCP calls overlap; a short wait beats dropping a save
         while True:
             try:
                 file_lock(stream); break

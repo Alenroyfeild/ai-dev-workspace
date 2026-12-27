@@ -1,5 +1,13 @@
-"""Test error copy without running a concurrent update or modifying saved notes."""
+"""What a save says and does while another update holds the workspace lock."""
+import contextlib
+import io
+import os
+import tempfile
+import threading
+import time
 import unittest
+from pathlib import Path
+from unittest import mock
 
 from ws import cli, core
 
@@ -26,6 +34,48 @@ class BusySaveWords(unittest.TestCase):
         message = cli.command_error_message(
             core.WorkspaceBusy('Another workspace update is running; retry in a moment.'), 'check')
         self.assertNotIn('nothing was saved', message)
+
+    def test_other_saves_say_what_to_do_and_claim_nothing(self):
+        for command in ('checkpoint', 'claim', 'check'):
+            self.assertEqual(cli.command_error_message(core.WorkspaceBusy('Another workspace update is running; retry in a moment.'), command),
+                             'Another workspace update is running. Next: run the same command again in a moment.')
+
+
+class PatientSave(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory(); self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve() / 'w'
+        env = mock.patch.dict(os.environ, {'HOME': folder.name, 'USERPROFILE': folder.name, 'WS_OFFLINE': '1'}); env.start(); self.addCleanup(env.stop)
+        core.init(self.root, 'busy'); core.task_new(self.root, 'T-1', 'Busy', repo='', branch='')
+        wait = mock.patch.object(core, 'LOCK_WAIT', 0.4); wait.start(); self.addCleanup(wait.stop)
+
+    @contextlib.contextmanager
+    def held(self, seconds):
+        """Another update holds the lock for so long."""
+        ready = threading.Event()
+        def hold():
+            with core.lock(self.root): ready.set(); time.sleep(seconds)
+        other = threading.Thread(target=hold); other.start(); ready.wait(10)
+        try: yield
+        finally: other.join()
+
+    def ws(self, *args):
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as said:
+            return cli.main(['--workspace-root', str(self.root), *args]), said.getvalue()
+
+    def test_a_typed_save_outlasts_an_update_that_a_hook_would_not(self):
+        with self.held(1.0):
+            with self.assertRaises(core.WorkspaceBusy):  # as a hook does, which must end within 10 s
+                with core.lock(self.root): pass
+            code, said = self.ws('remember', '--task', 'T-1', 'Keep amounts in cents')
+        self.assertEqual(code, 0, said)
+        self.assertIn('Keep amounts in cents', core.task_path(self.root, 'T-1').read_text(encoding='utf-8'))
+        self.assertEqual(core.PATIENCE.times, 1)  # the next caller in this process has the short wait again
+
+    def test_a_save_that_waited_in_vain_is_refused_and_says_so(self):
+        with self.held(3.0): code, said = self.ws('remember', '--task', 'T-1', 'Never arrives')
+        self.assertEqual(code, 2); self.assertIn('nothing was saved. Next: run the same command again', said)
+        self.assertNotIn('Never arrives', core.task_path(self.root, 'T-1').read_text(encoding='utf-8'))
 
 
 if __name__ == '__main__':

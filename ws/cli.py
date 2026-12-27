@@ -574,9 +574,13 @@ def command_error_message(exc, command):
     if isinstance(exc, core.WorkspaceBusy) and command == 'remember':
         return ('Another workspace update is running; nothing was saved. '
                 'Next: run the same command again in a moment.')
+    if isinstance(exc, core.WorkspaceBusy): return 'Another workspace update is running. Next: run the same command again in a moment.'
     if isinstance(exc, core.WsError) and not any(hint in message.lower() for hint in ('`ws ', 'run ws ', 'see ws ', 'next:')):
         message += ('' if message.endswith(('.', '!', '?', ':')) else '.') + f' Next: run `ws {command} --help`.'
     return message
+
+
+PATIENT = 'remember', 'checkpoint', 'claim', 'release', 'task'  # no hook runs these, so nothing gives up on them after 10 s
 
 
 def main(argv=None):
@@ -588,7 +592,7 @@ def main(argv=None):
     try: return _main(argv)
     except KeyboardInterrupt: print('\nws: stopped with Ctrl-C.', file=sys.stderr); return 130
     finally:
-        sys.stderr = stderr
+        sys.stderr = stderr; core.PATIENCE.times = 1
         os.environ.update(core.CALLER_GIT); core.CALLER_GIT.clear(); core.CALLER_TREE.clear()
         if folder:  # a hook may have moved to the folder its payload names
             try: os.chdir(folder)
@@ -1309,6 +1313,7 @@ def _main(argv=None):
                 out('\n'.join(lines))
             else: out(res)
             return 0
+        if a.cmd in PATIENT: core.PATIENCE.times = 5
         if a.cmd in ('status', 'brief') and not getattr(a, 'hook', False):
             from . import repo as wiring
             if gone := wiring.hooks_without_program(root): print(gone, file=sys.stderr)
