@@ -225,10 +225,10 @@ class FailedCheckStaysTests(Base):
     def test_a_slow_check_does_not_settle_a_failure_that_came_while_it_ran(self):
         """It tested the files as they were when it started."""
         real, ran = check._stream, []
-        def slow(command):
+        def slow(root, task_id, command, live):
             ran.append(command)
             if len(ran) == 1: self.fails('unit')  # in another terminal
-            return real(command)
+            return real(root, task_id, command, live)
         with mock.patch.object(check, '_stream', slow), mock.patch.object(core, '_covers', lambda wide, narrow: True):
             self.assertEqual(check.run(self.root, 'N-1', ['git', 'status']), 0)
             kinds = [m['kind'] for m in map(core._CHECK_EVIDENCE_RE.match, self.evidence().splitlines())]

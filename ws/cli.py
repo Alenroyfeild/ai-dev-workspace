@@ -745,12 +745,14 @@ def _main(argv=None):
     s.add_argument('--worker', help='default: the worker that claimed it here'); s.add_argument('--token', help='default: the token saved by ws claim')
     valid_notes = ', '.join(core.NOTE_SECTIONS)
     check = sub.add_parser('check', help='run a check and save its result',
-                           description='Run a test command and save its result. Shows up to 64 KiB of output. If a next step is saved or given with --next, save a checkpoint too; otherwise save just the result. No command? Use checkpoint options.')
+                           description='Run a test command and save its result. Long output is shortened: you see the start, the lines that may name a failure and the end, and a log keeps all of it. If a next step is saved or given with --next, save a checkpoint too; otherwise save just the result. No command? Use checkpoint options.')
     check.add_argument('--task', dest='id', help='task ID (default: your only claimed task)')
     check.add_argument('--next', default=None, help='exact next action (default: saved action); with none, save only the result')
     check.add_argument('--status', choices=core.STATUSES, help='required when no command is supplied')
     check.add_argument('--expected-sha'); check.add_argument('--worker'); check.add_argument('--token')
-    check.add_argument('--tail', type=int, default=None, metavar='N', help='last N lines only; full output in Tasks/logs/<ID>.check-<stamp>.txt')
+    length = check.add_mutually_exclusive_group()
+    length.add_argument('--tail', type=int, default=None, metavar='N', help='last N lines only; full output in Tasks/logs/<ID>.check-<stamp>.txt')
+    length.add_argument('--full', action='store_true', help='show up to 64 KiB, as a terminal does, not only the start and the end')
     check.add_argument('--note', action='append', default=[], metavar='SECTION=TEXT')
     check.add_argument('command', nargs=argparse.REMAINDER, help='command after --')
 
@@ -1572,7 +1574,7 @@ def _main(argv=None):
                 if a.status is not None: raise core.WsError('With a command, status comes from its exit code; omit `--status`. Example: `ws check -- python -m unittest`.')
                 from . import check as check_command
                 if a.tail is not None and a.tail < 0: raise core.WsError('--tail needs a number of lines, 0 or more.')
-                return check_command.run(root, a.id, command, a.next, a.expected_sha, a.worker, a.token, notes, a.tail)
+                return check_command.run(root, a.id, command, a.next, a.expected_sha, a.worker, a.token, notes, a.tail, a.full)
             if a.status is None: raise core.WsError('No check command was provided. Run `ws check -- <your test command>`. To save your place instead: `ws checkpoint --status in_progress --next "<exact next step>"`.')
             result = core.checkpoint(root, a.id, a.status, a.next or '', a.expected_sha, a.worker, a.token, notes); out(result)
             say_left_out(result['task'], a.next, *notes.values())

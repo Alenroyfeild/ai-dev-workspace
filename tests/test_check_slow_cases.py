@@ -5,6 +5,7 @@ import time
 import unittest
 from unittest import mock
 
+from test_ws import Base
 from ws import check
 
 
@@ -49,8 +50,8 @@ class OpenBlockTests(unittest.TestCase):
                 self.assertNotIn('hidden', released[-1])
 
 
-class TruncatedOutputTests(unittest.TestCase):
-    def test_nothing_is_redacted_once_the_output_is_cut(self):
+class LongOutputTests(Base):
+    def test_long_output_is_redacted_once(self):
         fed, feed = [], check._Redactor.feed
 
         def counting(redactor, line):
@@ -59,11 +60,12 @@ class TruncatedOutputTests(unittest.TestCase):
 
         out = io.TextIOWrapper(io.BytesIO(), encoding='utf-8')
         with mock.patch.object(check._Redactor, 'feed', counting), contextlib.redirect_stdout(out):
-            code = check._stream([sys.executable, '-c', 'import sys; sys.stdout.write(("x" * 99 + "\\n") * 5000); sys.exit(3)'])
+            code, log = check._stream(self.root, 'T-1', [sys.executable, '-c', 'import sys; sys.stdout.write(("x" * 99 + "\\n") * 5000); sys.exit(3)'], check.SHOWN)
         out.flush()
         self.assertEqual(code, 3)
-        self.assertIn(b'output truncated', out.buffer.getvalue())
-        self.assertLess(sum(fed), 2 * check.MAX_OUTPUT)
+        self.assertIn(b'long output', out.buffer.getvalue())
+        self.assertIn(sum(fed), (500000, 505000))  # Windows adds a carriage return to each line
+        self.assertEqual((self.root / log).stat().st_size, 500000)
 
 
 if __name__ == '__main__': unittest.main()

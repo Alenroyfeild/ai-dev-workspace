@@ -17,7 +17,7 @@ class CheckSplitSecretTests(Base):
     def run_check(self, text, tail=False):
         source = self.root / 'synthetic-output.txt'
         source.write_bytes(text.encode())
-        args = ('--tail', '10000') if tail else ()
+        args = ('--tail', '10000') if tail else ('--full',)
         result = run_ws('--workspace-root', self.root, 'check', *args, '--', sys.executable,
                         '-c', 'import sys; sys.stdout.buffer.write(open(sys.argv[1], "rb").read())', str(source))
         self.assertEqual(result.returncode, 0, 'the fixture command and checkpoint must succeed')

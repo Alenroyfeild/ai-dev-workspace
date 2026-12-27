@@ -117,8 +117,8 @@ class CheckFuseTests(Base):
         result = run_ws('--workspace-root', self.root, 'check', '--task', 'T-1', '--', sys.executable,
                         '-c', 'import sys; sys.stdout.write("x" * 200000); raise SystemExit(23)')
         self.assertEqual(result.returncode, 23)
-        self.assertLessEqual(len(result.stdout.encode()), 66 * 1024)
-        self.assertIn('output truncated', result.stdout)
+        self.assertLessEqual(len(result.stdout.encode()), 1024)
+        self.assertIn('long output; the rest goes to ', result.stdout)
         self.assertEqual(core.task_read(self.root, 'T-1', ['Next action'])['meta']['status'], 'in_progress')
 
     def _check(self, *args):
@@ -171,22 +171,22 @@ class CheckFuseTests(Base):
                              'import sys; sys.stdout.buffer.write(b"a" + "\\u00e9".encode() * 40000)')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertNotIn('\ufffd', result.stdout)
-        self.assertIn('output truncated', result.stdout)
+        self.assertIn('é…\nfull output: ', result.stdout.replace('\r\n', '\n'))
 
     def _bytes(self, expr):
-        return self._check('--', sys.executable, '-c', 'import sys; sys.stdout.buffer.write(' + expr + ')')
+        return self._check('--full', '--', sys.executable, '-c', 'import sys; sys.stdout.buffer.write(' + expr + ')')
 
     def test_split_char_at_read_boundary_keeps_full_output(self):
         for char, count in (('\\u00e9', 5000), ('\\U0001F600', 3000)):
             result = self._bytes('b"a" + "' + char + '".encode() * ' + str(count))
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertNotIn('truncated', result.stdout)
+            self.assertNotIn('[ws check: ', result.stdout)
             self.assertNotIn('\ufffd', result.stdout)
             self.assertEqual(result.stdout.count(char.encode().decode('unicode_escape')), count)
 
     def test_cap_boundary_exact(self):
-        self.assertNotIn('truncated', self._bytes('b"x" * 65536').stdout)
-        self.assertIn('truncated', self._bytes('b"x" * 65537').stdout)
+        self.assertEqual(self._bytes('b"x" * 65536').stdout, 'x' * 65536)
+        self.assertIn('long output', self._bytes('b"x" * 65537').stdout)
 
     def test_explicit_expected_sha_keeps_done_task_done(self):
         core.checkpoint(self.root, 'T-1', 'done')

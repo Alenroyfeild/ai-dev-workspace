@@ -328,13 +328,13 @@ Every line in this section is opt-in. `ws` does not write these settings: copy w
 
 If your agent keeps pasting huge test or build logs into its context, use one of these.
 
-- Keep the log out of the context with `ws check --tail N`. The full output is redacted as it streams and saved in `Tasks/logs/<ID>.check-<UTC stamp>.txt` (the newest 5 per task are kept). Only the last N lines print, then the path of the log.
+- Run the command through `ws check`. When an assistant reads the output, only the first 2 KiB, the lines that may name a failure and the last lines print, then the path of the log. The full output is redacted as it streams and saved in `Tasks/logs/<ID>.check-<UTC stamp>.txt` (the newest 5 per task are kept). `--tail N` prints only the last N lines.
 
   ```bash
-  ws check --tail 40 -- pytest -q
+  ws check -- pytest -v
   ```
 
-  Without `--tail`, `ws check` prints the output but cuts it at 64 KiB and saves no log.
+  `--full` prints up to 64 KiB before it goes on in the log, as in a terminal. Redacting a long log takes time: about 1 second for each MB on the Linux computer where this was measured.
 
 - Send a long command's output to a file, then read a digest of it, not the file. `--focus` shows the lines that match a regex first.
 
