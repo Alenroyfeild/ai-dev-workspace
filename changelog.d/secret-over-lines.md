@@ -1,0 +1,1 @@
+Fixed: A private key that somebody wrote into a task file by hand is hidden in the brief, `ws resume`, `ws recap`, `ws pr-notes`, `ws search`, the list and the exported handoff; these pages read a file line by line and showed its lines. Some passwords and tokens on the line below their name are hidden there too, not every one. `ws task show` now hides secrets too.
