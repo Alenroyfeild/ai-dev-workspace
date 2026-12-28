@@ -1269,7 +1269,7 @@ def _main(argv=None):
                 raise core.WsError('ws upgrade --json requires --yes or --dry-run.')
             def show_upgrade(result):
                 if getattr(a, 'json', False): return
-                out(('\n'.join(c['diff'] for c in result['changes']) if a.diff else upgrade.summary(result['changes'])) if result['changes'] else 'No changes.')
+                out(('\n'.join(c['diff'] for c in result['changes']) if a.diff else f'In the notes folder {root}:\n' + upgrade.summary(result['changes'])) if result['changes'] else 'No changes.')
             result = core.upgrade_workspace(root, True)  # preview first; applying re-plans under the lock
             show_upgrade(result)
             if not a.dry_run:

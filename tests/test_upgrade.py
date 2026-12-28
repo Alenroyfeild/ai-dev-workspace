@@ -95,6 +95,7 @@ class UpgradeTests(Base):
         self.assertEqual((no.returncode, before), (0, self.snapshot()))  # declined: nothing written
         self.assertIn('Apply this upgrade? [y/N]', no.stderr)
         self.assertIn('+ routing.json (new: managed routing defaults)', no.stdout)  # summary shown before the prompt
+        self.assertEqual(no.stdout.splitlines()[0], f'In the notes folder {self.root.resolve()}:')  # not files of the project
         result = self.confirm_run(stdin='')  # no answer at all, like a script or an assistant shell
         self.assertEqual(result.returncode, 2); self.assertIn('ws upgrade --yes or --dry-run', result.stderr)
         self.assertEqual(before, self.snapshot())
