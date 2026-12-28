@@ -2656,7 +2656,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
         raise WsError('Save the next action: next (CLI: --next "<exact next step>"). Example: --next "Add the refund test". You can omit it for status done.')
     if not task_id and not _saving_claim(root):  # before the lock: it takes the lock itself
         _adopt_branch_task(root, lambda record: refuse_private_notes(next_action, notes, record))
-    with lock(root):
+    with lock(root), _one_git_state():
         if not task_id:
             open_tasks = _default_branch_open(root)
             if open_tasks and sole_local_claim(root) not in {t['id'] for t in open_tasks}:
@@ -3009,7 +3009,7 @@ def remember(root, text, task_id=None, replaces=None):
     if not decision:
         raise WsError('Nothing to save: say the decision, e.g. ws remember "use Postgres, not SQLite".')
     if not task_id and not _saving_claim(root): _adopt_branch_task(root)  # before the lock: it takes the lock itself
-    with lock(root):
+    with lock(root), _one_git_state():
         task_id = claimed_task_id(root, task_id)
         path = task_path(root, task_id)
         if not path.is_file():
