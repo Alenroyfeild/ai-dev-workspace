@@ -69,6 +69,9 @@ More of what you save is kept and shown right, also with renamed or reused branc
 - Doctor JSON keeps the documented recommended, toolbox and tools fields while its text remains concise.
 - The `discipline` pack no longer counts a command with an empty result, or one that Claude Code moved to the background, as a repeated failure.
 - When Git answers too slowly while the brief or `ws resume` compares the files with the last passing check, they say that `ws` cannot tell whether it still counts. Before, the old pass could stand there without that warning.
+- Tokens of more services are hidden, also without a name in front: GitLab deploys, Slack apps, SendGrid, DigitalOcean, Shopify, Linear, Figma, Tailscale, Atlassian, Vault, Docker, Databricks, Supabase, Postman, Telegram, Twilio, webhooks, and Groq, xAI, Replicate, Perplexity, NVIDIA and Tavily.
+- More passwords are hidden: behind `passwd`, `pwd` and `passphrase`, with signs such as `!`, `&` or `@` inside, under names as Markdown and code write them (`**password:** …`), and after `curl -u` and options such as `--password …`, where the value needs 6 signs with a letter and a digit before any `&`; behind `aws_secret_access_key`, `secret_key` and `private_key`, where it needs 12 signs that mix letters and digits (as in `a1b` or `1a2`); behind `Authorization` without `Bearer` or `Basic` (16 such signs); in cookies (one such value of 8 signs hides the whole cookie); and in a Redis address without a user name.
+- A private key that somebody wrote into a task file by hand is hidden in the brief, `ws resume`, `ws recap`, `ws pr-notes`, `ws search`, the list and the exported handoff; these pages read a file line by line and showed its lines. Some passwords and tokens on the line below their name are hidden there too, not every one. `ws task show` now hides secrets too.
 
 ### Known limits
 
