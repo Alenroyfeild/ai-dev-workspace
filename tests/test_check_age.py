@@ -20,6 +20,8 @@ class CheckAgeTests(Base):
 
     def setUp(self):
         super().setUp()
+        patient = mock.patch.object(core, 'git_timeout', lambda: 60)  # these tests are about the files, not about a slow machine
+        patient.start(); self.addCleanup(patient.stop)
         self.repo = self.root / 'fixture'; self.repo.mkdir()
         self.git('init', '-q', '-b', 'main')
         self.git('config', 'core.autocrlf', 'false')  # the tested bytes are the committed bytes, on Windows too

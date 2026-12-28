@@ -1,0 +1,1 @@
+Fixed: When Git answers too slowly while the brief or `ws resume` compares the files with the last passing check, they say that `ws` cannot tell whether it still counts. Before, the old pass could stand there without that warning.
