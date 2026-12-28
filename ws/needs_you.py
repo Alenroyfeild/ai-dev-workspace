@@ -61,7 +61,7 @@ def items(root):
         elif status in ('review', 'blocked'):
             try: record = core.task_read(root, task_id)['text']
             except core.WsError: record = None
-            raw, sections = ({name: core.section(text, name) for name in ('Next action', 'Blockers', 'Evidence')} for text in (record or '', core.strip_private(record or '')))
+            raw, sections = ({name: core.section(text, name) for name in ('Next action', 'Blockers', 'Evidence')} for text in (record or '', core.for_readers(record or '')))
             next_action = sections.get('Next action') or task['next']
             check = {'check': said} if (said := check_age(task_id, sections.get('Evidence', ''), task['branch'])) else {}
             if status == 'review':

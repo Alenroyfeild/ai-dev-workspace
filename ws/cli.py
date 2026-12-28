@@ -441,7 +441,7 @@ def unrecorded_work(root, uses):
     task = core.sole_local_claim(root)
     if not task: return ''
     try:  # '' unless the last check ran here and the code changed since; a reminder comes also when that cannot be told
-        evidence = core.strip_private(core.task_read(root, task, ['Evidence'])['sections']['Evidence'])
+        evidence = core.for_readers(core.task_read(root, task, ['Evidence'])['sections']['Evidence'])
         older = core._check_freshness(root, task, evidence, suggest=True).partition(core.CHECK_AGAIN)[2]
     except (core.WsError, OSError, ValueError, KeyError): older = ''
     older = f' The last check that passed ran before the newest edits; run it again: `{older}`.' if older else ''

@@ -1965,6 +1965,11 @@ def without_marked(text):
     return ''.join(out) + text[pos:]
 
 
+def for_readers(text, replacement=' '):
+    """What anybody may see of a record or of a part of it: without its <private> parts and without the lines marked private by hand."""
+    return without_marked(strip_private(text, replacement))
+
+
 def refuse_private(text, known=''):
     if marked_private(strip_private(str(text)), known): raise WsError(PRIVATE_REFUSAL)
 
@@ -2094,7 +2099,7 @@ def task_list(root, metas=None, saves=None):
         meta = parse_meta(text)
         tid = path.stem  # commands find a record by its file name; a wrong id line is for ws validate, not a reason to fail
         if not ID_RE.fullmatch(tid) or not ID_RE.fullmatch(meta.get('id', tid)): continue  # a stray or hand-edited file must not break every brief
-        text = strip_private(text); title = re.search(r'^# (.+)$', text, re.M)  # these rows are printed, also by `ws needs-you` and `find_task`
+        text = for_readers(text); title = re.search(r'^# (.+)$', text, re.M)  # these rows are printed, also by `ws needs-you` and `find_task`
         if metas is not None and meta.get('id', tid) == tid: metas[tid] = meta
         if saves is not None:
             automatic = section(text, 'Next action').strip() == BRANCH_NEXT and meta.get('checkpoint_count') == '1'
@@ -2449,9 +2454,9 @@ def task_read(root, task_id, sections=None, shown=False, apart=False):
     text = read_lenient(path)
     bad = {'conflicted': True} if conflicted(text) else {}
     if not sections:
-        return {'task': task_id, 'sha': digest_text(text), 'text': without_marked(strip_private(text)) if shown else text, **bad}
+        return {'task': task_id, 'sha': digest_text(text), 'text': for_readers(text) if shown else text, **bad}
     sha, text = digest_text(text), keep_ours(text) if bad else text
-    if shown: text = without_marked(strip_private(text))
+    if shown: text = for_readers(text)
     for name in sections if apart else (): text = _apart(text, name)
     meta = parse_meta(text)
     return {'task': task_id, 'sha': sha, 'meta': meta, 'claim': '' if bad else claim_note(root, task_id, meta),
@@ -2506,7 +2511,7 @@ def task_item(root, task_id, number):
     items = task_items(root, task_id)
     if type(number) is not int or not 1 <= number <= len(items):
         raise WsError(f'Item must be between 1 and {len(items)}; pass item (CLI: --item) with a number in that range.')
-    return redact(without_marked(strip_private(items[number - 1]))) or '(private)'  # same hygiene as every other read (CLI and MCP)
+    return redact(for_readers(items[number - 1])) or '(private)'  # same hygiene as every other read (CLI and MCP)
 
 def claim(root, task_id, worker):
     if not re.fullmatch(r'[A-Za-z0-9._-]{1,80}', worker):
@@ -2629,7 +2634,7 @@ def saved_next_action(action, meta):
 
 def _replaced_next(before, after):
     """What a save takes out of the record with the old next step: for its reply, so that nothing goes without a word."""
-    kept = lambda text: _drop_captured(without_marked(strip_private(text)))  # the whole record first: a private part can begin above the heading
+    kept = lambda text: _drop_captured(for_readers(text))  # the whole record first: a private part can begin above the heading
     flat = lambda text: ' '.join(redact(kept(text)).split())
     old, count = flat(section(kept(before), 'Next action')), parse_meta(before).get('checkpoint_count')
     if not old or old in flat(after) or old == BRANCH_NEXT or not count and old == flat(section((KIT / 'template/vault/Templates/Task.md').read_text(encoding='utf-8'), 'Next action')): return {}
@@ -2645,7 +2650,7 @@ def _kept_blocker(before, after, task_id):
     was, now_is = parse_meta(before).get('status'), parse_meta(after).get('status')
     if was != 'blocked' or now_is in ('blocked', 'done'): return {}
     old, new = (section(text, 'Blockers') for text in (before, after))
-    shown = ' '.join(redact(_drop_captured(section(strip_private(after), 'Blockers'))).split())  # the whole record first: a private part can begin above
+    shown = ' '.join(redact(_drop_captured(section(for_readers(after), 'Blockers'))).split())  # the whole record first: a private part can begin above
     if old != new or not shown or shown.lower().rstrip('.') in ('none', 'none yet'): return {}
     return {'kept_blocker': shown if len(shown) <= 200 else shown[:199] + '…',
             'blocker_hint': f'The blocker stays in the brief. Solved? Save the step again with --note "Blockers=None yet.", for example: '
@@ -2764,7 +2769,7 @@ def _unmet_criteria_warning(task_id, text):
 def _stale_check_warning(root, task_id, text):
     """Warning (never a refusal) when done is saved and the newest passing check no longer matches the tree, or an earlier check failed
     and nothing that covers it has passed; '' when current or unknown."""
-    evidence = section(strip_private(text), 'Evidence')
+    evidence = section(for_readers(text), 'Evidence')
     line = _check_freshness(root, task_id, evidence, ignore_workspace=True)
     return ' '.join(filter(None, ('' if line.endswith('still current.') or line.startswith(CHECK_FAILED) else line, _failed_earlier_line(evidence, lambda: _task_repo(root, task_id)))))
 
@@ -2918,7 +2923,7 @@ def _handoff_note(saved, note):
     note, entries, kept = plain_text(note, keep_capture=True).strip(), [], []
     blocks = {block[0]: '<private>\n' * within(block.start()) + block[0] + '\n</private>' * within(block.end()) for block in _BLOCK_RE.finditer(saved)}  # with the ends of a private part around it
     for block, whole in blocks.items():  # sent back as it stands in the file, or as it was read; the private part leaves an empty line then
-        read = next((read for each in (block, without_marked(strip_private(whole))) if (read := plain_text(each, keep_capture=True).strip()) and read in note), '')
+        read = next((read for each in (block, for_readers(whole)) if (read := plain_text(each, keep_capture=True).strip()) and read in note), '')
         if read: note = re.sub(re.escape(read) + r'(?:\n[ \t]+(?=\n))*' * (whole != block), lambda _, whole=whole: whole, note)
     for line in filter(str.strip, _pieces(_BLOCK_RE.sub(gap, saved).replace('\r\n', '\n'))):
         if any(_ITEM_RE.match(l) or l.startswith('Replaced ') for l in (*_open_text(line).split('\n'), strip_private(line).strip())): entries.append([line])
@@ -2964,10 +2969,10 @@ def _rejected_entries(record):
         for n, piece in enumerate(pieces):
             if entries and piece.strip() and _open_text(piece).startswith((' ', '\t')): entries[-1].append(n)
             elif piece.strip(): entries.append([n])
-        listed = _list_items(rejected_only(_drop_captured(strip_private(body)), name))
+        listed = _list_items(rejected_only(_drop_captured(for_readers(body)), name))
         for at in entries:
-            entry = '\n'.join(pieces[n] for n in at); shown = ' '.join(_list_items(strip_private(entry)))
-            if shown in listed and shown.lower().rstrip('.') not in ('none', 'none yet'): found.append((name, at, shown, bool(PRIVATE_TAG_RE.search(entry))))
+            entry = '\n'.join(pieces[n] for n in at); shown = ' '.join(_list_items(for_readers(entry)))
+            if shown and shown in listed and shown.lower().rstrip('.') not in ('none', 'none yet'): found.append((name, at, shown, bool(PRIVATE_TAG_RE.search(entry))))
     return found
 
 
@@ -2983,7 +2988,7 @@ def _replace_decision(body, replaces, decision, dead_ends=()):
         elif session := _CAPTURED_RE.search(shown[start:end]):
             above = start if above is None else above; day, block = session.groups()
             said += [(None, number, ' '.join(clause.split()), _spoken_key(clause) == _spoken_key(decision)) for clause in _captured_clauses(block)[0] if _is_captured_decision_clause(clause) and not _was_replaced(day, clause, gone)]
-    key, plain = replaces.strip(), lambda f: ' '.join(strip_private(f[2]).split())  # a private part is never printed
+    key, plain = replaces.strip(), lambda f: ' '.join(for_readers(f[2]).split()) or '(private)'  # a private part is never printed
     if key.isascii() and key.isdigit(): hits = [f for f in found + said if f[1] == int(key)]  # the number that the brief shows
     else: hits = [f for f in found if key.lower() in plain(f).lower()] or list({_spoken_key(f[2]): f for f in said if key.lower() in f[2].lower()}.values())
     retired = [end for end in dead_ends if key.lower() in end[2].lower()] if not hits and not (key.isascii() and key.isdigit()) else []
@@ -3146,7 +3151,7 @@ def pr_notes(root, task_id=None, link=True, recorded_check=False):
         raise WsError('No current task. Pass one: ws pr-notes <ID>.')
     record = task_read(root, task_id)
     if record.get('conflicted'): raise WsError(conflict_hint(root, task_id))
-    text, template = record['text'], (KIT / 'template/vault/Templates/Task.md').read_text(encoding='utf-8')
+    text, template = for_readers(record['text'], ''), (KIT / 'template/vault/Templates/Task.md').read_text(encoding='utf-8')
 
     def body(name):
         # Captured blocks are unverified guesses; only text the user or assistant saved explicitly goes into a PR.
@@ -3447,7 +3452,7 @@ def lesson_search(root, query):
     path = vault(root) / 'Learnings.md'
     words = list(dict.fromkeys(w.lower() for w in re.findall(r'\w{3,}', query)))[:MAX_QUERY_WORDS]
     if query.strip() and not words: raise WsError('Search needs at least one word of 3+ letters; add a longer word and retry.')
-    lines = [l for l in read_lenient(path).splitlines() if l.startswith('- ')] if path.exists() else []
+    lines = [l for l in read_lenient(path).splitlines() if l.startswith('- ') and not marked_private(strip_private(l))] if path.exists() else []  # `ws lesson add` refuses the mark; this one was written by hand
     # Match the lesson text, not the hidden paths/area metadata comment.
     return [l for l in lines if any(w in LESSON_META_RE.sub('', l.rstrip()).lower() for w in words)] if words else lines
 
@@ -3464,7 +3469,7 @@ def lesson_review(root, days=60):
     try: cutoff = today - datetime.timedelta(days=days)
     except OverflowError: raise WsError('Lesson review days exceeds the calendar range; pass a smaller --days value.') from None
     path = inside(vault(root) / 'Learnings.md', [root])
-    raw = strip_private(read_lenient(path)) if path.exists() else ''
+    raw = for_readers(read_lenient(path)) if path.exists() else ''
     rows, undated = [], 0
     for line in raw.splitlines():
         if not line.startswith('- ') or re.search(r'#private\b', line, re.I): continue
@@ -5411,7 +5416,7 @@ def _criteria(text):
     """(met, text) of each point; one in a <private> part keeps its number, which `pass N` needs, and not its words."""
     hidden, lines = _inside_private(text), text.split('\n')
     for n, line in enumerate(lines):
-        point, safe = CRITERION_RE.match(line), '' if n in hidden else strip_private(line); left = CRITERION_RE.match(safe)
+        point, safe = CRITERION_RE.match(line), '' if n in hidden else for_readers(line); left = CRITERION_RE.match(safe)
         if point: lines[n] = safe if left and left.group(2).strip() else f'{line[:6]}(private)'
         else: lines[n] = line if line.startswith('## ') else '' if left else safe  # `pass N` does not count it either
     text = '\n'.join(lines)
@@ -5827,7 +5832,7 @@ def _brief_once(root, task_id=None, hint=False, state=None):
     raw = keep_ours(record['text']) if record.get('conflicted') else record['text']
     meta = parse_meta(raw)
     claim = '' if record.get('conflicted') else claim_note(root, task['id'], meta)
-    safe = strip_private(raw)
+    safe = for_readers(raw)
     sections = {name: section(safe, name) for name in (
         'Next action', 'Blockers', 'Handoff', 'Do not redo', 'Failures', 'Imported memory', 'Evidence')}
     next_action = sections['Next action']
@@ -5991,7 +5996,7 @@ def _brief_once(root, task_id=None, hint=False, state=None):
     def decisions_whole(text): return sum(line in ' '.join(text.split()) for line in saved)
     items, body, shown_safe = [], _handoff_body(record['text']), '\n'.join(safe.splitlines())
     for number, start, end in _handoff_entries(body):
-        item = '\n'.join(strip_private(body[start:end]).splitlines())
+        item = '\n'.join(for_readers(body[start:end]).splitlines())
         if number or item.strip() and item.strip() in explicit: items.append((number, item if number else item.strip()))
     beside = max(40, min(75, 100 - len(saved[-1].split()))) if saved else 75  # words for a newer note: it leaves the newest decision its room
     below = 13 + 8 * any(not number for number, _ in items) + len(split_hint.split())  # for the list of older items, which gives way to the lines above it

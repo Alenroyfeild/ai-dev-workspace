@@ -108,7 +108,7 @@ def _lessons(root):
             except ValueError: pass
             line = line[:match.start()]
         if not isinstance(meta, dict): meta = {}
-        text = re.sub(r'^-\s*(?:\d{4}-\d\d-\d\d\s+)?', '', core.strip_private(line).rstrip())
+        text = re.sub(r'^-\s*(?:\d{4}-\d\d-\d\d\s+)?', '', core.for_readers(line).rstrip())
         text = re.sub(r'(?<!\w)#[\w-]+', ' ', text)
         paths = meta.get('paths', []); paths = paths if isinstance(paths, list) else []
         if text.strip(): out.append({'text': text, 'paths': paths})
@@ -126,7 +126,7 @@ def _dead_ends(root):
         try: sections = core.task_read(root, task['id'], ['Do not redo', 'Failures'])['sections']
         except (core.WsError, OSError): continue
         for name in ('Do not redo', 'Failures'):
-            body = core.strip_private(re.sub(r'<!-- ws:captured:.*?<!-- /ws:captured -->', '', sections[name], flags=re.S))
+            body = core.for_readers(re.sub(r'<!-- ws:captured:.*?<!-- /ws:captured -->', '', sections[name], flags=re.S))
             for item in core._list_items(core.rejected_only(body, name)):
                 if item in skip or item.lower().rstrip('.') in ('none', 'none yet') or re.search(r'#private\b', item, re.I): continue
                 out.append({'task': task['id'], 'text': item})

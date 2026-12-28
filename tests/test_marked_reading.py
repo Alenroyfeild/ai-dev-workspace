@@ -9,7 +9,7 @@ from pathlib import Path
 import test_closed_followup
 from test_ws import Base
 from mcp import server
-from ws import core, portable_export, recall, resume
+from ws import core, portable_export, recall, resume, sharing
 
 MARKED = ('Decision: pay hiddenword monthly #private', '/private Decision: pay hiddenword monthly', '- /private pay hiddenword monthly', '> - /PRIVATE pay hiddenword monthly',
           '1) /private pay hiddenword monthly', 'Pay hiddenword #Private monthly', '| `#private` | hiddenword |', '`x = 1  #private` hiddenword')
@@ -56,6 +56,38 @@ class MarkedReadingTests(Base):
                     self.assertNotIn('hiddenword', page, name); self.assertIn('The draft waits weekly', page, name)
                     if line in PLAIN: self.assertIn('shownword', page, name)
                 self.assertIn(line, self.path.read_text(encoding='utf-8').splitlines())
+
+    def test_no_other_command_prints_a_marked_line_either(self):
+        """`ws brief`, the text for a pull request, the lists over all tasks, and a save that names what it did not find."""
+        marks = ('{} #private', '/private {}', '- /private {}'); core.claim(self.root, 'T-1', 'synthetic'); core.checkpoint(self.root, 'T-1', 'review', 'Write the export')
+        commands = (('brief',), ('brief', '--full'), ('pr-notes', 'T-1'), ('task', 'list'), ('task', 'find', 'crash'), ('recap',), ('status',), ('needs-you',), ('task', 'criteria', 'T-1'),
+                    ('lesson', 'suggest'), ('remember', '--task', 'T-1', '--replaces', 'nothing like it', 'Use euros'), ('remember', '--task', 'T-1', '--replaces', 'hiddenword', 'Use euros'))
+        for mark in marks:
+            self.fill(Objective=mark.format('goal hiddenword'), Handoff='Decision: Use cents\n' + mark.format('Decision: pay hiddenword monthly') + '\nDecision: Export as CSV weekly',
+                      Do_not_redo='- Rounding the total weekly\n' + mark.format('asking hiddenword failed'), Failures=mark.format('hiddenword said no twice'), Blockers='The key is missing weekly\n' + mark.format('hiddenword is late'),
+                      Next_action=mark.format('Call hiddenword'), Checks=mark.format('hiddenword looked at it'), Evidence=mark.format('- hiddenword saw it'),
+                      Acceptance_criteria='- [ ] It exports weekly\n- [ ] ' + ('hiddenword agrees #private' if mark[0] == '{' else '/private hiddenword agrees'))
+            before = self.path.read_bytes()
+            for arguments in commands:
+                with self.subTest(mark=mark, command=arguments):
+                    said = self.cli(*arguments); self.assertNotIn('hiddenword', (said.stdout + said.stderr).replace("'hiddenword'", '')); self.assertNotIn('Traceback', said.stderr)
+            self.assertIn('Export as CSV weekly', self.cli('brief').stdout); self.assertIn('(private)', self.cli('task', 'criteria', 'T-1').stdout); self.assertEqual(self.path.read_bytes(), before)
+
+    def test_text_for_the_team_leaves_it_out_behind_a_list_sign_too(self):
+        for line in MARKED: self.assertEqual(sharing.portable(self.root, f'Weekly export\n{line}\nUse cents'), 'Weekly export\nUse cents', line)
+        self.assertIn('is new', sharing.portable(self.root, 'Weekly export\n/private/tmp/shownword.log is new'))
+
+    def test_a_marked_title_is_not_in_the_lists(self):
+        self.path.write_text(self.path.read_text(encoding='utf-8').replace('# Fix crash', '# Fix hiddenword #private'), encoding='utf-8')
+        for arguments in (('brief',), ('task', 'list'), ('recap',), ('status',), ('needs-you',), ('pr-notes', 'T-1'), ('resume', 'T-1')):
+            with self.subTest(arguments): said = self.cli(*arguments); self.assertNotIn('hiddenword', said.stdout + said.stderr); self.assertNotIn('Traceback', said.stderr)
+
+    def test_a_lesson_marked_by_hand_is_not_shown(self):
+        core.lesson_add(self.root, 'Close the file before the rename'); path = next((self.root / 'vault').rglob('Learnings.md'))
+        path.write_text(path.read_text(encoding='utf-8').rstrip('\n') + '\n- 2026-12-01 Call hiddenword before the rename #private\n', encoding='utf-8')
+        for arguments in (('lesson', 'search', 'rename'), ('brief',)):
+            with self.subTest(arguments): said = self.cli(*arguments); self.assertNotIn('hiddenword', said.stdout + said.stderr)
+        self.assertIn('Close the file', self.cli('lesson', 'search', 'rename').stdout)
 
     def test_search_keeps_the_numbers_of_the_lines(self):
         self.fill(Handoff='\n'.join(['Decision: Use cents', *MARKED, 'Decision: Export as CSV weekly'])); text = self.path.read_text(encoding='utf-8')

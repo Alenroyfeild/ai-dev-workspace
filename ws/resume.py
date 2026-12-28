@@ -102,7 +102,7 @@ def checkpoint_commands(task_id, action, unsaved=False, once=False, *, status="i
     if unsaved and not action: return [f'ws checkpoint {ident} --status {save_status} --next "<exact next step>"', done]
     if not isinstance(action, str) or not action.strip() or len(action) > 400 or core.LINE_BREAK_RE.search(action) or any(ord(c) < 32 or ord(c) == 127 for c in action):
         return [done]
-    if core.strip_private(action) != action or core.redact(action) != action:
+    if core.for_readers(action) != action or core.redact(action) != action:
         return [done]
     if once and len(action.split()) > LONG_STEP: return [f'ws checkpoint {ident} --status {save_status} --next "<exact next step>"', done]
     if core.WINDOWS:
@@ -243,7 +243,7 @@ def build(root, task_id=None, *, notices=None, mcp=False, state=None):
         return _with_earlier(output, earlier_branch.for_branch(root), too_long, mcp)
     record = core.task_read(root, task['id'])
     raw = core.keep_ours(record['text']) if record.get('conflicted') else record['text']
-    safe = core.without_marked(core.strip_private(raw))
+    safe = core.for_readers(raw)
     meta = core.parse_meta(safe)
     title_match = re.search(r'^# (.+)$', safe, re.M)
     safe_title = title_match.group(1) if title_match else 'Title hidden or unavailable'
@@ -375,7 +375,7 @@ def left_out(root, task_id, saved, typed=None):
     check is only as long as the real one."""
     flat = lambda text: ' '.join(re.sub(r'(?m)^(\s*(?:[-*] )?)> ', r'\1', text).split())
     try:
-        parts = [flat(part) for text in saved for part in core._list_items(core.plain_text(core.redact(core.without_marked(core.strip_private(text or '')))))]
+        parts = [flat(part) for text in saved for part in core._list_items(core.plain_text(core.redact(core.for_readers(text or ''))))]
         parts = [part for part in parts if part.lower().rstrip('.') not in ('', 'none', 'none yet')]
         typed = [text or '' for text in (saved if typed is None else typed)]; open_text = [core.strip_private(text) for text in typed]
         gone = [said for said, before, after in (('left out as private', typed, open_text), ('hidden as a possible secret', open_text, map(core.redact, open_text)))

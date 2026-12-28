@@ -233,7 +233,7 @@ def render(found, rules='', next_hint=False):
         if separator:
             visible = constraints
             summary_hint = f'\nAssistant summary omitted; see ws task show {task["id"]} --section "Follow-up after done".'
-    runs = [core._display_check_evidence(line) for line in core.strip_private(record['sections']['Evidence']).splitlines()[-2:]]
+    runs = [core._display_check_evidence(line) for line in [l for l in core.for_readers(record['sections']['Evidence']).splitlines() if l.strip()][-2:]]
     if len(' '.join(runs).split()) > 25: runs = [core._capture_words(line, 25 // len(runs)) for line in runs]  # each one keeps its start: there it says passed or failed
     evidence = '\n'.join(runs)
     title = html.escape(core._capture_words(core.plain_text(task['title']), 10), quote=False)[:100]

@@ -1891,7 +1891,7 @@ def _earlier_notes(root, repo, place=None):
     more = len(core.lesson_search(root, '')) + sum(p.name != 'INDEX.md' for p in (core.vault(root) / 'Knowledge').glob('*.md'))
     words = [f'{len(saved)} task{"s" * (len(saved) != 1)}, the newest {max(saved)[1]} of {max(saved)[0]}'] if saved else []
     if saved and place:  # a person has to recognise the project
-        read = core.task_read(root, max(saved)[1], ['Next action']); step = core.printable(core.redact(' '.join(core.strip_private(core.saved_next_action(read['sections']['Next action'], read['meta'])).split())))
+        read = core.task_read(root, max(saved)[1], ['Next action']); step = core.printable(core.redact(' '.join(core.for_readers(core.saved_next_action(read['sections']['Next action'], read['meta'])).split())))
         if step: words[0] += f', next step "{step if len(step) <= 100 else step[:99] + "…"}"'
     if more: words.append(f'{more} other note{"s" * (more != 1)}')
     if not words: return '', None

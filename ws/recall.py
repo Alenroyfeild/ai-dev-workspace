@@ -36,7 +36,7 @@ def _note(root, identifier, terms=()):
             raise core.WsError('Hidden, run-log or symlinked notes are not recall details. Pass a note ID returned by search_vault instead.')
         raw = core.read_text(path, [core.vault(root)])
     if re.search(r'#private\b', raw, re.I): raise core.WsError('Note is marked private; no recall details returned. Use search_vault to pick a different note.')
-    body = core.localize_paths(core.plain_text(core.without_marked(core.strip_private(raw))), root)
+    body = core.localize_paths(core.plain_text(core.for_readers(raw)), root)
     body = ''.join(c for c in body if c.isprintable() or c.isspace())
     meta = {**core.parse_meta(body), **metadata}
     title = meta.get('title') or next((l.lstrip('# ').strip() for l in body.splitlines() if l.startswith('# ')), path.stem)

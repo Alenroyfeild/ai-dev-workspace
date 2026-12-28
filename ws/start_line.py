@@ -79,7 +79,7 @@ def with_check(root, task, summary):
     if not task or not summary.startswith(('Remembered: ', NOTHING_YET)): return summary
     try:
         record = core.task_read(root, task, ['Evidence'])
-        evidence = core.strip_private(record['sections']['Evidence'])
+        evidence = core.for_readers(record['sections']['Evidence'])
         newest = next((l.strip() for l in reversed(evidence.splitlines()) if l.strip().startswith(('- Check passed', '- Check failed'))), '')
         if not newest: return summary
         checked = getattr(core._BRIEF_GIT, 'checked', None)  # the brief just compared these files: one answer, and not twice the time
