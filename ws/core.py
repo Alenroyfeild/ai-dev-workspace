@@ -2534,6 +2534,15 @@ def _place_of(root, task_id, meta):
     return place
 
 
+def _noted_place(root, task_id, meta):
+    """What was noted about the checkout of this task when it was made, claimed or released; {} when that was for another one."""
+    try: local = json.loads(read_text(_local_claim_path(root, task_id), [root]))
+    except (WsError, OSError, ValueError, RecursionError): return {}
+    if not isinstance(local, dict): return {}
+    if not meta.get('repo'): return {key: local[key] for key in ('claimed_in',) if isinstance(local.get(key), str)}
+    return {key: local[key] for key in ('git_head', 'repo', 'common') if isinstance(local.get(key), str)} if local.get('repo') == meta['repo'] else {}
+
+
 def _claim_locked(root, task_id, worker):
     """Claim with the workspace lock held; the local token is written first.
 
@@ -2557,7 +2566,7 @@ def _claim_locked(root, task_id, worker):
     if meta.get('status') == 'done':
         raise WsError(f'{task_id} is done; reopen it with a checkpoint first.')
     token = uuid.uuid4().hex
-    local = {'worker': worker, 'token': token, **_place_of(root, task_id, meta)}
+    local = {'worker': worker, 'token': token, **(_place_of(root, task_id, meta) or _noted_place(root, task_id, meta))}  # noted earlier: its worktree is gone
     atomic_write(_local_claim_path(root, task_id), json.dumps(local) + '\n')
     atomic_write(path, set_meta(text, {'claimed_by': worker, 'claim_token': token, 'claimed_at': now()}))
     return {'task': task_id, 'worker': worker, 'token': token}
@@ -2614,7 +2623,12 @@ def release(root, task_id, worker=None, token=None):
             if not meta.get('claimed_by'): raise WsError(f'{task_id} is not claimed by anybody; nothing changed. To work on it: `ws claim {task_id}`.')
             raise claimed_by_other(task_id, meta, 'Worker and token do not match the claim; nothing changed. ')
         atomic_write(path, set_meta(text, {'claimed_by': '', 'claim_token': '', 'claimed_at': ''}))
-        _local_claim_path(root, task_id).unlink(missing_ok=True)
+        place = _noted_place(root, task_id, meta)
+        # Of a linked worktree the place stays noted: once it is removed or moved, nothing else says whose the task is. It is no claim.
+        common = place.get('common', '')
+        if os.path.isfile(os.path.join(common, 'HEAD')) and not _same_folder(common, repo_path(root, meta['repo']).resolve() / '.git') or place.get('claimed_in'):
+            atomic_write(_local_claim_path(root, task_id), json.dumps(place) + '\n')
+        else: _local_claim_path(root, task_id).unlink(missing_ok=True)
     return {'task': task_id, 'released': True}
 
 
@@ -3698,8 +3712,11 @@ def saved_by_another(root, task_id, here, meta=None):
 
 def _taken_from(root, task_id, declared, meta=None):
     """The repository of a task whose place another project has now, when saved_by_another proves it; else ''."""
-    found = saved_by_another(root, task_id, declared, meta)
-    return found[0] if found and not found[1] else ''
+    memo, key = getattr(_BRIEF_GIT, 'memo', None), ('taken from', str(root), task_id, str(declared))
+    if memo is not None and key in memo: return memo[key]
+    found = saved_by_another(root, task_id, declared, meta); answer = found[0] if found and not found[1] else ''
+    if memo is not None: memo[key] = answer
+    return answer
 
 
 def _another_project(root, task_id, here, meta=None):
@@ -6576,13 +6593,14 @@ def capture_health(root):
 
 
 @_one_git_state()  # many claims, one branch
-def _local_claims_here(root):
-    """IDs of unfinished local claims on this branch; tasks bound to the branch win over branchless ones."""
+def _local_claims_here(root, beside=False):
+    """IDs of unfinished local claims on this branch; tasks bound to the branch win over branchless ones, or with `beside` stand before them."""
     metas, elsewhere = {}, _Elsewhere(root)
     meta = lambda t: metas.get(t['id']) or task_read(root, t['id'], ['Next action'])['meta']
     tasks = [t for t in task_list(root, metas) if t['status'] not in ('done', 'conflicted')
              and _on_current_branch(root, t, elsewhere, meta(t)) and _local_claim_matches(root, t['id'], meta(t))]
-    return [t['id'] for t in ([t for t in tasks if t['branch']] or tasks)]
+    bound = [t for t in tasks if t['branch']]
+    return [t['id'] for t in (bound + [t for t in tasks if not t['branch']] if beside else bound or tasks)]
 
 
 def sole_local_claim(root):
@@ -6651,14 +6669,23 @@ def nudge(root, session_id=None):
         return guard
     if nudge_paused(root, session_id): return ''
     current = datetime.datetime.fromisoformat(now())
-    metas = {}; tasks = task_list(root, metas)
-    due = [task['id'] for task in tasks if task['claimed_by'] and (saved := _last_save(metas.get(task['id']) or task_read(root, task['id'], ['Next action'])['meta']))
-           and (current - saved).total_seconds() >= SAVE_DUE_SECONDS]
-    # Only a task of the branch that is open here and claimed on this computer: the work of this session does not belong into another one.
-    here = _local_claims_here(root) if due else ()
-    task_id = next((name for name in due if name in here), '')
-    return f'Please checkpoint {task_id} with its current progress and exact next action before stopping.' if task_id else ''
+    metas = {}; claimed = [task['id'] for task in task_list(root, metas) if task['claimed_by']]
+    saves = {name: saved for name in claimed if (saved := _last_save(metas.get(name) or task_read(root, name, ['Next action'])['meta']))}
+    due = {name for name, saved in saves.items() if (current - saved).total_seconds() >= SAVE_DUE_SECONDS}
+    if not due: return ''
+    # Only a task of the branch that is open here, or of none, and claimed on this computer: the work of this session does not belong into another
+    # one. Of several the one saved last is the one worked on; when that save is fresh, there is nothing to ask for.
+    here = [name for name in _local_claims_here(root, beside=True) if name in saves] or _renamed_claim(root, saves)
+    task_id = max(reversed(here), key=saves.get, default='')  # at the same moment the one without a branch: somebody typed it, `ws start` made the other
+    return f'Please checkpoint {task_id} with its current progress and exact next action before stopping.' if task_id in due else ''
 
+
+def _renamed_claim(root, names):
+    """The claimed task of this branch from before `git branch -m`; the next session start writes the new name into it."""
+    try:
+        here = _branch_here(root); found = _rename_candidate(root, here, current_branch(here)) if here else None
+        return [found[1]] if found and found[1] in names and _local_claim_matches(root, found[1], task_read(root, found[1], ['Next action'])['meta']) else []
+    except (WsError, OSError, ValueError, TypeError, subprocess.SubprocessError): return []
 
 SAVE_DUE_SECONDS = 1800
 

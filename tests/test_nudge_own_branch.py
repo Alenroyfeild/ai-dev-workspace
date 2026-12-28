@@ -53,6 +53,18 @@ class NudgeOwnBranchTests(unittest.TestCase):
             said = self.hook(place, event); self.assertIn(f'Please checkpoint {mine} ', said, event); self.assertNotIn('main', said, event)
         git(place, 'switch', '-q', 'main'); self.assertIn('Please checkpoint main ', self.hook(place, 'Stop'))
 
+    def test_a_task_without_a_branch_is_asked_for_beside_the_one_that_setup_made(self):
+        place = self.project(); git(place, 'switch', '-q', 'main')
+        self.ok(place, 'task', 'new', 'JIRA-1', 'Ticket'); self.ok(place, 'claim', 'JIRA-1'); self.assertNotIn('Please checkpoint', self.hook(place, 'Stop'))
+        self.saved_long_ago('JIRA-1')
+        for event in ('Stop', 'PreCompact'): said = self.hook(place, event); self.assertIn('Please checkpoint JIRA-1 ', said); self.assertNotIn('checkpoint main', said)
+        self.ok(place, 'checkpoint', 'main', '--status', 'in_progress', '--next', 'Count the coins'); self.assertNotIn('Please checkpoint', self.hook(place, 'Stop'))  # the work of today is saved
+
+    def test_after_the_branch_was_renamed_its_task_is_still_asked_for(self):
+        place = self.project(); mine = self.branch_task(); self.saved_long_ago(mine); git(place, 'branch', '-m', 'bills')
+        for event in ('Stop', 'PreCompact'): self.assertIn(f'Please checkpoint {mine} ', self.hook(place, event), event)
+        git(place, 'switch', '-q', '-c', 'other'); self.assertNotIn('Please checkpoint', self.hook(place, 'Stop'))
+
     def test_in_a_worktree_its_own_branch_counts(self):
         place = self.project(); git(place, 'switch', '-q', 'main'); tree = self.worktree(place, self.base / 'tree', 'receipts', new=False)
         self.assertNotIn('Please checkpoint', self.hook(tree, 'Stop')); self.assertIn('Please checkpoint main ', self.hook(place, 'Stop'))

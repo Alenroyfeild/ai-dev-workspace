@@ -1,0 +1,1 @@
+Fixed: The reminder to save before a stop or a compaction names the task saved last on the open branch, also one without a branch and one whose branch was renamed. When that save is fresh, it asks for nothing.

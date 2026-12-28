@@ -1,6 +1,7 @@
 """An own task for a branch is taken by the start of a session and by a second `ws start` too, as by the brief: also when the workspace
 still lists a worktree that was removed, and when the task was typed in another checkout. A task that nobody claimed stays with its project
 after its worktree is removed. What may be another project's is never taken."""
+import json
 import unittest
 
 from ws import core
@@ -82,7 +83,9 @@ class OtherCheckoutTests(unittest.TestCase):
 
     def test_a_gone_folder_that_nothing_proves_to_be_a_worktree_may_be_another_project(self):
         place, tree = self.project('main'); self.remove(place, tree); self.ok(place, 'release', 'fix'); self.own(place, 'PAY-2')
-        self.assertEqual((self.stored('PAY-2'), self.matches(place)), ('', []))
+        self.assertEqual(self.stored('PAY-2'), str(place))  # what `ws release` leaves noted proves it
+        core._local_claim_path(self.notes, 'fix').unlink(); self.own(place, 'PAY-3')  # as on another computer
+        self.assertEqual(self.stored('PAY-3'), '')
 
     def test_a_task_for_a_project_whose_folder_is_away_does_not_come_into_this_one(self):
         app, api = self.two_projects(); away = self.base / 'away'; api.rename(away); self.own(app, 'PAY-1')  # a drive that is not connected
@@ -140,6 +143,23 @@ class OtherCheckoutTests(unittest.TestCase):
         git(other, 'switch', '-q', 'main'); self.worktree(other, tree, new=False); self.start(tree, '--workspace', str(self.notes))
         self.assert_not_shown(tree, STEP); self.shown_unclaimed(place); self.ok(place, 'claim', 'IMP-1'); self.all_take(place, 'IMP-1', STEP)
         git(tree, 'switch', '-q', '-c', 'fix'); git(other, 'switch', '-q', 'pay'); self.assert_not_shown(other, STEP)  # the main folder of the other one is on pay again
+
+    def released(self, more):
+        """Two projects. In a worktree without a setup of its own a task is typed, claimed, saved and released; `more` says what happens to the worktree."""
+        app, api = self.two_projects(); tree = self.worktree(app, self.base / 'tree', 'pay'); notes = ('--workspace-root', str(self.notes))
+        for words in (('task', 'new', 'PAY-1', 'Pay', '--branch', 'pay'), ('claim', 'PAY-1'), ('checkpoint', 'PAY-1', '--status', 'in_progress', '--next', STEP), ('release', 'PAY-1')): self.ok(tree, *notes, *words)
+        self.assertNotIn('token', json.loads(core._local_claim_path(self.notes, 'PAY-1').read_text(encoding='utf-8')))  # a place, no claim
+        place = more(app, tree); self.assertIn(STEP, self.ok(place, *notes, 'brief')); self.assertNotIn(STEP, self.ws_proc(api, *notes, 'brief')[1])
+        self.ok(place, *notes, 'claim', 'PAY-1'); self.assertIn(STEP, self.ok(place, *notes, 'brief')); before = self.tasks()
+        self.ok(place, *notes, 'remember', 'Kept decision'); self.assertEqual(self.tasks(), before); self.assertIn('Kept decision', core.task_read(self.notes, 'PAY-1')['text'])
+
+    def test_a_released_task_of_a_removed_worktree_is_found_in_its_project_beside_another_one(self):
+        def remove(app, tree): git(app, 'worktree', 'remove', '--force', str(tree)); git(app, 'switch', '-q', 'pay'); return app
+        self.released(remove)
+
+    def test_a_released_task_of_a_moved_worktree_is_found_there_beside_another_project(self):
+        def move(app, tree): git(app, 'worktree', 'move', str(tree), str(self.base / 'moved')); return self.base / 'moved'
+        self.released(move)
 
     def test_a_task_whose_repository_cannot_be_noted_is_not_made(self):
         place, tree = self.project('main', 'pay'); claims = self.notes / '.ws/claims'; claims.rename(self.base / 'claims'); claims.write_text('no folder', encoding='utf-8')
