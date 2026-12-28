@@ -170,3 +170,11 @@ class CapturedMarkStaysTests(Base):
             with self.subTest(step): self.answer_step(step); self.check(1 + ('Hiddenword' in step)); self.assertEqual(self.lines(), ['- Next action: call Hiddenword about the price #private', f'- {self.SAID[1]}'])
         rows = self.chat.read_text(encoding='utf-8').replace('Next action: write the import', 'Call Hiddenword about the price.'); self.chat.write_text(rows, encoding='utf-8')
         core.capture_decisions(self.root, str(self.chat), task_id='T-1'); self.check(2); self.answer_step('write the import'); self.check()
+
+    def test_your_own_mark_beside_the_sign_of_ws_is_kept(self):
+        mine, sign = f'- {self.SAID[0]}', ' #private (ws: repeats a marked line)'; last = f'Last assistant summary / next step: Next action: {self.SAID[0]}'
+        for name, marked in (('at the start', f'/private {last}{sign}'), ('around it', f'<private>{last}{sign}</private>'), ('before the sign', f'{last} #private{sign}')):
+            with self.subTest(name):
+                self.path.write_text(self.empty, encoding='utf-8'); self.said = self.SAID[:2]; self.answer_step('write the export'); self.change(f'{mine}\n', f'{mine} #private\n'); self.answer_step(self.SAID[0]); self.check(2)
+                self.change(last + sign, marked); self.change(f'{mine} #private\n', ''); self.said = self.SAID[1:2]
+                for step in (self.SAID[0], 'write the import', self.SAID[0]): self.answer_step(step); self.check(1 if step != 'write the import' else self.path.read_text(encoding='utf-8').count('Hiddenword'))
