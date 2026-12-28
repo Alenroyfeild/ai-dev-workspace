@@ -2,7 +2,7 @@
 
 ## 0.6.0 (Unreleased)
 
-More of what you save is kept and shown right, also with renamed or reused branches, removed worktrees, a new `.git` and several projects in one notes folder. A line that you mark private by hand is left out by the brief, by search and by the other commands that print notes. The brief says "possibly outdated" when files changed after the last passing check. Search finds words in Telugu, Hindi, Tamil, Chinese, Japanese and Korean. After you update the program, run these two commands in each project: `ws upgrade --yes`, then `ws start`. The hooks are the same as in 0.5.0.
+More of what you save is kept and shown right, also with renamed or reused branches, removed worktrees, a new `.git` and several projects in one notes folder. A line that you mark private by hand is left out by the brief, by search and by the other commands that print notes. The brief says when files changed after the last passing check. Search finds words in Telugu, Hindi, Tamil, Chinese, Japanese and Korean. After you update the program, run these two commands in each project: `ws upgrade --yes`, then `ws start`. The hooks are the same as in 0.5.0.
 
 ### New
 
@@ -25,7 +25,7 @@ More of what you save is kept and shown right, also with renamed or reused branc
 - A long task brief makes room for up to three recent saved decisions beside rejected approaches, with links to the full notes. It prints the task ID once when the title is the same, and no blockers line when nobody saved one.
 - Unverified chat text is labelled: `From chat (unverified)` in the numbered brief and in `ws search` (also `Imported (unverified):`), in the session-start line when there is no next step or decision to show, and in the brief when everything in it comes from chat.
 - In a terminal `ws remember` and `ws checkpoint` answer with the task, what was saved and the command that shows it. The output for scripts is the same.
-- In a terminal `ws search` shows the best five results with one line each; `--full` shows all. The output for scripts is the same.
+- In a terminal `ws search` shows the best five results with one line each; `--full` shows up to 20. The output for scripts is the same.
 - A passing check names how to change a saved next step that it leaves unchanged, and the command, with the task ID, that finishes a task now in `review`. `ws resume` drops an unexplained count beside the last checkpoint. With no saved task, terminal `ws start` points to `ws brief`.
 - Clearer messages when you set up, claim, save, pass a check or undo, and everyday command errors say what to do or what to type instead.
 - Words people type first (`ws list`, `show`, `notes`, `log`, `history`, `summary`, `continue`, `find`, `add`, `forget`, `delete`, `install`, `hooks`, `test`, `stop`, `diagnose`, `example`, `pull`, `disconnect`, `ws init`, `ws connect`, `ws run pytest`, `ws remember -m`, `ws start --claude`, `--assistants claude codex`, `--disconnect`, unquoted next step) get one line with the right command; other unknown options name the help page.
