@@ -52,4 +52,4 @@ class RetiredDeadEndTests(Base):
 
     def test_one_with_private_words_stays_for_your_own_hand(self):
         path = core.task_path(self.root, 'T-1'); path.write_text(path.read_text(encoding='utf-8').replace('zod: it cannot', 'zod <private>hush</private>: it cannot'), encoding='utf-8')
-        said = self.refused('zod'); self.assertIn('private part', said); self.assertNotIn('hush', said); self.assertNotIn('hush', self.refused('nothing like it')); self.assertIn('matches no decision', self.refused('hush'))
+        said = self.refused('zod'); self.assertIn('words marked private; nothing saved', said); self.assertNotIn('hush', said); self.assertNotIn('hush', self.refused('nothing like it')); self.assertIn('matches no decision', self.refused('hush'))
