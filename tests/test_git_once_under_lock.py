@@ -31,7 +31,7 @@ class GitOnceUnderLockTests(Base):
                 finally: held[0] = False
 
         def seen(command, *args, **kwargs):
-            if held[0] and command[:1] == ['git'] and 'ls-files' not in command and '--show-toplevel' not in command: asked.append(tuple(map(str, command)))
+            if held[0] and command[:1] == ['git'] and 'ls-files' not in command: asked.append(tuple(map(str, command)))
             return run(command, *args, **kwargs)
 
         with mock.patch.object(core, 'lock', watched), mock.patch.object(core.subprocess, 'run', seen): save()

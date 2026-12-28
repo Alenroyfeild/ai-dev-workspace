@@ -1726,7 +1726,7 @@ def atomic_write(path, text):
 LOCK_WAIT = 4.0
 # A save that a person or an assistant typed has no such limit: on a slow Windows machine three saves at once took longer than 4 s, and one was refused.
 PATIENCE = threading.local()  # .times: this command waits so many times LOCK_WAIT (cli.PATIENT, every MCP tool)
-PATIENT_TIMES = 10 if WINDOWS else 5  # an update asks Git up to nine questions under the lock, and on Windows each may take git_timeout()
+PATIENT_TIMES = 10 if WINDOWS else 5  # an update asks Git up to a dozen questions under the lock, and on Windows each may take git_timeout()
 
 
 @contextlib.contextmanager
@@ -4554,9 +4554,12 @@ def _task_repo(root, task_id):
 
 
 def _git_out(path, *args, env=None, timeout=None):
+    memo, key = getattr(_BRIEF_GIT, 'memo', None) if env is None and args[0] == 'rev-parse' else None, ('out', str(path), args)
+    if memo is not None and key in memo: return memo[key]
     result = subprocess.run(['git', '-C', str(path), *args], capture_output=True, encoding='utf-8', errors='replace',
                             timeout=timeout or git_timeout(), env=env)
     if result.returncode: raise OSError(f'git {args[0]} failed')
+    if memo is not None: memo[key] = result.stdout.strip()
     return result.stdout.strip()
 
 
