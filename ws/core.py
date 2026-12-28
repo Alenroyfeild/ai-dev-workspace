@@ -6468,6 +6468,8 @@ def _read_chat(root, transcript_path, client, task_id=None, session_id=None, *, 
 
 
 _SUMMARY_LABEL = 'Last assistant summary / next step: '
+_REPEATS_MARK = ' #private (ws: repeats a marked line)'  # set by ws, not by a person: it holds for this one save
+_STEP_NAME = re.compile(r'(?i)^\s*next (?:step|action)\s*(?::|is\b|will be\b|,)\s*')  # what `_captured_step` puts before a step
 
 
 def _lines_with_marks(clauses, step, own, handoff, before=(0, 0)):
@@ -6476,10 +6478,10 @@ def _lines_with_marks(clauses, step, own, handoff, before=(0, 0)):
     may read what would stand here without a mark, less the marked sentences: a mark brings no older sentence up. A marked line stays as it
     stands; what stood in <private> gets `#private` at its end.
     `own` is the block so far and `handoff` all that is saved; `before`: how many private parts are open where each of them begins.
-    `step` is the assistant's last word, whole: it is marked when it repeats a marked sentence, and an earlier one that is marked stays too,
-    before the others. Gives these lines (None when nothing is marked) and whether `step` is marked."""
+    `step` is the assistant's last word, whole: it is marked when it repeats a marked sentence; an earlier one that a person marked stays too,
+    before the others. Gives these lines (None when nothing is marked) and the mark of `step`, '' for none."""
     hidden, beside = (_hidden_lines('<private>' * inside + text) for text, inside in zip((own, handoff), before))
-    if not hidden and not beside: return None, False
+    if not hidden and not beside: return None, ''
     whole = [_flat_line(clause) for clause in clauses]; lines, extra, forms = {}, set(), {}  # number of a sentence -> its line, '' when that stands already
     marked = lambda n: f'- {_capture_words(clauses[n], 95)} #private'
     shown = {_flat_line(_plain_line(line)) for line in without_marked(strip_private('<private>' * before[0] + own, '')).split('\n') if not _is_summary(line)}
@@ -6499,12 +6501,13 @@ def _lines_with_marks(clauses, step, own, handoff, before=(0, 0)):
     for n, text in zip(spoken[len(spoken) - len(kept):], kept):
         if n not in lines: lines[n] = marked(n) if n in extra else '- ' + text
     whole_too = [clauses[n] for n in extra | {n for n, line in lines.items() if marked_private(line)}]  # the file may hold only a short form
-    secret = bool(step) and any(_repeats(step, plain, forms) for plain in (*hidden, *beside, *whole_too))
-    there = {_flat_line(_plain_line(line)) for line in lines.values() if marked_private(line)} | ({_flat_line(_capture_words(step, CAPTURED_STEP_WORDS))} if secret else set())
-    others = [*whole_too, *beside, *(plain for plain, line in hidden.items() if not _is_summary(line))]  # a last word that repeats one of these needs no line of its own
-    left = [f'- {plain} #private' if _is_summary(line) else line for plain, line in hidden.items() if _flat_line(plain) not in there
-            and not (_is_summary(line) and any(_repeats(plain, text, forms) or _is_cut(plain) and _shortens_to(text, plain, forms) for text in others))]
-    return left + [lines[n] for n in sorted(lines) if lines[n]], secret
+    stands = [_plain_line(line) for line in lines.values() if marked_private(line)]; there = {_flat_line(plain) for plain in stands}; keys = {_spoken_key(plain) for plain in stands} - {''}
+    left = {_flat_line(plain): f'- {plain} #private' if _is_summary(line) else line for plain, line in hidden.items()
+            if _flat_line(plain) not in there and not (_is_summary(line) and _spoken_key(_STEP_NAME.sub('', plain, count=1)) in keys)}
+    # A mark set by hand goes with its line: to the last word when that is the same, else back among the lines. The other mark is only for this save.
+    if step and left.pop(_flat_line(_capture_words(step, CAPTURED_STEP_WORDS)), None): mark = ' #private'
+    else: mark = _REPEATS_MARK if step and any(_repeats(step, plain, forms) for plain in (*hidden, *beside, *whole_too)) else ''
+    return [*left.values(), *(lines[n] for n in sorted(lines) if lines[n])], mark
 
 
 def _is_summary(line):
@@ -6513,13 +6516,15 @@ def _is_summary(line):
 
 
 def _repeats(step, plain, forms):
-    """Whether the assistant's last word says this marked line again, alone or among other words."""
-    said, name, key = _flat_line(step), _flat_line(plain), _spoken_key(plain)
+    """Whether the assistant's last word says this marked line again, alone or among other words, with or without "Next action:"."""
+    name = _STEP_NAME.match(plain); bare = plain[name.end():] if name else plain; said = _flat_line(step)
     def within(words, least):
         words = words.rstrip(' .,;:!?。，、；：！？।')  # the sentence may go on there
         if ' ' not in words and not words.isascii(): return len(words) > 3 and words in said  # Chinese, Japanese: no spaces
         return len(words.split()) >= least and re.search(rf'(?<!\w){re.escape(words)}(?!\w)', said)
-    return bool(said in {name, key} - {''} or within(name, 2) or within(key, 3) or _is_cut(plain) and _shortens_to(step, plain, forms))
+    if _flat_line(bare) and _flat_line(_STEP_NAME.sub('', step, count=1)) in {_flat_line(bare), _spoken_key(bare)}: return True
+    if within(_flat_line(bare), 2) or within(_spoken_key(bare), 3): return True
+    return _is_cut(plain) and any(_shortens_to(text, plain, forms) for text in {step, (name[0] if name else '') + _STEP_NAME.sub('', step, count=1)})
 
 
 def _said_as(plain, clauses, whole, block, own, forms):
@@ -6564,6 +6569,7 @@ def _hidden_lines(text):
     shown = {name for name, line in zip(read, left.split('\n')) if not _is_summary(line)}  # the assistant's last word may repeat what you marked
     for line, seen in zip(text.split('\n'), read):
         plain = _plain_line(line); name = _flat_line(plain)
+        if line.endswith(_REPEATS_MARK): continue
         if name and name != seen and (name not in shown or _is_cut(name)) and not plain.startswith(('### ', '<!--', CAPTURE_CONSTRAINT_LABEL)) and not (plain in hidden and _is_summary(line)):
             hidden[plain] = line if marked_private(line) else f'- {plain} #private'
     return hidden
@@ -6582,7 +6588,7 @@ def _private_depth(text, depth=0):
 
 def _plain_line(line, label=True):
     """One line of a captured session without its list sign and without what marks it as private."""
-    line = re.sub(r'(?i)<\s*/?\s*private\b[^>\n]*>', '', _PRIVATE_MARK_RE.sub('', line)).strip().removeprefix('- ').strip()
+    line = re.sub(r'(?i)<\s*/?\s*private\b[^>\n]*>', '', _PRIVATE_MARK_RE.sub('', line.replace(_REPEATS_MARK, ''))).strip().removeprefix('- ').strip()
     if _PRIVATE_LINE_RE.match(line): line = line[len('/private'):].strip().removeprefix('- ').strip()
     return line.removeprefix(_SUMMARY_LABEL).strip() if label else line
 
@@ -6596,10 +6602,10 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
         said = _merge_constraints(earlier, decisions, quoted=bool(followup))
         # A closed task's follow-up keeps only the user's words; the assistant paraphrase has altered exact identifiers.
         step = '' if followup else _captured_step(summary) or summary
-        lines, secret = _lines_with_marks(said, step, *marks) if marks else (None, False)
+        lines, mark = _lines_with_marks(said, step, *marks) if marks else (None, '')
         # Newest corrections get the budget first, but stored clauses remain chronological and explicit about overrides.
         body = CAPTURE_CONSTRAINT_LABEL + '\n' + (_capture_constraint_order(said, 95, multiline=True) if lines is None else '\n'.join(lines))
-        if not followup: body += '\n' + _SUMMARY_LABEL + _capture_words(step, CAPTURED_STEP_WORDS) + ' #private' * secret
+        if not followup: body += '\n' + _SUMMARY_LABEL + _capture_words(step, CAPTURED_STEP_WORDS) + mark
         if _warnings is not None: _warnings[:] = [warn_if_spaces_look_removed(body, emit=False)]
         return body.replace('<!--', '&lt;!--')
     body = compose()

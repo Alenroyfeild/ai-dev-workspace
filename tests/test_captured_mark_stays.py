@@ -156,3 +156,17 @@ class CapturedMarkStaysTests(Base):
     def test_a_marked_sentence_without_spaces_hides_a_last_word_that_goes_on(self):
         said = 'Decision: 每月支付Hiddenword给房东。'; self.path.write_text(self.empty, encoding='utf-8'); self.said = [said, self.SAID[1]]; self.answer_step('write the export'); self.change(f'- {said}\n', f'- {said} #private\n')
         self.answer_step('每月支付Hiddenword给房东，然后继续'); self.check(2); self.answer_step('write the import'); self.check()
+
+    def test_a_marked_sentence_in_a_last_word_that_is_shortened_adds_no_lines(self):
+        """The limit of a next step cuts the repeated sentence out; ws still knows that the mark on that line was its own."""
+        filler = 'write the list of names for every vendor and branch ' * 4; self.path.write_text(self.empty, encoding='utf-8'); self.said = self.SAID[:2]; self.answer_step('write the export')
+        self.change(f'- {self.SAID[0]}\n', f'- {self.SAID[0]} #private\n')
+        for n in range(6): self.answer_step(f'part {n}: {filler}; {self.SAID[0].lower()[:-1]}; {filler}'); self.check(); self.assertIn('#private (ws: repeats a marked line)', self.path.read_text(encoding='utf-8'))
+        self.assertEqual(self.lines(), [f'- {self.SAID[0]} #private', f'- {self.SAID[1]}'])
+
+    def test_a_marked_next_step_stays_hidden_when_it_is_said_without_its_label(self):
+        self.path.write_text(self.empty, encoding='utf-8'); self.said = [self.SAID[1]]; self.answer_step('call Hiddenword about the price'); self.change('call Hiddenword about the price\n', 'call Hiddenword about the price #private\n')
+        for step in ('write the export', 'then I call Hiddenword about the price, and stop', 'write the import'):
+            with self.subTest(step): self.answer_step(step); self.check(1 + ('Hiddenword' in step)); self.assertEqual(self.lines(), ['- Next action: call Hiddenword about the price #private', f'- {self.SAID[1]}'])
+        rows = self.chat.read_text(encoding='utf-8').replace('Next action: write the import', 'Call Hiddenword about the price.'); self.chat.write_text(rows, encoding='utf-8')
+        core.capture_decisions(self.root, str(self.chat), task_id='T-1'); self.check(2); self.answer_step('write the import'); self.check()
