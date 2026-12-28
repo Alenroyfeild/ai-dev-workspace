@@ -6434,6 +6434,37 @@ def _read_chat(root, transcript_path, client, task_id=None, session_id=None, *, 
     return source, decisions, spoken, summary, clipped, followup
 
 
+_SUMMARY_LABEL = 'Last assistant summary / next step: '
+
+
+def _keep_marks(old, new):
+    """The new text of a captured session, with the lines that somebody marked private in the old one. The chat knows nothing of the mark,
+    so without this the next answer would bring them back for everybody. What stood in <private> gets `#private` at its end."""
+    left = strip_private(old, '')
+    if left == old and without_marked(old) == old: return new
+    shown = {_spoken_key(line) for line in map(_plain_line, without_marked(left).split('\n'))}; hidden = {}
+    for line in old.split('\n'):
+        plain = _plain_line(line); key = _spoken_key(plain)
+        if key and key not in shown and not plain.startswith(('### ', '<!--', CAPTURE_CONSTRAINT_LABEL)): hidden[key] = line if marked_private(line) else f'- {plain} #private'
+    out, met, first = [], set(), None
+    for line in new.split('\n'):
+        plain = _plain_line(line); key = _spoken_key(plain)
+        if line.startswith('- ') and first is None: first = len(out)
+        if key in hidden:
+            if key not in met: out.append(f'{_SUMMARY_LABEL}{plain} #private' if line.startswith(_SUMMARY_LABEL) else hidden[key])
+            met.add(key)
+        else: out.append(line)
+    if first is not None: out[first:first] = [line for key, line in hidden.items() if key not in met and not _plain_line(line, label=False).startswith(_SUMMARY_LABEL)]
+    return '\n'.join(out)
+
+
+def _plain_line(line, label=True):
+    """One line of a captured session without its list sign and without what marks it as private."""
+    line = re.sub(r'(?i)<\s*/?\s*private\b[^>\n]*>', '', _PRIVATE_MARK_RE.sub('', line)).strip().removeprefix('- ').strip()
+    if _PRIVATE_LINE_RE.match(line): line = line[len('/private'):].strip().removeprefix('- ').strip()
+    return line.removeprefix(_SUMMARY_LABEL).strip() if label else line
+
+
 def _capture_decisions(root, transcript_path, client, task_id=None, session_id=None, *, _source=None, _warnings=None, last_assistant_message=None, _ahead=None):
     read = _ahead if _ahead is not None else _read_chat(root, transcript_path, client, task_id, session_id, _source=_source, last_assistant_message=last_assistant_message)
     if isinstance(read, str): return read
@@ -6495,6 +6526,7 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
     own = re.search(re.escape(marker) + r'.*?<!-- /ws:captured -->\n?', section_text, re.S)
     earlier = [line[2:] for line in own.group().splitlines() if line.startswith('- ')] if own and clipped else []
     block = block_of(compose(earlier) if earlier else body)
+    if own: block = _keep_marks(own.group(), block)
     if own and clipped and own.group().split('\n')[2:] == block.split('\n')[2:]: block = own.group()  # only the date would move
     if own and (was := _CAPTURED_RE.search(own.group())) and was[1] and any(_was_replaced(was[1], clause, _replaced_decisions(section_text)) for clause in _captured_clauses(was[2])[0]):
         block = block.replace(f'### Captured {now()[:10]}', f'### Captured {was[1]}', 1)  # else a decision that was replaced since then would count as said again

@@ -1,0 +1,1 @@
+Fixed: a line that you mark private by hand in what `ws` saved from a running chat stays marked. Before, the next answer of the assistant wrote the line again without your mark, and the brief showed it.
