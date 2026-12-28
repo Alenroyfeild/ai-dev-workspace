@@ -45,7 +45,7 @@ More of what you save is kept and shown right, also with renamed or reused branc
 - A task of your own stays with its project when a worktree is removed or moved, released or unclaimed too. A second `ws start` no longer calls all tasks done while one is open. A task made in another checkout is taken in its branch's worktree. With shared notes, a task made on an open branch belongs to that project.
 - The reminder to save before a stop or compaction names the open branch's task saved last and claimed on this computer, also one without a branch or with a renamed one, and asks nothing after a fresh save. The two-failed-tries warning also keeps to the open branch.
 - A line you mark private by hand (`#private`, or `/private` at its start) is left out by `ws brief`, `resume`, `search`, `recap`, `needs-you`, `pr-notes`, `lesson search`, `export --handoff`, `task` commands, `--replaces` replies, the `brief` and `read_task` tools and team text. A later save keeps it wrapped in `<private>`.
-- A line that you mark private in what `ws` saved from a running chat stays marked, also when it returns shortened, in another chat of the task, or after the task ends. `ws lesson add` refuses text marked `#private`, like every other save.
+- A line that you mark private in what `ws` saved from a running chat stays marked, also when it returns shortened, in another chat of the task, as the assistant's last words, or after the task ends. `ws lesson add` refuses text marked `#private`, like every other save.
 - Text between `<private>` and `</private>` in a task file stays when a save replaces the text around it, if alone on its line or spanning lines. A part over a heading is closed and reopened, so new text below stays readable. Private words inside a sentence go with that sentence.
 - `ws resume`, the `brief` tool and `ws export --handoff` say "Saved text hidden by private markers." for private Blockers, Handoff, Evidence, next step or `Do not redo` text, instead of "None" or "Not saved yet". The export no longer prints a replaced decision.
 - `ws remember --replaces` leaves a decision marked private alone, also when its number is given or the private part begins in an earlier section, and a rejected approach with a marked line. It says so and saves nothing.
@@ -68,6 +68,25 @@ More of what you save is kept and shown right, also with renamed or reused branc
 - `ws digest` counts the lines of a file ending with a line break correctly, and gives a problem the line number that `grep -n` gives, also with progress bars or form feeds.
 - Doctor JSON keeps the documented recommended, toolbox and tools fields while its text remains concise.
 - The `discipline` pack no longer counts a command with an empty result, or one that Claude Code moved to the background, as a repeated failure.
+
+### Known limits
+
+- `ws` compares files; it does not run your tests again. Changes in ignored files, outside settings or installed packages are not noticed. After you rename a project folder, the brief says that it cannot tell whether the last check still counts, while the session-start line says that it does. Run the check again.
+- When one check failed and another command passed after it, a task with a saved next step goes to `review`. `ws needs-you` and `ws recap` do not name the failure; the brief and `ws resume` do.
+- What nobody saved is best effort. A pasted line that begins with `Decision:` is picked up from the chat as a decision, marked `unverified`. A long newest decision can be cut in the brief. Save decisions with `ws remember`; `ws task show <ID>` shows the whole record.
+- `ws remember --replaces` does not take a rule that you only said in the chat ("do not ..."), although the brief shows it as `unverified`. When it no longer holds, end that session, then delete the sentence from its `### Captured` block in the task file.
+- `#private` marks the line that you mark. When the same sentence stands in two `### Captured` blocks and you mark one, the other copy stays readable in the brief, search and `ws task show`. Mark both. The marked text stays in the task file.
+- A `<private>` without its end hides what follows, also a newly saved next step; `ws` names the hidden sections, so close it there. A save that replaces a sentence with private words inside removes them too. Keep private notes under a heading of your own.
+- An editor that still has a task file open writes its older text back when you save there, and newer saves are gone. Load the file again first. Write your own lines outside a `### Captured` block: the next capture writes that block again.
+- If you delete a branch and reuse its name while its task is open, the earlier notes show, marked as possibly from an earlier branch. After your first save the mark goes and the old next step stays. Use a new name for new work.
+- If you delete only `.git` and begin a new repository in the same folder, the old notes still show. `ws start` warns when they name a commit of the old history; the brief does not. For a new project, use a new folder.
+- Another project can get your notes: a new clone at the old place of a renamed project, if you run `ws start` there first, or a new repository in a folder whose notes name no commit (started before the first commit, nothing saved since). In the second case `ws start` says that they are taken over.
+- Git can see the setup files of `ws` (settings with folder names of your computer, no notes): after you replace `.git`, until you run `ws start`; inside a `.claude` that is its own repository or submodule; and in an outer repository after you remove a nested project's `.git`.
+- Without a task ID, `ws` picks none on a detached HEAD, in a repository the workspace does not list, or with several claims on the branch. This is not access control. In a separate repository inside a connected project, `ws search`, `task list`, `next` and `recap` still show the outer project's tasks.
+- The task is chosen when a command starts: if you switch branches during a long `ws check`, the result goes to the first task.
+- Secret hiding is best effort: `ws check` saves a secret value that starts with `-`, and in a script with `redis-cli -a` it can hide a later `-a` value of another command. Secrets saved by older versions stay. Output after a `<private>` without its end is dropped beyond 1 MiB.
+- Old records stay as written. A failure that 0.4.x saved from a subfolder can stay named after it passed there, and later lines of an old multi-line failed command still show under `Do not redo`. Delete such lines in the task file.
+- The Windows hooks have not been tried by a person on a real computer without Git Bash. The Claude Code plugin's own hooks still need Git for Windows, and its live check dates from beta.7.
 
 ## 0.5.0 (2026-12-26)
 
