@@ -145,3 +145,10 @@ class CapturedMarkStaysTests(Base):
                     for again in (step, step, 'write the import', step, step):
                         self.answer_step(again); shown = core.brief(self.root) + core.task_read(self.root, 'T-1', shown=True)['text']; self.assertNotIn('Hiddenword', shown); self.assertIn('invoices', shown)
                         before = self.path.read_bytes(); core.capture_decisions(self.root, str(self.chat), task_id='T-1'); self.assertEqual(self.path.read_bytes(), before)
+
+    def test_a_short_marked_sentence_in_every_last_word_adds_no_lines(self):
+        for said in ('Never push Hiddenword.', 'Never Hiddenword.'):
+            with self.subTest(said):
+                self.path.write_text(self.empty, encoding='utf-8'); self.said = [said, self.SAID[1]]; self.answer_step('write the export'); self.change(f'- {said}\n', f'- {said} #private\n')
+                for n in range(6): self.answer_step(f'fix part {n}; we {said[0].lower()}{said[1:-1]} before the review'); self.check(2)
+                self.answer_step('write the import'); self.check(); self.assertEqual(self.lines(), [f'- {said} #private', f'- {self.SAID[1]}'])

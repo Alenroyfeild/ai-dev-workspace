@@ -6501,8 +6501,9 @@ def _lines_with_marks(clauses, step, own, handoff, before=(0, 0)):
     whole_too = [clauses[n] for n in extra | {n for n, line in lines.items() if marked_private(line)}]  # the file may hold only a short form
     secret = bool(step) and any(_repeats(step, plain, forms) for plain in (*hidden, *beside, *whole_too))
     there = {_flat_line(_plain_line(line)) for line in lines.values() if marked_private(line)} | ({_flat_line(_capture_words(step, CAPTURED_STEP_WORDS))} if secret else set())
+    others = [*whole_too, *beside, *(plain for plain, line in hidden.items() if not _is_summary(line))]  # a last word that repeats one of these needs no line of its own
     left = [f'- {plain} #private' if _is_summary(line) else line for plain, line in hidden.items() if _flat_line(plain) not in there
-            and not (_is_summary(line) and any(_flat_line(text) == _flat_line(plain) or _is_cut(plain) and _shortens_to(text, plain, forms) for text in whole_too))]
+            and not (_is_summary(line) and any(_repeats(plain, text, forms) or _is_cut(plain) and _shortens_to(text, plain, forms) for text in others))]
     return left + [lines[n] for n in sorted(lines) if lines[n]], secret
 
 
@@ -6513,8 +6514,11 @@ def _is_summary(line):
 
 def _repeats(step, plain, forms):
     """Whether the assistant's last word says this marked line again, alone or among other words."""
-    said = _flat_line(step); names = {_flat_line(plain), _spoken_key(plain)} - {''}
-    return said in names or any(len(name.split()) > 2 and re.search(rf'(?<!\w){re.escape(name)}(?!\w)', said) for name in names) or _is_cut(plain) and _shortens_to(step, plain, forms)
+    said, name, key = _flat_line(step), _flat_line(plain), _spoken_key(plain)
+    def within(words, least):
+        if ' ' not in words and not words.isascii(): return len(words) > 3 and words in said  # Chinese, Japanese: no spaces
+        return len(words.split()) >= least and re.search(rf'(?<!\w){re.escape(words)}(?!\w)', said)
+    return bool(said in {name, key} - {''} or within(name, 2) or within(key, 3) or _is_cut(plain) and _shortens_to(step, plain, forms))
 
 
 def _said_as(plain, clauses, whole, block, own, forms):
