@@ -40,7 +40,7 @@ class FirstTenMinutesTests(unittest.TestCase):
 
     def test_opening_and_results_position(self):
         text = (ROOT / 'README.md').read_bytes().replace(b'\r\n', b'\n')  # Git on Windows checks it out with CRLF
-        opening = text.split(b'## Quick start', 1)[0]
+        opening = re.sub(rb'pypi-v[0-9.]+-blue', b'pypi-v0.5.0-blue', text.split(b'## Quick start', 1)[0])  # the words, not the number on the badge
         self.assertEqual(hashlib.sha256(opening).hexdigest(), '4750d229a88b647aa7610c4fddfb463ef8b5c7b904f972d01c6d7dbc3898c3b5')
         self.assertLessEqual(text[:text.index(b'## Results')].count(b'\n') + 1, 57)
 
