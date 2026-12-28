@@ -6527,6 +6527,11 @@ def _repeats(step, plain, forms):
     return _is_cut(plain) and any(_shortens_to(text, plain, forms) for text in {step, (name[0] if name else '') + _STEP_NAME.sub('', step, count=1)})
 
 
+def _says(clause, plain, forms):
+    """Whether a sentence is this marked line, which may be a shortened one."""
+    return _flat_line(clause) == _flat_line(plain) or _spoken_key(clause) == _spoken_key(plain) != '' or '[…]' in plain and _shortens_to(clause, plain, forms)
+
+
 def _said_as(plain, clauses, whole, block, own, forms):
     """Numbers of the sentences that this marked line of a block stands for. The word limit shortens only the oldest line of a block: of
     several sentences that it would shorten to the same words, it is the newest one before the line that follows."""
@@ -6564,12 +6569,12 @@ def _shortens_to(clause, plain, forms):
 
 def _hidden_lines(text):
     """Words -> line of what somebody marked private in this text; a line that stands there a second time without a mark is not hidden."""
-    if (left := without_marked(_private_as_spaces(text))) == text: return {}
+    if (left := without_marked(beyond := _private_as_spaces(text))) == text: return {}
     read = [_flat_line(_plain_line(line)) for line in left.split('\n')]; hidden = {}
     shown = {name for name, line in zip(read, left.split('\n')) if not _is_summary(line)}  # the assistant's last word may repeat what you marked
-    for line, seen in zip(text.split('\n'), read):
+    for line, seen, outside in zip(text.split('\n'), read, beyond.split('\n')):
         plain = _plain_line(line); name = _flat_line(plain)
-        if line.endswith(_REPEATS_MARK): continue
+        if outside == line and _is_summary(line) and line.endswith(_REPEATS_MARK) and not marked_private(line[:-len(_REPEATS_MARK)]): continue  # nobody else marked it
         if name and name != seen and (name not in shown or _is_cut(name)) and not plain.startswith(('### ', '<!--', CAPTURE_CONSTRAINT_LABEL)) and not (plain in hidden and _is_summary(line)):
             hidden[plain] = line if marked_private(line) else f'- {plain} #private'
     return hidden
@@ -6643,14 +6648,18 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
                 elif 'started' in previous:
                     if source[2] <= datetime.datetime.fromisoformat(previous['started'].replace('Z', '+00:00')): return 'unchanged'
         except (WsError, OSError, ValueError, TypeError, AttributeError, KeyError, RecursionError): return 'unchanged'
+    text = original
+    match = re.search(r'^## Handoff[ \t]*\n.*?(?=^## |\Z)', text, re.M | re.S)
     if followup:
+        hidden = _hidden_lines('<private>' * _private_depth(text[:match.start()])[0] + match.group()) if match else {}; forms = {}
+        said = [clause for clause in decisions if not any(_says(clause, plain, forms) for plain in hidden)]  # marked while the task was open, said again after it
+        if hidden and not said: return 'unchanged'
+        if len(said) < len(decisions): decisions = said; body = compose()
         stored = section(original, closed_followup.SECTION)
         ours = clipped and followup.get('followup_sha') == digest_text(stored)
         if ours: body = compose(_quoted_constraints(stored))
         changed = closed_followup.store(root, path.stem, original, body, followup, source)
         return 'captured' if changed else 'unchanged'
-    text = original
-    match = re.search(r'^## Handoff[ \t]*\n.*?(?=^## |\Z)', text, re.M | re.S)
     if not match:
         return 'missing_handoff'
     section_text = match.group()

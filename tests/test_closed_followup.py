@@ -274,6 +274,13 @@ class ClosedFollowupTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(),before)
         self.assertNotIn('Hiddenword',core.task_read(self.root,task,shown=True)['text'])
 
+    def test_a_sentence_marked_before_the_end_stays_hidden_when_it_is_said_after_it(self):
+        task, sid, source = self.claude_closed(); path = core.task_path(self.root, task)
+        path.write_text(path.read_text(encoding='utf-8').replace('## Handoff\n', '## Handoff\n\n<!-- ws:captured:0 -->\n### Captured 2026-12-01 (unverified transcript)\nUser constraints (oldest first; later lines override earlier):\n- Never paint it Hiddenword. #private\n<!-- /ws:captured -->\n'), encoding='utf-8')
+        self.claude_append(source, sid, 'Never paint it Hiddenword.'); self.capture(task, sid, source, 'claude'); self.assertEqual(path.read_text(encoding='utf-8').count('Hiddenword'), 1)
+        self.claude_append(source, sid, 'Correction: never paint it Hiddenword. Always use violet.'); self.assertTrue(self.capture(task, sid, source, 'claude'))
+        text = path.read_text(encoding='utf-8'); self.assertEqual(text.count('Hiddenword'), 1); self.assertIn('use violet', core.for_readers(text)); self.assertNotIn('Hiddenword', core.for_readers(text))
+
     def test_claude_session_end_hook_captures_verified_followup(self):
         task,sid,source=self.claude_closed()
         self.claude_append(source,sid,'Correction: always use violet.')
