@@ -6,7 +6,6 @@ server and tests share one implementation.
 import bisect
 import collections
 import contextlib
-import functools
 import io
 import itertools
 import ast
@@ -3066,8 +3065,7 @@ def _handoff_note(saved, note):
     """The Handoff after a note: the note, below the decisions with their indented lines and reasons, above what was imported and what a
     person said in sessions. What the note brings itself stands there once; a decision that it only repeats keeps its other lines.
     A private part stays private, and the reader of the note never had it: a decision in it stays, whatever the note says."""
-    @functools.cache  # each line is asked for once per decision
-    def key(line): line = ' '.join(redact(strip_private(line)).split()); return 'Decision: ' + _ITEM_RE.sub('', line, count=1).strip() if _ITEM_RE.match(line) else line
+    def key(line): line = ' '.join(strip_private(line).split()); return 'Decision: ' + _ITEM_RE.sub('', line, count=1).strip() if _ITEM_RE.match(line) else line
     def below(line): return _open_text(line).startswith((' ', '\t', 'Reason:'))
     parts = _private_parts(saved)
     def within(at): return any(start < at < end for start, end in parts)
@@ -3075,7 +3073,7 @@ def _handoff_note(saved, note):
     note, entries, kept = plain_text(note, keep_capture=True).strip(), [], []
     blocks = {block[0]: '<private>\n' * within(block.start()) + block[0] + '\n</private>' * within(block.end()) for block in _BLOCK_RE.finditer(saved)}  # with the ends of a private part around it
     for block, whole in blocks.items():  # sent back as it stands in the file, or as it was read; the private part leaves an empty line then
-        read = next((read for each in (block, for_readers(whole), redact(for_readers(whole))) if (read := plain_text(each, keep_capture=True).strip()) and read in note), '')
+        read = next((read for each in (block, for_readers(whole)) if (read := plain_text(each, keep_capture=True).strip()) and read in note), '')
         if read: note = re.sub(re.escape(read) + r'(?:\n[ \t]+(?=\n))*' * (whole != block), lambda _, whole=whole: whole, note)
     for line in filter(str.strip, _pieces(_BLOCK_RE.sub(gap, saved).replace('\r\n', '\n'))):
         if any(_ITEM_RE.match(l) or l.startswith('Replaced ') for l in (*_open_text(line).split('\n'), strip_private(line).strip())): entries.append([line])
@@ -3085,7 +3083,6 @@ def _handoff_note(saved, note):
     for first, *rest in filter(None, entries):
         same = [n for n, line in enumerate(outside, 1) if key(line.lstrip('\0')) == key(first)] if key(first) else []
         at = next((n for n in same if outside[n - 1][:1] != '\0'), 0 if any(_open_text(line) != line for line in (first, *rest)) else (same or [0])[0])  # two can read the same without their private words
-        if '[REDACTED]' in key(first) and len(same) < sum(key(entry[0]) == key(first) for entry in entries if entry): at = 0  # which one the note repeats is unknown
         if not at: kept += [first, *rest]; continue
         outside[at - 1] = '\0' + outside[at - 1].lstrip('\0')
         if _open_text(first) != first: lines[at - 1] = first  # with its private words
