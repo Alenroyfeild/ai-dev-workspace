@@ -2562,6 +2562,8 @@ def _claim_locked(root, task_id, worker):
         except (OSError, ValueError):
             local = {}
         if local.get('token') and local.get('token') == meta.get('claim_token'):
+            if not meta.get('repo') and not local.get('claimed_in') and (place := _place_of(root, task_id, meta)):  # claimed by 0.5.0, which did not note where
+                atomic_write(_local_claim_path(root, task_id), json.dumps({**local, **place}) + '\n')
             return {'task': task_id, 'worker': meta['claimed_by'], 'token': local['token'], 'resumed': True}
         raise claimed_by_other(task_id, meta)
     if meta.get('status') == 'done':
@@ -2992,7 +2994,7 @@ def _rejected_entries(record):
         listed = _list_items(rejected_only(_drop_captured(section(public, name)), name))
         for at in entries:
             entry = '\n'.join(pieces[n] for n in at); shown = ' '.join(_list_items(for_readers(entry)))
-            if shown and shown in listed and shown.lower().rstrip('.') not in ('none', 'none yet'): found.append((name, at, shown, bool(PRIVATE_TAG_RE.search(entry))))
+            if shown and shown in listed and shown.lower().rstrip('.') not in ('none', 'none yet'): found.append((name, at, shown, bool(PRIVATE_TAG_RE.search(entry)) or for_readers(entry) != entry))
     return found
 
 
@@ -3017,7 +3019,7 @@ def _replace_decision(body, replaces, decision, dead_ends=(), seen=None):
     retired = [end for end in dead_ends if key.lower() in end[2].lower()] if not hits and not (key.isascii() and key.isdigit()) else []
     if len(retired) == 1:
         name, _, old, private = retired[0]
-        if private: raise WsError(f'replaces (CLI: --replaces) {replaces!r} matches an entry under {name} that holds a private part; nothing saved. Change that entry in the task file.')
+        if private: raise WsError(f'replaces (CLI: --replaces) {replaces!r} matches an entry under {name} that has words marked private; nothing saved. Change that entry in the task file.')
         head, tail = _cut_handoff(body); at = now(); old = f'{name}: {old}'
         return head + ('\n' if head else '') + f'Replaced {at[:10]} by: {decision[:60]} | was: {old} | at {at[11:19]}Z' + ('\n\n' + tail if tail else ''), old, retired[0]
     if len(hits) != 1:
@@ -6468,25 +6470,45 @@ def _read_chat(root, transcript_path, client, task_id=None, session_id=None, *, 
 _SUMMARY_LABEL = 'Last assistant summary / next step: '
 
 
-def _keep_marks(old, new):
+def _keep_marks(old, new, handoff=''):
     """The new text of a captured session, with the lines that somebody marked private in the old one. The chat knows nothing of the mark,
-    so without this the next answer would bring them back for everybody. What stood in <private> gets `#private` at its end."""
-    left = strip_private(old, '')
-    if left == old and without_marked(old) == old: return new
-    shown = {_spoken_key(line) for line in map(_plain_line, without_marked(left).split('\n'))}; hidden = {}
-    for line in old.split('\n'):
-        plain = _plain_line(line); key = _spoken_key(plain)
-        if key and key not in shown and not plain.startswith(('### ', '<!--', CAPTURE_CONSTRAINT_LABEL)): hidden[key] = line if marked_private(line) else f'- {plain} #private'
+    so without this the next answer would bring them back for everybody. What stood in <private> gets `#private` at its end.
+    `handoff` is all that is saved beside it: a sentence that is marked there gets its mark here too."""
+    hidden, beside = _hidden_lines(old), _hidden_lines(handoff)
+    if not hidden and not beside: return new
     out, met, first = [], set(), None
     for line in new.split('\n'):
-        plain = _plain_line(line); key = _spoken_key(plain)
+        plain = _plain_line(line)
         if line.startswith('- ') and first is None: first = len(out)
-        if key in hidden:
-            if key not in met: out.append(f'{_SUMMARY_LABEL}{plain} #private' if line.startswith(_SUMMARY_LABEL) else hidden[key])
-            met.add(key)
-        else: out.append(line)
-    if first is not None: out[first:first] = [line for key, line in hidden.items() if key not in met and not _plain_line(line, label=False).startswith(_SUMMARY_LABEL)]
+        if not plain or plain.startswith(('### ', '<!--', CAPTURE_CONSTRAINT_LABEL)): out.append(line); continue
+        mine = next((text for text in hidden if _same_saying(text, plain)), None)
+        if mine is None: out.append(f'{line} #private' if any(_same_saying(text, plain) for text in beside) else line); continue
+        if mine not in met: out.append(f'{_SUMMARY_LABEL}{plain} #private' if line.startswith(_SUMMARY_LABEL) else hidden[mine])
+        met.add(mine)
+    if first is not None: out[first:first] = [line for text, line in hidden.items() if text not in met and not _plain_line(line, label=False).startswith(_SUMMARY_LABEL)]
     return '\n'.join(out)
+
+
+def _hidden_lines(text):
+    """Words -> line of what somebody marked private in this text; a line that stands there a second time without a mark is not hidden."""
+    left = strip_private(text, '')
+    if left == text and without_marked(text) == text: return {}
+    shown, hidden = {_spoken_key(line) for line in map(_plain_line, without_marked(left).split('\n'))}, {}
+    for line in text.split('\n'):
+        plain = _plain_line(line)
+        if (key := _spoken_key(plain)) and key not in shown and not plain.startswith(('### ', '<!--', CAPTURE_CONSTRAINT_LABEL)): hidden[plain] = line if marked_private(line) else f'- {plain} #private'
+    return hidden
+
+
+def _same_saying(one, other):
+    """Whether two lines are the same sentence, also when the word limit left only the start and the end of it around `[…]`."""
+    def same(one, other):
+        if '[…]' not in one + other: return one == other
+        (head, _, tail), (first, _, last) = (text.partition('[…]') if '[…]' in text else (text, '', text) for text in (one, other))
+        head, tail, first, last = head.strip(), tail.strip(), first.strip(), last.strip()
+        return (head.startswith(first) or first.startswith(head)) and (tail.endswith(last) or last.endswith(tail))
+    flat = lambda text: ' '.join(text.casefold().strip(' .;\n').split())
+    return same(_spoken_key(one), _spoken_key(other)) or same(flat(one), flat(other))
 
 
 def _plain_line(line, label=True):
@@ -6557,7 +6579,7 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
     own = re.search(re.escape(marker) + r'.*?<!-- /ws:captured -->\n?', section_text, re.S)
     earlier = [line[2:] for line in own.group().splitlines() if line.startswith('- ')] if own and clipped else []
     block = block_of(compose(earlier) if earlier else body)
-    if own: block = _keep_marks(own.group(), block)
+    block = _keep_marks(own.group() if own else '', block, section_text)
     if own and clipped and own.group().split('\n')[2:] == block.split('\n')[2:]: block = own.group()  # only the date would move
     if own and (was := _CAPTURED_RE.search(own.group())) and was[1] and any(_was_replaced(was[1], clause, _replaced_decisions(section_text)) for clause in _captured_clauses(was[2])[0]):
         block = block.replace(f'### Captured {now()[:10]}', f'### Captured {was[1]}', 1)  # else a decision that was replaced since then would count as said again
@@ -6689,7 +6711,8 @@ def nudge(root, session_id=None):
     if not due: return ''
     # Only a task of the branch that is open here, or of none, and claimed on this computer: the work of this session does not belong into another
     # one. Of several the one saved last is the one worked on; when that save is fresh, there is nothing to ask for.
-    here = [name for name in _local_claims_here(root, beside=True) if name in saves] or _renamed_claim(root, saves)
+    here = [name for name in _local_claims_here(root, beside=True) if name in saves]
+    if not any((metas.get(name) or {}).get('branch') for name in here): here = _renamed_claim(root, saves) + here
     task_id = max(reversed(here), key=saves.get, default='')  # at the same moment the one without a branch: somebody typed it, `ws start` made the other
     return f'Please checkpoint {task_id} with its current progress and exact next action before stopping.' if task_id in due else ''
 

@@ -65,6 +65,13 @@ class NudgeOwnBranchTests(unittest.TestCase):
         for event in ('Stop', 'PreCompact'): self.assertIn(f'Please checkpoint {mine} ', self.hook(place, event), event)
         git(place, 'switch', '-q', '-c', 'other'); self.assertNotIn('Please checkpoint', self.hook(place, 'Stop'))
 
+    def test_after_a_rename_the_task_saved_last_counts_also_beside_one_without_a_branch(self):
+        place = self.project(); mine = self.branch_task()
+        self.ok(place, 'task', 'new', 'JIRA-1', 'Ticket'); self.ok(place, 'claim', 'JIRA-1'); self.saved_long_ago('JIRA-1'); self.saved_long_ago(mine)
+        text = self.file(mine).read_text(encoding='utf-8'); stamp = (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=1)).isoformat(timespec='seconds')
+        self.file(mine).write_text(re.sub('(?m)^claimed_at: .+$', f'claimed_at: {stamp}', text), encoding='utf-8')
+        git(place, 'branch', '-m', 'bills'); self.assertIn(f'Please checkpoint {mine} ', self.hook(place, 'Stop'))
+
     def test_in_a_worktree_its_own_branch_counts(self):
         place = self.project(); git(place, 'switch', '-q', 'main'); tree = self.worktree(place, self.base / 'tree', 'receipts', new=False)
         self.assertNotIn('Please checkpoint', self.hook(tree, 'Stop')); self.assertIn('Please checkpoint main ', self.hook(place, 'Stop'))

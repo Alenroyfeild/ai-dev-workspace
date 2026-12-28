@@ -264,6 +264,14 @@ class ForeignTaskNoteTests(Base):
         self.assertEqual(core.task_read(self.root, 'FT-8')['text'], before)
         self.assertIn('Alpha decision', self.ws(self.z, 'resume', 'FT-8')[1])  # whoever names it gets it
 
+    def test_a_task_that_0_5_0_claimed_there_is_picked_again_after_a_second_claim(self):
+        self.listed(self.a, self.b); core.checkpoint(self.root, 'FT-1', 'done')
+        for args in (('task', 'new', 'FT-9', 'Zeta work'), ('claim', 'FT-9'), ('remember', 'Zeta decision')): self.assertEqual(self.ws(self.z, *args)[0], 0, args)
+        path = core._local_claim_path(self.root, 'FT-9'); old = json.loads(path.read_text(encoding='utf-8')); path.write_text(json.dumps({key: old[key] for key in ('worker', 'token')}), encoding='utf-8')
+        self.assertNotIn('Zeta decision', ''.join(map(str, self.ws(self.z, 'brief')))); self.assertIn('"resumed": true', self.ws(self.z, 'claim', 'FT-9')[1])
+        self.assertIn('Zeta decision', self.ws(self.z, 'brief')[1]); self.assertEqual(json.loads(path.read_text(encoding='utf-8')), old)
+        self.ws(self.repo('y'), 'claim', 'FT-9'); self.assertEqual(json.loads(path.read_text(encoding='utf-8')), old)  # it keeps its place
+
     def test_a_task_made_and_claimed_in_such_a_project_is_picked_there_alone(self):
         self.listed(self.a, self.b); core.checkpoint(self.root, 'FT-1', 'done')
         for args in (('task', 'new', 'FT-9', 'Zeta work'), ('claim', 'FT-9'), ('remember', 'Zeta decision')): self.assertEqual(self.ws(self.z, *args)[0], 0, args)

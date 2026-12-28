@@ -45,3 +45,21 @@ class CapturedMarkStaysTests(Base):
 
     def test_a_line_that_nobody_marked_changes_nothing(self):
         before = self.path.read_bytes(); self.answer(); self.assertEqual(self.path.read_bytes(), before)
+
+    LONG = 'We must pay the vendor Hiddenword ninety thousand every single month without fail because the contract signed last spring says so and finance insists on it strongly.'
+
+    def test_a_shortened_copy_of_a_marked_sentence_is_marked_too(self):
+        """With more decisions ws keeps only the start and the end of a long one."""
+        self.said = []; self.answer(self.LONG, self.SAID[1]); line = self.line('vendor'); self.change(line, line + ' #private')
+        for n in range(6):
+            self.answer(f'We must always validate field number {n} of the import file before writing anything to the database at all.')
+            with self.subTest(n): self.assertNotIn('vendor', core.brief(self.root) + core.task_read(self.root, 'T-1', shown=True)['text']); self.assertEqual(self.path.read_text(encoding='utf-8').count('Hiddenword'), 1)
+
+    def test_the_same_sentence_in_another_chat_is_marked_too(self):
+        line = self.line('Hiddenword'); self.change(line, line + ' #private'); self.chat = self.root / 'fork.jsonl'; self.answer(self.SAID[2]); self.assertIn('never round', self.check(2))
+
+    def test_what_counts_as_the_same_sentence(self):
+        cut = 'We must pay the vendor […] insists on it strongly.'
+        for one, other, same in ((self.LONG, cut, True), (cut, 'We must pay the […] on it strongly', True), (self.LONG, self.LONG.upper(), True), (self.LONG, 'We must pay the vendor', False),
+                                 (cut, 'We must pay the landlord […] on it strongly.', False), (cut, 'We must pay the vendor […] by Friday.', False), ('Decision: use cents', 'We decided to use cents.', True)):
+            with self.subTest(other): self.assertIs(core._same_saying(one, other), same); self.assertIs(core._same_saying(other, one), same)
