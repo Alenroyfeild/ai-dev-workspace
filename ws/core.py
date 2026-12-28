@@ -2983,23 +2983,23 @@ def _as_newest_decision(head, decision):
 
 def _rejected_entries(record):
     """(section, numbers of its lines, text, whether it holds private words) of each approach that somebody rejected; not the failed checks."""
-    found = []
+    found, public = [], for_readers(record)  # the whole record: a private part can begin above the heading
     for name in ('Do not redo', 'Failures'):
         body = section(record, name).replace('\r\n', '\n'); pieces, entries = _pieces(body, close=False), []
         for n, piece in enumerate(pieces):
             if entries and piece.strip() and _open_text(piece).startswith((' ', '\t')): entries[-1].append(n)
             elif piece.strip(): entries.append([n])
-        listed = _list_items(rejected_only(_drop_captured(for_readers(body)), name))
+        listed = _list_items(rejected_only(_drop_captured(section(public, name)), name))
         for at in entries:
             entry = '\n'.join(pieces[n] for n in at); shown = ' '.join(_list_items(for_readers(entry)))
             if shown and shown in listed and shown.lower().rstrip('.') not in ('none', 'none yet'): found.append((name, at, shown, bool(PRIVATE_TAG_RE.search(entry))))
     return found
 
 
-def _replace_decision(body, replaces, decision, dead_ends=()):
+def _replace_decision(body, replaces, decision, dead_ends=(), seen=None):
     """Rewrite the one matched decision line of the Handoff as a `Replaced` line (readers skip it); one that was only said in a session
     gets such a line above the sessions, which stay as they are. When no decision fits, `replaces` can name one of the rejected approaches.
-    Returns (body, old text, that approach or None)."""
+    `seen` is the Handoff as readers see it: a decision that is not in it is never named. Returns (body, old text, that approach or None)."""
     lines, found, said, gone, above, shown = body.split('\n'), [], [], _replaced_decisions(body), None, _private_as_spaces(body)
     for number, start, end in _handoff_entries(body):
         if not number: continue
@@ -3008,9 +3008,12 @@ def _replace_decision(body, replaces, decision, dead_ends=()):
         elif session := _CAPTURED_RE.search(shown[start:end]):
             above = start if above is None else above; day, block = session.groups()
             said += [(None, number, ' '.join(clause.split()), _spoken_key(clause) == _spoken_key(decision)) for clause in _captured_clauses(block)[0] if _is_captured_decision_clause(clause) and not _was_replaced(day, clause, gone)]
-    key, plain = replaces.strip(), lambda f: ' '.join(for_readers(f[2]).split()) or '(private)'  # a private part is never printed
+    key, seen = replaces.strip(), seen if seen is None else ' '.join(seen.split())
+    def plain(f): return text if (text := ' '.join(for_readers(f[2]).split())) and (seen is None or text in seen) else '(private)'  # never printed
     if key.isascii() and key.isdigit(): hits = [f for f in found + said if f[1] == int(key)]  # the number that the brief shows
-    else: hits = [f for f in found if key.lower() in plain(f).lower()] or list({_spoken_key(f[2]): f for f in said if key.lower() in f[2].lower()}.values())
+    else:
+        fits = lambda f: plain(f) != '(private)' and key.lower() in plain(f).lower()
+        hits = list(filter(fits, found)) or list({_spoken_key(f[2]): f for f in said if fits(f)}.values())
     retired = [end for end in dead_ends if key.lower() in end[2].lower()] if not hits and not (key.isascii() and key.isdigit()) else []
     if len(retired) == 1:
         name, _, old, private = retired[0]
@@ -3023,6 +3026,7 @@ def _replace_decision(body, replaces, decision, dead_ends=()):
         raise WsError(f'replaces (CLI: --replaces) {replaces!r} {"matches several decisions" if hits else "matches several rejected approaches" if retired else "matches no decision"}; nothing saved. '
                       + ('Use longer text.' if retired else f'Use a number or longer text. Decisions: {listing}')
                       + ''.join(f' {name}: {old}' + '.' * (not old.endswith('.')) for name, _, old, _ in (retired or dead_ends)[:10] if not hits))
+    if plain(hits[0]) == '(private)': raise WsError(f'replaces (CLI: --replaces) {replaces!r} names a decision that is marked private; nothing saved. Change that line in the task file.')
     i, _, old, same = hits[0]
     if same: return body, None, None  # replaced by itself
     at = now(); line = f'Replaced {at[:10]} by: {decision[:60]} | was: {old} | at {at[11:19]}Z'
@@ -3085,7 +3089,7 @@ def remember(root, text, task_id=None, replaces=None):
         old = None
         body = head + ('\n\n' + tail if tail else '')
         if replaces and replaces.strip():
-            body, old, retired = _replace_decision(body, replaces, decision, _rejected_entries(original))
+            body, old, retired = _replace_decision(body, replaces, decision, _rejected_entries(original), section(for_readers(original), 'Handoff'))
             head, tail = _cut_handoff(body)
             if retired:
                 pieces = _pieces(section(original, retired[0]).replace('\r\n', '\n'), close=False)
