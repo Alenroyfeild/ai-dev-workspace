@@ -507,6 +507,8 @@ def _extra_hint(found, extra):
         return 'For the task on this branch, use `ws brief`. To read another task, use `ws task show <ID>`.'
     if not any(word.startswith('-') for word in extra): plain = ''  # words alone: parse_args names the quotes
     else: plain = f'Without {extra[0]}: {example}.' if example and extra[0] in ('-m', '--message', '-t', '--text') else f'Its options: `ws {command} --help`.' if command else ''
+    if command == 'remember' and extra[0].partition('=')[0] in ('--note', '--next', '--status'):
+        return f'Nothing was saved: `ws remember` takes one decision. The rest goes into a second command: {_NEXT_STEP[:-1]} --note "Do not redo=<what failed, and why>"`.'
     if command == 'start' and extra[0] in ('--disconnect', '--remove', '--uninstall', '--stop'): return 'To remove ws from this repo: `ws start --undo`.'
     if command == 'start':
         from . import setup  # lazy: only for a mistyped command
@@ -562,10 +564,19 @@ class _CleanStream:
     def __getattr__(self, name): return getattr(self._stream, name)
 
 
+def _note_parts(note):
+    """Section and text of one `--note`: "Section=Text". "Section: Text" and another case are read too, for the known sections."""
+    known = {name.casefold(): name for name in core.NOTE_SECTIONS}
+    for sign in sorted('=:', key=lambda sign: note.find(sign) if sign in note else len(note)):  # the first sign in the note counts
+        name, found, text = note.partition(sign)
+        if found and name.strip().casefold() in known: return known[name.strip().casefold()], text.strip() if sign == ':' else text
+    return tuple(note.split('=', 1)) if '=' in note else None
+
+
 def _notes(given):
     """The texts of `--note SECTION=TEXT` by section; of two for the same section the second goes below the first."""
     notes = {}
-    for name, text in (note.split('=', 1) for note in given): notes[name] = f'{notes[name]}\n{text}' if notes.get(name, '').strip(' .\n').lower() not in ('', 'none', 'none yet') else text
+    for name, text in map(_note_parts, given): notes[name] = f'{notes[name]}\n{text}' if notes.get(name, '').strip(' .\n').lower() not in ('', 'none', 'none yet') else text
     return notes
 
 
@@ -1567,7 +1578,7 @@ def _main(argv=None):
         elif a.cmd == 'check':
             command = list(a.command or [])
             if command[:1] == ['--']: command = command[1:]
-            if (bad := [n for n in a.note if '=' not in n]):
+            if (bad := [n for n in a.note if not _note_parts(n)]):
                 raise core.WsError(f'--note needs SECTION=TEXT; got "{bad[0]}".')
             notes = _notes(a.note)
             if command:
@@ -1579,7 +1590,7 @@ def _main(argv=None):
             result = core.checkpoint(root, a.id, a.status, a.next or '', a.expected_sha, a.worker, a.token, notes); out(result)
             say_left_out(result['task'], a.next, *notes.values())
         elif a.cmd == 'checkpoint':
-            if (bad := [n for n in a.note if '=' not in n]):
+            if (bad := [n for n in a.note if not _note_parts(n)]):
                 raise core.WsError(f'Write a note as --note "Section=Text". Example: --note "Handoff=Decision: use Postgres". Got: "{bad[0]}".')
             notes = _notes(a.note)
             given = sys.argv[1:] if argv is None else argv  # in `--next write tests` the second word is taken for a task
