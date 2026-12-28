@@ -6516,6 +6516,7 @@ def _repeats(step, plain, forms):
     """Whether the assistant's last word says this marked line again, alone or among other words."""
     said, name, key = _flat_line(step), _flat_line(plain), _spoken_key(plain)
     def within(words, least):
+        words = words.rstrip(' .,;:!?。，、；：！？।')  # the sentence may go on there
         if ' ' not in words and not words.isascii(): return len(words) > 3 and words in said  # Chinese, Japanese: no spaces
         return len(words.split()) >= least and re.search(rf'(?<!\w){re.escape(words)}(?!\w)', said)
     return bool(said in {name, key} - {''} or within(name, 2) or within(key, 3) or _is_cut(plain) and _shortens_to(step, plain, forms))
