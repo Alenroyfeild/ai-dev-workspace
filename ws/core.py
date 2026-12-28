@@ -6509,17 +6509,13 @@ def nudge(root, session_id=None):
         return guard
     if nudge_paused(root, session_id): return ''
     current = datetime.datetime.fromisoformat(now())
-    metas, elsewhere = {}, _Elsewhere(root)
-    for task in task_list(root, metas):
-        if not task['claimed_by']:
-            continue
-        meta = metas.get(task['id']) or task_read(root, task['id'], ['Next action'])['meta']
-        if elsewhere(task['id'], meta):
-            continue
-        saved = _last_save(meta)
-        if saved and (current - saved).total_seconds() >= SAVE_DUE_SECONDS:
-            return f"Please checkpoint {task['id']} with its current progress and exact next action before stopping."
-    return ''
+    metas = {}; tasks = task_list(root, metas)
+    due = [task['id'] for task in tasks if task['claimed_by'] and (saved := _last_save(metas.get(task['id']) or task_read(root, task['id'], ['Next action'])['meta']))
+           and (current - saved).total_seconds() >= SAVE_DUE_SECONDS]
+    # Only a task of the branch that is open here and claimed on this computer: the work of this session does not belong into another one.
+    here = _local_claims_here(root) if due else ()
+    task_id = next((name for name in due if name in here), '')
+    return f'Please checkpoint {task_id} with its current progress and exact next action before stopping.' if task_id else ''
 
 
 SAVE_DUE_SECONDS = 1800
@@ -6875,7 +6871,7 @@ def _run_entry_ok(e):
 def repeat_guard(root):
     # Only open work can warn; finished or abandoned tasks must not block every later session.
     metas, elsewhere = {}, _Elsewhere(root)
-    open_tasks = {t['id'] for t in task_list(root, metas) if t['status'] in ('in_progress', 'review', 'blocked')
+    open_tasks = {t['id']: t for t in task_list(root, metas) if t['status'] in ('in_progress', 'review', 'blocked')
                   and not elsewhere(t['id'], metas.get(t['id']))}
     for path in sorted((vault(root) / 'Runs').glob('*.jsonl')):
         if path.stem not in open_tasks:
@@ -6885,7 +6881,7 @@ def repeat_guard(root):
             return (entry.get('result') in ('failed', 'rejected')
                     or entry.get('verdict') in ('changes', 'rejected')
                     or any(check['exit_code'] != 0 for check in entry.get('checks', [])))
-        if len(entries) == 2 and all(failed(entry) for entry in entries):
+        if len(entries) == 2 and all(failed(entry) for entry in entries) and _on_current_branch(root, open_tasks[path.stem], elsewhere, metas.get(path.stem)):
             return f'Task {path.stem}: stop: two failed attempts, re-diagnose before trying again'
     return ''
 
