@@ -378,9 +378,17 @@ def earlier_redact(text):
 
 
 def _added_spans(text):
-    """(start, end) of the values that the patterns of ADDED_SECRET_RES find."""
-    small = text.lower()
-    return [match.span(match.lastindex or 0) for regex, words in ADDED_SECRET_RES if any(word in small for word in words) for match in regex.finditer(text)]
+    """(start, end) of the values that the patterns of ADDED_SECRET_RES find. A `#private` mark inside one stays readable, else it would be lost
+    with the value; what stands on both sides of it is hidden. No end of word is asked for: without its tag the next word stands against the mark."""
+    small, spans = text.lower(), []
+    for regex, words in ADDED_SECRET_RES:
+        for match in regex.finditer(text) if any(word in small for word in words) else ():
+            start, end = match.span(match.lastindex or 0)
+            for mark in re.compile('#private', re.I).finditer(text, start, end):
+                if start < mark.start(): spans.append((start, mark.start()))
+                start = mark.end()
+            if start < end: spans.append((start, end))
+    return spans
 
 
 def _secret_spans(text):
@@ -3077,6 +3085,7 @@ def _handoff_note(saved, note):
     for first, *rest in filter(None, entries):
         same = [n for n, line in enumerate(outside, 1) if key(line.lstrip('\0')) == key(first)] if key(first) else []
         at = next((n for n in same if outside[n - 1][:1] != '\0'), 0 if any(_open_text(line) != line for line in (first, *rest)) else (same or [0])[0])  # two can read the same without their private words
+        if '[REDACTED]' in key(first) and len(same) < sum(key(entry[0]) == key(first) for entry in entries if entry): at = 0  # which one the note repeats is unknown
         if not at: kept += [first, *rest]; continue
         outside[at - 1] = '\0' + outside[at - 1].lstrip('\0')
         if _open_text(first) != first: lines[at - 1] = first  # with its private words

@@ -63,6 +63,17 @@ class SecretOverLinesTests(unittest.TestCase):
             self.assertEqual(core._handoff_note(saved, saved + '\nNew line').count('Decision:'), 60)
         self.assertLess(hide.call_count, 600)  # lines, not lines times decisions
 
+    def test_a_hidden_value_does_not_take_the_private_mark_with_it(self):
+        for text in ('db password: Aa1234567', 'db password: "Aa1234567', 'Cookie: a=b1c2d3e4f5', 'run it --password Aa1234567', 'use gsk_' + 'a1B2' * 9):
+            self.assertEqual(core.for_readers(f'Ravi is leaving in May, {text}#private<private>x</private>'), '', text)
+
+    def test_decisions_that_differ_only_in_the_hidden_value_all_stay(self):
+        a, b = 'Decision: rotate token: q7Zk2Vw9Xr4T\nReason: leak one', 'Decision: rotate token: Hd6Jf1Gs0Cy7\nReason: leak two'
+        for name, note in (('only A', a), ('A as read', core.redact(a)), ('both as read', core.redact(a + '\n' + b)), ('none', 'new line')):
+            out = core._handoff_note(a + '\n' + b, note)
+            self.assertIn('leak one', out, name); self.assertIn('leak two', out, name)
+            if name in ('both as read', 'none'): self.assertEqual(out.count('Decision:'), 2, name)
+
 
 if __name__ == '__main__':
     unittest.main()
