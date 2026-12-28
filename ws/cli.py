@@ -324,7 +324,8 @@ def text_doctor(report):
     lines.extend(f'Conflicted: {hint}' for hint in report.get('conflicted', []))
     lines.extend(f'Team: {warning}' for warning in report.get('team', {}).get('warnings', []))
     health = report.get('capture_health')
-    if health:
+    if report.get('chats'): lines.append(report['chats'])
+    elif health:
         outcome = health.get('outcome', 'unknown')
         detail = [health[k] for k in ('client', 'date') if health.get(k)] + ([health['reason']] if health.get('reason') not in (None, outcome) else [])
         lines.append('Last capture: not run yet' if outcome == 'not_run' else f'Last capture outcome: {outcome}' + (f" ({', '.join(detail)})" if detail else ''))
@@ -667,6 +668,7 @@ def _main(argv=None):
     s.add_argument('--assistants', help='assistants to connect, separated by commas')
     s.add_argument('--memory-dir', help='Claude auto-memory directory to preview for import')
     s.add_argument('--no-import', action='store_true', help='skip existing memory import')
+    s.add_argument('--no-capture', action='store_true', help='nothing is saved from your chats, only what is saved on purpose')
     s = sub.add_parser('scope', help='read or change local record sharing eligibility; never publishes')
     s.add_argument('item'); s.add_argument('value', nargs='?', choices=('private', 'team'))
     s.add_argument('--expected-sha', help='refuse if the record changed since inspection')
@@ -886,7 +888,7 @@ def _main(argv=None):
         if a.cmd == 'start':
             from . import repo
             if a.workspace_root: raise core.WsError('ws start does not take --workspace-root; run it again without the flag, inside the code repo.')
-            try: result = repo.start(a.yes, a.dry_run, a.workspace, a.undo, a.memory_dir, a.no_import, delete_memory=a.delete_memory, assistants=a.assistants, diff=a.diff)
+            try: result = repo.start(a.yes, a.dry_run, a.workspace, a.undo, a.memory_dir, a.no_import, delete_memory=a.delete_memory, assistants=a.assistants, diff=a.diff, no_capture=a.no_capture)
             except core.WsError: raise  # already says what to do; the prefix below is for unexpected file errors
             except (OSError, ValueError) as exc:
                 from . import start_line
@@ -916,7 +918,7 @@ def _main(argv=None):
                 changed = result.get('refreshed') or []
                 pending = a.dry_run and changed
                 terminal = human() and sys.stderr.isatty()
-                out(('Partial setup: ' if result.get('partial') else 'Refresh pending (preview only, run ws start to apply it): ' if pending else 'Refreshed setup: ' if changed else 'Already set up: ' if result['already'] else 'Set up: ') + result['root'] + '; assistants: ' + (', '.join(result['assistants']) or 'none detected') + start_summary(result, terminal, preview=a.dry_run))
+                out(('Partial setup: ' if result.get('partial') else f"Refresh pending (preview only, run ws start{' --no-capture' if a.no_capture else ''} to apply it): " if pending else 'Refreshed setup: ' if changed else 'Already set up: ' if result['already'] else 'Set up: ') + result['root'] + '; assistants: ' + (', '.join(result['assistants']) or 'none detected') + start_summary(result, terminal, preview=a.dry_run))
                 if result.get('stale') and not result.get('partial'):
                     out(f"Not yet refreshed for this version: {', '.join(result['stale'])}. Run ws start without --assistants to refresh {'it' if len(result['stale']) == 1 else 'them'}.")
                 if result.get('new_memory'): out(f"{result['root']} was empty, so this is a NEW memory. {repo.EMPTY_CHECK}")
@@ -1703,6 +1705,7 @@ def _main(argv=None):
                 lines = prompt.splitlines() if isinstance(prompt, str) else []
                 if not core.prompt_is_large(prompt) or lines and lines[0].strip() == '!raw' or a.client == 'claude' and harness_prompt(prompt):
                     out({}); return 0
+                if core.chats_off(root): out({}); return 0  # a copy would be something saved from a chat
                 try:
                     saved = core.paste_save(root, prompt); path = saved['path'].relative_to(root).as_posix()
                     reason = (f'Prompt saved, redacted, to {path}. Send a short question plus the relevant excerpt, '

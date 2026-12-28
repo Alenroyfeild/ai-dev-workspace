@@ -225,7 +225,7 @@ def build(root, task_id=None, *, notices=None, mcp=False, state=None):
         team_warning = 'Unreadable, unsafe or conflicted entries excluded; use ws know list.'
         onboarding = [(prefix + ' ' + _clean(value.replace('ws know list', 'the know_list tool') if mcp and value == team_warning else value, 160)).strip()
                       for prefix, value, _ in knowledge.onboarding_fields(root)[:3]]
-        no_create = core.config(root).get('capture') is False or core._default_branch_open(root)  # a save creates no task here
+        no_create = not core.makes_branch_tasks(root) or core._default_branch_open(root)  # a save creates no task here
         outlook, reopen = ('', '') if no_create else core._save_outlook(root)
         if no_create or outlook == 'pick':
             pick = 'Use find_task, then pass its ID to remember or checkpoint.' if mcp else 'See your tasks with ws task list, then select one with ws claim <ID>.'

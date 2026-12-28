@@ -34,7 +34,7 @@ class SetupTerminalCopyTests(unittest.TestCase):
         code, _, preview = self.invoke(*flags, '--dry-run')
         self.assertEqual(code, 0, preview)
         self.assertIn('Private files (', preview)
-        for line in ('Repo files:', 'Diff, no writes:', '--dry-run --diff', 'unverified', '--no-import', 'assistant provider', '"capture": false'):
+        for line in ('Repo files:', 'Diff, no writes:', '--dry-run --diff', 'unverified', '--no-import', 'assistant provider', '--no-capture'):
             self.assertIn(line, preview)
         self.assertNotIn('lists them)', preview)
         code, _, refused = self.invoke(*flags)

@@ -82,7 +82,7 @@ The [README](../README.md#quick-start) walks you through installing, running `ws
 
 **Trust**
 - Plain files you can read, diff, commit and share. Setup previews local changes and merges supported files; ambiguous workspace updates go beside them as `.ws-new`. Read the diff before approving.
-- Captures are redacted (keys, tokens, credential URLs), home paths become `~`, `<private>` text is never stored, and `"capture": false` turns capture off.
+- Captures are redacted (keys, tokens, credential URLs), home paths become `~`, `<private>` text is never stored. With `ws start --no-capture`: Nothing is saved from your chats.
 - A confirmation prompt with no input (an assistant running `ws sync` without `--yes`) stops with a message instead of a traceback.
 - Big pastes go to a local inbox instead of your context (`ws paste`, `ws digest --focus`).
 

@@ -810,6 +810,22 @@ def config(root):
     return json_loads(retry_file_access((root / 'workspace.json').read_text, encoding='utf-8'))
 
 
+NO_CAPTURE = {'capture': False, 'branch_tasks': True}  # `ws start --no-capture`. Two settings: an older version takes every other value of "capture" as on
+NO_CHATS = 'Nothing is saved from your chats. Only what you or your assistant save on purpose is kept.'
+
+
+def chats_off(root):
+    """Whether `ws start --no-capture` was chosen: nothing is saved from a chat, and saves work as always."""
+    cfg = config(root)
+    return cfg.get('capture') is False and cfg.get('branch_tasks') is True
+
+
+def makes_branch_tasks(root):
+    """Whether a save or the start of a session makes and claims the task of a branch. `"capture": false` alone keeps its old meaning: no."""
+    cfg = config(root)
+    return cfg.get('capture') is not False or cfg.get('branch_tasks') is True
+
+
 def vault(root):
     value = config(root).get('vault', 'vault')
     if not isinstance(value, str) or Path(value).is_absolute() or '..' in Path(value).parts:
@@ -4349,7 +4365,7 @@ def branch_matches(root, repo, branch, tasks):
 
 def session_task(root, cwd=None, *, session_id=None, client=None, anew=False):
     """Create/claim local branch memory only; never start assistant work. anew=True: the user was told that the old record is lost."""
-    if not (root / 'workspace.json').is_file() or config(root).get('capture') is False: return None
+    if not (root / 'workspace.json').is_file() or not makes_branch_tasks(root): return None
     if cwd is not None and (not isinstance(cwd, str) or not Path(cwd).is_absolute()):
         raise WsError('Hook cwd must be an absolute directory path; check the hook payload sent by the client.')
     repos = config(root).get('repos', [])
@@ -5727,16 +5743,16 @@ def _branch_hint(root):
     target = _branch_task_target(root)
     if not target: return ''
     here, name, task = target
-    capture = config(root).get('capture') is not False  # capture off: a save never creates or claims the branch task
+    creates = makes_branch_tasks(root)
     if task_path(root, task).exists():
         record = task_read(root, task, ['Next action'])
         if record.get('conflicted'): return conflict_hint(root, task)
         if record['meta'].get('status') == 'done': return _done_branch_task_text(root, task, name)
         if record['meta'].get('claimed_by') and not _local_claim_matches(root, task, record['meta']):
             return f'Branch {name} has task {task}, claimed by {shown(record["meta"]["claimed_by"])}: `ws claim {task}` says how to take it over.'
-        if not capture or save_needs_claim(root, here, name, task): return f'Branch {name} has task {task}: run ws claim {task}.'
+        if not creates or save_needs_claim(root, here, name, task): return f'Branch {name} has task {task}: run ws claim {task}.'
         return f'Branch {name} has task {task}: the next ws remember or ws checkpoint claims it, or run ws claim {task}.'
-    if not capture:
+    if not creates:
         return f'Branch {name} has no task yet: run ws task new {shlex.quote(task)} {shlex.quote(name)} --branch {shlex.quote(name)} --repo {shlex.quote(str(here))}, then ws claim {shlex.quote(task)}.'
     renamed = _rename_candidate(root, here, name)
     if renamed: return f'Branch {name} was renamed from {renamed[0]}: the first ws remember or ws checkpoint moves task {renamed[1]} to it.'
@@ -7495,6 +7511,7 @@ def doctor(root=None, mcp=False):
                 try: knowledge._bases(root, 'team')
                 except (WsError, OSError, ValueError) as exc: report['team_workspace']['problem'] = str(exc)
         report['capture_health'] = capture_health(root)
+        if chats_off(root): report['chats'] = NO_CHATS
         from . import handover, native
         report['brief_handovers'] = handover.report(root)
         report['codex_goals'] = native.codex_goals(root)
