@@ -4,6 +4,19 @@ Install ws, run ws start and approve the hooks. Before compaction, ask your assi
 
 Compaction replaces a long conversation with a summary, and a new session starts without it. Either way the assistant can lose the plan or retry a dead end. [Claude Code forgot what we decided after /compact](claude-code-forgot-after-compact.md) covers ways without extra tools. This page shows the way with `ws`. `ai-dev-workspace` saves the next action, decisions and dead ends outside the chat. A fresh brief can show them again. It does not stop compaction, and it makes no model calls.
 
+## Without another tool
+
+Keep a short `HANDOFF.md` in the project and update it before you stop or switch sessions:
+
+- the goal and the exact next step
+- each decision with its reason, and what you ruled out
+- the last test command, its result, and the commit it ran on
+- what changed since that test; if you are not sure, write "not verified now"
+
+Commit small finished steps: Git keeps the code, not your reasons. In the new session, point the assistant at the file and run the test again before you rely on the old result. To go back to the same conversation, use the client's own resume ([Claude Code sessions](https://code.claude.com/docs/en/sessions)).
+
+This works as long as somebody updates the file and compares it with the code. `ws` takes over the comparing: a brief says when the files differ from the ones the last check tested.
+
 ## What the hooks do
 
 `ws start` registers four Claude Code hooks (SessionStart, PreCompact, Stop, UserPromptSubmit) with no matcher. Claude Code runs a SessionStart hook without a matcher for every start source, including `compact` ([hooks reference](https://code.claude.com/docs/en/hooks)), so the brief is injected again right after a compaction, a resume or a new session.
