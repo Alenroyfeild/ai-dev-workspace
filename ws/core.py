@@ -1977,7 +1977,7 @@ def task_new(root, task_id, title, objective='', branch='', repo=''):
             _refuse_private_identifiers(candidate)  # the fallback is validated too
             normalized = redacted_line(candidate, 'Repo')
             repo = normalized if normalized == candidate else ''
-    elif not repo and branch and not several_repositories(root) and (here := _branch_here(root)):  # worktrees of one repository are listed: the branch is one of the checkout they stand in. With another repository listed it may be meant for that one
+    elif not repo and branch and (here := _branch_here(root)) and _meant_here(root, here, branch):
         _refuse_private_identifiers(str(here)); repo = str(here) if redacted_line(str(here), 'Repo') == str(here) else ''
     path = task_path(root, task_id)
     if RESERVED_RE.fullmatch(task_id):  # only new tasks: existing aux.md etc. must stay readable
@@ -1995,6 +1995,8 @@ def task_new(root, task_id, title, objective='', branch='', repo=''):
         text = set_section(text, 'Blockers', '')
     with lock(root):
         if path.exists(): raise WsError(f'Task {task_id} already exists: {path.relative_to(root)}; use ws claim {task_id}, or choose another ID.')
+        if repo and _worktree_home(repo_path(root, repo)) and (place := _place_of(root, task_id, parse_meta(text))):  # first, as a claim does. No worker and no token: nobody has claimed it
+            atomic_write(_local_claim_path(root, task_id), json.dumps(place) + '\n')
         atomic_write(path, text)
     return {'task': task_id, 'path': path.relative_to(root).as_posix()}
 
@@ -2495,6 +2497,15 @@ def claim(root, task_id, worker):
         return _claim_locked(root, task_id, worker)
 
 
+def _place_of(root, task_id, meta):
+    """The commit, the folder and the repository of the checkout a task is saved for. Once a worktree is removed, nothing else says whose it was."""
+    place, head = {}, _task_git(root, task_id, 'rev-parse', 'HEAD', meta=meta).strip()
+    if re.fullmatch(r'[0-9a-f]{40,64}', head): place.update(git_head=head, repo=meta.get('repo', ''))
+    common = _task_git(root, task_id, 'rev-parse', '--git-common-dir', meta=meta).strip()
+    if common and meta.get('repo'): place['common'] = str((task_checkout(root, task_id, meta) / common).resolve())
+    return place
+
+
 def _claim_locked(root, task_id, worker):
     """Claim with the workspace lock held; the local token is written first.
 
@@ -2518,12 +2529,7 @@ def _claim_locked(root, task_id, worker):
     if meta.get('status') == 'done':
         raise WsError(f'{task_id} is done; reopen it with a checkpoint first.')
     token = uuid.uuid4().hex
-    local = {'worker': worker, 'token': token}
-    head = _task_git(root, task_id, 'rev-parse', 'HEAD').strip()
-    if re.fullmatch(r'[0-9a-f]{40,64}', head):
-        local.update(git_head=head, repo=meta.get('repo', ''))
-    common = _task_git(root, task_id, 'rev-parse', '--git-common-dir').strip()  # names the repository after a worktree is removed
-    if common and meta.get('repo'): local['common'] = str((task_checkout(root, task_id, meta) / common).resolve())
+    local = {'worker': worker, 'token': token, **_place_of(root, task_id, meta)}
     atomic_write(_local_claim_path(root, task_id), json.dumps(local) + '\n')
     atomic_write(path, set_meta(text, {'claimed_by': worker, 'claim_token': token, 'claimed_at': now()}))
     return {'task': task_id, 'worker': worker, 'token': token}
@@ -3583,9 +3589,10 @@ def _same_dir(a, b):
 
 
 def _task_common(root, task_id, declared):
-    """Common dir of the repository a task belongs to; a removed worktree is known only from this machine's claim."""
+    """Common dir of the repository a task belongs to; a removed worktree is known only from what this machine noted when the task was made or claimed."""
     try:
         if os.path.lexists(declared / '.git'):
+            if theirs := _taken_from(root, task_id, declared): return theirs  # another project has its place now
             checkout = inside(declared, read_roots(root))
             return _worktree_home(checkout) or _common_dir(checkout)
         if declared.is_dir(): return ''
@@ -3639,13 +3646,20 @@ def saved_by_another(root, task_id, here, meta=None):
         if not isinstance(theirs, str) or not theirs or _same_folder(theirs, mine) or not os.path.isfile(os.path.join(theirs, 'HEAD')): return None
         if not isinstance(commit, str) or not re.fullmatch(r'[0-9a-f]{40,64}', commit): return None
         if meta is None: meta = task_read(root, task_id, ['Objective'])['meta']
-        if not meta.get('repo') or local.get('repo') != meta['repo'] or not local.get('token') or local['token'] != meta.get('claim_token'): return None
+        if not meta.get('repo') or local.get('repo') != meta['repo'] or local.get('token', '') != meta.get('claim_token', ''): return None  # no token on either side: noted when the task was made
         place = repo_path(root, meta['repo']).resolve(); top = _top_of(place)
         if not (_same_folder(_files_common(top) or top, mine) if top else not os.path.lexists(place) and not _same_folder(checkout_top(root) or root, here)): return None
         if not _holds(theirs, commit): return None
         both = _holds(mine, commit)
+        if both and not local.get('token'): return None  # a copy or a clone goes on with a task that nobody has claimed: there is nothing to release first
         return None if both is None or not both and _one_history(theirs, mine, commit) else (theirs, both)
     except (WsError, OSError, ValueError, TypeError, AttributeError, RuntimeError, subprocess.SubprocessError): return None
+
+
+def _taken_from(root, task_id, declared, meta=None):
+    """The repository of a task whose place another project has now, when saved_by_another proves it; else ''."""
+    found = saved_by_another(root, task_id, declared, meta)
+    return found[0] if found and not found[1] else ''
 
 
 def _another_project(root, task_id, here, meta=None):
@@ -3728,6 +3742,26 @@ def several_repositories(root):
         return (repos, names) if len(set(names)) > 1 else None
     except (WsError, OSError, ValueError, TypeError, AttributeError, RuntimeError, subprocess.SubprocessError):
         return None
+
+
+def _meant_here(root, here, branch):
+    """Whether a task typed in the checkout `here` is for its repository alone, when several folders are listed. With its branch open there it is,
+    unless another listed one is a copy or a clone of the same project, where it may go on. Else every listed folder must belong to this repository.
+    One that is gone may be a removed worktree, or another project: moved, or on a drive that is not connected. So what was noted for the tasks
+    saved there must name this repository."""
+    if not (listed := several_repositories(root)): return True
+    try:
+        metas, mine = {}, _repository_of(here); others = {folder: name for folder, name in zip(*listed) if name != mine}
+        if current_branch(here) == branch:
+            there = [name for name in others.values() if os.path.isfile(os.path.join(name, 'HEAD'))]
+            first = git_read(here, 'rev-list', '--max-parents=0', 'HEAD').split() if there else []
+            return all(first and all(_holds(name, one) is False for one in first) for name in there)
+        task_list(root, metas); saved = [(task, repo_path(root, meta['repo'])) for task, meta in metas.items() if meta.get('repo')]
+        for folder in others:
+            named = [] if os.path.lexists(folder) else [common for task, place in saved if _same_folder(place, folder) and (common := _task_common(root, task, place))]
+            if not named or not all(_same_folder(common, mine) for common in named): return False
+        return True
+    except (WsError, OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError): return False
 
 
 def other_repository_note(root, task_id):
@@ -4039,8 +4073,9 @@ class _Elsewhere:
         except (OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError):
             return
 
-    def __call__(self, task_id, meta=None):
-        if self._at_another_place(task_id, meta): return True
+    def __call__(self, task_id, meta=None, branch=''):
+        """`branch`: the caller wants only tasks of the branch that is open here, so for one of another branch no claim is read."""
+        if self._at_another_place(task_id, meta, branch): return True
         if task_id not in self.replaced: self.replaced[task_id] = _another_project(self.root, task_id, self.top, meta)
         return self.replaced[task_id]
 
@@ -4051,21 +4086,21 @@ class _Elsewhere:
             self.name = current_branch(here) if here else ''
         return self.name
 
-    def _at_another_place(self, task_id, meta):
+    def _at_another_place(self, task_id, meta, branch):
         if self.here is None: return False
         try:
             if meta is None: meta = task_read(self.root, task_id, ['Objective'])['meta']
             repo = meta.get('repo')
             if self.here.startswith('\0'): return True  # this checkout is not proven: no task may be picked
             if not repo: return False  # a task saved for no repository is nobody else's
-            if repo in self.seen: return self.seen[repo]
+            if repo in self.seen and (not self.seen[repo] or branch and self.branch() not in ('', branch)): return self.seen[repo]
             declared = repo_path(self.root, repo).resolve()
-            if declared.is_dir():
+            if repo not in self.seen and declared.is_dir():
                 name = _repository_of(declared)
                 # From a moved repository, its own worktrees cannot be placed until they are repaired: not proven to be another one.
                 lost = self.moved and _top_of(declared) and not os.path.isfile(os.path.join(name, 'HEAD'))
                 self.seen[repo] = name != self.here and not lost
-                return self.seen[repo]
+            if repo in self.seen: return self.seen[repo] and not _same_dir(_taken_from(self.root, task_id, declared, meta), self.here)
             theirs = _task_common(self.root, task_id, declared)  # a removed worktree, known per task
             if self.moved and not os.path.isdir(theirs): return not _was_here(self.moved, theirs, declared)  # gone: ours only if it was this one's old place
             if theirs: return not _same_folder(theirs, self.here)
@@ -4138,7 +4173,7 @@ def _on_current_branch(root, task, elsewhere=None, meta=None, unsure=None):
     """Whether a task belongs to the branch checked out here. When nobody can tell, the answer is no, never yes;
     the list `unsure` then gets the task's ID and folder, for `unread_hint`."""
     elsewhere = elsewhere or _Elsewhere(root)
-    if elsewhere(task['id'], meta): return False
+    if elsewhere(task['id'], meta, task['branch']): return False
     if not task['branch']: return True
     try:  # cwd in another worktree of the task's repo: that checkout's branch is the one that counts
         repo = (meta if meta is not None else task_read(root, task['id'], ['Objective'])['meta']).get('repo')
@@ -4295,7 +4330,8 @@ def _follow_rename(root, task, old, current):
 
 
 def branch_matches(root, repo, branch, tasks):
-    """Tasks of this branch saved for this checkout; else those the branch brought from another worktree. None that was finished on an earlier branch with this name."""
+    """Tasks of this branch saved for this checkout; else those the branch brought from another worktree. None that was finished on an earlier branch
+    with this name. When those here are only finished ones and setup's empty one, the others that hold work count beside them."""
     from . import branch_start
     here, moved = [], []
     for candidate in tasks:
@@ -4305,6 +4341,7 @@ def branch_matches(root, repo, branch, tasks):
         if _another_project(root, candidate['id'], repo, meta) or branch_start.finished(root, candidate['id'], meta, repo): continue
         if repo_path(root, meta['repo']).resolve() == repo: here.append(candidate)
         elif task_checkout(root, candidate['id'], meta, here=repo) == repo: moved.append(candidate)
+    if here and moved and not _holding_work(root, here): here += _holding_work(root, moved)
     return here or moved
 
 

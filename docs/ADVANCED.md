@@ -132,7 +132,7 @@ Worktrees of one repository normally share one private workspace; each branch ha
 - `ws start` in the worktree joins the same workspace, shows that in the preview, and adds the hooks and instruction files there. Those files are local, so a new worktree loads nothing automatically until you do this.
 - A worktree that already has its own workspace keeps it. `ws start` there prints both folders and the commands to switch; nothing is merged or deleted. An empty folder is not set up as new memory there.
 - `ws start --undo` removes only that folder's files. `--delete-memory` refuses while another worktree is still connected.
-- A branch's task follows the branch: when the branch is checked out in another worktree, that worktree uses the same task. After a worktree is removed, this works only if this computer still holds the task's claim.
+- A branch's task follows the branch: when the branch is checked out in another worktree, that worktree uses the same task. After a worktree is removed, this works only on the computer where the task was made in that worktree or claimed, and not after `ws release`.
 - A passing `ws check` from one checkout is not shown as current in another.
 - A removed worktree that had run `ws start` stays in `repos` in `workspace.json`; `ws start --undo --delete-memory` names it, and you delete that entry first.
 

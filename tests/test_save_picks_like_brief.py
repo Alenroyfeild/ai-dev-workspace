@@ -146,11 +146,12 @@ class SavePicksLikeBriefTests(unittest.TestCase):
         self.saved_into('AAA-1')
 
     def without_a_repository(self, task, branch):
-        """With two folders listed, `ws task new ... --branch` does not say which one is meant."""
+        """With two folders listed, `ws task new ... --branch` does not say which one is meant when that branch is not open here; 0.4.2 never saved it."""
         config = self.mem / 'workspace.json'
         data = json.loads(config.read_text(encoding='utf-8'))
         if len(data['repos']) < 2: config.write_text(json.dumps(dict(data, repos=[*data['repos'], str(self.tmp / 'removed')])), encoding='utf-8')
         self.ok(self.ws(self.a, 'task', 'new', task, 'Own work ' + task, '--branch', branch))
+        record = self.mem / 'vault/Tasks' / (task + '.md'); record.write_text(core.set_meta(record.read_text(encoding='utf-8'), {'repo': ''}), encoding='utf-8')
         self.assertRegex((self.mem / "vault/Tasks" / (task + ".md")).read_text(encoding="utf-8"), r"(?m)^repo: *('')?$")
         self.ok(self.ws(self.a, 'claim', task))
         self.ok(self.ws(self.a, 'checkpoint', task, '--status', 'in_progress', '--next', 'Write the refund test'))
