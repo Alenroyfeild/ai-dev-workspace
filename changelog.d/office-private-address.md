@@ -1,1 +1,1 @@
-Fixed: an address like `postgres://user:password@host` hides its password also when a `<private>` mark stands around its first word or around `://`. Before, what was left no longer looked like an address, and `ws brief`, `ws resume` and `ws task show` showed the password.
+Fixed: An address like `postgres://user:password@host` hides its password also when a `<private>` mark stands around its first word or around `://`. Before, what was left no longer looked like an address, and `ws brief`, `ws resume` and `ws task show` showed the password.
