@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.6.0 (Unreleased)
+## 0.6.0 (2026-12-29)
 
 More of what you save is kept and shown right, also with renamed or reused branches, removed worktrees, a new `.git` and several projects in one notes folder. A line that you mark private by hand is left out by the brief, by search and by the other commands that print notes. The brief says when files changed after the last passing check. Search finds words in Telugu, Hindi, Tamil, Chinese, Japanese and Korean. After you update the program, run these two commands in each project: `ws upgrade --yes`, then `ws start`. The hooks are the same as in 0.5.0.
 

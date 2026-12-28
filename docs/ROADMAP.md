@@ -3,9 +3,9 @@
 The pre-1.0 tool is usable for personal session memory and consent-based team sharing.
 Compatibility claims stay limited to tested behavior; see the [client table](CLIENT-VERIFICATION.md).
 
-## 0.6.0 (in release candidate)
+## 0.6.0 (released)
 
-See [the 0.6.0 changelog](../CHANGELOG.md#060-unreleased) for the full release and its limits.
+See [the 0.6.0 changelog](../CHANGELOG.md#060-2026-12-29) for the full release and its limits.
 
 - [x] On a new branch without a saved decision, the brief, `ws resume` and session start show decisions of the branch it came from.
 - [x] `ws remember --replaces` can replace a rejected approach, and a likely correction gets a hint.
