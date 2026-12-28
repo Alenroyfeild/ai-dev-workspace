@@ -1,4 +1,6 @@
 """A check that failed stays named until its command passes, or one that covers it, also when another check passed after it."""
+import contextlib
+import io
 import os
 import subprocess
 from unittest import mock
@@ -123,6 +125,14 @@ class FailedCheckStaysTests(Base):
         self.assertFalse(left(narrow, 'pytest'))  # without settings a plain run takes every folder
         (self.repo / 'pytest.ini').write_text('[pytest]\ntestpaths = tests/unit\n', encoding='utf-8'); text = core.task_path(self.root, 'N-1')
         text.write_text(core.set_section(text.read_text(encoding='utf-8'), 'Evidence', runs(narrow, 'pytest')), encoding='utf-8')
+        self.assertEqual(self.lines(), {view: [LINE + narrow + '.'] for view in self.lines()}); self.assertIn(', 1 earlier failed check not run again since', self.start())
+
+    def test_a_failed_file_outside_the_testpaths_stays_in_the_record_after_many_plain_runs(self):
+        """The record keeps the last ten checks and every open failure: it has to ask for `testpaths` too, or it forgets what the brief still names."""
+        (self.repo / 'pytest.ini').write_text('[pytest]\ntestpaths = tests/unit\n', encoding='utf-8'); narrow = 'pytest tests/integration/test_pay.py'
+        with mock.patch.object(check, '_stream', lambda command: int(len(command) > 1)), contextlib.redirect_stderr(io.StringIO()):  # stands in for pytest: the named file fails, a plain run passes
+            for command in (narrow, *['pytest'] * (check.MAX_CHECK_LINES + 2)): check.run(self.root, 'N-1', command.split())
+        lines = self.evidence().splitlines(); self.assertEqual(len(lines), check.MAX_CHECK_LINES); self.assertIn(f'- Check failed (exit 1): {narrow} at ', lines[0])
         self.assertEqual(self.lines(), {view: [LINE + narrow + '.'] for view in self.lines()}); self.assertIn(', 1 earlier failed check not run again since', self.start())
 
     def test_an_option_can_ask_for_more_so_the_plain_command_does_not_settle_it(self):

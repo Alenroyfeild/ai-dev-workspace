@@ -2317,15 +2317,16 @@ def _checkpoint_blocks(lines):
     return blocks
 
 
-def _checks_that_count(lines):
+def _checks_that_count(lines, repo=None):
     """Numbers of the check lines that the brief still speaks of: the newest run, the newest pass and every open failure. It never speaks of a private one."""
     lines = _private_as_spaces('\n'.join(lines)).split('\n')
     runs = [(n, m) for n, m in enumerate(_CHECK_EVIDENCE_RE.match(l.strip()) for l in lines) if m]
-    return {n for n, _ in runs[-1:] + [run for run in runs if run[1]['kind'] == 'passed'][-1:]} | open_failures(lines)
+    return {n for n, _ in runs[-1:] + [run for run in runs if run[1]['kind'] == 'passed'][-1:]} | open_failures(lines, repo)
 
 
-def _split_plan(text, task_id, link):
-    """(new record text, moved text, moved section names). Moved lines are slices of the original, so they stay byte-identical."""
+def _split_plan(text, task_id, link, repo=None):
+    """(new record text, moved text, moved section names). Moved lines are slices of the original, so they stay byte-identical.
+    `repo` as in `failed_earlier`."""
     lines = text.split('\n')
     fenced = _fence_mask(lines)
     heads = [i for i, l in enumerate(lines) if l.startswith('## ') and not fenced[i]]
@@ -2344,7 +2345,7 @@ def _split_plan(text, task_id, link):
             cut = content[-SPLIT_TRIM_LINES]
             inside = _inside_private('\n'.join(body))
             while cut > 1 and (body_fenced[cut] and body_fenced[cut - 1] or cut in inside): cut -= 1  # never cut inside a fence or a private part
-            counts = _checks_that_count(body)
+            counts = _checks_that_count(body, repo)
             older = [l for i, l in enumerate(body[1:cut], 1) if l != stub and i not in counts]
             if not [l for l in older if l.strip()]: kept.append([pos, name, body]); continue
             moved.append((pos, -1, ['<!-- split-log: from section ' + name + ' -->', body[0]] + older)); names.append(name)
@@ -2354,7 +2355,7 @@ def _split_plan(text, task_id, link):
     found = [(k, a, b) for k, (_, _, body) in enumerate(kept) for a, b in _checkpoint_blocks(body)]
     old = []
     for k, a, b in found[:-SPLIT_KEEP_NEWEST]:
-        pos, name, body = kept[k]; counts = _checks_that_count(body) if name in SPLIT_TRIM else ()
+        pos, name, body = kept[k]; counts = _checks_that_count(body, repo) if name in SPLIT_TRIM else ()
         old.append((k, a, b, [body[i] for i in range(a, b) if i in counts]))
         moved.append((pos, a, ['<!-- split-log: from section ' + name + ' -->'] + [body[i] for i in range(a, b) if i not in counts]))
         if name not in names: names.append(name)
@@ -2392,7 +2393,8 @@ def task_split_log(root, task_id, dry_run=False, worker=None, token=None):
                 raise claimed_by_other(task_id, meta)
         log = task_log_path(root, task_id)
         link = f'[[Tasks/logs/{task_id}.log]]'
-        record, chunk, names = _split_plan(text, task_id, link)
+        repo = _task_repo(root, task_id)  # once: it is needed for each pair of a pass and an open failure
+        record, chunk, names = _split_plan(text, task_id, link, lambda: repo)
         size = lambda s: len(s.encode('utf-8'))
         result = {'task': task_id, 'moved_sections': names, 'log': log.relative_to(root).as_posix(), 'dry_run': bool(dry_run),
                   'record_bytes_before': size(text), 'record_bytes_after': size(record), 'bytes_moved': size(chunk)}
@@ -4907,9 +4909,9 @@ def failed_earlier(evidence, repo=None):
     return [command for command, run in reversed(list(failed.items())) if run is not records[-1]]
 
 
-def open_failures(lines):
+def open_failures(lines, repo=None):
     """Numbers of the lines with the last run of each command that `failed_earlier` names."""
-    unsettled = set(failed_earlier('\n'.join(lines)))
+    unsettled = set(failed_earlier('\n'.join(lines), repo))
     last = {m['cmd']: n for n, m in enumerate(_CHECK_EVIDENCE_RE.match(l.strip()) for l in lines) if m}
     return {last[command] for command in unsettled if command in last}
 
@@ -6664,7 +6666,7 @@ def digest_file(path, max_lines=60, root=None, focus=None):
     """Deterministic summary of a big file: JSON shape, or deduplicated error lines of a log."""
     path = Path(path)
     raw = read_text(path, read_roots(root) if root is not None else None)
-    out = {'file': redact(str(path)), 'bytes': len(raw), 'lines': len(raw.splitlines())}
+    out = {'file': redact(str(path)), 'bytes': len(raw), 'lines': raw.count('\n') + (raw[-1:] not in ('', '\n'))}  # as `grep -n` numbers them: a lone CR or a form feed ends no line
     shown, said = leave_out_private(raw, keep_lines=True)
     if said: out['private'] = said
     safe_raw = redact_private_keys(shown, keep_lines=True)  # redact spans before selecting individual lines
@@ -6694,7 +6696,8 @@ def digest_file(path, max_lines=60, root=None, focus=None):
     except ValueError:
         pass
     seen, picked = {}, []
-    for i, line in enumerate(safe_raw.splitlines(), 1):
+    parts = ((i, part) for i, whole in enumerate(safe_raw.split('\n'), 1) for part in whole.splitlines())  # a progress bar is one line of the file: its frames share the number
+    for i, line in parts:
         if ERR_RE.search(line):
             key = re.sub(r'\d+', '#', redact(line.strip()))[:200]
             if key in seen:
