@@ -6533,9 +6533,9 @@ def _repeats(step, plain, forms):
     return _is_cut(plain) and any(_shortens_to(text, plain, forms) for text in {step, (name[0] if name else '') + _STEP_NAME.sub('', step, count=1)})
 
 
-def _says(clause, plain, forms):
-    """Whether a sentence is this marked line, which may be a shortened one."""
-    return _flat_line(clause) == _flat_line(plain) or _spoken_key(clause) == _spoken_key(plain) != '' or '[…]' in plain and _shortens_to(clause, plain, forms)
+def _mark_key(text):
+    """The words of a sentence, to find a marked one again: "Never push main!" is "Never push main."."""
+    return _flat_line(text).rstrip(' .,;:!?')
 
 
 def _said_as(plain, clauses, whole, block, own, forms):
@@ -6658,7 +6658,8 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
     match = re.search(r'^## Handoff[ \t]*\n.*?(?=^## |\Z)', text, re.M | re.S)
     if followup:
         hidden = _hidden_lines('<private>' * _private_depth(text[:match.start()])[0] + match.group()) if match else {}; forms = {}
-        said = [clause for clause in decisions if not any(_says(clause, plain, forms) for plain in hidden)]  # marked while the task was open, said again after it
+        names = {_mark_key(plain) for plain in hidden} | {_mark_key(_spoken_key(plain)) for plain in hidden} - {''}; cut = [plain for plain in hidden if '[…]' in plain]
+        said = [clause for clause in decisions if not ({_mark_key(clause), _mark_key(_spoken_key(clause))} & names or any(_shortens_to(clause, plain, forms) for plain in cut))]  # marked while the task was open, said again after it
         if hidden and not said: return 'unchanged'
         if len(said) < len(decisions): decisions = said; body = compose()
         stored = section(original, closed_followup.SECTION)
