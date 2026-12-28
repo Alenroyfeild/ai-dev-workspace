@@ -4923,17 +4923,23 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False, suggest=Fa
         recorded = (last['tree'], last['co']) if last['format'] == 'files-v1' else None
         if last['unrec']:  # scanning today cannot recover the state the check actually tested
             return f'{lead} {label} at {short}; cannot tell whether it still matches these files (the tested files could not be recorded{_check_reason(root, task_id, last.string)}); {advice}{tail}'
-        why = []
-        now = tree_fingerprint(root, repo, why=why) if recorded else None
+        why, seen, docs = [], {}, ''
+        now = tree_fingerprint(root, repo, why=why, seen=seen) if recorded else None
         unknown = lambda why: f'{lead} {label} at {short}; cannot tell whether it still matches these files ({why}); {advice}{tail}'
         counts = lambda n, f: (f'{lead} {label} at {short}, {n} commit{"" if n == 1 else "s"} and {len(f)} file{"" if len(f) == 1 else "s"} changed since'
                                f'; {advice}{tail}')
         comparable = bool(recorded and now and recorded[1] == now[1] and recorded[0] != 'changed')
-        def stale(line):  # the tested code changed
-            return _check_again(root, task_id, last, line, bool(failed)) if suggest else line
+        def stale(line):  # the tested files changed
+            again = _check_again(root, task_id, last, line, bool(failed)) if suggest else line
+            if not docs: return again
+            does = 'not verified now' if suggest and again == line else f'run it again with `ws check` if it uses {"one of them" if " and " in docs else "that file"}'
+            return f'{lead} {label} at {short}, only {docs} changed since; {does}{tail}'
+        if comparable and recorded[0] != now[0]:
+            from . import check_docs
+            docs = check_docs.changed(root, task_id, last, seen)
         if comparable:
             meta = task_read(root, task_id, ['Objective'])['meta']
-            if not meta.get('branch') or meta['branch'] == current_branch(repo): _BRIEF_GIT.checked = (task_id, last.string, recorded[0] == now[0])
+            if not meta.get('branch') or meta['branch'] == current_branch(repo): _BRIEF_GIT.checked = (task_id, last.string, recorded[0] == now[0], docs)
         if comparable and recorded[0] == now[0]:
             if meta.get('branch') and meta['branch'] != current_branch(repo):  # these files are not the task's: answer as `ws needs-you` does
                 from .check_age import CheckAge

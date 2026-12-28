@@ -15,6 +15,8 @@ PARTS = ('Evidence', 'Blockers', 'Next action', 'Handoff', 'Do not redo')  # wha
 CHECK_WORDS = (('The last recorded check is older', 'last recorded check older than the code'), ('The last recorded check failed', 'last recorded check failed'),
                ('Cannot tell', 'cannot tell whether the last recorded check still counts'))
 
+ONLY_DOCS = re.compile(r'The last recorded check is older than (?!the code: )(.+?), the only change: ')  # check_age's words when no code changed
+
 
 def shown(path):
     """A path for the user's line, on one line and with `~` for the home folder."""
@@ -87,6 +89,7 @@ def with_check(root, task, summary):
                 CheckAge(root)(task, evidence, record['meta'].get('branch', ''), known=checked[1:] if checked and checked[0] == task else None))
     except (core.WsError, OSError, ValueError): return summary
     words = next((short for start, short in CHECK_WORDS if said.startswith(start)), 'last recorded check still counts')
+    if docs := checked[3] if checked and checked[:2] == (task, newest) else (found := ONLY_DOCS.match(said)) and found[1]: words = f'only {docs} changed since the last recorded check'
     words += next((f', {passed}' for passed in PASS_WORDS.values() if f'; {passed}: ' in said), '')
     if newest.startswith('- Check passed') and (open_ := len(core.failed_earlier(evidence, lambda: core._task_repo(root, task)))): words += f', {open_} earlier failed check{"s" * (open_ > 1)} not run again since'
     if summary.startswith(NOTHING_YET): summary = 'No decision or next step saved yet for ' + summary[len(NOTHING_YET):]  # the check is saved

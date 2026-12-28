@@ -687,6 +687,10 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         if code == 0 and not folder:  # `ws check -- cd ../app && test` would run the test outside `ws check`
             try: core.save_check_run(root, task_id, line, command)
             except (core.WsError, OSError, RuntimeError): pass  # no home folder or a read-only one: the check is saved, the brief then only reports it
+        if code == 0 and before and tag.startswith(f' [files-v1 {before[0]} '):
+            from . import check_docs
+            try: check_docs.save(root, task_id, line, seen[1])
+            except (core.WsError, OSError): pass  # the check is saved; the brief then names no document
         if why and line.endswith(' [files-v1 unrecorded]'):
             try: core.save_check_reason(root, task_id, line, why[0])
             except OSError: pass  # the check is saved; freshness then just names no reason

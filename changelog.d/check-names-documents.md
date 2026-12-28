@@ -1,0 +1,1 @@
+Changed: When only documents changed since your last `ws check`, the brief, `ws resume` and the line at session start name them (`only README.md changed since`), so you or your assistant can tell a README edit from a code change. The result still counts as out of date.
