@@ -89,7 +89,7 @@ If verification fails, stop affected sessions and keep the upgraded copies for c
 
 ### Go back to 0.4.2
 
-To keep using 0.4.2, install it with your original manager (pipx: `pipx install --force ai-dev-workspace==0.4.2`) and open a new session. No undo is needed: 0.4.2 reads this version's notes and setup. Its `ws doctor` then says `no assistant connected`, and its `ws start` says that the setup is from a newer version and leaves it as it is; the brief and saving work. To remove `ws` from a project, first run `ws start --undo` there with the newer version, then downgrade. 0.4.2 cannot remove the new Codex, Cursor and Gemini CLI hook lines.
+To keep using 0.4.2, install it with your original manager (pipx: `pipx install --force ai-dev-workspace==0.4.2`) and open a new session. No undo is needed: 0.4.2 reads this version's notes and setup. Its `ws doctor` then says `no assistant connected`, and its `ws start` says that the setup is from a newer version and leaves it as it is; the brief and saving work. One thing looks different: a decision that you only said in a chat and replaced with this version stands in the brief of 0.4.2 again, marked unverified, beside the one that replaced it. To remove `ws` from a project, first run `ws start --undo` there with the newer version, then downgrade. 0.4.2 cannot remove the new Codex, Cursor and Gemini CLI hook lines.
 
 ### Go back to a version older than 0.4.2
 

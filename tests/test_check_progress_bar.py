@@ -57,7 +57,7 @@ def work(parts):
     return sum(read)
 
 
-@functools.lru_cache(maxsize=None)
+@functools.cache
 def characters(items):
     """The tab and all visible ASCII characters that a parsed `[...]` takes."""
     kinds = {'CATEGORY_SPACE': str.isspace, 'CATEGORY_DIGIT': str.isdigit, 'CATEGORY_WORD': lambda char: char.isalnum() or char == '_'}
@@ -107,7 +107,7 @@ class ProgressBarTests(unittest.TestCase):
     def test_each_frame_is_read_a_few_times_only(self):
         for frame in ('{:04d} -----\r', '[====>   ] {:04d}/9973 keys\r', 'http://localhost:8080/a.tgz {:04d}\r',
                       'token: {:04d}/9973 [=>  ]\r', 'hf_hub task-list {:04d}\r'):
-            bar = lambda count: ''.join(frame.format(n * 7919 % 9973) for n in range(count))  # every frame differs, as in a real one
+            bar = lambda count, frame=frame: ''.join(frame.format(n * 7919 % 9973) for n in range(count))  # every frame differs, as in a real one
             for name, cut in (('one piece, as with --tail', lambda text: [text]), ('frame by frame', pieces),
                               ('an open <private>', lambda text: ['<private>\r', *pieces(text)])):
                 with self.subTest(name, frame=frame):

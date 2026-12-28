@@ -49,6 +49,15 @@ class OlderDecisionsTests(Base):
         self.assertGreater(shown, 5)
         self.assertIn(f'(+{29 - shown} older items: ws task show T-1 --item N)', brief)
 
+    def test_a_line_that_would_name_no_word_of_the_decision_is_counted_instead(self):
+        long = 'because ' + ' '.join(f'word{i}' for i in range(45)) + '.'
+        core.checkpoint(self.root, 'T-1', 'in_progress', 'Open the report module, ' + ' '.join(f'step{i}' for i in range(28)),
+                        notes={'Do not redo': '\n'.join(f'TRIED{n} the footer {long}' for n in range(6))})
+        for size in range(1, 30):  # the room that is left differs by a word each time
+            brief = self.brief(f'ROUND{size} at the line and not at the total {long}', 'Newest ' + ' '.join(f'n{i}' for i in range(size)))
+            self.assertNotRegex(brief, r'(?m)^\[\d+\] (?:Decision:|Decision: \S+)…$')
+            if size > 6: self.assertRegex(brief, r'\(\+\d+ older items: ws task show T-1 --item N\)')
+
     def test_a_short_first_sentence_says_that_more_follows(self):
         brief = self.brief(*(f'Keep part {n}. ' + ' '.join(f'w{n}x{i}' for i in range(40)) + '.' for n in range(12)))
         self.assertRegex(brief, r'(?m)^\[1?\d\] Decision: Keep part \d\.…$')

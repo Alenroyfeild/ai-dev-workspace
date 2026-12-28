@@ -1858,6 +1858,14 @@ def _lists(root, repo):
     except (OSError, ValueError, AttributeError, TypeError, RecursionError): return False
 
 
+def _named_elsewhere(root, repo):
+    """The workspace that WS_ROOT names, when it lists this checkout and is not the one that `ws start` would use. Without a word about it,
+    the hooks would save in the new folder and a terminal with WS_ROOT in the old one."""
+    if not (named := os.environ.get('WS_ROOT')): return None
+    named = Path(os.path.realpath(named))
+    return named if named != root and (named / 'workspace.json').is_file() and _lists(named, repo) else None
+
+
 def _saved_at(root, task_id, meta):
     """(common Git folder in the claim, every commit that the claim, the checkpoint and the check lines of this task name)."""
     try: claim = json.loads(core._local_claim_path(root, task_id).read_text(encoding='utf-8'))
@@ -2163,6 +2171,11 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
         if not found: raise core.WsError(problem)
         raise core.WsError(f'This repository already has memory in {found[0][0]}, so the empty folder {root} was not set up. '
                            'Run ws start without --workspace to join it.')
+    if not workspace and not shared and (used := _named_elsewhere(root, repo)):
+        raise core.WsError(
+            f'This repository already has notes in {start_line.shown(used)}, the folder that WS_ROOT names. They remain unchanged, and nothing was set up. '
+            'Next: to go on with these notes, run\n  ' + _rerun(selected, used, memory_dir, no_import, *kept)
+            + '\nor, to begin with new notes in another folder:\n  unset WS_ROOT\n  ' + _rerun(selected, None, memory_dir, no_import, *kept))
     if not fresh:
         config_file = root / 'workspace.json'
         if config_file.is_file():

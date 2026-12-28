@@ -2640,6 +2640,18 @@ def _replaced_next(before, after):
     return named
 
 
+def _kept_blocker(before, after, task_id):
+    """A task leaves `blocked`, but its blocker stays in the record and in every brief: name it and the command that clears it."""
+    was, now_is = parse_meta(before).get('status'), parse_meta(after).get('status')
+    if was != 'blocked' or now_is in ('blocked', 'done'): return {}
+    old, new = (section(text, 'Blockers') for text in (before, after))
+    shown = ' '.join(redact(_drop_captured(section(strip_private(after), 'Blockers'))).split())  # the whole record first: a private part can begin above
+    if old != new or not shown or shown.lower().rstrip('.') in ('none', 'none yet'): return {}
+    return {'kept_blocker': shown if len(shown) <= 200 else shown[:199] + '…',
+            'blocker_hint': f'The blocker stays in the brief. Solved? Save the step again with --note "Blockers=None yet.", for example: '
+                            f'ws checkpoint {task_id} --status {now_is} --next "<exact next step>" --note "Blockers=None yet."'}
+
+
 def with_checks(body, evidence):
     """The results of `ws check` that stand in Evidence, then the new text: an open failure outlives what somebody writes about it, and
     the brief, which shows the last lines, shows that text. A check inside <private> stays there."""
@@ -2730,7 +2742,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
             from . import closed_followup
             closed_followup.checkpointed(root, task_id, parse_meta(text))
         refresh_native(root, locked=True)
-    result = {'task': task_id, 'status': status, 'sha': digest_text(text), **_replaced_next(before, text)}
+    result = {'task': task_id, 'status': status, 'sha': digest_text(text), **_replaced_next(before, text), **({} if notes_only else _kept_blocker(before, text, task_id))}
     if nonce: result['closing_nonce'] = nonce
     if status == 'done' and (warning := ' '.join(w for w in (_unmet_criteria_warning(task_id, text), _stale_check_warning(root, task_id, text)) if w)): result['warning'] = warning
     from . import team_auto
@@ -6044,8 +6056,8 @@ def _brief_once(root, task_id=None, hint=False, state=None):
                 head = f'[{number}] {date.group() + " " if date else ""}'
                 start = lambda count, head=head, words=words, full=full: head + ' '.join(words[:count]) + ('…' if len(full) > len(words[:count]) else '')
                 before = index if not quoted or (number, item) == newest_said else [w if ' From chat (unverified): ' not in w else l for w, l in zip(whole, index)]  # an older session leaves saved ones their room
-                # A label without any of the decision is not a preview; leave the item in the omitted count.
-                minimum = 3 if quoted else 1 if value.startswith('Decision: ') else 0
+                # A label with none or one word of the decision is not a preview; leave the item in the omitted count.
+                minimum = 3 if quoted else min(3, len(words) - 1) if value.startswith('Decision: ') else 0
                 lines = [head + ' '.join(full)] * ((number, item) == newest_saved and len(full) <= 75) + [start(n) for n in range(min(10 if quoted else 8, len(words)), minimum, -1)]
                 line = next((l for l in lines if fits([*before, l], pointer)), '')  # with the pointer, which may be needed
                 if not line: break

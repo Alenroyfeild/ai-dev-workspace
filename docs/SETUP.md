@@ -31,6 +31,18 @@ Keep the workspace in its own git repo (`git init`) so the memory is versioned. 
 
 Existing files are kept. Proposed kit content goes beside them as `.ws-new`; review and apply it manually. Existing sidecars are kept too.
 
+### Only notes, no assistant
+
+To save and read notes without connecting an assistant, make the notes folder yourself and name it in your terminal. Nothing is written into your repository, and no chat is read:
+
+```bash
+ws init ~/ws-notes/myapp --repo ~/code/myapp
+export WS_ROOT=~/ws-notes/myapp
+cd ~/code/myapp && ws remember "Round at the invoice line" && ws brief
+```
+
+Every command of the README's table of everyday commands, except `ws start`, then works in this repository, in its branches and in its worktrees. `ws init` also suggests `ws connect`; leave that out. It puts settings for assistants into the notes folder; they do nothing unless you open an assistant in that folder. `export` lasts until you close the terminal. In another repository `ws` refuses to save into these notes: make a folder of its own there. To connect an assistant later, keep these notes with `ws start --workspace ~/ws-notes/myapp`.
+
 ## 3. Connect your assistant
 
 Run `ws connect claude`, `ws connect cursor`, `ws connect codex`, `ws connect copilot`, `ws connect vscode`, `ws connect gemini`, or `ws connect antigravity`. Project config collisions are staged as `.ws-new` and kept for review. Codex prints a global-config preview; it is not applied unless you run `ws connect codex --write`, which appends it with a backup and refuses conflicting entries. VS Code uses `.vscode/mcp.json`; Gemini CLI uses `.gemini/settings.json`. The managed `.github/copilot-instructions.md` and `GEMINI.md` pointers tell those clients to follow `AGENTS.md`; existing files are preserved and the proposed pointer is staged as `.ws-new`. `ws doctor` lists the connections and pointer files; `ws doctor --mcp` starts configured servers to check them. Approve the server in the client before using its tools.

@@ -1,0 +1,1 @@
+Fixed: `ws start` stops when `WS_ROOT` names another folder that already holds notes of this repository, and prints both ways on. Before, it began an empty folder without a word: the assistant saved there, and your terminal in the old one.

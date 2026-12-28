@@ -38,7 +38,7 @@ class GitOnceUnderLockTests(Base):
         return asked
 
     def test_no_question_is_asked_twice(self):
-        root, repo = self.root, self.repo
+        root = self.root
         for save in (lambda: core.remember(root, 'Decision: keep the blue button', 'T-2'),
                      lambda: core.checkpoint(root, 'T-2', 'in_progress', 'Write the test')):
             asked = self.questions(save)

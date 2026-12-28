@@ -551,6 +551,7 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
             print(_changed_note(*seen), file=sys.stderr)
         if 'replaced_next' in saved: print(f'ws check: replaced the next step: {core.printable(saved["replaced_next"])}', file=sys.stderr)
         if 'replaced_hint' in saved: print(f'ws check: {saved["replaced_hint"]}', file=sys.stderr)
+        if 'kept_blocker' in saved: print(f'ws check: still saved as a blocker: {core.printable(saved["kept_blocker"])}. {saved["blocker_hint"]}', file=sys.stderr)
         from . import resume
         if said := resume.left_out(root, task_id, [next_action if given else '', *(notes or {}).values()]): print(said, file=sys.stderr)
     except (core.WsError, OSError) as exc:
