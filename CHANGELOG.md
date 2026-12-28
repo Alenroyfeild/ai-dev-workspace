@@ -1,5 +1,74 @@
 # Changelog
 
+## 0.6.0 (Unreleased)
+
+More of what you save is kept and shown right, also with renamed or reused branches, removed worktrees, a new `.git` and several projects in one notes folder. A line that you mark private by hand is left out by the brief, by search and by the other commands that print notes. The brief says "possibly outdated" when files changed after the last passing check. Search finds words in Telugu, Hindi, Tamil, Chinese, Japanese and Korean. After you update the program, run these two commands in each project: `ws upgrade --yes`, then `ws start`. The hooks are the same as in 0.5.0.
+
+### New
+
+- On a new branch without a saved decision, the brief, `ws resume` and the start of a session show up to three decisions of the branch it was made from, or of branches merged before, each with its branch name.
+- `ws remember "<what holds now>" --replaces "<words of the old entry>"` can replace a `Do not redo` approach that is right today; the old entry stays in the task file, out of the brief. When several entries match, nothing is saved. A new decision that sounds like a correction brings a hint to use `--replaces`.
+- `ws start --no-capture`: Nothing is saved from your chats. Only what you or your assistant save on purpose is kept; the first save on a new branch still makes its task, and a long pasted message passes without a copy. An existing setup changes after a question, and `ws doctor` says it in one line.
+- The brief says when the next step was saved an hour or more before the newest decision or last passed check, for example "Next action saved 2 h before the newest decision." A step saved with an older version shows no such line.
+- `ws task list --unfinished` lists up to 20 open tasks with their branch, last save and next step, oldest or newest first.
+- `ws pr-notes --recorded-check` adds the last recorded check and whether recorded project files have changed since (yes, no or unknown); your handwritten checks stay.
+- A save in the terminal that waits for another session says so after two seconds, and how long it waits at most. Scripts and assistants see nothing new.
+- `ws status` can say that another assistant has a newer brief and that notes changed since yours.
+- When a `<private>` part in a task file has no end, or goes over a heading, the brief, `ws resume` and commands that save into that task say which sections it hides and in which file to close it. Before, those notes were missing without a word.
+- `ws start` handles a new `.git`. If saved notes name no commit of the new history, it says so and names the way to separate notes (silent in a shallow clone). After a rename, `ws start --workspace <old notes>` shows the old notes and asks whether it is the same project; `--yes` does not answer that.
+- `docs/TASK-SAVE.md` is a short page on which task a save goes to, and the setup guide says how to save and read notes without connecting an assistant.
+- `docs/HANDOFF-COMPARISON.md` is an example that you can run: it compares `ws` with a well-kept HANDOFF.md, and says when the plain file is enough.
+
+### Improved
+
+- `ws brief` marks a test result that may no longer fit the files as "possibly outdated" or "Earlier check passed".
+- A long task brief makes room for up to three recent saved decisions beside rejected approaches, with links to the full notes. It prints the task ID once when the title is the same, and no blockers line when nobody saved one.
+- Unverified chat text is labelled: `From chat (unverified)` in the numbered brief and in `ws search` (also `Imported (unverified):`), in the session-start line when there is no next step or decision to show, and in the brief when everything in it comes from chat.
+- In a terminal `ws remember` and `ws checkpoint` answer with the task, what was saved and the command that shows it. The output for scripts is the same.
+- In a terminal `ws search` shows the best five results with one line each; `--full` shows all. The output for scripts is the same.
+- A passing check names how to change a saved next step that it leaves unchanged, and the command, with the task ID, that finishes a task now in `review`. `ws resume` drops an unexplained count beside the last checkpoint. With no saved task, terminal `ws start` points to `ws brief`.
+- Clearer messages when you set up, claim, save, pass a check or undo, and everyday command errors say what to do or what to type instead.
+- Words people type first (`ws list`, `show`, `notes`, `log`, `history`, `summary`, `continue`, `find`, `add`, `forget`, `delete`, `install`, `hooks`, `test`, `stop`, `diagnose`, `example`, `pull`, `disconnect`, `ws init`, `ws connect`, `ws run pytest`, `ws remember -m`, `ws start --claude`, `--assistants claude codex`, `--disconnect`, unquoted next step) get one line with the right command; other unknown options name the help page.
+- `ws start` says `Refreshed setup` when it renewed files of an older version and `Already set up` when nothing changed, and names missing Git exclude lines, as `ws doctor` does, without writing lost marks twice. `ws doctor --text` names one next step for ordinary setup problems.
+- `ws help` puts five first-week commands first, including recording a check. The short help lists `check` and `release`, and uses plain `ws start` (Claude Code and Codex; `--assistants` picks one). Help of `ws task`, `check`, `checkpoint` and `remember` is shorter.
+- A fresh terminal setup without imports shows a compact plan naming each file and explains what works without the assistant installed. In a terminal, `ws upgrade` ends with the next step and names the notes folder above its file list.
+- `/private` marks a line as private also behind the signs of a heading or a table and behind `1)`, `(2)` and `a)`. The assistant tool `search_sessions` leaves out every message that `ws` would not capture.
+- The save instruction for assistants names the long command once and asks to show the saved lines.
+- The quick start and shorter tutorial show how to recover your first task, the current checkpoint confirmation, recorded check versus task review, and check results in PR notes. The quick start names installs without pipx, how to answer the preview and where to turn chat saving off.
+- The setup page says that a short chat in which the assistant used no tool may save nothing by itself, and how to save a decision. `llms.txt` says when a plain handoff file is enough, what goes to your provider, and what a passed check does not prove.
+- The documentation begins with three pages for new readers. Five small pages and the `ws assist` page are now parts of other pages; the old addresses still work and link there.
+
+### Fixed
+
+- When you rename a branch to a name that already has a task, the brief, `ws resume` and session start name the task holding the renamed branch's notes. If you later reuse the old name, notes saved there stay with it.
+- A new branch with the name of a finished one gets its own task instead of a refused save. With the name of a deleted one, the brief, session start and `ws resume` say that the task holds notes from the earlier branch, or that Git cannot tell.
+- A task of your own stays with its project when a worktree is removed or moved, released or unclaimed too. A second `ws start` no longer calls all tasks done while one is open. A task made in another checkout is taken in its branch's worktree. With shared notes, a task made on an open branch belongs to that project.
+- The reminder to save before a stop or compaction names the open branch's task saved last and claimed on this computer, also one without a branch or with a renamed one, and asks nothing after a fresh save. The two-failed-tries warning also keeps to the open branch.
+- A line you mark private by hand (`#private`, or `/private` at its start) is left out by `ws brief`, `resume`, `search`, `recap`, `needs-you`, `pr-notes`, `lesson search`, `export --handoff`, `task` commands, `--replaces` replies, the `brief` and `read_task` tools and team text. A later save keeps it wrapped in `<private>`.
+- A line that you mark private in what `ws` saved from a running chat stays marked, also when it returns shortened, in another chat of the task, or after the task ends. `ws lesson add` refuses text marked `#private`, like every other save.
+- Text between `<private>` and `</private>` in a task file stays when a save replaces the text around it, if alone on its line or spanning lines. A part over a heading is closed and reopened, so new text below stays readable. Private words inside a sentence go with that sentence.
+- `ws resume`, the `brief` tool and `ws export --handoff` say "Saved text hidden by private markers." for private Blockers, Handoff, Evidence, next step or `Do not redo` text, instead of "None" or "Not saved yet". The export no longer prints a replaced decision.
+- `ws remember --replaces` leaves a decision marked private alone, also when its number is given or the private part begins in an earlier section, and a rejected approach with a marked line. It says so and saves nothing.
+- `ws search` and `ws lesson search` find words in Telugu, Hindi, Tamil and other scripts with vowel signs, and two-sign words in Chinese, Japanese and Korean. Before, they refused such a word as too short.
+- `ws start` stops when `WS_ROOT` names another folder that already holds notes of this repository, and prints both ways on, instead of silently beginning an empty one.
+- A task made without a project, in notes that list several, is no longer shown or saved into from a project these notes do not list. Name its ID to use it there.
+- Saving beside another session: the chat is read before the notes are locked, Git is asked once (also for the branch with many tasks), and typed and MCP saves wait up to 20 seconds (40 on Windows), not 4.
+- A finished branch task tells you how to read its notes without reopening, setup shows the task the brief selected beside it, and terminal setup no longer says to continue it. A task ID passed to `ws brief` points to the command for reading it.
+- On a new branch where nothing was saved, `ws resume` shows no checkpoint. The session-start line no longer says `No saved memory yet` when a criterion or private text is saved, or calls a renamed branch a saved handoff. The brief no longer promises to claim a task somebody else holds.
+- `ws check` shows and keeps output after a `<private>` without its end, as `ws paste` does; Apple system logs contain such marks. After more than 1 MiB without an end the rest is still left out, and a line says so.
+- A `<private>` mark around a piece of a key, token or password now hides the other piece too. Addresses like `postgres://user:password@host` hide the password also with a mark around the first word or `://`.
+- A failed `pytest tests/integration/test_a.py` stays named after a plain `pytest` passes, when the project's `testpaths` keeps the plain run away from that file.
+- `ws check` handles a progress bar quickly (with `--tail`, seconds instead of minutes), Ctrl-C says in one line that the last recorded check stays instead of a traceback, and a check still records its result if a reader closes the output early.
+- When a task leaves `blocked`, the save says that its old blocker still stands in the brief and prints the command that clears it. Brief and resume save commands keep a blocked task blocked.
+- Compact briefs can keep check evidence beside very long rejected approaches by pointing to the full text when space permits. Older decisions are counted instead of shown as one word like `Decision: Keep…`, and a label alone does not count as a shown decision.
+- `ws remember` notes the commit also when `ws start` ran before the first commit, so a renamed project gets its notes back, even if another project lies at the old place by then.
+- `ws start` shows the command that removes tracked setup files from Git on every run until `.ws-start.json` is untracked, and the one from `ws start --undo` works from any folder. After a kept file and a new `.git`, the next undo hides that file and the setup record again.
+- Chat capture recognizes more everyday rules with don't, dont or do not; captured text stays unverified.
+- `ws claim` and `ws task next` work when the computer sets no user name; they take the name `local`. `--worker` still wins.
+- `ws digest` counts the lines of a file ending with a line break correctly, and gives a problem the line number that `grep -n` gives, also with progress bars or form feeds.
+- Doctor JSON keeps the documented recommended, toolbox and tools fields while its text remains concise.
+- The `discipline` pack no longer counts a command with an empty result, or one that Claude Code moved to the background, as a repeated failure.
+
 ## 0.5.0 (2026-12-26)
 
 `ws` is a command-line tool that helps Claude Code and Codex continue unfinished work from notes saved on your computer.

@@ -126,7 +126,7 @@ ws saves the task’s notes in local Markdown files. A new session can read a sh
 
 ## Experimental
 
-[Optional tools, previews and their limits](docs/EXPERIMENTAL.md). **Updating?** Upgrade the CLI with your original install method. Then for each connected repo: preview with `ws upgrade --dry-run`, review the changes, apply with `ws upgrade --yes`, and run `ws start`. [Updating and checking versions](docs/UPGRADE-CHECK.md). Running assistants need a new session or reloaded MCP after changes.
+[Optional tools, previews and their limits](docs/EXPERIMENTAL.md). Not experimental, only needed less often: `ws pr-notes` (decisions and checks for a pull request), `ws resume` (task state in one read), `ws status` (overview) and `ws doctor` (checks the setup). **Updating?** Upgrade the CLI with your original install method. Then for each connected repo: preview with `ws upgrade --dry-run`, review the changes, apply with `ws upgrade --yes`, and run `ws start`. [Updating and checking versions](docs/UPGRADE-CHECK.md). Running assistants need a new session or reloaded MCP after changes.
 
 ## Documentation
 

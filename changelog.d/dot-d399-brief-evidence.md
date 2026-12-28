@@ -1,1 +1,0 @@
-Fixed: Compact briefs can keep check evidence alongside very long rejected approaches by pointing to the full text when space permits without sacrificing important decisions or priority fields. The numbered brief no longer counts a label alone as a shown decision.

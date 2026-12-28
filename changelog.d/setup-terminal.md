@@ -1,1 +1,0 @@
-Changed: A fresh terminal setup without imports shows a compact plan naming each file and explains what works while the assistant is not installed; in a terminal, `ws upgrade` ends with the next step.

@@ -1,1 +1,0 @@
-Added: An approach under `Do not redo` that is right today can be replaced: `ws remember "<what holds now>" --replaces "<words of the old entry>"`. The old entry stays in the task file as history, and the brief no longer shows it. When several entries match, nothing is saved.

@@ -1,7 +1,7 @@
 {
   "name": "ai-dev-workspace",
   "displayName": "AI Dev Workspace",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "Recover your saved Git task decisions and next step after restarting Claude Code, from local Markdown. Keep saved dead ends too. Repo-marketplace Preview; requires the ws CLI and ws start.",
   "icon": "./assets/icon.png",
   "author": {

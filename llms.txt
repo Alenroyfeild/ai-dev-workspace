@@ -39,6 +39,24 @@ Commands beyond the core list are Experimental and may change or be removed. Exp
 - Codex plugin and Cursor plugin (Preview), MCP plugin roots discovery (Preview), Codex SessionStart catch-up (Preview).
 - Cursor, Copilot (older Local sessions in VS Code), Gemini CLI (company licenses and paid API keys) and Antigravity: fixture-tested (CI); [live reports welcome](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml).
 
+## Released in 0.6.0
+
+Labels in the release sections below are as published in that release; the current split between the 1.0 promise and Experimental is in the sections above.
+
+- On a new branch without a saved decision, the brief, `ws resume` and session start show decisions of the branch it came from.
+- `ws remember --replaces` can replace a rejected approach, and a likely correction gets a hint.
+- `ws start --no-capture` saves nothing from your chats.
+- `ws brief` says when a test result or the next step may be out of date.
+- `ws task list --unfinished` lists open tasks, and `ws pr-notes --recorded-check` adds the last recorded check.
+- A line that you mark private by hand is left out by the brief, by search and by the other commands that print notes.
+- Notes are kept and shown right with renamed or reused branches, removed worktrees, a new `.git` and several projects in one notes folder.
+- Search finds words in Telugu, Hindi, Tamil, Chinese, Japanese and Korean.
+- In a terminal `ws remember`, `ws checkpoint` and `ws search` answer in short plain lines.
+- Saving waits longer while another session works, and says so in the terminal.
+- Everyday errors and mistyped commands say what to type, and `ws status` can say that another assistant has a newer brief.
+- The quick start, tutorial and help are shorter, and `docs/HANDOFF-COMPARISON.md` says when a plain handoff file is enough.
+- Full list: [CHANGELOG](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/CHANGELOG.md).
+
 ## Released in 0.5.0
 
 Labels in the release sections below are as published in that release; the current split between the 1.0 promise and Experimental is in the sections above.

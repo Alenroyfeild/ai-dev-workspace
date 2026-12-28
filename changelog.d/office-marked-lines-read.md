@@ -1,1 +1,0 @@
-Fixed: `ws resume`, `ws task show`, `ws search`, `ws export --handoff` and the assistant tools `brief` and `read_task` leave out a line that you marked in a task file with `#private`, or with `/private` at its start. Before, they printed it. The file keeps the line: a save that replaces the text around it puts it between `<private>` and `</private>`.

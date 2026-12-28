@@ -1,1 +1,0 @@
-Changed: When the lines that hide the setup files of ws are missing from Git's exclude file, `ws start` and `ws doctor` say exactly that. Before, `ws start` spoke of a new `.git` also when somebody had emptied that file by hand. When only the two marks around the lines are gone, it no longer writes them a second time.

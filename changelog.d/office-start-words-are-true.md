@@ -1,1 +1,0 @@
-Fixed: The line at the start of a session no longer says `No saved memory yet` when a criterion or a private text is saved, and it no longer calls a renamed branch a saved handoff. The brief no longer promises to claim a task that somebody else holds.

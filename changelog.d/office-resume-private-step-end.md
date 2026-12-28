@@ -1,1 +1,0 @@
-Fixed: `ws resume` and the assistant tool `brief` say "Saved text hidden by private markers." when all text under Blockers, Handoff or Evidence is private; before, they said "None". And with a private next step they no longer say "no next action saved yet" at the end.

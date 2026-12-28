@@ -1,1 +1,0 @@
-Changed: After a passed check that sets the task to `review`, `ws check` names the command that finishes it, with the task ID. `ws resume` no longer shows a count without a meaning beside the last checkpoint.

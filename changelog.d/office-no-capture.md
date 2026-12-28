@@ -1,1 +1,0 @@
-Added: `ws start --no-capture`: Nothing is saved from your chats. Only what you or your assistant save on purpose is kept. Unlike with `"capture": false` alone, the first save on a new branch makes its task as always, and a long pasted message passes without a copy. An existing setup changes after a question, and `ws doctor` says it in one line.

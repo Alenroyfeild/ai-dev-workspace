@@ -1,1 +1,0 @@
-Fixed: `ws check` shows and keeps the output of a command after a `<private>` without its end, as `ws paste` does. Apple system logs contain such marks, and before, everything after the first one was missing, the error too. After more than 1 MiB without an end the rest is still left out, and a line says so.
