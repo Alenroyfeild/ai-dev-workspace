@@ -1,1 +1,1 @@
-Fixed: a line that you mark private by hand in what `ws` saved from a running chat stays marked. Before, the next answer of the assistant wrote the line again without your mark, and the brief showed it.
+Fixed: a line that you mark private by hand in what `ws` saved from a running chat stays marked, also when the sentence comes back shortened, in another chat of the same task, or in the words after the end of a task. Before, the next answer of the assistant wrote the line again without your mark, and the brief showed it.

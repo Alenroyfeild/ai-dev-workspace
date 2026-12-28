@@ -71,6 +71,16 @@ class MarkedEverywhereTests(Base):
         core.claim(self.root, 'T-1', 'local'); self.fill(Handoff='Decision: Keep private keys out of the export\nDecision: pay hiddenword monthly #private')
         self.assertEqual(core.remember(self.root, 'Export no keys', 'T-1', replaces='private')['replaced'], 'Keep private keys out of the export')
 
+    def test_a_marked_line_under_a_rejected_approach_is_not_taken_away_with_it(self):
+        core.claim(self.root, 'T-1', 'local')
+        for name in ('Failures', 'Do_not_redo'):
+            self.fill(**{name: '- Pay hiddenword #private\n  redis was slow\n- tried memcached\n  /private hiddenword two\n- Retry in a loop'}); before = self.path.read_bytes()
+            for words in ('redis', 'memcached'):
+                with self.assertRaisesRegex(core.WsError, 'has words marked private; nothing saved') as said: core.remember(self.root, 'new', 'T-1', replaces=words)
+                self.assertNotIn('hiddenword', str(said.exception)); self.assertEqual(self.path.read_bytes(), before)
+            self.assertIn('Retry in a loop', core.remember(self.root, f'Retry twice, {name}', 'T-1', replaces='loop')['replaced']); self.assertEqual(self.path.read_text(encoding='utf-8').count('hiddenword'), 2)
+            self.fill(**{name: ''})
+
     def test_replaces_names_nothing_under_a_part_without_an_end(self):
         core.claim(self.root, 'T-1', 'local'); self.fill(Findings='<private>note', Handoff='Decision: pay hiddenword monthly', Do_not_redo='- call hiddenword')
         with self.assertRaises(core.WsError) as said: core.remember(self.root, 'new', 'T-1', replaces='nothing like it')

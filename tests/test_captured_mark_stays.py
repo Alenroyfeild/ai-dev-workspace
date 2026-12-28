@@ -1,5 +1,6 @@
 """Somebody marks a line private in what `ws` saved from the running chat. The chat knows nothing of the mark, so the next answer must not bring the line back without it."""
 import json
+import time
 
 from test_ws import Base
 from ws import core
@@ -10,7 +11,7 @@ class CapturedMarkStaysTests(Base):
 
     def setUp(self):
         super().setUp(); core.claim(self.root, 'T-1', 'synthetic'); self.path = core.existing_task_path(self.root, 'T-1')
-        self.chat = self.root / 'chat.jsonl'; self.said = []; self.answer(*self.SAID[:2])
+        self.chat = self.root / 'chat.jsonl'; self.said = []; self.empty = self.path.read_text(encoding='utf-8'); self.answer(*self.SAID[:2])
 
     def answer(self, *words):
         self.said += words
@@ -24,6 +25,9 @@ class CapturedMarkStaysTests(Base):
 
     def line(self, word):
         return next(line for line in self.path.read_text(encoding='utf-8').splitlines() if word in line and line.startswith('- '))
+
+    def lines(self):
+        return [line for line in self.path.read_text(encoding='utf-8').splitlines() if line.startswith('- ')]
 
     def check(self, count=1):
         text = self.path.read_text(encoding='utf-8'); self.assertEqual(text.count('Hiddenword'), count, text)  # the file keeps it
@@ -45,3 +49,64 @@ class CapturedMarkStaysTests(Base):
 
     def test_a_line_that_nobody_marked_changes_nothing(self):
         before = self.path.read_bytes(); self.answer(); self.assertEqual(self.path.read_bytes(), before)
+
+    LONG = 'We must pay the vendor Hiddenword ninety thousand every single month without fail because the contract signed last spring says so and finance insists on it strongly.'
+
+    def test_a_shortened_copy_of_a_marked_sentence_is_marked_too(self):
+        """With more decisions ws keeps only the start and the end of a long one."""
+        self.said = []; self.answer(self.LONG, self.SAID[1]); line = self.line('vendor'); self.change(line, line + ' #private')
+        for n in range(6):
+            self.answer(f'We must always validate field number {n} of the import file before writing anything to the database at all.')
+            with self.subTest(n): self.assertNotIn('vendor', core.brief(self.root) + core.task_read(self.root, 'T-1', shown=True)['text']); self.assertEqual(self.path.read_text(encoding='utf-8').count('Hiddenword'), 1)
+
+    def test_the_same_sentence_in_another_chat_is_marked_too(self):
+        line = self.line('Hiddenword'); self.change(line, line + ' #private'); self.chat = self.root / 'fork.jsonl'; self.answer(self.SAID[2]); self.assertIn('never round', self.check(2))
+
+    def test_a_line_cut_very_short_hides_its_own_sentence_only(self):
+        """`We must […] in the office.` fits many sentences; its place in the block tells which one it was."""
+        for words in range(78, 90):
+            with self.subTest(words):
+                self.said = []; self.answer('We must keep the Hiddenword list away from everybody in the office.', ' '.join(['We must always'] + ['check'] * (words - 4) + ['twice.']))
+                line = next((line for line in self.lines() if '[…]' in line or line in ('- in the office.', '- office.')), None)
+                if line is None: continue
+                self.change(line, line + ' #private'); self.answer('We must never ship without a second reviewer in the office.')
+                self.assertIn('- We must never ship without a second reviewer in the office.', self.lines()); self.assertIn(line + ' #private', self.lines())
+                self.assertNotIn('Hiddenword', ''.join(self.lines())); self.chat = self.root / f'other-{words}.jsonl'; self.said = []
+                self.answer('We must ask first in the office.'); self.assertIn('- We must ask first in the office.', self.lines())  # a sentence of another chat has nothing to do with it
+                self.chat = self.root / f'chat-{words}.jsonl'; self.path.write_text(self.empty, encoding='utf-8')
+
+    def test_a_marked_sentence_stays_hidden_when_only_its_last_words_would_fit(self):
+        for words in range(80, 95):
+            with self.subTest(words):
+                self.path.write_text(self.empty, encoding='utf-8'); self.said = []; self.answer(self.SAID[0]); line = self.line('Hiddenword'); self.change(line, line + ' #private')
+                self.answer(' '.join(['We must always'] + ['check'] * (words - 4) + ['twice.'])); self.assertEqual([one for one in self.lines() if 'monthly' in one], [line + ' #private'])
+
+    def test_what_nobody_marked_stays_beside_a_similar_marked_sentence(self):
+        for marked, other in (('We must never log the Hiddenword in the debug file.', 'We must keep notes next to the debug file.'), ('Never show the Hiddenword, decided.', 'Always use UTC, decided.'), ('We must pay Hiddenword monthly.', 'We must pay Hiddenworld monthly.')):
+            with self.subTest(other):
+                self.path.write_text(self.empty, encoding='utf-8'); self.said = []; self.answer(marked, other); line = f'- {marked}'; self.change(line, line + ' #private')
+                for more in ('We must use cents.', 'We must always ' + 'check ' * 60 + 'twice.', 'We must never guess.'): self.answer(more); self.assertIn(line + ' #private', self.lines()); self.assertNotIn(line, self.lines()); self.assertIn(f'- {other}', self.lines())
+
+    def test_a_private_part_that_ends_after_the_block_stays_open(self):
+        """An opener without its end hides everything below it, also the notes below the block."""
+        line = self.line('invoices'); self.change(line, f'<private>\n{line}'); end = '<!-- /ws:captured -->\n'; self.change(end, end + '\nHiddenword by hand\n'); hand = self.path.read_text(encoding='utf-8').split(end)[1]
+        for said in (self.SAID[2], 'We must use cents.'):
+            self.answer(said); text = self.path.read_text(encoding='utf-8'); self.assertEqual(text.split(end)[1], hand); self.assertIn(f'{line} #private', self.lines()); self.assertIn(f'- {said}', self.lines())
+            shown = core.task_read(self.root, 'T-1', shown=True)['text']; self.assertNotIn('by hand', shown); self.assertNotIn('invoices', shown); self.assertIn(said, shown)
+        before = self.path.read_bytes(); self.answer(); self.assertEqual(self.path.read_bytes(), before)
+
+    def test_a_private_part_that_ends_in_the_block_ends_there(self):
+        marker = '<!-- ws:captured:'; line = self.line('Hiddenword'); self.change(marker, '<private>\nby hand\n' + marker); self.change(line, line + '\n</private>')
+        for said in (self.SAID[2], 'We must use cents.'): self.answer(said); shown = self.check(); self.assertNotIn('by hand', shown); self.assertIn(said, core.task_read(self.root, 'T-1', shown=True)['text'])
+        before = self.path.read_bytes(); self.answer(); self.assertEqual(self.path.read_bytes(), before)
+
+    def test_many_similar_marked_lines_cost_no_time(self):
+        self.path.write_text(self.empty, encoding='utf-8'); self.said = []; self.answer(*(f'We must always check `field --{n}` of the import file twice.' for n in range(200))); line = self.lines()[0]
+        self.change(line, '\n'.join([*(f'- We must […] {n} of the import file twice. #private' for n in range(40)), line])); began = time.monotonic(); self.answer('We must use cents.'); self.assertLess(time.monotonic() - began, 8)  # it took 20 s
+        self.assertEqual(sum('#private' in one for one in self.lines()), 40)
+
+    def test_the_last_two_words_of_a_marked_sentence_hide_it(self):
+        """Below 3 words the limit leaves only the end, without `[…]`; the line after it is shortened itself in the next answer."""
+        self.path.write_text(self.empty, encoding='utf-8'); self.said = []; first = 'We must pay the vendor Hiddenword each month on time today, please.'; second = 'Never ' + ' '.join(f'word{n}' for n in range(50)) + ' today, please.'
+        self.answer(first, second, 'We must ' + 'check ' * 34 + 'twice.'); self.assertEqual(self.lines()[0], '- today, please.'); self.change('- today, please.\n', '- /private today, please.\n')
+        for said in ('We must use cents and nothing else.', 'We must never guess a rate for the export.'): self.answer(said); self.answer(); self.assertNotIn('Hiddenword', self.path.read_text(encoding='utf-8')); self.assertIn(f'- {said}', self.lines()); self.assertIn('- /private today, please.', self.lines())

@@ -263,6 +263,17 @@ class ClosedFollowupTests(unittest.TestCase):
         self.assertNotIn('\n## forged heading',text)
         self.assertEqual(record['meta']['status'],'done')
 
+    def test_followup_that_somebody_marked_private_is_not_written_again(self):
+        task,sid,source=self.claude_closed()
+        self.claude_append(source,sid,'Correction: always pay Hiddenword monthly.')
+        self.assertTrue(core.capture_decisions(self.root,str(source),'claude',task,sid))
+        path=core.existing_task_path(self.root,task); text=path.read_text(); line=next(l for l in text.splitlines() if 'Hiddenword' in l)
+        path.write_text(text.replace(line,line+' #private')); before=path.read_bytes()
+        self.claude_append(source,sid,'Correction: never pay on Friday.')
+        core.capture_decisions(self.root,str(source),'claude',task,sid)
+        self.assertEqual(path.read_bytes(),before)
+        self.assertNotIn('Hiddenword',core.task_read(self.root,task,shown=True)['text'])
+
     def test_claude_session_end_hook_captures_verified_followup(self):
         task,sid,source=self.claude_closed()
         self.claude_append(source,sid,'Correction: always use violet.')

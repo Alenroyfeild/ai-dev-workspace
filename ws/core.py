@@ -2562,6 +2562,8 @@ def _claim_locked(root, task_id, worker):
         except (OSError, ValueError):
             local = {}
         if local.get('token') and local.get('token') == meta.get('claim_token'):
+            if not meta.get('repo') and not local.get('claimed_in') and (place := _place_of(root, task_id, meta)):  # claimed by 0.5.0, which did not note where
+                atomic_write(_local_claim_path(root, task_id), json.dumps({**local, **place}) + '\n')
             return {'task': task_id, 'worker': meta['claimed_by'], 'token': local['token'], 'resumed': True}
         raise claimed_by_other(task_id, meta)
     if meta.get('status') == 'done':
@@ -2992,7 +2994,7 @@ def _rejected_entries(record):
         listed = _list_items(rejected_only(_drop_captured(section(public, name)), name))
         for at in entries:
             entry = '\n'.join(pieces[n] for n in at); shown = ' '.join(_list_items(for_readers(entry)))
-            if shown and shown in listed and shown.lower().rstrip('.') not in ('none', 'none yet'): found.append((name, at, shown, bool(PRIVATE_TAG_RE.search(entry))))
+            if shown and shown in listed and shown.lower().rstrip('.') not in ('none', 'none yet'): found.append((name, at, shown, bool(PRIVATE_TAG_RE.search(entry)) or for_readers(entry) != entry))
     return found
 
 
@@ -3017,7 +3019,7 @@ def _replace_decision(body, replaces, decision, dead_ends=(), seen=None):
     retired = [end for end in dead_ends if key.lower() in end[2].lower()] if not hits and not (key.isascii() and key.isdigit()) else []
     if len(retired) == 1:
         name, _, old, private = retired[0]
-        if private: raise WsError(f'replaces (CLI: --replaces) {replaces!r} matches an entry under {name} that holds a private part; nothing saved. Change that entry in the task file.')
+        if private: raise WsError(f'replaces (CLI: --replaces) {replaces!r} matches an entry under {name} that has words marked private; nothing saved. Change that entry in the task file.')
         head, tail = _cut_handoff(body); at = now(); old = f'{name}: {old}'
         return head + ('\n' if head else '') + f'Replaced {at[:10]} by: {decision[:60]} | was: {old} | at {at[11:19]}Z' + ('\n\n' + tail if tail else ''), old, retired[0]
     if len(hits) != 1:
@@ -6474,25 +6476,90 @@ def _read_chat(root, transcript_path, client, task_id=None, session_id=None, *, 
 _SUMMARY_LABEL = 'Last assistant summary / next step: '
 
 
-def _keep_marks(old, new):
-    """The new text of a captured session, with the lines that somebody marked private in the old one. The chat knows nothing of the mark,
-    so without this the next answer would bring them back for everybody. What stood in <private> gets `#private` at its end."""
-    left = strip_private(old, '')
-    if left == old and without_marked(old) == old: return new
-    shown = {_spoken_key(line) for line in map(_plain_line, without_marked(left).split('\n'))}; hidden = {}
-    for line in old.split('\n'):
-        plain = _plain_line(line); key = _spoken_key(plain)
-        if key and key not in shown and not plain.startswith(('### ', '<!--', CAPTURE_CONSTRAINT_LABEL)): hidden[key] = line if marked_private(line) else f'- {plain} #private'
-    out, met, first = [], set(), None
-    for line in new.split('\n'):
-        plain = _plain_line(line); key = _spoken_key(plain)
-        if line.startswith('- ') and first is None: first = len(out)
-        if key in hidden:
-            if key not in met: out.append(f'{_SUMMARY_LABEL}{plain} #private' if line.startswith(_SUMMARY_LABEL) else hidden[key])
-            met.add(key)
-        else: out.append(line)
-    if first is not None: out[first:first] = [line for key, line in hidden.items() if key not in met and not _plain_line(line, label=False).startswith(_SUMMARY_LABEL)]
-    return '\n'.join(out)
+def _lines_with_marks(clauses, own, handoff, before=(False, False)):
+    """The sentences of a chat as lines of its block, when somebody marked lines private in the file. The chat knows nothing of a mark, so
+    without this the next answer would bring them back for everybody. A sentence is compared whole, before the word limit shortens it, and the
+    limit counts only what everybody may read. A marked line stays as it stands; what stood in <private> gets `#private` at its end.
+    `own` is the block so far and `handoff` all that is saved; `before`: whether each of them begins inside a private part.
+    None when nothing is marked."""
+    hidden, beside = (_hidden_lines('<private>' * bool(inside) + text) for text, inside in zip((own, handoff), before))
+    if not hidden and not beside: return None
+    whole = [_flat_line(clause) for clause in clauses]; lines, extra, forms = {}, set(), {}  # number of a sentence -> its line, '' when that stands already
+    marked = lambda n: f'- {_capture_words(clauses[n], 95)} #private'
+    shown = {_flat_line(_plain_line(line)) for line in without_marked(strip_private('<private>' * bool(before[0]) + own, '')).split('\n')}
+    for plain, line in hidden.items():
+        if _plain_line(line, label=False).startswith(_SUMMARY_LABEL): continue
+        for at, n in enumerate(_said_as(plain, clauses, whole, own, True, forms)):
+            if n in lines: continue
+            lines[n] = marked(n) if at else line
+            if whole[n] not in shown: lines.update((m, '') for m, text in enumerate(whole) if text == whole[n] and m not in lines)  # said twice: one line
+    here = {_flat_line(plain) for plain in hidden}; beside = [plain for plain in beside if _flat_line(plain) not in here]
+    for block in _BLOCK_RE.findall(handoff):
+        if block.strip() != own.strip(): extra.update(n for plain in beside if plain in block for n in _said_as(plain, clauses, whole, block, False, forms))
+    same = {_flat_line(plain) for plain in beside}; keys = {_spoken_key(plain) for plain in (*hidden, *beside)} - {''}
+    extra.update(n for n, clause in enumerate(clauses) if whole[n] in same or _spoken_key(clause) in keys)
+    extra = {n for n in extra if n not in lines and whole[n] not in shown}
+    free = [n for n, clause in enumerate(clauses) if n not in lines and n not in extra and clause.strip()]
+    kept = _capture_constraint_order([clauses[n] for n in free], 95, multiline=True, as_items=True); cut = len(free) > len(kept); free = free[len(free) - len(kept):]
+    lines.update((n, '- ' + text) for n, text in zip(free, kept))
+    lines.update((n, marked(n)) for n in {whole[n]: n for n in sorted(extra)}.values() if not cut or n > free[0])  # an older one would not stand here without the mark either
+    left = [line for line in hidden.values() if line not in lines.values() and not _plain_line(line, label=False).startswith(_SUMMARY_LABEL)]
+    return left + [lines[n] for n in sorted(lines) if lines[n]]
+
+
+def _said_as(plain, clauses, whole, block, own, forms):
+    """Numbers of the sentences that this marked line of a block stands for. The word limit shortens only the oldest line of a block: of
+    several sentences that it would shorten to the same words, it is the newest one before the line that follows."""
+    name = _flat_line(plain); same = [n for n, text in enumerate(whole) if text == name]
+    if same or not (_is_cut(plain) and (own or '[…]' in plain)): return same
+    below = [_plain_line(line) for line in block.split('\n')]; standing = [_flat_line(line) for line in below]
+    if not (fits := [n for n, clause in enumerate(clauses) if _shortens_to(clause, plain, forms)]): return []
+    cut = [n for n in fits if whole[n] not in standing]; last = {text: n for n, text in enumerate(whole)}
+    def newest(line, text): return last.get(text) if text in last or not _is_cut(line) else max((n for n, clause in enumerate(clauses) if _shortens_to(clause, line, forms)), default=None)
+    start = standing.index(name) + 1 if name in standing else len(standing)
+    after = min((n for line, text in zip(below[start:], standing[start:]) if (n := newest(line, text)) is not None), default=None)
+    if after is not None: return ([n for n in cut if n < after] or [n for n in fits if n < after])[-1:]
+    return cut[::-1] if own or len(plain.split()) > 8 else []  # nobody can say which: in its own block none is shown
+
+
+def _is_cut(plain):
+    """Whether the word limit may have made this line: below 3 words it leaves the end without a sign."""
+    return '[…]' in plain or 0 < len(plain.split()) < 3
+
+
+def _shortens_to(clause, plain, forms):
+    """Whether the word limit makes this shorter line out of a sentence. `forms` keeps what was worked out for it before."""
+    words, name = plain.split(), _flat_line(plain)
+    if clause not in forms: forms[clause] = redact(clause).replace('<!--', '&lt;!--').split(), {}
+    said, made = forms[clause]
+    if len(said) <= len(words): return False
+    if '[…]' not in words: return _flat_line(' '.join(said[-len(words):])) == name  # below 3 words only the end is left
+    if words[0] not in ('[…]', said[0]) or words[-1] not in ('[…]', said[-1]): return False
+    exact = '`' not in clause and not re.search(r'[.!?]\s', clause.strip())  # as many words as the limit says; a value in backticks is never cut
+    for limit in (len(words),) if exact else range(len(words), 96):
+        if limit not in made: made[limit] = _flat_line(_capture_words(clause, limit))
+        if made[limit] == name: return True
+    return False
+
+
+def _hidden_lines(text):
+    """Words -> line of what somebody marked private in this text; a line that stands there a second time without a mark is not hidden."""
+    if (left := without_marked(_private_as_spaces(text))) == text: return {}
+    read = [_flat_line(_plain_line(line)) for line in left.split('\n')]; shown, hidden = set(read), {}
+    for line, seen in zip(text.split('\n'), read):
+        plain = _plain_line(line); name = _flat_line(plain)
+        if name and name != seen and (name not in shown or _is_cut(name)) and not plain.startswith(('### ', '<!--', CAPTURE_CONSTRAINT_LABEL)):
+            hidden[plain] = line if marked_private(line) else f'- {plain} #private'
+    return hidden
+
+
+def _flat_line(text):
+    return ' '.join(redact(text).replace('<!--', '&lt;!--').casefold().strip(' .;\n').split())
+
+
+def _open_private(text):
+    """Whether a private part is open at the end of this text."""
+    return bool(parts := _private_parts(text + '.')) and parts[-1][1] == len(text) + 1
 
 
 def _plain_line(line, label=True):
@@ -6507,11 +6574,14 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
     if isinstance(read, str): return read
     from . import closed_followup, transcripts
     source, decisions, spoken, summary, clipped, followup = read
-    def compose(earlier=()):
+    def compose(earlier=(), marks=None):
+        said = _merge_constraints(earlier, decisions, quoted=bool(followup)); lines = _lines_with_marks(said, *marks) if marks else None
         # Newest corrections get the budget first, but stored clauses remain chronological and explicit about overrides.
-        body = CAPTURE_CONSTRAINT_LABEL + '\n' + _capture_constraint_order(_merge_constraints(earlier, decisions, quoted=bool(followup)), 95, multiline=True)
+        body = CAPTURE_CONSTRAINT_LABEL + '\n' + (_capture_constraint_order(said, 95, multiline=True) if lines is None else '\n'.join(lines))
         # A closed task's follow-up keeps only the user's words; the assistant paraphrase has altered exact identifiers.
-        if not followup: body += '\nLast assistant summary / next step: ' + _capture_words(_captured_step(summary) or summary, CAPTURED_STEP_WORDS)
+        if not followup:
+            step = _capture_words(_captured_step(summary) or summary, CAPTURED_STEP_WORDS); body += '\n' + _SUMMARY_LABEL + step
+            if marks and _flat_line(step) in {_flat_line(plain) for text, inside in zip(marks[:2], marks[2]) for plain in _hidden_lines('<private>' * bool(inside) + text)} - {''}: body += ' #private'
         if _warnings is not None: _warnings[:] = [warn_if_spaces_look_removed(body, emit=False)]
         return body.replace('<!--', '&lt;!--')
     body = compose()
@@ -6561,13 +6631,19 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
         return 'missing_handoff'
     section_text = match.group()
     own = re.search(re.escape(marker) + r'.*?<!-- /ws:captured -->\n?', section_text, re.S)
-    earlier = [line[2:] for line in own.group().splitlines() if line.startswith('- ')] if own and clipped else []
-    block = block_of(compose(earlier) if earlier else body)
-    if own: block = _keep_marks(own.group(), block)
+    was, at = own.group() if own else '', match.start()
+    open_at = [_open_private(text[:at + own.start()]), _open_private(text[:at + own.end()])] if own else [False, False]  # a private part may begin or end in the block
+    within = all(open_at) and not PRIVATE_TAG_RE.search(was)  # nothing of the block is shown
+    marks = None if within or for_readers(section_text) == section_text and not any(open_at) else (was, section_text, (open_at[0], _open_private(text[:at])))
+    marked = _hidden_lines('<private>' * open_at[0] + was) if marks else {}
+    earlier = [line[2:] for line in was.splitlines() if line.startswith('- ') and _plain_line(line) not in marked] if clipped else []
+    block = block_of(compose(earlier, marks) if earlier or marks else body)
+    if marks and open_at[0]: block = block.replace('(unverified transcript)\n', '(unverified transcript)\n</private>\n', 1)
+    if marks and open_at[1]: block = block.replace('\n<!-- /ws:captured -->', '\n<private>\n<!-- /ws:captured -->', 1)
     if own and clipped and own.group().split('\n')[2:] == block.split('\n')[2:]: block = own.group()  # only the date would move
     if own and (was := _CAPTURED_RE.search(own.group())) and was[1] and any(_was_replaced(was[1], clause, _replaced_decisions(section_text)) for clause in _captured_clauses(was[2])[0]):
         block = block.replace(f'### Captured {now()[:10]}', f'### Captured {was[1]}', 1)  # else a decision that was replaced since then would count as said again
-    if not (decisions or summary or earlier):  # the last words were only a test result: an older step of this session is no longer its last word
+    if not (decisions or summary or earlier or marked):  # the last words were only a test result: an older step of this session is no longer its last word
         if not own: return 'no_work_or_memory'
         block = ''
     old, new = (_captured_clauses('\n'.join(b.split('\n')[2:]))[0] if b else [] for b in (own and own.group(), block))
@@ -6695,7 +6771,8 @@ def nudge(root, session_id=None):
     if not due: return ''
     # Only a task of the branch that is open here, or of none, and claimed on this computer: the work of this session does not belong into another
     # one. Of several the one saved last is the one worked on; when that save is fresh, there is nothing to ask for.
-    here = [name for name in _local_claims_here(root, beside=True) if name in saves] or _renamed_claim(root, saves)
+    here = [name for name in _local_claims_here(root, beside=True) if name in saves]
+    if not any((metas.get(name) or {}).get('branch') for name in here): here = _renamed_claim(root, saves) + here
     task_id = max(reversed(here), key=saves.get, default='')  # at the same moment the one without a branch: somebody typed it, `ws start` made the other
     return f'Please checkpoint {task_id} with its current progress and exact next action before stopping.' if task_id in due else ''
 
