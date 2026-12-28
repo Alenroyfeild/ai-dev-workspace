@@ -126,7 +126,7 @@ class CheckFreshTruthTests(Base):
         real = subprocess.run
         for question in ('--verify', '--short', '--count', '--name-only'):
             asked = []
-            def slow(command, *args, **more):
+            def slow(command, *args, question=question, asked=asked, **more):
                 if command[0] == 'git' and question in command and more.get('timeout'):
                     asked.append(command); raise subprocess.TimeoutExpired(command, more['timeout'])
                 return real(command, *args, **more)
