@@ -6478,18 +6478,18 @@ def _lines_with_marks(clauses, own, handoff, before=(False, False)):
     None when nothing is marked."""
     hidden, beside = (_hidden_lines('<private>' * bool(inside) + text) for text, inside in zip((own, handoff), before))
     if not hidden and not beside: return None
-    whole = [_flat_line(clause) for clause in clauses]; lines, extra = {}, set()  # number of a sentence -> its line, '' when that stands already
+    whole = [_flat_line(clause) for clause in clauses]; lines, extra, forms = {}, set(), {}  # number of a sentence -> its line, '' when that stands already
     marked = lambda n: f'- {_capture_words(clauses[n], 95)} #private'
     shown = {_flat_line(_plain_line(line)) for line in without_marked(strip_private('<private>' * bool(before[0]) + own, '')).split('\n')}
     for plain, line in hidden.items():
         if _plain_line(line, label=False).startswith(_SUMMARY_LABEL): continue
-        for at, n in enumerate(_said_as(plain, clauses, whole, own, True)):
+        for at, n in enumerate(_said_as(plain, clauses, whole, own, True, forms)):
             if n in lines: continue
             lines[n] = marked(n) if at else line
             if whole[n] not in shown: lines.update((m, '') for m, text in enumerate(whole) if text == whole[n] and m not in lines)  # said twice: one line
     here = {_flat_line(plain) for plain in hidden}; beside = [plain for plain in beside if _flat_line(plain) not in here]
     for block in _BLOCK_RE.findall(handoff):
-        if block.strip() != own.strip(): extra.update(n for plain in beside if plain in block for n in _said_as(plain, clauses, whole, block, False))
+        if block.strip() != own.strip(): extra.update(n for plain in beside if plain in block for n in _said_as(plain, clauses, whole, block, False, forms))
     same = {_flat_line(plain) for plain in beside}; keys = {_spoken_key(plain) for plain in (*hidden, *beside)} - {''}
     extra.update(n for n, clause in enumerate(clauses) if whole[n] in same or _spoken_key(clause) in keys)
     extra = {n for n in extra if n not in lines and whole[n] not in shown}
@@ -6501,26 +6501,39 @@ def _lines_with_marks(clauses, own, handoff, before=(False, False)):
     return left + [lines[n] for n in sorted(lines) if lines[n]]
 
 
-def _said_as(plain, clauses, whole, block, own):
+def _said_as(plain, clauses, whole, block, own, forms):
     """Numbers of the sentences that this marked line of a block stands for. The word limit shortens only the oldest line of a block: of
     several sentences that it would shorten to the same words, it is the newest one before the line that follows."""
     name = _flat_line(plain); same = [n for n, text in enumerate(whole) if text == name]
-    if same or not ('[…]' in plain or own and len(plain.split()) < 3): return same
-    standing = [_flat_line(_plain_line(line)) for line in block.split('\n')]
-    if not (fits := [n for n, clause in enumerate(clauses) if _shortens_to(clause, plain)]): return []
+    if same or not (_is_cut(plain) and (own or '[…]' in plain)): return same
+    below = [_plain_line(line) for line in block.split('\n')]; standing = [_flat_line(line) for line in below]
+    if not (fits := [n for n, clause in enumerate(clauses) if _shortens_to(clause, plain, forms)]): return []
     cut = [n for n in fits if whole[n] not in standing]; last = {text: n for n, text in enumerate(whole)}
-    after = min((last[text] for text in standing[standing.index(name) + 1:] if text in last), default=None) if name in standing else None
+    def newest(line, text): return last.get(text) if text in last or not _is_cut(line) else max((n for n, clause in enumerate(clauses) if _shortens_to(clause, line, forms)), default=None)
+    start = standing.index(name) + 1 if name in standing else len(standing)
+    after = min((n for line, text in zip(below[start:], standing[start:]) if (n := newest(line, text)) is not None), default=None)
     if after is not None: return ([n for n in cut if n < after] or [n for n in fits if n < after])[-1:]
     return cut[::-1] if own or len(plain.split()) > 8 else []  # nobody can say which: in its own block none is shown
 
 
-def _shortens_to(clause, plain):
-    """Whether the word limit makes this shorter line out of a sentence."""
-    words, said, name = plain.split(), redact(clause).replace('<!--', '&lt;!--').split(), _flat_line(plain)
+def _is_cut(plain):
+    """Whether the word limit may have made this line: below 3 words it leaves the end without a sign."""
+    return '[…]' in plain or 0 < len(plain.split()) < 3
+
+
+def _shortens_to(clause, plain, forms):
+    """Whether the word limit makes this shorter line out of a sentence. `forms` keeps what was worked out for it before."""
+    words, name = plain.split(), _flat_line(plain)
+    if clause not in forms: forms[clause] = redact(clause).replace('<!--', '&lt;!--').split(), {}
+    said, made = forms[clause]
     if len(said) <= len(words): return False
     if '[…]' not in words: return _flat_line(' '.join(said[-len(words):])) == name  # below 3 words only the end is left
     if words[0] not in ('[…]', said[0]) or words[-1] not in ('[…]', said[-1]): return False
-    return any(_flat_line(_capture_words(clause, limit)) == name for limit in range(len(words), 96))
+    exact = '`' not in clause and not re.search(r'[.!?]\s', clause.strip())  # as many words as the limit says; a value in backticks is never cut
+    for limit in (len(words),) if exact else range(len(words), 96):
+        if limit not in made: made[limit] = _flat_line(_capture_words(clause, limit))
+        if made[limit] == name: return True
+    return False
 
 
 def _hidden_lines(text):
@@ -6529,7 +6542,7 @@ def _hidden_lines(text):
     read = [_flat_line(_plain_line(line)) for line in left.split('\n')]; shown, hidden = set(read), {}
     for line, seen in zip(text.split('\n'), read):
         plain = _plain_line(line); name = _flat_line(plain)
-        if name and name != seen and (name not in shown or '[…]' in name) and not plain.startswith(('### ', '<!--', CAPTURE_CONSTRAINT_LABEL)):
+        if name and name != seen and (name not in shown or _is_cut(name)) and not plain.startswith(('### ', '<!--', CAPTURE_CONSTRAINT_LABEL)):
             hidden[plain] = line if marked_private(line) else f'- {plain} #private'
     return hidden
 
@@ -6614,9 +6627,8 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
     own = re.search(re.escape(marker) + r'.*?<!-- /ws:captured -->\n?', section_text, re.S)
     was, at = own.group() if own else '', match.start()
     open_at = [_open_private(text[:at + own.start()]), _open_private(text[:at + own.end()])] if own else [False, False]  # a private part may begin or end in the block
-    if all(open_at) and not PRIVATE_TAG_RE.search(was): marks = None  # it lies in one: nothing of it is shown
-    elif for_readers(section_text) == section_text and not any(open_at): marks = None
-    else: marks = was, section_text, (open_at[0], _open_private(text[:at]))
+    within = all(open_at) and not PRIVATE_TAG_RE.search(was)  # nothing of the block is shown
+    marks = None if within or for_readers(section_text) == section_text and not any(open_at) else (was, section_text, (open_at[0], _open_private(text[:at])))
     marked = _hidden_lines('<private>' * open_at[0] + was) if marks else {}
     earlier = [line[2:] for line in was.splitlines() if line.startswith('- ') and _plain_line(line) not in marked] if clipped else []
     block = block_of(compose(earlier, marks) if earlier or marks else body)

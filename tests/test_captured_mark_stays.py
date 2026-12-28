@@ -1,5 +1,6 @@
 """Somebody marks a line private in what `ws` saved from the running chat. The chat knows nothing of the mark, so the next answer must not bring the line back without it."""
 import json
+import time
 
 from test_ws import Base
 from ws import core
@@ -95,6 +96,17 @@ class CapturedMarkStaysTests(Base):
         before = self.path.read_bytes(); self.answer(); self.assertEqual(self.path.read_bytes(), before)
 
     def test_a_private_part_that_ends_in_the_block_ends_there(self):
-        marker = '<!-- ws:captured:'; text = self.path.read_text(encoding='utf-8'); line = self.line('Hiddenword'); self.change(marker, '<private>\nby hand\n' + marker); self.change(line, line + '\n</private>')
+        marker = '<!-- ws:captured:'; line = self.line('Hiddenword'); self.change(marker, '<private>\nby hand\n' + marker); self.change(line, line + '\n</private>')
         for said in (self.SAID[2], 'We must use cents.'): self.answer(said); shown = self.check(); self.assertNotIn('by hand', shown); self.assertIn(said, core.task_read(self.root, 'T-1', shown=True)['text'])
         before = self.path.read_bytes(); self.answer(); self.assertEqual(self.path.read_bytes(), before)
+
+    def test_many_similar_marked_lines_cost_no_time(self):
+        self.path.write_text(self.empty, encoding='utf-8'); self.said = []; self.answer(*(f'We must always check `field --{n}` of the import file twice.' for n in range(200))); line = self.lines()[0]
+        self.change(line, '\n'.join([*(f'- We must […] {n} of the import file twice. #private' for n in range(40)), line])); began = time.monotonic(); self.answer('We must use cents.'); self.assertLess(time.monotonic() - began, 8)  # it took 20 s
+        self.assertEqual(sum('#private' in one for one in self.lines()), 40)
+
+    def test_the_last_two_words_of_a_marked_sentence_hide_it(self):
+        """Below 3 words the limit leaves only the end, without `[…]`; the line after it is shortened itself in the next answer."""
+        self.path.write_text(self.empty, encoding='utf-8'); self.said = []; first = 'We must pay the vendor Hiddenword each month on time today, please.'; second = 'Never ' + ' '.join(f'word{n}' for n in range(50)) + ' today, please.'
+        self.answer(first, second, 'We must ' + 'check ' * 34 + 'twice.'); self.assertEqual(self.lines()[0], '- today, please.'); self.change('- today, please.\n', '- /private today, please.\n')
+        for said in ('We must use cents and nothing else.', 'We must never guess a rate for the export.'): self.answer(said); self.answer(); self.assertNotIn('Hiddenword', self.path.read_text(encoding='utf-8')); self.assertIn(f'- {said}', self.lines()); self.assertIn('- /private today, please.', self.lines())
