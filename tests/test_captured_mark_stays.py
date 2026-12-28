@@ -110,3 +110,25 @@ class CapturedMarkStaysTests(Base):
         self.path.write_text(self.empty, encoding='utf-8'); self.said = []; first = 'We must pay the vendor Hiddenword each month on time today, please.'; second = 'Never ' + ' '.join(f'word{n}' for n in range(50)) + ' today, please.'
         self.answer(first, second, 'We must ' + 'check ' * 34 + 'twice.'); self.assertEqual(self.lines()[0], '- today, please.'); self.change('- today, please.\n', '- /private today, please.\n')
         for said in ('We must use cents and nothing else.', 'We must never guess a rate for the export.'): self.answer(said); self.answer(); self.assertNotIn('Hiddenword', self.path.read_text(encoding='utf-8')); self.assertIn(f'- {said}', self.lines()); self.assertIn('- /private today, please.', self.lines())
+
+    def test_a_mark_brings_no_older_sentence_up(self):
+        """What stood too far back to be saved stays there, also when somebody marks the newer lines about the same thing."""
+        self.path.write_text(self.empty, encoding='utf-8'); self.said = []; self.answer(*(f'We must never show plan number {n} to anybody outside of the team.' for n in range(20))); before = self.lines()
+        text = self.path.read_text(encoding='utf-8')
+        for line in before[-3:]: text = text.replace(line, line + ' #private')
+        self.path.write_text(text, encoding='utf-8'); self.answer(); self.assertEqual(self.lines(), before[:-3] + [line + ' #private' for line in before[-3:]])
+
+    def test_a_marked_last_word_of_the_assistant_stays_hidden_when_it_is_said_again(self):
+        def answer(step):
+            rows = [{'type': 'user', 'message': {'content': one}} for one in self.said]; self.steps.append(step)
+            rows += [{'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'name': 'Edit', 'input': {'file_path': 'a.py'}}, {'type': 'text', 'text': f'Next action: {one}'}]}} for one in self.steps]
+            self.chat.write_text(''.join(json.dumps(row) + '\n' for row in rows), encoding='utf-8'); core.capture_decisions(self.root, str(self.chat), task_id='T-1')
+        self.steps = []; self.change('- We must pay Hiddenword monthly.\n', ''); self.said = [self.SAID[1]]; answer('call Hiddenword about the price')
+        line = next(line for line in self.path.read_text(encoding='utf-8').splitlines() if 'Hiddenword' in line); self.change(line, line + ' #private')
+        for step in ('write the export', 'call Hiddenword about the price', 'write the export', 'write the import'):
+            with self.subTest(step): answer(step); self.check(); before = self.path.read_bytes(); core.capture_decisions(self.root, str(self.chat), task_id='T-1'); self.assertEqual(self.path.read_bytes(), before)
+        self.assertIn('Last assistant summary / next step: Next action: write the import', self.path.read_text(encoding='utf-8'))
+
+    def test_two_private_parts_that_end_in_the_block_both_end_there(self):
+        marker = '<!-- ws:captured:'; line = self.line('Hiddenword'); self.change(marker, '<private>\n<private>\nby hand\n' + marker); self.change(line, line + '\n</private></private>')
+        for said in (self.SAID[2], 'We must use cents.'): self.answer(said); shown = self.check(); self.assertNotIn('by hand', shown); self.assertIn(said, core.task_read(self.root, 'T-1', shown=True)['text'])

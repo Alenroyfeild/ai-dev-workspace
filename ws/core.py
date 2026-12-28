@@ -6470,17 +6470,20 @@ def _read_chat(root, transcript_path, client, task_id=None, session_id=None, *, 
 _SUMMARY_LABEL = 'Last assistant summary / next step: '
 
 
-def _lines_with_marks(clauses, own, handoff, before=(False, False)):
+def _lines_with_marks(clauses, step, own, handoff, before=(0, 0)):
     """The sentences of a chat as lines of its block, when somebody marked lines private in the file. The chat knows nothing of a mark, so
-    without this the next answer would bring them back for everybody. A sentence is compared whole, before the word limit shortens it, and the
-    limit counts only what everybody may read. A marked line stays as it stands; what stood in <private> gets `#private` at its end.
-    `own` is the block so far and `handoff` all that is saved; `before`: whether each of them begins inside a private part.
-    None when nothing is marked."""
-    hidden, beside = (_hidden_lines('<private>' * bool(inside) + text) for text, inside in zip((own, handoff), before))
-    if not hidden and not beside: return None
+    without this the next answer would bring them back for everybody. A sentence is compared whole, before the word limit shortens it. Everybody
+    may read what would stand here without a mark, less the marked sentences: a mark brings no older sentence up. A marked line stays as it
+    stands; what stood in <private> gets `#private` at its end.
+    `own` is the block so far and `handoff` all that is saved; `before`: how many private parts are open where each of them begins.
+    `step` is the assistant's last word: an earlier one that is marked stays too, before the others. Gives these lines (None when nothing is
+    marked) and whether `step` is marked."""
+    hidden, beside = (_hidden_lines('<private>' * inside + text) for text, inside in zip((own, handoff), before))
+    if not hidden and not beside: return None, False
+    secret = bool(step) and _flat_line(step) in map(_flat_line, (*hidden, *beside))
     whole = [_flat_line(clause) for clause in clauses]; lines, extra, forms = {}, set(), {}  # number of a sentence -> its line, '' when that stands already
     marked = lambda n: f'- {_capture_words(clauses[n], 95)} #private'
-    shown = {_flat_line(_plain_line(line)) for line in without_marked(strip_private('<private>' * bool(before[0]) + own, '')).split('\n')}
+    shown = {_flat_line(_plain_line(line)) for line in without_marked(strip_private('<private>' * before[0] + own, '')).split('\n')}
     for plain, line in hidden.items():
         if _plain_line(line, label=False).startswith(_SUMMARY_LABEL): continue
         for at, n in enumerate(_said_as(plain, clauses, whole, own, True, forms)):
@@ -6493,12 +6496,12 @@ def _lines_with_marks(clauses, own, handoff, before=(False, False)):
     same = {_flat_line(plain) for plain in beside}; keys = {_spoken_key(plain) for plain in (*hidden, *beside)} - {''}
     extra.update(n for n, clause in enumerate(clauses) if whole[n] in same or _spoken_key(clause) in keys)
     extra = {n for n in extra if n not in lines and whole[n] not in shown}
-    free = [n for n, clause in enumerate(clauses) if n not in lines and n not in extra and clause.strip()]
-    kept = _capture_constraint_order([clauses[n] for n in free], 95, multiline=True, as_items=True); cut = len(free) > len(kept); free = free[len(free) - len(kept):]
-    lines.update((n, '- ' + text) for n, text in zip(free, kept))
-    lines.update((n, marked(n)) for n in {whole[n]: n for n in sorted(extra)}.values() if not cut or n > free[0])  # an older one would not stand here without the mark either
-    left = [line for line in hidden.values() if line not in lines.values() and not _plain_line(line, label=False).startswith(_SUMMARY_LABEL)]
-    return left + [lines[n] for n in sorted(lines) if lines[n]]
+    spoken = [n for n, clause in enumerate(clauses) if clause.strip()]; kept = _capture_constraint_order([clauses[n] for n in spoken], 95, multiline=True, as_items=True)
+    for n, text in zip(spoken[len(spoken) - len(kept):], kept):
+        if n not in lines: lines[n] = marked(n) if n in extra else '- ' + text
+    left = [f'- {plain} #private' if _plain_line(line, label=False).startswith(_SUMMARY_LABEL) else line for plain, line in hidden.items()
+            if line not in lines.values() and not (secret and _flat_line(plain) == _flat_line(step))]
+    return left + [lines[n] for n in sorted(lines) if lines[n]], secret
 
 
 def _said_as(plain, clauses, whole, block, own, forms):
@@ -6551,9 +6554,11 @@ def _flat_line(text):
     return ' '.join(redact(text).replace('<!--', '&lt;!--').casefold().strip(' .;\n').split())
 
 
-def _open_private(text):
-    """Whether a private part is open at the end of this text."""
-    return bool(parts := _private_parts(text + '.')) and parts[-1][1] == len(text) + 1
+def _private_depth(text, depth=0):
+    """How many private parts are open at the end of this text, and the fewest on the way; `depth` were open before it."""
+    low = depth
+    for tag in PRIVATE_TAG_RE.finditer(text): depth = max(depth - 1, 0) if tag[1] else depth + 1; low = min(low, depth)
+    return depth, low
 
 
 def _plain_line(line, label=True):
@@ -6569,13 +6574,13 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
     from . import closed_followup, transcripts
     source, decisions, spoken, summary, clipped, followup = read
     def compose(earlier=(), marks=None):
-        said = _merge_constraints(earlier, decisions, quoted=bool(followup)); lines = _lines_with_marks(said, *marks) if marks else None
+        said = _merge_constraints(earlier, decisions, quoted=bool(followup))
+        # A closed task's follow-up keeps only the user's words; the assistant paraphrase has altered exact identifiers.
+        step = '' if followup else _capture_words(_captured_step(summary) or summary, CAPTURED_STEP_WORDS)
+        lines, secret = _lines_with_marks(said, step, *marks) if marks else (None, False)
         # Newest corrections get the budget first, but stored clauses remain chronological and explicit about overrides.
         body = CAPTURE_CONSTRAINT_LABEL + '\n' + (_capture_constraint_order(said, 95, multiline=True) if lines is None else '\n'.join(lines))
-        # A closed task's follow-up keeps only the user's words; the assistant paraphrase has altered exact identifiers.
-        if not followup:
-            step = _capture_words(_captured_step(summary) or summary, CAPTURED_STEP_WORDS); body += '\n' + _SUMMARY_LABEL + step
-            if marks and _flat_line(step) in {_flat_line(plain) for text, inside in zip(marks[:2], marks[2]) for plain in _hidden_lines('<private>' * bool(inside) + text)} - {''}: body += ' #private'
+        if not followup: body += '\n' + _SUMMARY_LABEL + step + ' #private' * secret
         if _warnings is not None: _warnings[:] = [warn_if_spaces_look_removed(body, emit=False)]
         return body.replace('<!--', '&lt;!--')
     body = compose()
@@ -6626,14 +6631,13 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
     section_text = match.group()
     own = re.search(re.escape(marker) + r'.*?<!-- /ws:captured -->\n?', section_text, re.S)
     was, at = own.group() if own else '', match.start()
-    open_at = [_open_private(text[:at + own.start()]), _open_private(text[:at + own.end()])] if own else [False, False]  # a private part may begin or end in the block
-    within = all(open_at) and not PRIVATE_TAG_RE.search(was)  # nothing of the block is shown
-    marks = None if within or for_readers(section_text) == section_text and not any(open_at) else (was, section_text, (open_at[0], _open_private(text[:at])))
-    marked = _hidden_lines('<private>' * open_at[0] + was) if marks else {}
+    before, _ = _private_depth(text[:at + own.start()]) if own else (0, 0); after, low = _private_depth(was, before)  # a private part may begin or end in the block
+    marks = None if low or for_readers(section_text) == section_text and not before and not after else (was, section_text, (before, _private_depth(text[:at])[0]))  # `low`: nothing of it is shown
+    marked = _hidden_lines('<private>' * before + was) if marks else {}
     earlier = [line[2:] for line in was.splitlines() if line.startswith('- ') and _plain_line(line) not in marked] if clipped else []
     block = block_of(compose(earlier, marks) if earlier or marks else body)
-    if marks and open_at[0]: block = block.replace('(unverified transcript)\n', '(unverified transcript)\n</private>\n', 1)
-    if marks and open_at[1]: block = block.replace('\n<!-- /ws:captured -->', '\n<private>\n<!-- /ws:captured -->', 1)
+    if before > low: block = block.replace('(unverified transcript)\n', '(unverified transcript)\n' + '</private>' * (before - low) + '\n', 1)
+    if after > low: block = block.replace('\n<!-- /ws:captured -->', '\n' + '<private>' * (after - low) + '\n<!-- /ws:captured -->', 1)
     if own and clipped and own.group().split('\n')[2:] == block.split('\n')[2:]: block = own.group()  # only the date would move
     if own and (was := _CAPTURED_RE.search(own.group())) and was[1] and any(_was_replaced(was[1], clause, _replaced_decisions(section_text)) for clause in _captured_clauses(was[2])[0]):
         block = block.replace(f'### Captured {now()[:10]}', f'### Captured {was[1]}', 1)  # else a decision that was replaced since then would count as said again
