@@ -4894,6 +4894,7 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False, suggest=Fa
     taken before that check ran and the caller uses the same checkout. Anything ws cannot establish (older record, other checkout, tree edited during the check, git error)
     reads as unknown. Never runs a saved command. suggest=True (the brief) words a changed result with _check_again, and
     asks nobody to run anything else: that command may be someone else's. Both wordings have the same number of words."""
+    unknown = None
     try:
         records = [m for m in map(_CHECK_EVIDENCE_RE.match, (l.strip() for l in evidence.splitlines())) if m]
         if not records: return ''
@@ -4964,8 +4965,8 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False, suggest=Fa
         if not now: return unknown('could not read the files now: ' + why[0] if why else 'git could not compare')
         if recorded[1] != now[1]: return unknown('it ran in another checkout')
         return unknown('files changed while it ran')
-    except (WsError, OSError, ValueError, subprocess.SubprocessError):
-        return ''
+    except (WsError, OSError, ValueError, subprocess.SubprocessError):  # a slow Git too: without a word the old pass would stand there alone
+        return unknown('git could not compare') if unknown else ''
 
 
 def failed_earlier(evidence, repo=None):
