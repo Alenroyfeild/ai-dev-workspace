@@ -114,7 +114,7 @@ ws saves the task’s notes in local Markdown files. A new session can read a sh
 - **Capture is best-effort:** Save important decisions with `ws remember` and next steps with `ws checkpoint`. Automatic capture looks for cue words. It misses most decisions phrased in everyday language and is unverified. Check the saved notes.
 - **What `ws check` compares:** the files of the project. It does not notice ignored files, settings outside the project, or a different Python or package version. Rerun the test to check those changes.
 - **Which folder may use a task:** without a task ID, `ws` picks none in a Git repository the workspace does not list (also a submodule or repository inside a connected project), in a new clone or with a broken link where `ws start` ran, on a detached HEAD, or with several claims on the branch. This prevents mix-ups; it is not access control. A repository listed by hand and never connected with `ws start` is recognised by its path alone.
-- **Removed worktrees:** After you release a task, `ws start` in a new folder does not mention it. Use `ws task list` to find its ID, then `ws task show <ID>` to read it.
+- **Removed worktrees:** `ws start` on the same branch in a new folder goes on with a released task. On another branch it does not mention it: use `ws task list` to find its ID, then `ws task show <ID>` to read it.
 - **Guards are a safety net:** Pattern matching blocks common risky commands and secrets in commands or written files, but is not an unbypassable security boundary.
 
 ## Privacy & safety
