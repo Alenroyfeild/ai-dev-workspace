@@ -2,11 +2,11 @@
 
 Once you install ws, run ws start and approve the hooks, ask the assistant to save the decision and next step with ws and tell you what it saved. No daily commands to learn. The example below is the manual equivalent; it requires no live assistant and does not prove automatic recovery.
 
-Each Claude Code session begins with a fresh context. `CLAUDE.md` and Claude's own auto memory carry knowledge over ([Claude memory docs](https://code.claude.com/docs/en/memory)), so put a rule that always holds in `CLAUDE.md` first. For decisions that belong to one task, two tools go further, in different ways: [claude-mem](https://github.com/thedotmack/claude-mem) and `ai-dev-workspace`. Pick on how you want memory made, not on a scoreboard.
+Each Claude Code session begins with a fresh context. `CLAUDE.md` and Claude's auto memory carry knowledge over ([Claude memory docs](https://code.claude.com/docs/en/memory)). Put a rule that always holds in `CLAUDE.md` first. For decisions that belong to one task, two tools go further, in different ways: [claude-mem](https://github.com/thedotmack/claude-mem) and `ai-dev-workspace`. Pick on how you want memory made, not on a scoreboard.
 
 ## How they differ
 
-**claude-mem** (Apache-2.0, per its README) captures tool usage through lifecycle hooks (SessionStart, PostToolUse, Stop and others), compresses it with AI into summaries, and stores sessions and observations in SQLite with full-text search and optional semantic search. It can also save a note on purpose. It has a local web viewer and optional cloud sync. Its README lists Claude Code, Codex, Gemini and several other clients.
+**claude-mem** (Apache-2.0, per its README) captures tool usage through lifecycle hooks (SessionStart, PostToolUse, Stop and others). AI compresses it into summaries. SQLite stores sessions and observations with full-text and optional semantic search. It can also save a note on purpose. It has a local web viewer and optional cloud sync. Its README lists Claude Code, Codex, Gemini and several other clients.
 
 **ai-dev-workspace** keeps only what is written explicitly: decisions, the next action, blockers and dead ends, as plain Markdown outside your repo. It makes no model calls of its own ([Concepts](../CONCEPTS.md)). A short brief is injected at session start in Claude Code, Codex and the other connected assistants. Hooks can also capture cue-word decisions, but those are redacted, unverified and best-effort ([Commands](../COMMANDS.md)).
 

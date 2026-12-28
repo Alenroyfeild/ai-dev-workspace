@@ -37,6 +37,6 @@ ws brief
 
 If a Git pager opens while you inspect changes, press `q` to leave it. Confirm the task, decision, next step and rejected approach. The recorded check describes that test run; run it again if the files changed. If the second assistant did not receive the brief automatically, ask it to read the relevant saved lines. It does not inherit the other assistant's chat or continue its stopped process.
 
-**What was tested:** an isolated fictional repository and ordinary commands, one passing unittest, and two identical manual briefs showing the same task and facts. No signed-in assistant or live automatic handoff was tried, and no real morning-to-afternoon time elapsed.
+**What was tested:** an isolated fictional repository and ordinary commands. One unittest passed, and two identical manual briefs showed the same task and facts. No signed-in assistant or live automatic handoff was tried, and no real morning-to-afternoon time elapsed.
 
 See also [switching assistants](share-memory-claude-code-codex.md) and [continuing after a usage limit](move-a-half-done-task-when-a-limit-hits.md).

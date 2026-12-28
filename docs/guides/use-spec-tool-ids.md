@@ -2,7 +2,7 @@
 
 After setup and hook approval, tell your assistant the exact spec task ID and ask it to create or claim that task and save your next step with ws. Verify which task was selected; the manual commands below are an alternative for explicit advanced task naming.
 
-If you plan with [Spec Kit](https://github.com/github/spec-kit), [OpenSpec](https://github.com/Fission-AI/OpenSpec) or [beads](https://github.com/steveyegge/beads), those tools already name the work. Give `ws` the same string as its task id, and your spec folder, your issue and your saved memory all point at the same work. `ws` does not read or write those tools' files; it only uses your string as a task name.
+If you plan with [Spec Kit](https://github.com/github/spec-kit), [OpenSpec](https://github.com/Fission-AI/OpenSpec) or [beads](https://github.com/gastownhall/beads), those tools already name the work. Give `ws` the same task ID. Your spec folder, issue and memory can then point at the same work. `ws` does not read or write those tools' files. It uses your string as a task name.
 
 Task ids may use letters, digits, dot, dash and underscore, start with a letter or digit, and be at most 80 characters (`ws task new` rejects anything else).
 
@@ -34,7 +34,7 @@ Caveat: archiving moves the folder to a dated name (`openspec/changes/archive/20
 
 ## beads
 
-beads ids look like `bd-a1b2`, with child ids like `bd-a3f8.1` ([README](https://github.com/steveyegge/beads)). Find the id with `bd show <id>`, then:
+beads ids look like `bd-a1b2`, with child ids like `bd-a3f8.1` ([README](https://github.com/gastownhall/beads)). Find the id with `bd show <id>`, then:
 
 ```sh
 ws task new bd-a1b2 "Fix login retry"

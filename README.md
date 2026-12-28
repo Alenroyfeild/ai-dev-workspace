@@ -15,6 +15,7 @@ First: run the last check again, the code changed since: ws check -- python3 -m 
 [![PyPI version](https://img.shields.io/badge/pypi-v0.5.0-blue)](https://pypi.org/project/ai-dev-workspace/) [![CI](https://github.com/Alenroyfeild/ai-dev-workspace/actions/workflows/test.yml/badge.svg)](https://github.com/Alenroyfeild/ai-dev-workspace/actions) [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) <!-- Demo GIF -->
 
 ## Quick start
+[![You are the AI: a one-minute game about a new coding session that can't see yesterday's chat](https://raw.githubusercontent.com/Alenroyfeild/ai-dev-workspace/main/assets/play-you-are-the-ai.png)](https://claude.ai/artifact/UZDuuUfSX1iKaZ4kn9UCXD)<br>**Be the AI for one minute.** You see the code, but not yesterday's chat, and your human is running out of coffee. [Play it in your browser](https://claude.ai/artifact/UZDuuUfSX1iKaZ4kn9UCXD), nothing to install.<br><br>
 **Look first.** On macOS/Linux: `uvx --from ai-dev-workspace ws demo` ([uv](https://docs.astral.sh/uv/getting-started/installation/)), or `pipx run --spec ai-dev-workspace ws demo`. No permanent install or assistant; it saves and removes an example, not your tests.
 
 **1. Set up your repository.** You need Git and Python 3.9+. Install `ws` in one of three ways: with uv, run `uv tool install ai-dev-workspace`; without either tool, use [Python alone](docs/TUTORIAL.md#1-install-and-make-a-demo-repo); with [pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html) (needs Python 3.11+), run:
@@ -26,16 +27,16 @@ pipx install ai-dev-workspace
 cd path/to/your/repository &&
 ws start --assistants codex
 ```
-Use your repo path; generated files stay out of commits. `Set up:`, `Refreshed setup:` or `Already set up:` means that it worked; if the same line says `manual step pending`, also do the step printed further up. **configured (CLI not found)** means that this assistant is not installed here yet; your notes work without it. Until then, type the `ws` commands yourself. If it finds notes that do not seem to belong to this project, it stops and shows your options.
+Use your repo path; generated files stay out of commits. Saved notes live outside your checkout by default. `Set up:`, `Refreshed setup:` or `Already set up:` means that it worked; if the same line says `manual step pending`, also do the step printed further up. **configured (CLI not found)** means that this assistant is not installed here yet; your notes work without it. Until then, type the `ws` commands yourself. If it finds notes that do not seem to belong to this project, it stops and shows your options.
 
 **2. Let your assistant save.** Only after setup confirms the intended repository, open a new session in it (an open chat may not carry over). In Claude Code, trust the project when it asks. In Codex, trust the folder, type `/hooks`, review the entries and approve only the ones that start `ws`, then open another new session; until then, Codex gets neither your notes nor the instruction to save. Work as usual. Before you stop, write in the chat: **"Save this decision and my next step with ws, and what did not work. Then tell me what you saved."** If the assistant asks before it runs a `ws` command, look at the command and approve it. Or type it yourself:
 ```bash
 ws remember "<your actual decision>" &&
 ws checkpoint --status in_progress --next "<your actual next step>" && ws brief
 ```
-Something did not work? Add `--note "Do not redo=<what failed, and why>"` before `&& ws brief`. For tests, write "Run my tests through ws check" or type `ws check -- <your test command>`. A passing test says only that it ran, not that your work is finished, even when the task then shows `review`. When a next step is finished, ask your assistant to save the new one.
+Something did not work? Add `--note "Do not redo=<what failed, and why>"` before `&& ws brief`. For tests, write "Run my tests through ws check" or type `ws check -- <your test command>`. A passing test says only that it ran, not that your work is finished, even when the task then shows `review`. Rerun after dependency, interpreter or ignored-file changes too. Save before pausing, switching assistants or starting a new session. When a next step is finished, ask your assistant to save the new one.
 
-**3. Come back another day.** Open a fresh session on the same branch and ask: "What did we decide, and what comes next?" Missing? Write "Run ws brief and tell me" ([diagnosis](docs/TUTORIAL.md#4-session-2-what-the-next-assistant-sees)). What was never saved is not there: say it again and ask the assistant to save it. To see it work without an assistant, open a new terminal in the project and run `ws brief`. [Tell us](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) how recovery went (public form; no private names or session text).
+**3. Come back another day.** Open a fresh session on the same branch and ask: "What did we decide, and what comes next?" Missing? Write "Run ws brief and tell me" ([diagnosis](docs/TUTORIAL.md#4-session-2-what-the-next-assistant-sees)). What was never saved is not there: say it again and ask the assistant to save it. Saved notes do not restore your conversation. Switching assistants does not transfer a live session. To see it without an assistant, open a new project terminal. Run `ws brief`. [Tell us](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) how recovery went (public form; no private names or session text).
 
 ![Offline simulation, no live assistant: a decision saved under Claude Code shows up in the brief that Codex starts from (animation)](https://raw.githubusercontent.com/Alenroyfeild/ai-dev-workspace/main/docs/demo.gif)
 
@@ -55,7 +56,7 @@ Run `ws start` yourself, once in each repository. Your assistant can run `rememb
 
 ## Results
 
-With no saved memory, a fresh Claude Code session passed all six checks of earlier decisions in 0 of 5 runs; with `ws`, in 5 of 5 (2026-10-06, synthetic repo). Against a plain Markdown handoff there is no clear win. In 30 isolated paired trials, `ws` passed 30 and the plain handoff passed 27. The interval of the difference, 0.00 to 0.23, includes 0. `ws` used 1.33x the plain handoff's total tokens (2026-12-09; one synthetic task, one model, one Mac).
+In a synthetic repo (2026-10-06), a fresh Claude Code session passed all six checks of earlier decisions in 0 of 5 runs without saved memory. With `ws`, it passed in 5 of 5. Against a plain Markdown handoff there is no clear win. In 30 isolated paired trials, `ws` passed 30 and the plain handoff passed 27. The difference interval (0.00–0.23) includes zero. `ws` used 1.33x the plain handoff's total tokens (2026-12-09; one synthetic task, one model, one Mac).
 Method, costs and limits: [handoff vs plain Markdown](docs/MEASUREMENTS.md#handoff-as-written-vs-plain-markdown-2026-12-09) · [decisions across sessions](docs/MEASUREMENTS.md#decisions-made-in-conversation-survive-into-the-next-session-2026-10-06) · [bench/README.md](bench/README.md), which also keeps the earlier runs where a plain handoff did better.
 
 ## Compatibility

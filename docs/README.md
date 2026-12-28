@@ -6,6 +6,8 @@ Choose the guide that matches the task you are returning to.
 
 ## Getting started
 
+- [Questions before you install ws](guides/questions-before-installing.md)
+- [A first day with ws](guides/first-day-with-ws.md)
 - [My first week with ws](guides/my-first-week-with-ws.md)
 - [Two assistants, one project](guides/two-assistants-one-project.md)
 - [When you do not need ws](guides/when-you-do-not-need-ws.md)

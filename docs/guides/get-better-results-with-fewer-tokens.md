@@ -2,7 +2,7 @@
 
 After you install ws, run ws start and approve the hooks, your assistant is instructed to run the ws commands for you. Ask it to save the decision and next step, run your tests through ws check, and tell you what it saved. The commands below are a reference if you prefer typing, not requirements to memorize; verify important saves.
 
-A good request names the outcome, the context, the limits and how to tell that it is done. You can use these ten habits without any tool. Where `ws` (`ai-dev-workspace`) has a command for one, the guide names it: `ws` keeps a task record outside the chat, so you can write a tight brief, keep it, and check the result without a model. It has no token-saving mode, and this guide makes no savings promise; section 3 shows how to measure your own.
+A good request names the outcome, the context, the limits and how to tell that it is done. You can use these ten habits without any tool. This guide names the relevant `ws` (`ai-dev-workspace`) commands. The task record is outside the chat. Save a short brief and check the result without a model. It has no token-saving mode, and this guide makes no savings promise; section 3 shows how to measure your own.
 
 Plan limits and model names change. Check what your plan and machine actually offer before you pick a tier.
 
@@ -16,13 +16,13 @@ Plan limits and model names change. Check what your plan and machine actually of
 
 **d. Avoid duplicate exploration.** Record dead ends: `--note "Do not redo=<what failed and why>"`. Before re-investigating, run `ws search "<words>"` (saved memory), `ws sessions search "<words>"` (local transcripts) and read the lessons. `ws lesson suggest` is read-only and lists dead ends repeated across tasks. See [Stop retrying failed approaches](stop-retrying-failed-approaches.md).
 
-**e. Use deterministic checks before model judgement.** `ws check -- <test command>` runs it, saves the result as evidence, and says when that evidence has gone stale. Pass `--task ID` if several tasks are claimed. When a next action is saved (or given with `--next`), a passing check moves the task to review and a failing one leaves it in progress; without one only the result is saved. `ws digest FILE` summarises a big log without a model; the costs page makes the same point about trimming test output before the model reads it. A passing test is the best done-when.
+**e. Use deterministic checks before model judgement.** `ws check -- <test command>` runs the test and saves its result as evidence. It reports when that evidence may be outdated. Pass `--task ID` if several tasks are claimed. Save a next action (or give one with `--next`). A passing check then moves the task to review; a failure leaves it in progress. Without a next action, ws saves only the result. `ws digest FILE` summarises a big log without a model; the costs page makes the same point about trimming test output before the model reads it. A passing test is the best done-when.
 
 **f. Choose the model by availability and difficulty.** `ws doctor --text` has a Routes line showing which CLIs are on your PATH; `routing.json` maps roles (lead, worker, reviewer and others) to providers ([Advanced](../ADVANCED.md)). Use token-free tools first (they use no model tokens): tests, grep, `ws digest`, `ws search`. The costs page suggests Sonnet for well-scoped tasks and a lower `/effort` for simple ones; the Codex [best-practices guide](https://learn.chatgpt.com/guides/best-practices) likewise matches reasoning effort to the task. A local model counts only if `ws doctor` shows it available. Do not assume any tier is free: check your plan.
 
-**g. Scope evidence and batch checks.** Save the check result, not the whole log: `ws check --tail 20 -- <cmd>` prints the last 20 lines and writes the whole output, redacted, to a log file (capped at 64 MiB), so you can read more only if you need it. Give the model `ws digest FILE`, not a pasted log. At the end of a step run lint and tests as one command, `ws check -- sh -c "<lint> && <test>"`, so one evidence record covers both and the model reads one result.
+**g. Scope evidence and batch checks.** Save the result, not the whole log. `ws check --tail 20 -- <cmd>` prints the last 20 lines. It saves redacted output to a log file (up to 64 MiB) if you need more. Give the model `ws digest FILE`, not a pasted log. End a step with lint and tests in one command: `ws check -- sh -c "<lint> && <test>"`. One evidence record covers both, and the model reads one result.
 
-**h. Escalate only when useful.** Start with the smallest model and effort the task supports. Move to higher effort, a stronger model or a second reviewer only when a check keeps failing, or the change is design-heavy or hard to undo. Record why: `--note "Risks=<reason>"` or `ws remember "<decision>"`. The costs page says to start with Opus for complex work and use Sonnet for lighter, well-scoped tasks; it gives no rule beyond that.
+**h. Escalate only when useful.** Start with the smallest model and effort the task supports. Move to higher effort, a stronger model or a second reviewer only if a check keeps failing. Consider the same for design-heavy or hard-to-undo changes. Record why: `--note "Risks=<reason>"` or `ws remember "<decision>"`. The costs page says to start with Opus for complex work and use Sonnet for lighter, well-scoped tasks; it gives no rule beyond that.
 
 **i. Verify results.** Re-run the check yourself, read the diff, and ask a fresh session or a different model to review with the review brief below. Record what you saw: `ws check` saves it, or `ws task criteria ID pass N --evidence "<what you saw>"`.
 
@@ -85,14 +85,14 @@ Task detail: not here. Run ws brief, or ws task show ID --start-here
 
 ## 3. Measure it yourself
 
-One synthetic workspace; your sizes will differ. On `dev` with PR #654 (2026-12-19), `ws brief` printed 697 characters (11 lines) for a task with 1 decision, 1 standing rule, 1 next action, 1 Do not redo and 1 criterion. The generated `AGENTS.override.md` was 747 bytes, `CLAUDE.local.md` 701 bytes and `GEMINI.md` 700 bytes. The sizes include the workspace path, so they vary with path length (for example 683 to 828 bytes for the same setup). Newer setups write `.claude/rules/ai-dev-workspace.md` instead of the first two files, and Codex gets the text from its session-start hook. Reproduce the sizes in your repo:
+One synthetic workspace; your sizes will differ. On `dev` with PR #654 (2026-12-19), `ws brief` printed 697 characters (11 lines). The task had 1 decision, 1 standing rule, 1 next action, 1 Do not redo and 1 criterion. The generated `AGENTS.override.md` was 747 bytes, `CLAUDE.local.md` 701 bytes and `GEMINI.md` 700 bytes. The sizes include the workspace path, so they vary with path length (for example 683 to 828 bytes for the same setup). Newer setups write `.claude/rules/ai-dev-workspace.md` instead of the first two files, and Codex gets the text from its session-start hook. Reproduce the sizes in your repo:
 
 ```sh
 ws brief | wc -c
 wc -c .claude/rules/ai-dev-workspace.md
 ```
 
-Injected text size is not total cost. The 1.33x total tokens in [Measurements](../MEASUREMENTS.md) came from one synthetic benchmark task with Codex, where the pass difference (30 of 30 against 27 of 30) was not clear at the 95% level. It does not say what your tasks will cost.
+Injected text size is not total cost. [Measurements](../MEASUREMENTS.md) reports 1.33x total tokens for one synthetic Codex benchmark task. The pass difference (30 of 30 against 27 of 30) was not clear at the 95% level. It does not say what your tasks will cost.
 
 A small A/B for your own task:
 

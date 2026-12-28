@@ -1,6 +1,6 @@
 # How to share memory between Claude Code and Codex
 
-Set up ws and approve hooks for each assistant yourself. After that ask “Save this decision and my next step with ws, and what did not work.” Ask what was saved, then ask a fresh session on the same branch what was decided. If it misses something, ask it to run ws brief or type it yourself; no commands to learn for ordinary saves.
+Set up ws and approve hooks for each assistant yourself. After that ask “Save this decision and my next step with ws, and what did not work.” Ask what was saved. In a fresh session on the same branch, ask what was decided. If it misses something, ask it to run ws brief or type it yourself; no commands to learn for ordinary saves.
 
 Claude Code and Codex do not share a memory. A decision made in one reaches the other only through something both read. For rules that always hold, one `AGENTS.md` is enough ([who reads what](which-assistant-reads-agents-md.md)). For the state of one task, such as what was decided, what comes next and what failed, use a notes file or `ws`.
 
@@ -33,7 +33,7 @@ else
 fi
 ```
 
-If you made `~/.ws` with this command before, upgrade it with `~/.ws/bin/pip install --upgrade ai-dev-workspace`; if it is something else, use another folder name in the command.
+If you made `~/.ws` with this command before, upgrade it with `~/.ws/bin/pip install --upgrade ai-dev-workspace`. Otherwise, use another folder name.
 
 After your yes, `ws start` creates a private memory vault outside your repo at `~/.ai-dev-workspace/<repo-name>` and configures the chosen assistants. `--no-import` skips existing memory files, not local transcript reading by hooks; the provider of the assistant receives the brief when it runs.
 

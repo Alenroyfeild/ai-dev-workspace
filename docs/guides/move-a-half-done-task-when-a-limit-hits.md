@@ -1,6 +1,6 @@
 # Claude Code usage limit reached: how to continue the task in Codex or another assistant
 
-If ws was already set up and its hooks approved before the limit, ask your assistant to save the decision, next step and what failed with ws while it can still respond. If the limit has hit, use the plain-file or manual command alternatives below. The other assistant may need you to ask it to run ws brief.
+Was ws already set up and were its hooks approved before the limit? While the assistant can respond, ask it to save the decision, next step and what failed. If the limit has hit, use the plain-file or manual command alternatives below. The other assistant may need you to ask it to run ws brief.
 
 Write a short file: the goal, what is done, the next step and what failed. Ask the other assistant to read it and check it against Git.
 That works with any assistant and needs no tool. You can write the file yourself, so it works after the limit too.
