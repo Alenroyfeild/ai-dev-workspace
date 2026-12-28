@@ -27,6 +27,7 @@ import sys
 import tempfile
 import threading
 import time
+import unicodedata
 import urllib.parse
 import uuid
 from pathlib import Path
@@ -3262,12 +3263,21 @@ def _chat_lines(text):
     return lines
 
 
+_SEARCH_WORD = re.compile(r'\w{3,}|[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uac00-\ud7a3]{2}')  # two signs are a whole word in Chinese, Japanese and Korean
+
+
+def search_words(query):
+    """The words of a query: three signs or more. A vowel sign (Telugu, Hindi, Tamil and others) or a joiner belongs to its word; `\\w` alone ends the word there."""
+    joined = ''.join('_' if unicodedata.category(c)[0] == 'M' or c in '\u200c\u200d' else c for c in query)  # one for one, so the places stay the same
+    return list(dict.fromkeys(query[m.start():m.end()].lower() for m in _SEARCH_WORD.finditer(joined)))[:MAX_QUERY_WORDS]
+
+
 def search(root, query, limit=20, category=''):
     """Rank vault notes by query-word hits; return path:line snippets, not whole files. A line that nobody saved says `(unverified)`."""
     if category:
         from . import knowledge
         return knowledge.search(root, query, category)[:limit]
-    words = list(dict.fromkeys(w.lower() for w in re.findall(r'\w{3,}', query)))[:MAX_QUERY_WORDS]  # work grows with words x lines
+    words = search_words(query)  # work grows with words x lines
     if not words:
         raise WsError('Search needs at least one word of 3+ letters; add a longer word and retry.')
     hits, paths = [], []
@@ -3469,7 +3479,7 @@ def _words(text):
 
 def lesson_search(root, query):
     path = vault(root) / 'Learnings.md'
-    words = list(dict.fromkeys(w.lower() for w in re.findall(r'\w{3,}', query)))[:MAX_QUERY_WORDS]
+    words = search_words(query)
     if query.strip() and not words: raise WsError('Search needs at least one word of 3+ letters; add a longer word and retry.')
     lines = [l for l in read_lenient(path).splitlines() if l.startswith('- ') and not marked_private(strip_private(l))] if path.exists() else []  # `ws lesson add` refuses the mark; this one was written by hand
     # Match the lesson text, not the hidden paths/area metadata comment.

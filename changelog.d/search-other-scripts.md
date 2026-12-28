@@ -1,0 +1,1 @@
+Fixed: `ws search` and `ws lesson search` find words in Telugu, Hindi, Tamil and other scripts with vowel signs, and two-sign words in Chinese, Japanese and Korean. Before, they refused such a word as too short.

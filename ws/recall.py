@@ -57,7 +57,7 @@ def search(root, query='', category='', detail=''):
     for hit in core.search(root, query, category=category):
         identifier = hit.get('key') or reports.get(hit['path'], hit['path'])
         if core.redact(identifier) != identifier: continue
-        try: note = _note(root, identifier, re.findall(r'\w{3,}', query)[:core.MAX_QUERY_WORDS])
+        try: note = _note(root, identifier, core.search_words(query))
         except (core.WsError, OSError, ValueError): continue
         if not note.get('_matches'): continue
         rows.append({k: note[k] for k in ('id', 'title', 'date', 'untrusted')})
