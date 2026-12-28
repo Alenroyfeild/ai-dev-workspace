@@ -5180,7 +5180,7 @@ def _capture_constraint_order(clauses, limit, *, multiline=False, clip=True, as_
     for clause in reversed(clauses):
         reserve = int(multiline)
         if remaining <= reserve: break
-        if not clip and len(clause.split()) + reserve > remaining: break
+        if len(clause.split()) + reserve > remaining and (not clip or remaining - reserve < 3): break  # one or two words alone say something else
         clipped = _capture_words(clause, remaining - reserve) if clip else clause.strip()
         if not clipped: continue
         selected.insert(0, clipped)
