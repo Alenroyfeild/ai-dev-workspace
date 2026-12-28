@@ -308,6 +308,17 @@ class BranchNameAgainTests(unittest.TestCase):
                 self.git('switch', '-q', f'{name}-old')
                 for said in (core.brief(self.root), (self.current(), core.brief(self.root))[1], resume.build(self.root)): self.assertNotIn('Its earlier notes are in', said)
 
+    def test_a_branch_that_is_renamed_to_a_name_with_a_task_says_where_its_notes_are(self):
+        self.notes('fix'); self.git('switch', '-q', self.main); own = 'Ship on Tuesday'
+        self.git('switch', '-qc', 'fix-2'); self.ws('remember', own); task = self.current()
+        for old, new in (('fix', 'fix'), (self.main, self.main)):  # one with notes of its own, and the empty one of setup
+            with self.subTest(new):
+                was = core.current_branch(self.repo); self.git('branch', '-qD', old); self.git('branch', '-m', new)
+                line = f'This branch was renamed from {was}. What was saved there is in another task: ws resume {task}'
+                for said in (self.ws('brief'), self.ws('resume')): self.assertIn(line, said); self.assertNotIn(own, said)
+                self.assertIn(own, self.ws('resume', task)); self.git('branch', '-m', was); self.assertNotIn('renamed from', self.ws('brief')); self.assertIn(own, self.ws('brief'))
+        self.assertNotIn('renamed from', self.ws('resume', task))
+
     def test_the_name_of_a_renamed_branch_can_be_used_again(self):
         old = self.notes(); self.git('branch', '-m', 'fix', 'other'); self.assertEqual(self.current(), old)
         self.git('switch', '-q', self.main); self.git('switch', '-qc', 'fix')

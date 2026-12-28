@@ -576,7 +576,7 @@ def command_error_message(exc, command):
         return ('Another workspace update is running; nothing was saved. '
                 'Next: run the same command again in a moment.')
     if isinstance(exc, core.WorkspaceBusy): return 'Another workspace update is running. Next: run the same command again in a moment.'
-    if isinstance(exc, core.WsError) and not any(hint in message.lower() for hint in ('`ws ', 'run ws ', 'see ws ', 'next:')):
+    if isinstance(exc, core.WsError) and not any(hint in message.lower() for hint in ('`ws ', ': ws ', 'run ws ', 'see ws ', 'next:')):
         message += ('' if message.endswith(('.', '!', '?', ':')) else '.') + f' Next: run `ws {command} --help`.'
     return message
 

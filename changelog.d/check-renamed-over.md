@@ -1,0 +1,1 @@
+Fixed: When you rename a branch to a name that has a task already, for example after you deleted that branch, the brief, `ws resume` and the text at the start of a session name the task that holds the notes of the renamed branch. Before, only the other task showed, and your notes seemed to be gone.

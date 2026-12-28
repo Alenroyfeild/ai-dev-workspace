@@ -117,7 +117,7 @@ def taken(root, task_id, repo, branch):
 
 
 def pointer(root, mcp=False):
-    """The line for a new branch without notes: where the finished work of the earlier ones with its name is; '' when there is none."""
+    """The line for a new branch without notes, or with older ones: where the finished work of the earlier ones with its name is, or the notes from before a rename; '' when there is none."""
     try:
         here = core._branch_here(root)
         branch, metas = core.current_branch(here) if here else '', {}
@@ -127,6 +127,9 @@ def pointer(root, mcp=False):
         kept = core._rename_candidate(root, here, branch, again=True) if branch and not newest else None
         if kept and metas.get(kept[1], {}).get(KEY):  # the save on the new branch found notes of an earlier one there
             return f'This branch was renamed from {kept[0]}. Its earlier notes are in the task of the new {kept[0]}: {f"read_task tool, {kept[1]}" if mcp else f"ws resume {shlex.quote(kept[1])}"}'
+        moved = core._rename_candidate(root, here, branch) if branch and not newest and any(meta.get('branch') == branch for meta in metas.values()) else None
+        if moved:  # it was renamed to a name that has a task already, so that one shows and its own notes would be gone without a word
+            return f'This branch was renamed from {moved[0]}. What was saved there is in another task: {f"read_task tool, {moved[1]}" if mcp else f"ws resume {shlex.quote(moved[1])}"}'
         return newest and f'Finished on an earlier branch with this name: {f"read_task tool, {newest}" if mcp else f"ws task show {shlex.quote(newest)}"}'
     except (core.WsError, OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError): return ''
 

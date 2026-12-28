@@ -304,7 +304,7 @@ def build(root, task_id=None, *, notices=None, mcp=False, state=None):
              'Matching lessons: ' + ('; '.join(_clean(lesson, 120) for lesson in lessons) or 'None'),
              f'Team context: {team}',
              f'Notices: {notice_text}{refresh}']
-    if closed_followup.empty_branch(root, task, include_start=True) and (before := branch_start.pointer(root, mcp)): lines.insert(3, before)
+    if (closed_followup.empty_branch(root, task, include_start=True) or not record.get('conflicted') and branch_start.older(root, task['id'], meta)) and (before := branch_start.pointer(root, mcp)): lines.insert(3, before)
     eligible = not record.get('conflicted') and (not meta.get('claimed_by') or core._local_claim_matches(root, task['id'], meta))
     commands = checkpoint_commands(task['id'], original_action if saved_action and action == original_action else '',
                                    unsaved=meta.get('status') in OFFER_NEXT and not _saved_action(original_action, meta), status=status) if eligible else []
