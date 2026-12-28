@@ -147,8 +147,12 @@ class CapturedMarkStaysTests(Base):
                         before = self.path.read_bytes(); core.capture_decisions(self.root, str(self.chat), task_id='T-1'); self.assertEqual(self.path.read_bytes(), before)
 
     def test_a_short_marked_sentence_in_every_last_word_adds_no_lines(self):
-        for said in ('Never push Hiddenword.', 'Never Hiddenword.'):
+        for said in ('Never push Hiddenword!', 'Never Hiddenword.'):
             with self.subTest(said):
                 self.path.write_text(self.empty, encoding='utf-8'); self.said = [said, self.SAID[1]]; self.answer_step('write the export'); self.change(f'- {said}\n', f'- {said} #private\n')
                 for n in range(6): self.answer_step(f'fix part {n}; we {said[0].lower()}{said[1:-1]} before the review'); self.check(2)
                 self.answer_step('write the import'); self.check(); self.assertEqual(self.lines(), [f'- {said} #private', f'- {self.SAID[1]}'])
+
+    def test_a_marked_sentence_without_spaces_hides_a_last_word_that_goes_on(self):
+        said = 'Decision: 每月支付Hiddenword给房东。'; self.path.write_text(self.empty, encoding='utf-8'); self.said = [said, self.SAID[1]]; self.answer_step('write the export'); self.change(f'- {said}\n', f'- {said} #private\n')
+        self.answer_step('每月支付Hiddenword给房东，然后继续'); self.check(2); self.answer_step('write the import'); self.check()
