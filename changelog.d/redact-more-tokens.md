@@ -1,0 +1,1 @@
+Fixed: Tokens of more services are hidden, also without a name in front: GitLab runners and deploys, Slack apps, Google sign-in, SendGrid, DigitalOcean, Shopify, Linear, Figma, Tailscale, Atlassian, Vault, Docker, Databricks, Supabase, Postman, Telegram, Twilio, webhooks, and Groq, xAI, Replicate, Perplexity, NVIDIA and Tavily.
