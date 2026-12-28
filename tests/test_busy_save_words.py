@@ -64,6 +64,16 @@ class PatientSave(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()) as said:
             return cli.main(['--workspace-root', str(self.root), *args]), said.getvalue()
 
+    def test_only_somebody_at_a_terminal_is_told_that_it_waits_and_once(self):
+        class Terminal(io.StringIO):
+            def isatty(self): return True
+        for stream, seconds, times in ((Terminal(), 1.0, 1), (Terminal(), 0.05, 0), (io.StringIO(), 1.0, 0)):
+            with self.subTest(terminal=stream.isatty(), seconds=seconds), self.held(seconds), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(stream):
+                self.assertEqual(cli.main(['--workspace-root', str(self.root), 'remember', '--task', 'T-1', f'Keep the order {seconds} {times}']), 0)
+            self.assertEqual(stream.getvalue().count('another session is saving; waiting up to 2 seconds'), times)
+        with mock.patch('sys.stderr', Terminal()) as stream, self.held(1.0), self.assertRaises(core.WorkspaceBusy), core.lock(self.root): pass
+        self.assertEqual(stream.getvalue(), '')  # a hook says nothing
+
     def test_a_typed_save_outlasts_an_update_that_a_hook_would_not(self):
         with self.held(1.0):
             with self.assertRaises(core.WorkspaceBusy):  # as a hook does, which must end within 10 s

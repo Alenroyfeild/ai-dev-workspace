@@ -1748,7 +1748,9 @@ PATIENT_TIMES = 10 if WINDOWS else 5  # an update asks Git up to a dozen questio
 @contextlib.contextmanager
 def _hold(lock_path):
     with lock_path.open('a+b') as stream:
-        deadline = time.monotonic() + LOCK_WAIT * getattr(PATIENCE, 'times', 1)  # hooks and MCP calls overlap; a short wait beats dropping a save
+        began = time.monotonic(); times = getattr(PATIENCE, 'times', 1)
+        deadline = began + LOCK_WAIT * times  # hooks and MCP calls overlap; a short wait beats dropping a save
+        silent = times == 1 or not getattr(sys.stderr, 'isatty', bool)()  # only somebody who waits at a terminal is told
         while True:
             try:
                 file_lock(stream); break
@@ -1756,6 +1758,8 @@ def _hold(lock_path):
                 if exc.errno not in (errno.EACCES, errno.EAGAIN, errno.EDEADLK): raise
                 if time.monotonic() >= deadline:
                     raise WorkspaceBusy('Another workspace update is running; retry in a moment.')
+                if not silent and time.monotonic() - began > LOCK_WAIT / 2:
+                    silent = True; print(f'ws: another session is saving; waiting up to {round(deadline - began)} seconds.', file=sys.stderr, flush=True)
                 time.sleep(0.05)
         try: yield
         finally: file_lock(stream, release=True)
