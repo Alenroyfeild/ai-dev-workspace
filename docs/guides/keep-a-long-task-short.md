@@ -31,6 +31,6 @@ Use the exact ID printed by your task list. Preview first:
 ws task split-log <ID> --dry-run
 ```
 
-Read the sections, destination and byte counts. If the preview is useful, run the same command without `--dry-run`, then read the brief and the linked log. In a fictional task with a long Findings note, the record shrank from 10,350 bytes to 1,336. All nine decision lines and the latest next action remained in the brief. The final finding was still present in the log. In a smaller record, the preview actually predicted a larger record, so there was no reason to split it just for size.
+Read the sections, destination and byte counts. If the preview is useful, run the same command without `--dry-run`, then read the brief and the linked log. In our fictional task, splitting a long Findings note reduced the record from 10,350 to 1,336 bytes. The brief kept all nine decisions and the latest next step. The final finding was still present in the log. For a smaller record, the preview showed that splitting would make it larger. Then there is no need to split it to save space.
 
 These are manual observations from a fictional task. Not every long task will shrink; an assistant may not read the whole log automatically.
