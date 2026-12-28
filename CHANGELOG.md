@@ -68,6 +68,7 @@ More of what you save is kept and shown right, also with renamed or reused branc
 - `ws digest` counts the lines of a file ending with a line break correctly, and gives a problem the line number that `grep -n` gives, also with progress bars or form feeds.
 - Doctor JSON keeps the documented recommended, toolbox and tools fields while its text remains concise.
 - The `discipline` pack no longer counts a command with an empty result, or one that Claude Code moved to the background, as a repeated failure.
+- When Git answers too slowly while the brief or `ws resume` compares the files with the last passing check, they say that `ws` cannot tell whether it still counts. Before, the old pass could stand there without that warning.
 
 ### Known limits
 
