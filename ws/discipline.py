@@ -32,6 +32,12 @@ def exit_code(payload):
     return code if isinstance(code, int) else None
 
 
+def unfinished_or_silent(response):
+    """True for a dict response with no output, or one for a command Claude moved to the background (result unknown)."""
+    if response.get('backgroundTaskId'): return True
+    return not any(value.strip() if isinstance(value, str) else value and not isinstance(value, bool) for value in response.values())
+
+
 def hook(root, payload):
     if payload.get('tool_name') not in SHELLS or not isinstance(payload.get('tool_input'), dict): return {}
     command = payload['tool_input'].get('command', '')
@@ -44,6 +50,7 @@ def hook(root, payload):
     if not failed(payload):
         if payload.get('hook_event_name') != 'PostToolUse' or exit_code(payload) is not None: return {}  # an explicit status (0) is not a repeat failure
         response = payload.get('tool_response')  # Codex: bare output, so count identical command + output instead
+        if isinstance(response, dict) and unfinished_or_silent(response): return {}
         nudge, extra = REPEAT, (json.dumps(response, sort_keys=True) if isinstance(response, dict) else str(response)).rstrip()
         if not extra or extra in ('{}', 'None'): return {}  # silent commands (git add, mkdir -p) repeat legitimately
     path = core.inside(root / '.ws' / 'discipline' / (core.digest_text(str(payload.get('session_id', '')))[:16] + '.json'), [root])

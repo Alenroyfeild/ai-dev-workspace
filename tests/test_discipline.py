@@ -55,6 +55,20 @@ class DisciplineTests(Base):
         stored = ''.join(p.read_text() for p in (self.root / '.ws/discipline').iterdir())
         self.assertNotIn('FAIL', stored)
 
+    def test_a_command_moved_to_the_background_is_never_counted(self):
+        # Claude Code 2.1.349+ gives PostToolUse little or no output for it; the real result is not known yet.
+        empty = {'stdout': '', 'stderr': '', 'interrupted': False, 'isImage': False}
+        for name, response in (('empty', empty), ('blank', dict(empty, stdout='\n')),
+                               ('task id', dict(empty, backgroundTaskId='b1')),
+                               ('partial output', dict(empty, stdout='starting', backgroundTaskId='b1'))):
+            payload = {'hook_event_name': 'PostToolUse', 'session_id': name, 'tool_name': 'Bash',
+                       'tool_input': {'command': 'npm test'}, 'tool_response': response}
+            with self.subTest(name):
+                self.assertFalse(discipline.failed(payload))
+                self.assertEqual([discipline.hook(self.root, payload) for _ in range(4)], [{}] * 4)
+        same = dict(payload, session_id='foreground', tool_response=dict(empty, stdout='FAIL a.test'))
+        self.assertTrue([discipline.hook(self.root, same) for _ in range(3)][2])  # real output still counts
+
     def test_quoted_arguments_that_differ_only_in_spaces_are_distinct(self):
         for command in ('grep "a b" f', 'grep "a  b" f', 'grep "a   b" f'):
             self.assertEqual(discipline.hook(self.root, claude_failure(command)), {})
