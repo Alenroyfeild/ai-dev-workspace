@@ -6,6 +6,7 @@ server and tests share one implementation.
 import bisect
 import collections
 import contextlib
+import functools
 import io
 import itertools
 import ast
@@ -3057,6 +3058,7 @@ def _handoff_note(saved, note):
     """The Handoff after a note: the note, below the decisions with their indented lines and reasons, above what was imported and what a
     person said in sessions. What the note brings itself stands there once; a decision that it only repeats keeps its other lines.
     A private part stays private, and the reader of the note never had it: a decision in it stays, whatever the note says."""
+    @functools.cache  # each line is asked for once per decision
     def key(line): line = ' '.join(redact(strip_private(line)).split()); return 'Decision: ' + _ITEM_RE.sub('', line, count=1).strip() if _ITEM_RE.match(line) else line
     def below(line): return _open_text(line).startswith((' ', '\t', 'Reason:'))
     parts = _private_parts(saved)

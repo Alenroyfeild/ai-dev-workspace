@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from ws import core, resume
 
@@ -55,6 +56,12 @@ class SecretOverLinesTests(unittest.TestCase):
         import time
         start = time.process_time(); core.without_marked((KEY + '\n') * 4000); core.without_marked('-----BEGIN PRIVATE KEY-----\n' * 20000); core.without_marked('token:\n' * 60000); core.without_marked(('x' * 500 + ' ') * 40000)
         self.assertLess(time.process_time() - start, 8)
+
+    def test_many_decisions_are_each_checked_for_secrets_once(self):
+        saved = '\n'.join(f'Decision: step {n} uses table {n}\n  detail {n}\nReason: smaller {n}' for n in range(60))
+        with mock.patch.object(core, 'redact', wraps=core.redact) as hide:
+            self.assertEqual(core._handoff_note(saved, saved + '\nNew line').count('Decision:'), 60)
+        self.assertLess(hide.call_count, 600)  # lines, not lines times decisions
 
 
 if __name__ == '__main__':
