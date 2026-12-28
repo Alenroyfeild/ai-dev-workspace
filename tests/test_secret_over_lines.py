@@ -42,6 +42,15 @@ class SecretOverLinesTests(unittest.TestCase):
         text = self.path.read_text(encoding='utf-8').replace('\n## Blockers\n', f'\n## Blockers\n{KEY}\n'); self.path.write_text(text, encoding='utf-8')
         core.remember(self.root, 'use a queue', 'T-1'); self.assertIn(KEY, self.path.read_text(encoding='utf-8'))
 
+    def test_a_section_sent_back_leaves_each_decision_there_once(self):
+        decisions = (f'Decision: the runner uses ghp_{"a1B2" * 9} for now', 'Decision: set password=q7Zk2Vw9Xr4T on staging', 'Decision: use a queue')
+        self.path.write_text(self.path.read_text(encoding='utf-8').replace('\n## Handoff\n', '\n## Handoff\n' + '\n'.join(decisions) + '\n'), encoding='utf-8')
+        count = lambda: core.section(self.path.read_text(encoding='utf-8'), 'Handoff').count('Decision:')
+        self.assertEqual(count(), 3)
+        sent = core.task_read(self.root, 'T-1', ['Handoff'], shown=True)['sections']['Handoff']; self.assertEqual(sent.count('[REDACTED]'), 2)
+        core.claim(self.root, 'T-1', 'fixture'); core.checkpoint(self.root, 'T-1', 'in_progress', 'Go on', notes={'Handoff': sent})
+        self.assertEqual(count(), 3)
+
     def test_many_keys_stay_fast(self):
         import time
         start = time.process_time(); core.without_marked((KEY + '\n') * 4000); core.without_marked('-----BEGIN PRIVATE KEY-----\n' * 20000); core.without_marked('token:\n' * 60000); core.without_marked(('x' * 500 + ' ') * 40000)

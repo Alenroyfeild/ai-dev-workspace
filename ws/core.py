@@ -227,29 +227,43 @@ URL_CREDENTIALS_RE = re.compile(r'(?<=[A-Za-z0-9+.-])(://)[^\s/@:]+:[^\s/@]+@') 
 # What the three patterns above miss. redact() only adds these spans, so nothing that was hidden can show. Each one has at most one group: the value;
 # the name in front of it stays. A value needs a letter and a digit, so words, type hints, paths, calls, versions and variables stay readable.
 _IN = r'[A-Za-z0-9/+_.~!@#$%^*?-]'
+_VALUE = r'(?:' + _IN + r'|&(?!\w{1,40}=))'  # one sign of a password; `&name=` begins the next part of an address
+_HIDDEN_FOLDER = r'(?:(?:\.{0,2}|~)/)?\.\w[\w.-]{0,80}/'  # `~/.ssh/`, `.config/`
+_DATE = r'\d{4}-\d\d-\d\d'
+def _mixed(chars):
+    """For the looser places, where ordinary words stand too: one run of letters and digits mixes them (letter, digits, letter or digit,
+    letters, digit), and the value does not begin like a date, an address or a path."""
+    return (r'(?!' + _DATE + r'|\w{1,20}://|(?:\.{0,2}|~|[A-Za-z]:)[\\/]{1,2}\.?\w|' + _HIDDEN_FOLDER + r')'
+            r'(?=' + chars + r'{0,200}?(?:[A-Za-z]\d{1,20}[A-Za-z]|\d[A-Za-z]{1,20}\d))')
 def _password(least):
     """What a password looks like behind its name: letters, digits and signs, at least one letter and one digit, no version, address, path or call."""
-    return (r'(?=' + _IN + r'{0,200}?\d)(?=' + _IN + r'{0,200}?[A-Za-z])(?!v?\d+(?:\.\d+)+(?!' + _IN + r'))(?!\w{1,20}://|(?:\.{0,2}|~)/\w[\w.-]{0,80}/|(?:[A-Za-z_]\w{0,60}\.){1,6}[A-Za-z_]\w{0,60}(?!' + _IN + r'))'
-            r'([A-Za-z0-9/+_.~!^*-](?:' + _IN + r'|&(?!\w{1,40}=)){' + str(least - 1) + r',300}={0,2})(?![A-Za-z0-9/+_~$%(\[{-])')
+    return (r'(?=' + _IN + r'{0,200}?\d)(?=' + _IN + r'{0,200}?[A-Za-z])(?!v?\d+(?:\.\d+)+(?!' + _IN + r'))(?!' + _DATE + r'|' + _HIDDEN_FOLDER + r'|\w{1,20}://|(?:\.{0,2}|~)/\w[\w.-]{0,80}/|(?:[A-Za-z_]\w{0,60}\.){1,6}[A-Za-z_]\w{0,60}(?!' + _IN + r'))'
+            r'([A-Za-z0-9/+_.~!^*-]' + _VALUE + r'{' + str(least - 1) + r',300}={0,2})(?![A-Za-z0-9/+_~$%(\[{-])')
 _CLOSE = r'(?:\\*["\'`]\]?|\*\*)?\s{0,8}(?::\s{0,8}[Ss]tr(?:ing)?\s{0,8}(?==))?(?::=|=>|[:=])'
 _OPEN = r'(?:\*\*)?\s{0,8}(?:[bfru]?\\*["\'`])?'
 NAMED_SECRET_RE = re.compile(  # signs in a password, more names (`aws_secret_access_key`, `passwd`), and names as Markdown and code write them
     r'(?:(?<!claim_)(?i:pass(?:word|wd|phrase)|token|secret)|(?<![A-Za-z])(?i:pwd))' + _CLOSE + _OPEN + _password(6) +
-    r'|\b(?i:pass(?:word|phrase))\s{1,3}(?i:is|was)\s{1,3}(?:(?i:now)\s{1,3})?(?:\\*["\'`])?(?!(?i:sha|aes|md5|argon|bcrypt|scrypt|pbkdf|base64|rsa|oauth|utf))' + _password(8) +
-    r'|(?:(?<!claim_)(?i:pass(?:word|wd|phrase)|token|secret)|(?<![A-Za-z])(?i:pwd))' + _CLOSE + r'\s{0,8}[bru]?["\'`](?=[^\s"\'`]{0,200}?\d)(?=[^\s"\'`]{0,200}?[A-Za-z])(?!\w{1,20}://|\$)([^\s"\'`<>{}\\]{6,200})["\'`]'
+    r'|\b(?i:pass(?:word|phrase))\s{1,3}(?i:is|was)\s{1,3}(?:(?i:now)\s{1,3})?(?:\\*["\'`])?(?!(?i:sha|aes|md5|argon|bcrypt|scrypt|pbkdf|base64|rsa|oauth|utf|1password))'
+    r'(?:' + _mixed(_VALUE) +  # or a capital, a small letter and a digit, or a sign other than - _ . / (`_password` asks for a letter and a digit)
+    r'|(?!' + _DATE + r'|\w{1,20}://|(?:\.{0,2}|~|[A-Za-z]:)/\.?\w|' + _HIDDEN_FOLDER + r')'
+    r'(?:(?=' + _VALUE + r'{0,200}?[A-Z])(?=' + _VALUE + r'{0,200}?[a-z])|(?=' + _VALUE + r'{0,200}?[+~!@#$%^*?&])))' + _password(8) +
+    r'|(?:(?<!claim_)(?i:pass(?:word|wd|phrase)|token|secret)|(?<![A-Za-z])(?i:pwd))' + _CLOSE + r'\s{0,8}[bru]?["\'`](?=[^\s"\'`]{0,200}?\d)(?=[^\s"\'`]{0,200}?[A-Za-z])(?!\w{1,20}://|\$|' + _DATE + r'|' + _HIDDEN_FOLDER + r')([^\s"\'`<>{}\\]{6,200})["\'`]'
     r'|(?<![A-Za-z0-9_])[A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD)\s{0,8}=\s{0,8}(?:"([^"\n]{4,2000})|\'([^\'\n]{4,2000}))(?=\n|$)'
-    r'|(?i:(?:api|access|secret|private|signing|encryption|account|auth|master)[ _-]?key(?:_base)?)' + _CLOSE + _OPEN + _password(12))
+    r'|(?i:(?:api|access|secret|private|signing|encryption|account|auth|master)[ _-]?key(?:_base)?)' + _CLOSE + _OPEN + _mixed(_VALUE) + _password(12))
 _DIGIT = r'(?=[^\s"\'<>`]{0,300}?\d)'
+_COOKIE = r'[^\s"\'<>`;]'  # one sign of a cookie value
 PLACED_SECRET_RE = re.compile(  # a login or a key that its place gives away: in an address, a header, a cookie, an option of a command, a tag
     r'(?<=[A-Za-z0-9+.-]):(?:\\?/){2}[^\s/:<>"\'`]{0,200}:([^\s/@<>"\'`]{1,300})@'  # also without a name (redis), with an @ in the name, and as JSON writes it
     r'|\b(?i:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|mssql|sqlserver)://[^\s/@:<>"\'`]{0,200}:(?!\d{1,5}(?:[/?]|$))([^\s@<>"\'`]{1,300})@'  # a / in the password
     r'|\bhttps?://(?=[\w.-]{0,300}?\d)([\w.-]{20,300})@'  # a token in place of the name
-    r'|(?i:\bauthorization)(?:\\*["\'])?\s{0,8}[:=]\s{0,8}(?:\\*["\'])?(?:[A-Za-z][\w-]{0,30}\s{1,8})?' + _DIGIT + r'([^\s"\'<>`,;()]{16,2000})(?![^\s"\'<>`,;)])'
+    r'|(?i:\bauthorization)(?:\\*["\'])?\s{0,8}[:=]\s{0,8}(?:\\*["\'])?(?:(?i:bearer|basic)\s{1,8}' + _DIGIT + r'|(?:[A-Za-z][\w-]{0,30}\s{1,8})?' + _mixed(r'[^\s"\'<>`,;()]') + r')([^\s"\'<>`,;()]{16,2000})(?![^\s"\'<>`,;)])'
     r'|(?i:\bbearer)(?:\\*["\'])?\s{1,8}(?:\\*["\'])?(?=[\w.~+/=-]{0,300}?\d)([\w.~+/=-]{20,8000})'
-    r'|(?i:\b(?:set-)?cookie)(?:\\*["\'])?\s{0,8}:\s{0,8}(?:\\*["\'])?([\w.-]{1,80}=[^\s"\'<>`;]{8,4000}(?:;\s{0,8}[\w.-]{1,80}=[^\s"\'<>`;]{1,4000}){0,60})'
+    r'|(?i:\b(?:set-)?cookie)(?:\\*["\'])?\s{0,8}:\s{0,8}(?:\\*["\'])?'  # one of its values has 8 signs or more and is mixed; then the whole cookie
+    r'(?=(?:[\w.-]{1,80}=' + _COOKIE + r'{1,4000};\s{0,8}){0,60}?[\w.-]{1,80}=(?=' + _COOKIE + r'{8})' + _mixed(_COOKIE) + r')'
+    r'([\w.-]{1,80}=' + _COOKIE + r'{1,4000}(?:;\s{0,8}[\w.-]{1,80}=' + _COOKIE + r'{1,4000}){0,60})'
     r'|\bcurl(?=\s)[^\n]{0,300}?\s(?:-u|--user)\s{0,4}["\']?[^\s:"\']{1,100}:' + _password(6) +
     r'|--(?:[a-z]{1,20}-){0,3}(?:password|passwd|passphrase|token|secret|api-key)\s{1,8}["\']?' + _password(6) +
-    r'|<(?i:password|passwd|secret|token|api_?key)>\s{0,8}([^\s<>]{6,300})\s{0,8}</')
+    r'|<(?i:password|passwd|secret|token|api_?key)>\s{0,8}(?=[^\s<>]{0,300}?[A-Za-z])(?=[^\s<>]{0,300}?\d)([^\s<>]{6,300})\s{0,8}</')
 _HEX = r'[0-9a-f]'
 MORE_TOKENS_RE = re.compile(
     r'(?:(?=[Ggwx])(?:'
@@ -3043,7 +3057,7 @@ def _handoff_note(saved, note):
     """The Handoff after a note: the note, below the decisions with their indented lines and reasons, above what was imported and what a
     person said in sessions. What the note brings itself stands there once; a decision that it only repeats keeps its other lines.
     A private part stays private, and the reader of the note never had it: a decision in it stays, whatever the note says."""
-    def key(line): line = ' '.join(strip_private(line).split()); return 'Decision: ' + _ITEM_RE.sub('', line, count=1).strip() if _ITEM_RE.match(line) else line
+    def key(line): line = ' '.join(redact(strip_private(line)).split()); return 'Decision: ' + _ITEM_RE.sub('', line, count=1).strip() if _ITEM_RE.match(line) else line
     def below(line): return _open_text(line).startswith((' ', '\t', 'Reason:'))
     parts = _private_parts(saved)
     def within(at): return any(start < at < end for start, end in parts)
@@ -3051,7 +3065,7 @@ def _handoff_note(saved, note):
     note, entries, kept = plain_text(note, keep_capture=True).strip(), [], []
     blocks = {block[0]: '<private>\n' * within(block.start()) + block[0] + '\n</private>' * within(block.end()) for block in _BLOCK_RE.finditer(saved)}  # with the ends of a private part around it
     for block, whole in blocks.items():  # sent back as it stands in the file, or as it was read; the private part leaves an empty line then
-        read = next((read for each in (block, for_readers(whole)) if (read := plain_text(each, keep_capture=True).strip()) and read in note), '')
+        read = next((read for each in (block, for_readers(whole), redact(for_readers(whole))) if (read := plain_text(each, keep_capture=True).strip()) and read in note), '')
         if read: note = re.sub(re.escape(read) + r'(?:\n[ \t]+(?=\n))*' * (whole != block), lambda _, whole=whole: whole, note)
     for line in filter(str.strip, _pieces(_BLOCK_RE.sub(gap, saved).replace('\r\n', '\n'))):
         if any(_ITEM_RE.match(l) or l.startswith('Replaced ') for l in (*_open_text(line).split('\n'), strip_private(line).strip())): entries.append([line])
