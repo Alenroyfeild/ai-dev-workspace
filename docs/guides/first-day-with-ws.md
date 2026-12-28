@@ -48,8 +48,6 @@ I ran `ws brief` from the project again. It showed the saved decision, next step
 
 I ran a second actual test with a new next action, then read the full notes with `ws task show main` (use the task ID your brief names).
 
-The tool saved my notes; only a real fresh assistant session can demonstrate that it reads them. If it does not, ask it to run `ws brief` and verify what was saved.
-
 ## 5. Remove setup when finished
 
 I ran `ws start --undo` in the disposable repository. The terminal said setup was removed and the notes stayed. Uninstall the CLI only after undoing the connected projects; keep a backup of the notes you want.

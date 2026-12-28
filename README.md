@@ -15,8 +15,8 @@ First: run the last check again, the code changed since: ws check -- python3 -m 
 [![PyPI version](https://img.shields.io/badge/pypi-v0.5.0-blue)](https://pypi.org/project/ai-dev-workspace/) [![CI](https://github.com/Alenroyfeild/ai-dev-workspace/actions/workflows/test.yml/badge.svg)](https://github.com/Alenroyfeild/ai-dev-workspace/actions) [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) <!-- Demo GIF -->
 
 ## Quick start
+**Look first.** On macOS/Linux: `uvx --from ai-dev-workspace ws demo` ([uv](https://docs.astral.sh/uv/getting-started/installation/)), or `pipx run --spec ai-dev-workspace ws demo`. No permanent install or assistant; it saves and removes an example, not your tests. Then try [one handoff in a practice repository](docs/TUTORIAL.md).<br>
 [![You are the AI: a one-minute game about a new coding session that can't see yesterday's chat](https://raw.githubusercontent.com/Alenroyfeild/ai-dev-workspace/main/assets/play-you-are-the-ai.png)](https://claude.ai/artifact/UZDuuUfSX1iKaZ4kn9UCXD)<br>**Be the AI for one minute.** You see the code, but not yesterday's chat, and your human is running out of coffee. [Play it in your browser](https://claude.ai/artifact/UZDuuUfSX1iKaZ4kn9UCXD), nothing to install.<br><br>
-**Look first.** On macOS/Linux: `uvx --from ai-dev-workspace ws demo` ([uv](https://docs.astral.sh/uv/getting-started/installation/)), or `pipx run --spec ai-dev-workspace ws demo`. No permanent install or assistant; it saves and removes an example, not your tests.
 
 **1. Set up your repository.** You need Git and Python 3.9+. Install `ws` in one of three ways: with uv, run `uv tool install ai-dev-workspace`; without either tool, use [Python alone](docs/TUTORIAL.md#1-install-and-make-a-demo-repo); with [pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html) (needs Python 3.11+), run:
 ```bash
@@ -98,7 +98,7 @@ Set up ws (the PyPI package ai-dev-workspace) in this repository. It saves my de
 
 ## How it works
 
-ws saves the task’s notes in local Markdown files. A new session can read a short summary of them. Keep your existing project rules. Check that a fresh session can read what you saved. [Architecture and storage](docs/OVERVIEW.md#how-it-works).
+ws saves the task’s notes in local Markdown files. A new session can read a short summary of them. Keep your existing project rules. [Architecture and storage](docs/OVERVIEW.md#how-it-works).
 
 ## Compared with
 

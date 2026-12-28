@@ -149,5 +149,5 @@ Owner: <who reviews the result>
 - [Google Cloud Tech on X](https://x.com/GoogleCloudTech/status/2129999268446400616): four layers of an agent loop, including an independent reviewer agent and scoring the harness with benchmarks and trace checks.
 - [How Anthropic's engineers turn ideas into AI agents](https://claude.com/resources/articles/how-anthropics-engineers-turn-ideas-into-ai-agents), December 7, 2026: agent specs, splitting work into subagents, evals and hill-climbing.
 - [Unhobbling agent harnesses](https://claude.dev/blog/unhobbling-agent-harnesses/), December 8, 2026: remove scaffolding newer models no longer need, such as verification rituals, mandatory delegation, emphasis words and hidden resource limits.
-- [Harnessing Claude's intelligence](https://claude.com/blog/harnessing-claudes-intelligence), April 2, 2026: harness design rules.
+- [Harnessing Claude's intelligence](https://claude.com/resources/articles/harnessing-claudes-intelligence), April 2, 2026: harness design rules.
 - [Claude Code subagents](https://code.claude.com/docs/en/sub-agents): agent file format and fields.
