@@ -2530,6 +2530,7 @@ def _place_of(root, task_id, meta):
     if re.fullmatch(r'[0-9a-f]{40,64}', head): place.update(git_head=head, repo=meta.get('repo', ''))
     common = _task_git(root, task_id, 'rev-parse', '--git-common-dir', meta=meta).strip()
     if common and meta.get('repo'): place['common'] = str((task_checkout(root, task_id, meta) / common).resolve())
+    if not meta.get('repo') and (here := unlisted_repository(root)) and not here.startswith('\0'): place['claimed_in'] = here  # there alone it is picked
     return place
 
 
@@ -4085,7 +4086,7 @@ def require_task_checkout(root, task_id, declared):
 class _Elsewhere:
     """Which tasks belong to a repository other than the one this folder is in. Built once for one pass over the
     tasks and then dropped, so it follows a changed workspace.json or folder. In a Git repository the workspace does
-    not list, every task saved for a repository is elsewhere. Every answer is False outside Git and every listed
+    not list, every task is elsewhere that was not claimed there. Every answer is False outside Git and every listed
     repository. In the only listed one it is True only for a task that another project saved at this same place."""
 
     def __init__(self, root):
@@ -4093,7 +4094,7 @@ class _Elsewhere:
         self.top, self.replaced, self.name = None, {}, None
         try: self.top = checkout_top(Path.cwd())
         except (OSError, RuntimeError): pass  # the folder one stood in is gone
-        foreign = unlisted_repository(root)
+        self.foreign = foreign = unlisted_repository(root)
         if foreign:
             self.here = foreign
             return
@@ -4131,7 +4132,8 @@ class _Elsewhere:
             if meta is None: meta = task_read(self.root, task_id, ['Objective'])['meta']
             repo = meta.get('repo')
             if self.here.startswith('\0'): return True  # this checkout is not proven: no task may be picked
-            if not repo: return False  # a task saved for no repository is nobody else's
+            if not repo:  # saved for no repository: for every listed one. In a project that these notes do not know only what was claimed there
+                return bool(self.foreign) and json.loads(read_text(_local_claim_path(self.root, task_id), [self.root])).get('claimed_in') != self.here
             if repo in self.seen and (not self.seen[repo] or branch and self.branch() not in ('', branch)): return self.seen[repo]
             declared = repo_path(self.root, repo).resolve()
             if repo not in self.seen and declared.is_dir():
@@ -4144,8 +4146,8 @@ class _Elsewhere:
             if self.moved and not os.path.isdir(theirs): return not _was_here(self.moved, theirs, declared)  # gone: ours only if it was this one's old place
             if theirs: return not _same_folder(theirs, self.here)
             return not any(_repository_of(r) == self.here for r in self.repos if r in declared.parents)
-        except (WsError, OSError, ValueError, TypeError, RuntimeError, subprocess.SubprocessError):
-            return False
+        except (WsError, OSError, ValueError, TypeError, AttributeError, RuntimeError, subprocess.SubprocessError):
+            return bool(self.foreign)
 
 
 def _other_repository(root, task_id):

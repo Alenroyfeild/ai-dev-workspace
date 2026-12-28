@@ -251,6 +251,27 @@ class ForeignTaskNoteTests(Base):
         self.assertEqual(code, 0, err)
         self.assertNotIn(b'Zeta', self.record())
 
+    def test_a_task_without_a_project_stays_out_of_a_project_that_the_notes_do_not_list(self):
+        """With two listed projects `ws task new` cannot know the project and saves none. Before, such a task was shown in a third one too, and saves there went into it."""
+        self.listed(self.a, self.b); core.checkpoint(self.root, 'FT-1', 'done')
+        for args in (('task', 'new', 'FT-8', 'Alpha words'), ('claim', 'FT-8'), ('remember', '--task', 'FT-8', 'Alpha decision')): self.assertEqual(self.ws(self.a, *args)[0], 0)
+        self.assertNotIn('repo: /', core.task_read(self.root, 'FT-8')['text'])
+        for folder, shown in ((self.a, True), (self.b, True), (self.z, False)):  # the two listed ones share the notes
+            _, out, err = self.ws(folder, 'brief'); self.assertEqual('Alpha decision' in out + err, shown, folder)
+        before = core.task_read(self.root, 'FT-8')['text']
+        for args in (('remember', 'Zeta decision'), ('checkpoint', '--status', 'in_progress', '--next', 'Zeta step.'), ('resume',), ('check', '--', sys.executable, '-c', '')):
+            code, out, err = self.ws(self.z, *args); self.assertNotIn('Alpha', out + err, args); self.assertIn('is not in the workspace', out + err, args)
+        self.assertEqual(core.task_read(self.root, 'FT-8')['text'], before)
+        self.assertIn('Alpha decision', self.ws(self.z, 'resume', 'FT-8')[1])  # whoever names it gets it
+
+    def test_a_task_made_and_claimed_in_such_a_project_is_picked_there_alone(self):
+        self.listed(self.a, self.b); core.checkpoint(self.root, 'FT-1', 'done')
+        for args in (('task', 'new', 'FT-9', 'Zeta work'), ('claim', 'FT-9'), ('remember', 'Zeta decision')): self.assertEqual(self.ws(self.z, *args)[0], 0, args)
+        self.assertIn('Zeta decision', self.ws(self.z, 'brief')[1])
+        y = self.repo('y'); self.assertNotIn('Zeta decision', ''.join(map(str, self.ws(y, 'brief'))))
+        core._local_claim_path(self.root, 'FT-9').write_text('[]', encoding='utf-8')  # broken: not proven to be from here
+        self.assertNotIn('Zeta decision', ''.join(map(str, self.ws(self.z, 'brief'))))
+
     def test_long_record_keeps_its_lines_inside_the_limits(self):
         self.listed(self.a, self.a.with_name('gone'))  # z looks like the moved one
         (self.z / '.ws-start.json').write_text(json.dumps({'workspace': str(self.root)}))

@@ -15,6 +15,7 @@ Configuration checks are not proof that a running assistant has received or read
 ## What looks different if you used 0.5.0
 
 - Terminal `ws start` can say `Refreshed setup` when it updates existing files.
+- Terminal `ws search` shows five hits with one line each; `ws search "<words>" --full` shows all of them, as before. In a script the output is still complete.
 - Terminal `ws remember` and `ws checkpoint` show the task, what was saved and how to see its notes.
 - A possible correction can bring a hint to use `--replaces`; it does not replace a decision on its own.
 - `ws brief` labels some older checks `(possibly outdated)` or `Earlier check passed`; only a new run shows whether the test passes now.
