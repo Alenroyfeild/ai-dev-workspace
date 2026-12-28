@@ -20,6 +20,11 @@ class CapturedMarkStaysTests(Base):
         self.chat.write_text(''.join(json.dumps(line) + '\n' for line in lines), encoding='utf-8')
         core.capture_decisions(self.root, str(self.chat), task_id='T-1')
 
+    def answer_step(self, step):
+        rows = [{'type': 'user', 'message': {'content': one}} for one in self.said]
+        rows.append({'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'name': 'Edit', 'input': {'file_path': 'a.py'}}, {'type': 'text', 'text': f'Next action: {step}'}]}})
+        self.chat.write_text(''.join(json.dumps(row) + '\n' for row in rows), encoding='utf-8'); core.capture_decisions(self.root, str(self.chat), task_id='T-1')
+
     def change(self, old, new):
         text = self.path.read_text(encoding='utf-8'); self.assertEqual(text.count(old), 1, text); self.path.write_text(text.replace(old, new), encoding='utf-8')
 
@@ -119,11 +124,7 @@ class CapturedMarkStaysTests(Base):
         self.path.write_text(text, encoding='utf-8'); self.answer(); self.assertEqual(self.lines(), before[:-3] + [line + ' #private' for line in before[-3:]])
 
     def test_a_marked_last_word_of_the_assistant_stays_hidden_when_it_is_said_again(self):
-        def answer(step):
-            rows = [{'type': 'user', 'message': {'content': one}} for one in self.said]; self.steps.append(step)
-            rows += [{'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'name': 'Edit', 'input': {'file_path': 'a.py'}}, {'type': 'text', 'text': f'Next action: {one}'}]}} for one in self.steps]
-            self.chat.write_text(''.join(json.dumps(row) + '\n' for row in rows), encoding='utf-8'); core.capture_decisions(self.root, str(self.chat), task_id='T-1')
-        self.steps = []; self.change('- We must pay Hiddenword monthly.\n', ''); self.said = [self.SAID[1]]; answer('call Hiddenword about the price')
+        answer = self.answer_step; self.change('- We must pay Hiddenword monthly.\n', ''); self.said = [self.SAID[1]]; answer('call Hiddenword about the price')
         line = next(line for line in self.path.read_text(encoding='utf-8').splitlines() if 'Hiddenword' in line); self.change(line, line + ' #private')
         for step in ('write the export', 'call Hiddenword about the price', 'write the export', 'write the import'):
             with self.subTest(step): answer(step); self.check(); before = self.path.read_bytes(); core.capture_decisions(self.root, str(self.chat), task_id='T-1'); self.assertEqual(self.path.read_bytes(), before)
@@ -132,3 +133,26 @@ class CapturedMarkStaysTests(Base):
     def test_two_private_parts_that_end_in_the_block_both_end_there(self):
         marker = '<!-- ws:captured:'; line = self.line('Hiddenword'); self.change(marker, '<private>\n<private>\nby hand\n' + marker); self.change(line, line + '\n</private></private>')
         for said in (self.SAID[2], 'We must use cents.'): self.answer(said); shown = self.check(); self.assertNotIn('by hand', shown); self.assertIn(said, core.task_read(self.root, 'T-1', shown=True)['text'])
+
+    def test_the_assistant_repeats_a_marked_sentence_as_its_last_word(self):
+        """Whole, inside other words or longer than the limit of a next step; also when only your own line has the mark."""
+        long = 'We must pay ' + 'very ' * 45 + 'Hiddenword to the landlord.'
+        for name, said, steps in (('whole', self.SAID[0], (self.SAID[0],)), ('among other words', self.SAID[0], (f'write to them, {self.SAID[0].lower()}', f'{self.SAID[0]} Then the export.')), ('long', long, (long,))):
+            for step in steps:
+                with self.subTest(name, step=step[:30]):
+                    self.path.write_text(self.empty, encoding='utf-8'); self.said = [said, self.SAID[1]]; self.answer_step(step); text = self.path.read_text(encoding='utf-8')
+                    line = next(line for line in text.splitlines() if line.startswith('- We must pay')); self.path.write_text(text.replace(line + '\n', line + ' #private\n', 1), encoding='utf-8')
+                    for again in (step, step, 'write the import', step, step):
+                        self.answer_step(again); shown = core.brief(self.root) + core.task_read(self.root, 'T-1', shown=True)['text']; self.assertNotIn('Hiddenword', shown); self.assertIn('invoices', shown)
+                        before = self.path.read_bytes(); core.capture_decisions(self.root, str(self.chat), task_id='T-1'); self.assertEqual(self.path.read_bytes(), before)
+
+    def test_a_short_marked_sentence_in_every_last_word_adds_no_lines(self):
+        for said in ('Never push Hiddenword!', 'Never Hiddenword.'):
+            with self.subTest(said):
+                self.path.write_text(self.empty, encoding='utf-8'); self.said = [said, self.SAID[1]]; self.answer_step('write the export'); self.change(f'- {said}\n', f'- {said} #private\n')
+                for n in range(6): self.answer_step(f'fix part {n}; we {said[0].lower()}{said[1:-1]} before the review'); self.check(2)
+                self.answer_step('write the import'); self.check(); self.assertEqual(self.lines(), [f'- {said} #private', f'- {self.SAID[1]}'])
+
+    def test_a_marked_sentence_without_spaces_hides_a_last_word_that_goes_on(self):
+        said = 'Decision: 每月支付Hiddenword给房东。'; self.path.write_text(self.empty, encoding='utf-8'); self.said = [said, self.SAID[1]]; self.answer_step('write the export'); self.change(f'- {said}\n', f'- {said} #private\n')
+        self.answer_step('每月支付Hiddenword给房东，然后继续'); self.check(2); self.answer_step('write the import'); self.check()
