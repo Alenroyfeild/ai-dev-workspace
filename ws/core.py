@@ -6283,23 +6283,46 @@ def capture_notice(root, reason, session):
 
 def capture_decisions(root, transcript_path, client='claude', task_id=None, session_id=None, *, _source=None, _reasons=None, last_assistant_message=None):
     """Capture bounded, unverified transcript memory to a locally owned task."""
-    with lock(root):
-        options = {'_source': _source} if _source is not None else {}
-        warning = []
-        reason = _capture_decisions(root, transcript_path, client, task_id, session_id, _warnings=warning,
-                                    last_assistant_message=last_assistant_message, **options)
-        if _reasons is not None: _reasons.append(reason)
-        outcome = reason if reason in ('captured', 'unchanged') else 'skipped'
-        health = {'date': now(), 'client': client if client in ('claude', 'codex', 'cursor', 'gemini', 'vscode') else 'unsupported',
-                  'outcome': outcome, 'reason': reason, 'spaces_removed_warning': bool(warning and warning[0])}
-        try:
-            atomic_write(inside(root / '.ws/capture-health.json', [root]), json.dumps(health) + '\n')
-        except (WsError, OSError):
-            pass  # Diagnostics cannot undo capture.
+    options = {'_source': _source} if _source is not None else {}
+    options['last_assistant_message'] = last_assistant_message
+    for last in (False, True):  # a long chat is read and cleaned before the lock: another session can save meanwhile
+        state = _chat_state(transcript_path)
+        ahead = _read_chat(root, transcript_path, client, task_id, session_id, ahead=True, **options)
+        with lock(root):
+            if ahead is not None and _is_closed(root, task_id): ahead = None
+            if ahead is not None and state != _chat_state(transcript_path):  # it went on: once more, and the second time under the lock
+                if not last: continue
+                ahead = None
+            warning = []
+            reason = _capture_decisions(root, transcript_path, client, task_id, session_id, _warnings=warning, _ahead=ahead, **options)
+            if _reasons is not None: _reasons.append(reason)
+            outcome = reason if reason in ('captured', 'unchanged') else 'skipped'
+            health = {'date': now(), 'client': client if client in ('claude', 'codex', 'cursor', 'gemini', 'vscode') else 'unsupported',
+                      'outcome': outcome, 'reason': reason, 'spaces_removed_warning': bool(warning and warning[0])}
+            try:
+                atomic_write(inside(root / '.ws/capture-health.json', [root]), json.dumps(health) + '\n')
+            except (WsError, OSError):
+                pass  # Diagnostics cannot undo capture.
+            break
     return reason == 'captured'
 
 
-def _capture_decisions(root, transcript_path, client, task_id=None, session_id=None, *, _source=None, _warnings=None, last_assistant_message=None):
+def _chat_state(path):
+    """What tells whether a chat went on since it was read."""
+    try: info = os.stat(path)
+    except (OSError, ValueError, TypeError): return None
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns
+
+
+def _is_closed(root, task_id):
+    try: return bool(task_id) and task_read(root, task_id, ['Objective'])['meta'].get('status') == 'done'
+    except (WsError, OSError, ValueError): return True  # read it under the lock, which says why
+
+
+def _read_chat(root, transcript_path, client, task_id=None, session_id=None, *, _source=None, last_assistant_message=None, ahead=False):
+    """What a chat holds for its task: why nothing, or (source, decisions, when each was said, the last words,
+    whether earlier text is missing, the follow-up of a finished task). It writes nothing, except for a finished task, whose follow-up needs the
+    workspace lock: with `ahead`, before the lock, the answer is None then."""
     if not isinstance(transcript_path, str) or not transcript_path:
         return 'missing_transcript_path'
     try:
@@ -6326,6 +6349,7 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
             source = claude_session(session_id, path)
         meta = task_read(root, task_id, ['Objective'])['meta'] if task_id else None
         closed = bool(meta and meta.get('status') == 'done')
+        if closed and ahead: return None
         if closed and source is None: return 'no_local_claim'
         large = path.stat().st_size > transcripts.LIMIT
         # ponytail: above the limit only the newest 20 MB; add incremental reads if that misses decisions.
@@ -6401,6 +6425,14 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
     worked |= clipped and not followup  # a log this size is not an idle session
     if (followup and not decisions) or (not worked and not (followup and decisions)) or not (decisions or summary or spoke):
         return 'no_work_or_memory'
+    return source, decisions, spoken, summary, clipped, followup
+
+
+def _capture_decisions(root, transcript_path, client, task_id=None, session_id=None, *, _source=None, _warnings=None, last_assistant_message=None, _ahead=None):
+    read = _ahead if _ahead is not None else _read_chat(root, transcript_path, client, task_id, session_id, _source=_source, last_assistant_message=last_assistant_message)
+    if isinstance(read, str): return read
+    from . import closed_followup, transcripts
+    source, decisions, spoken, summary, clipped, followup = read
     def compose(earlier=()):
         # Newest corrections get the budget first, but stored clauses remain chronological and explicit about overrides.
         body = CAPTURE_CONSTRAINT_LABEL + '\n' + _capture_constraint_order(_merge_constraints(earlier, decisions, quoted=bool(followup)), 95, multiline=True)
