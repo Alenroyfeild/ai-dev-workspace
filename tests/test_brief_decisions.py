@@ -13,7 +13,7 @@ class BriefDecisionTests(Base):
         core.checkpoint(self.root, 'T-1', 'in_progress', 'Inspect the implementation.',
                         notes={'Handoff': 'Planning background. ' * 80 + '\nDecision: minimal dependencies.'})
         brief = core.brief(self.root)
-        self.assertIn('Explicit Handoff (saved task record): Decision: minimal dependencies.', brief)
+        self.assertIn('Handoff (explicitly saved): Decision: minimal dependencies.', brief)
         self.assertLess(brief.index('Decision: minimal dependencies'), brief.index('Next action:'))
 
     def test_astra_full_checkpoint_keeps_all_captured_decisions(self):
@@ -62,7 +62,7 @@ class BriefDecisionTests(Base):
         for text in [brief] + [(self.root / name).read_text() for name in core.NATIVE_FILES]:
             for fact in ('lane-new', 'new-receipt', 'Never retry preparation', 'do not add a dependency'):
                 self.assertIn(fact, text)
-        self.assertLess(brief.index('lane-new'), brief.index('Explicit Handoff'))
+        self.assertLess(brief.index('lane-new'), brief.index('Handoff (explicitly saved)'))
         self.assertIn('[truncated: see task record]', brief)
         self.assertLess(len(resume.brief_with_commands(self.root, brief).split()), core.BRIEF_TOTAL_WORDS)
         self.assertEqual(core.task_path(self.root, 'R-1').read_bytes(), before)
@@ -76,7 +76,7 @@ class BriefDecisionTests(Base):
             self.assertEqual(cli.main(fixture['argv']), fixture['exit'])
         for text in [core.brief(self.root)] + [(self.root / name).read_text() for name in core.NATIVE_FILES]:
             self.assertIn('Return False for empty email; do not add a dependency.', text)
-            self.assertIn('Explicit Handoff (saved task record)', text)
+            self.assertIn('Handoff (explicitly saved)', text)
         self.assertLess(len(core.brief(self.root).split()), 200)
 
     def test_explicit_notes_and_automatic_capture_have_separate_sources(self):
@@ -88,9 +88,9 @@ class BriefDecisionTests(Base):
             {'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'name': 'Read'}, {'type': 'text', 'text': 'Next step: inspect input.'}]}}])))
         core.capture_decisions(self.root, str(transcript))
         brief = core.brief(self.root)
-        self.assertIn('Explicit Handoff (saved task record): Keep the explicit', brief)
+        self.assertIn('Handoff (explicitly saved): Keep the explicit', brief)
         self.assertIn('Captured last session (unverified):', brief)
-        self.assertNotIn('violet', next(line for line in brief.splitlines() if line.startswith('Explicit Handoff')))
+        self.assertNotIn('violet', next(line for line in brief.splitlines() if line.startswith('Handoff (explicitly saved)')))
         before = core.task_path(self.root, 'T-1').read_bytes()
         core.brief(self.root); self.assertEqual(core.task_path(self.root, 'T-1').read_bytes(), before)
 

@@ -103,7 +103,7 @@ class PluginListingTests(unittest.TestCase):
         call = next(n for n in ast.walk(tree) if isinstance(n, ast.Call)
                     and isinstance(n.func, ast.Name) and n.func.id == 'setup')
         meta = {kw.arg: kw.value for kw in call.keywords}
-        self.assertEqual(ast.literal_eval(meta['description']), 'Local Markdown handoffs for Claude Code and Codex: resume the right Git task with decisions, the next step, and what not to retry.')
+        self.assertEqual(ast.literal_eval(meta['description']), 'Local Markdown handoffs for Claude Code and Codex: saved decisions, the next step, and what not to retry, for each Git branch.')
         keywords = set(ast.literal_eval(meta['keywords']).split())
         self.assertTrue({'session-memory', 'decisions', 'dead-ends', 'markdown', 'guards',
                          'session-handoff', 'context-loss'} <= keywords)

@@ -30,7 +30,7 @@ class VerbatimHandoffTests(Base):
                 brief = self.start_context(client)
                 self.assertIn('Status: in_progress', brief)
                 self.assertIn('Next action:\n' + action, brief)
-                self.assertIn('Explicit Handoff (saved task record):\n' + handoff, brief)
+                self.assertIn('Handoff (explicitly saved):\n' + handoff, brief)
                 self.assertIn('Do not redo:\n' + dead_ends, brief)
         self.assertEqual(path.read_bytes(), before)
 
@@ -64,7 +64,7 @@ class VerbatimHandoffTests(Base):
                 self.assertIn('legacy0', brief)  # the opening label
                 if decision:
                     # BRIEF-INDEX: newest whole sentences after the label, no fragment of the dropped paragraph.
-                    line = next(l for l in brief.splitlines() if l.startswith('Explicit Handoff'))
+                    line = next(l for l in brief.splitlines() if l.startswith('Handoff (explicitly saved)'))
                     self.assertTrue(line.endswith(decision.strip()), line)
                     self.assertNotIn('legacy299', line)
                 else:

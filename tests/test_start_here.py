@@ -62,7 +62,7 @@ class StartHereTests(unittest.TestCase):
         res = subprocess.run([sys.executable, '-m', 'ws.cli', 'task', 'show', 'T1', '--start-here', '--section', 'Evidence'],
                              cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
         self.assertNotEqual(res.returncode, 0)
-        self.assertIn('drop --section', res.stdout + res.stderr)
+        self.assertIn('use it or --section, not both', res.stdout + res.stderr)
 
     def test_cli_flag_is_read_only(self):
         before = {p: p.read_bytes() for p in self.root.rglob('*') if p.is_file()}

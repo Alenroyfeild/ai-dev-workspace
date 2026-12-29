@@ -18,7 +18,7 @@ class KeepsFailureNote(Base):
         result = run_ws('--workspace-root', self.root, 'check', '--task', 'T-1', '--next', 'Next step', *extra,
                         '--', sys.executable, '-c', f'raise SystemExit({code})')
         self.assertEqual(result.returncode, code, result.stderr)
-        self.assertIn('checkpoint saved', result.stderr)
+        self.assertRegex(result.stderr, 'checkpoint saved with status|status saved as review')
         return core._list_items(core.task_read(self.root, 'T-1', ['Failures'])['sections']['Failures'])
 
     def test_failed_check_keeps_the_note_and_adds_its_entry(self):

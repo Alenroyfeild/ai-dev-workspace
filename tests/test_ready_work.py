@@ -45,9 +45,9 @@ class DependTests(ReadyWorkBase):
 
     def test_rejects_missing_self_and_cycles(self):
         self.new('A-1', 'A-2', 'A-3')
-        with self.assertRaisesRegex(core.WsError, 'No task NOPE'):
+        with self.assertRaisesRegex(core.WsError, 'Task NOPE was not found'):
             core.task_depend(self.root, 'A-1', 'NOPE')
-        with self.assertRaisesRegex(core.WsError, 'No task NOPE'):
+        with self.assertRaisesRegex(core.WsError, 'Task NOPE was not found'):
             core.task_depend(self.root, 'NOPE', 'A-1')
         with self.assertRaisesRegex(core.WsError, 'itself'):
             core.task_depend(self.root, 'A-1', 'A-1')

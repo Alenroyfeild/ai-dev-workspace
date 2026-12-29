@@ -18,7 +18,8 @@ exists. ws changes nothing in that repository.
 Claude gets .claude/rules/ai-dev-workspace.md, settings.local.json and a project
 .mcp.json; Codex gets project hooks. Git's local info/exclude keeps all repo
 additions private. If you delete or replace `.git` later, that file goes with it: run
-`ws start` again before your next `git add`.
+`ws start` again before your next `git add`. If another project begins in the same folder,
+run `ws start --undo`, then `ws start`: it shows the command for notes of its own.
 Setup stops if a target file is tracked or is a symlink, with two
 exceptions. A tracked .mcp.json, .cursor/mcp.json, .vscode/mcp.json or
 .agents/mcp_config.json stays as it is and is left out, with a message: that assistant
@@ -83,6 +84,8 @@ Sources: [Claude local memory](https://code.claude.com/docs/en/memory),
 ## Another project in the same folder
 
 After you rename or move a project, run `ws start` in its new place to connect its notes again.
+Did it get a new `.git` too? Then run `ws start --workspace <folder of the old notes>` in a
+terminal. `ws` shows what these notes are and asks whether it is the same project.
 
 Notes stay when you delete or rename a project. If you then set up another project in the
 same folder, `ws start` finds them. When they name commits and none of those is in your

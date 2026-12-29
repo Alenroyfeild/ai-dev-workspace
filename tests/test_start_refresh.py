@@ -13,6 +13,19 @@ class RefreshTests(unittest.TestCase):
     start = test_start.StartTests.start
     age_setup = test_start.StartTests.age_setup
 
+    def test_refresh_reports_changed_file_and_next_run_is_already_set_up(self):
+        self.assertEqual(self.start('--yes')[0], 0)
+        name = '.claude/rules/ai-dev-workspace.md'
+        self.age_setup(name, b'old fixture instruction\n')
+        code, out, err = self.start('--yes')
+        self.assertEqual(code, 0, out + err)
+        self.assertTrue(out.startswith('Refreshed setup:'), out)
+        self.assertIn(name, out + err)
+        self.assertNotIn("Setup files changed:", out)
+        code, out, err = self.start('--yes')
+        self.assertEqual(code, 0, out + err)
+        self.assertTrue(out.startswith('Already set up:'), out)
+
     def test_already_set_up_names_the_assistant_left_on_old_wiring(self):
         self.assertEqual(self.start('--yes', '--assistants', 'claude,codex')[0], 0)
         record = self.repo / '.ws-start.json'

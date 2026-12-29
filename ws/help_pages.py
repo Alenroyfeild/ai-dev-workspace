@@ -8,16 +8,24 @@ def compact(parser, daily):
         choices = next(a.choices for a in parser._actions if isinstance(a, argparse._SubParsersAction))
         actions = next(a._choices_actions for a in parser._actions if isinstance(a, argparse._SubParsersAction))
         descriptions = {a.dest: a.help for a in actions}
-        rows = ''.join(f'    {name:<12}{descriptions[name]}\n' for name in daily if name in choices)
+        short = {'start': 'connect project to saved task notes', 'remember': 'save a decision',
+                 'checkpoint': 'save status and next step', 'brief': 'read the short saved summary',
+                 'check': 'run a test and save its result', 'demo': 'try offline in a temporary folder',
+                 'resume': 'read fuller notes to continue', 'status': 'summary of saved tasks',
+                 'task': 'find or read task records', 'claim': 'select a task', 'release': 'give task back (does not delete it)',
+                 'search': 'search saved text', 'lesson': 'save or find a reusable lesson',
+                 'doctor': 'check setup'}
+        rows = ''.join(f'    {name:<12}{short.get(name, descriptions[name])}\n' for name in daily if name in choices)
         rows += ('    needs-you   what is waiting on you\n'
                  '    task criteria  "done when" points\n')
-        return ('Examples:\n'
-                '  ws start --dry-run\n'
-                '  ws resume\n'
-                '  ws task find T-1\n'
-                '  ws claim T-1\n'
-                '  ws checkpoint T-1 --status done\n\n'
-                'usage: ws [options] {' + ','.join(daily) + '}\n\nDaily:\n' + rows + '\n'
+        return ('Examples: first week in a Git project\n'
+                '  ws start\n'
+                '  ws remember "Use integer cents"\n'
+                '  ws checkpoint --status in_progress --next "Write totals test"\n'
+                '  ws brief\n'
+                '  ws check -- <your test command>\n'
+                'Preview setup first: ws start --dry-run. Only one assistant: --assistants codex.\n\n'
+                'usage: ws [options] COMMAND ...\n\nDaily:\n' + rows + '\n'
                 'Options: --workspace-root DIR selects memory; --version prints version; -h shows help.\n'
                 'Updating? `ws update`, then in each repo `ws upgrade --dry-run`, `ws upgrade --yes` and `ws start`.\n'
                 'More: `ws help all` lists every command; `ws COMMAND --help` shows options.\n')
@@ -41,7 +49,7 @@ def compact(parser, daily):
                 '  ws checkpoint T-1 --status in_progress --next "Test input"\n'
                 '  ws checkpoint T-1 --status review --next "Review PR" --note "Evidence=Tests pass"\n\n'
                 'ID defaults to your only local claim.\n'
-                '--status STATUS  required; aliases (complete, wip) save canonical status\n'
+                '--status STATUS  required; complete means done, wip means in_progress\n'
                 '--next TEXT      required unless status resolves to done\n'
                 '--note NAME=TEXT repeat to save notes\n'
                 'Statuses: ' + ', '.join(core.STATUSES) + '\n'

@@ -1,5 +1,6 @@
 """ws start --undo never deletes a file that Git tracks."""
 import json
+import shlex
 import subprocess
 import unittest
 
@@ -153,9 +154,10 @@ class UndoTrackedTests(Case):
         repo = self.start(clients='claude')
         git(repo, 'add', '-f', '.ws-start.json')
         run = self.ws(repo, 'start', '--undo', code=2)
-        self.assertRegex(run.stderr, r"-C.* '?rm'? '?--cached'? '?-f'? '?--'? '?\.ws-start\.json")  # PowerShell gets each word in quotes
+        command = [word for word in shlex.split(next(part for part in run.stderr.split('`') if '--cached' in part)) if word != '&']  # PowerShell: & and each word in quotes
         self.assertTrue((repo / RULE).is_file() and (repo / '.ws-start.json').is_file())
-        git(repo, 'rm', '-q', '--cached', '.ws-start.json')
+        subprocess.run(command, check=True, capture_output=True)  # as printed; the tests run in another folder
+        self.assertEqual(git(repo, 'ls-files', '.ws-start.json'), '')
         self.undo(repo)
 
 

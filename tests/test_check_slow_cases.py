@@ -16,6 +16,7 @@ def seconds(first, line, size):
         start = time.perf_counter()
         redactor.feed(first)
         for _ in range(count): redactor.feed(line)
+        redactor.feed('</private>\n')  # hides what waited: only the waiting is measured here
         redactor.finish()
         took = time.perf_counter() - start
         best = took if best is None else min(best, took)
@@ -34,6 +35,8 @@ class OpenBlockTests(unittest.TestCase):
         for lines in (['<private>\n', 'hidden\n', '< /\n', 'private x\n', '> shown\n'],
                       ['<private>\n', 'hidden\n', '</private> shown\n'],
                       ['<private>\n', '<private>\n', '</private>\n', 'hidden\n', '</private> shown\n'],
+                      ['<private>\n', 'hidden\n', '</private-ip>\n', 'hidden\n', '</private> shown\n'],  # the end of another name
+                      ['<private\n', 'why="x">hidden\n', '</private> shown\n'],
                       ['-----BEGIN PRIVATE KEY-----\n', 'hidden\n', '-----END PRIVATE KEY-----\n'],
                       ['-----BEGIN PGP PRIVATE KEY BLOCK-----\n', 'hidden\n', '-----END PGP PRIVATE KEY BLOCK-----\n'],
                       ['-----BEGIN PRIVATE KEY-----\n', '<private>\n', '</private>\n', '-----END PRIVATE KEY-----\n'],

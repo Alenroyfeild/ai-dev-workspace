@@ -90,7 +90,7 @@ class WorkflowTests(unittest.TestCase):
         core.task_new(self.root, 'T-1', 'Remember proof')
         failed, text = self.call('remember', text='use Postgres')  # nothing claimed
         self.assertTrue(failed)
-        self.assertIn('WsError: No single claimed task', text)
+        self.assertIn('WsError: No task selected for this save', text)
         core.claim(self.root, 'T-1', 'synthetic')
         failed, text = self.call('remember', text='never ship Friday #private')
         self.assertTrue(failed)

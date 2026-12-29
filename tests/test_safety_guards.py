@@ -36,9 +36,9 @@ class SafetyGuardTests(unittest.TestCase):
     def test_unknown_task_errors_for_trace_and_run_report(self):
         root = self.base / 'ws'
         core.init(root, 'x')
-        with self.assertRaisesRegex(core.WsError, 'No task NOPE-1'):
+        with self.assertRaisesRegex(core.WsError, 'Task NOPE-1 was not found'):
             core.trace(root, 'NOPE-1')
-        with self.assertRaisesRegex(core.WsError, 'No task NOPE-1'):
+        with self.assertRaisesRegex(core.WsError, 'Task NOPE-1 was not found'):
             core.run_report(root, 'NOPE-1')
         core.task_new(root, 'A-1', 'T')
         self.assertIn('Trace: A-1', core.trace(root, 'A-1'))

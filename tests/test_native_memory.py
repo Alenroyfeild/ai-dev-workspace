@@ -89,9 +89,10 @@ class ImportTests(NativeBase):
     def test_imported_memory_is_unverified_in_brief_and_not_saved_context(self):
         self.memory(self.claude_dir(self.repo), 'repo-rule', 'IMPORTED_SENTINEL rule')
         native.import_native(self.root, 'claude', yes=True)
+        self.addCleanup(os.chdir, os.getcwd()); os.chdir(self.root)  # the task has no project, so another Git repository does not show it
         text, summary = core._brief(self.root)
         self.assertRegex(text, r'Imported context \(unverified\):.*IMPORTED_SENTINEL')
-        self.assertNotRegex(text, r'Explicit Handoff[^\n]*IMPORTED_SENTINEL')
+        self.assertNotRegex(text, r'Handoff \(explicitly saved\)[^\n]*IMPORTED_SENTINEL')
         self.assertNotIn('Remembered: saved context', summary)
         core.remember(self.root, 'Decision text', 'T-1')
         text, _ = core._brief(self.root)

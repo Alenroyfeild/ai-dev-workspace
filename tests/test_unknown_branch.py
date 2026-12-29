@@ -33,7 +33,7 @@ class UnknownBranchTests(Case):
         self.run_ws(tree, 'remember', 'FEAT-ONLY rule'); self.run_ws(tree, 'checkpoint', '--status', 'in_progress', '--next', 'FEAT-NEXT step')
         self.assertIn('FEAT-ONLY', self.run_ws(tree, 'brief'))
         self.git(tree, 'switch', '-q', '-c', 'other')
-        self.assertNotIn('FEAT', self.run_ws(tree, 'brief'))
+        self.assertEqual([l for l in self.run_ws(tree, 'brief').splitlines() if 'FEAT' in l], ['From branch feat: FEAT-ONLY rule'])  # not as its own
         return main, tree
 
     def assert_nothing_chosen(self, folder, *words):

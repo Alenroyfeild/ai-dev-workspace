@@ -31,7 +31,7 @@ class CliPolishTests(unittest.TestCase):
         short = self.run_ws('--help')
         self.assertEqual(short.returncode, 0, short.stderr)
         usage = next(line for line in short.stdout.splitlines() if line.startswith('usage:'))
-        self.assertIn('{demo,start,status,resume,brief,task,claim,checkpoint,remember,search,lesson,doctor}', usage)
+        self.assertEqual(usage, 'usage: ws [options] COMMAND ...')
         self.assertNotIn('init', usage)
         for command in ('start', 'status', 'task', 'claim', 'checkpoint', 'search', 'lesson', 'doctor'):
             self.assertIn('    ' + command, short.stdout)
@@ -39,7 +39,7 @@ class CliPolishTests(unittest.TestCase):
             self.assertNotIn('    ' + command, short.stdout)
         invalid = self.run_ws('not-a-command')
         self.assertIn('COMMAND ...', invalid.stderr)
-        self.assertNotIn('{demo,start,status,resume,brief,task,claim,checkpoint,remember,search,lesson,doctor}', invalid.stderr)
+        self.assertNotIn('{start,remember,checkpoint,brief,check,demo,status,resume,task,claim,search,lesson,doctor}', invalid.stderr)
 
         full = self.run_ws('help', 'all')
         self.assertEqual(full.returncode, 0, full.stderr)
@@ -56,7 +56,7 @@ class CliPolishTests(unittest.TestCase):
         self.assertLess(tutorial.index('## 7. Clean up'), tutorial.index('<!-- videos:start -->'))
         self.assertNotIn('remove the earlier demo workspace', tutorial)  # never steer readers to delete an older workspace
         self.assertIn('Leave any earlier demo workspace alone', tutorial)
-        self.assertIn('The line `private memory kept at` tells you where', tutorial)
+        self.assertIn('The line `Your saved notes stay in` tells you where', tutorial)
 
     def test_tutorial_explains_setup_without_an_assistant_cli(self):
         tutorial = (ROOT / 'docs/TUTORIAL.md').read_text()
@@ -140,7 +140,7 @@ class CliPolishTests(unittest.TestCase):
 
     def test_readme_is_short_and_points_to_extended_docs(self):
         readme = (ROOT / 'README.md').read_text()
-        experimental = (ROOT / 'docs/EXPERIMENTAL.md').read_text()
+        experimental = (ROOT / 'docs/ADVANCED.md').read_text().split('## Experimental features\n', 1)[1].split('\n## ', 1)[0]
         lines = readme.splitlines()
         self.assertLessEqual(len(lines), 180)
         first_17 = '\n'.join(lines[:17])  # who it is for and one real result, then the Quick start
@@ -160,7 +160,7 @@ class CliPolishTests(unittest.TestCase):
         self.assertIn('cd path/to/your/repository &&\n', readme)  # a wrong path must stop the block, not set up the current folder
         self.assertNotIn('git switch -c', readme.split('## Quick start',1)[1].split('## Everyday commands',1)[0])
         self.assertIn('docs/TUTORIAL.md#1-install-and-make-a-demo-repo', readme)
-        self.assertIn('The branch name becomes the task name.', (ROOT / 'docs/TUTORIAL.md').read_text())
+        self.assertIn('Here the task name is `my-first-task`; other branch names can map to different task IDs.', (ROOT / 'docs/TUTORIAL.md').read_text())
         compatibility = readme.split('## Compatibility', 1)[1].split('\n## ', 1)[0]
         for status in ('Claude Code | supported, tested live on macOS | CI-tested',
                        'Codex | supported, tested live on macOS | CI-tested'):

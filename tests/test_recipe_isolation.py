@@ -48,7 +48,7 @@ def script(path, body):
 
 
 NO_PIPX = (('docs/TUTORIAL.md', '*No pipx?*', 'Now make a fresh demo repo'),
-           ('docs/guides/share-memory-claude-code-codex.md', '*Without pipx:*', '`ws start` previews'))
+           ('docs/guides/share-memory-claude-code-codex.md', '*Without pipx:*', 'After your yes, `ws start` creates'))
 
 
 def no_pipx_recipe(rel, marker, end):

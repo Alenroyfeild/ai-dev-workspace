@@ -144,7 +144,8 @@ def store(root, task, original, body, state, source):
     data = quote(body, secret=core.parse_meta(original)['claim_token'], newest=True,
                  omitted=STORE_OMITTED)
     if data == '> ' + STORE_OMITTED: return False  # never overwrite a good earlier record with the omitted text
-    same = core.section(original, SECTION) == data
+    stored = core.section(original, SECTION); same = stored == data
+    if core.for_readers(stored, hide=False) != stored: return False  # somebody marked it private; the chat knows nothing of that and would show it again
     if same and state.get('followup_sha') == core.digest_text(data): return False
     from . import transcripts
     try: seen = dict(source_size=transcripts.size(source[1]), source_sha=transcripts.sha(source[1]))
@@ -175,7 +176,10 @@ def empty_branch(root, task, *, include_start=False):
                and action in ('', core.section(template, 'Next action')))
     if not (auto or starter): return False
     sections = {line[3:].strip() for line in (text + '\n' + template).splitlines() if line.startswith('## ')} - {'Next action'}
-    return all(core.section(text, name) == core.section(template, name) for name in sections)
+    if core.RENAMED_RE.sub('', core.section(text, 'Handoff')).strip() == core.section(template, 'Handoff').strip():
+        text = core.set_section(text, 'Handoff', core.section(template, 'Handoff'))  # only what ws wrote itself when the branch was renamed
+    unused = lambda name: core.section(template, name) if name != 'Blockers' else ''  # `ws task new` leaves the template's "None yet." out
+    return all(core.section(text, name) in (core.section(template, name), unused(name)) for name in sections)
 
 
 def recent(root, repo=None, *, ignore_task=None):
@@ -208,7 +212,7 @@ def recent(root, repo=None, *, ignore_task=None):
             if not state or not 0 <= _age(state['followup_at']) <= 86400: continue
             followup = record['sections'][SECTION]
             if not followup or core.digest_text(followup) != state['followup_sha']: continue
-            safe = core.strip_private(core.task_read(root, task['id'])['text'])
+            safe = core.task_read(root, task['id'], shown=True)['text']
             record['sections'] = {name: core.section(safe, name) for name in (SECTION, 'Evidence')}
             if not record['sections'][SECTION]: continue
             found.append((state['followup_at'], task['id'], task, record))
@@ -230,7 +234,7 @@ def render(found, rules='', next_hint=False):
         if separator:
             visible = constraints
             summary_hint = f'\nAssistant summary omitted; see ws task show {task["id"]} --section "Follow-up after done".'
-    runs = [core._display_check_evidence(line) for line in core.strip_private(record['sections']['Evidence']).splitlines()[-2:]]
+    runs = [core._display_check_evidence(line) for line in [l for l in core.for_readers(record['sections']['Evidence']).splitlines() if l.strip()][-2:]]
     if len(' '.join(runs).split()) > 25: runs = [core._capture_words(line, 25 // len(runs)) for line in runs]  # each one keeps its start: there it says passed or failed
     evidence = '\n'.join(runs)
     title = html.escape(core._capture_words(core.plain_text(task['title']), 10), quote=False)[:100]

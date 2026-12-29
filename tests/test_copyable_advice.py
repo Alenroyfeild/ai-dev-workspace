@@ -6,7 +6,7 @@ import os
 from unittest import mock
 
 from test_ws import Base
-from ws import cli, core
+from ws import cli
 
 
 class CopyableAdviceTests(Base):
@@ -31,16 +31,28 @@ class CopyableAdviceTests(Base):
         self.assertEqual(json.loads(output)['next'], [
             'ws claim COPY-2', 'ws checkpoint COPY-2 --status in_progress --next "<exact next step>"'])
 
-    def test_missing_user_claim_names_copyable_command(self):
-        for windows, expected in (
-            (False, 'ws claim T-1 --worker local'),
-            (True, "ws claim 'T-1' --worker 'local'"),
-        ):
-            with self.subTest(windows=windows), mock.patch.object(core, 'WINDOWS', windows):
-                code, _, error = self.invoke('claim', 'T-1', no_user=True)
-                self.assertEqual(code, 2)
-                self.assertIn(f'No user name is set. To select this task, run `{expected}`.', error)
-        self.assertEqual(self.invoke('claim', 'T-1', '--worker', 'local', no_user=True)[0], 0)
+    def test_missing_user_claim_defaults_to_local_and_resumes_it(self):
+        code, output, error = self.invoke('claim', 'T-1', no_user=True, human=False)
+        self.assertEqual(code, 0, error)
+        first = json.loads(output)
+        self.assertEqual(first['worker'], 'local')
+        code, output, error = self.invoke('claim', 'T-1', no_user=True, human=False)
+        self.assertEqual(code, 0, error)
+        again = json.loads(output)
+        self.assertTrue(again['resumed'])
+        self.assertEqual((again['worker'], again['token']), (first['worker'], first['token']))
+
+    def test_explicit_worker_overrides_user_and_username(self):
+        with mock.patch.dict(os.environ, USER='fixture-user', USERNAME='fixture-user2'):
+            code, output, error = self.invoke('claim', 'T-1', '--worker', 'explicit', human=False)
+        self.assertEqual(code, 0, error)
+        self.assertEqual(json.loads(output)['worker'], 'explicit')
+
+    def test_user_precedes_username_for_task_next(self):
+        with mock.patch.dict(os.environ, USER='fixture-user', USERNAME='fixture-user2'):
+            code, output, error = self.invoke('task', 'next', human=False)
+        self.assertEqual(code, 0, error)
+        self.assertEqual(json.loads(output)['worker'], 'fixture-user')
 
     def test_username_only_can_claim(self):
         with mock.patch.dict(os.environ, USERNAME='fixture-user'):
@@ -56,8 +68,12 @@ class CopyableAdviceTests(Base):
         self.assertEqual(code, 0)
         self.assertEqual(json.loads(output)['worker'], 'fixture-user')
 
-    def test_missing_user_task_next_names_copyable_command(self):
-        code, _, error = self.invoke('task', 'next', no_user=True)
-        self.assertEqual(code, 2)
-        self.assertIn('ws task next --worker local', error)
-        self.assertEqual(self.invoke('task', 'next', '--worker', 'local', no_user=True)[0], 0)
+    def test_missing_user_task_next_defaults_to_local(self):
+        code, output, error = self.invoke('task', 'next', no_user=True, human=False)
+        self.assertEqual(code, 0, error)
+        self.assertEqual(json.loads(output)['worker'], 'local')
+
+    def test_explicit_worker_for_task_next_without_user(self):
+        code, output, error = self.invoke('task', 'next', '--worker', 'explicit', no_user=True, human=False)
+        self.assertEqual(code, 0, error)
+        self.assertEqual(json.loads(output)['worker'], 'explicit')

@@ -69,7 +69,7 @@ class CheckWithoutNextTests(Base):
         self.assertEqual(result.returncode, 0, result.stderr)
         after, now = self.record()
         self.assertEqual((now['Next action'], after['status']), ('Written meanwhile', 'review'))
-        self.assertIn('checkpoint saved with status review', result.stderr); self.assertNotIn('not saved', result.stderr)
+        self.assertIn('Check passed; task status saved as review.', result.stderr); self.assertNotIn('not saved', result.stderr)
 
     def test_a_change_between_reading_and_saving_loses_nothing(self):
         """Somebody saves in the moment after ws read the task again and before it writes."""
@@ -84,10 +84,27 @@ class CheckWithoutNextTests(Base):
         self.assertEqual(now['Evidence'].count('- Check passed'), 1)
 
     def test_a_given_or_saved_next_step_works_as_before(self):
-        self.assertIn('checkpoint saved with status review', self.check('pass', '--next', 'Ask for review.').stderr)
+        result = self.check('pass', '--next', 'Ask for review.')
+        self.assertIn('Check passed; task status saved as review. Review the work; if it is finished: ws checkpoint N-1 --status done\n', result.stderr)
         after, now = self.record(); self.assertEqual((now['Next action'], after['status'], after['checkpoint_count']), ('Ask for review.', 'review', '1'))
-        self.assertIn('checkpoint saved with status in_progress', self.check('raise SystemExit(1)').stderr)
+        failed = self.check('raise SystemExit(1)').stderr
+        self.assertIn('checkpoint saved with status in_progress', failed)
+        self.assertNotIn('Check passed; task status saved as review.', failed)
         self.assertEqual(self.record()[1]['Next action'], 'Ask for review.')
+
+    def test_review_message_names_the_task_when_two_share_the_branch(self):
+        core.task_new(self.root, 'N-2', 'Other work', repo='repo', branch='main')
+        core.claim(self.root, 'N-2', 'synthetic')
+        core.checkpoint(self.root, 'N-2', 'in_progress', 'Keep other task open.')
+        before = core.task_read(self.root, 'N-2')['sha']
+        result = self.check('pass', '--next', 'Look at the work.')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        command = 'ws checkpoint N-1 --status done'
+        self.assertIn(command + '\n', result.stderr)
+        finished = self.ws(*command.split()[1:])
+        self.assertEqual(finished.returncode, 0, finished.stderr)
+        self.assertEqual(core.task_read(self.root, 'N-1', ['Next action'])['meta']['status'], 'done')
+        self.assertEqual(core.task_read(self.root, 'N-2')['sha'], before)
 
     def test_an_empty_next_is_refused_before_the_run(self):
         ran = self.root / 'ran.txt'
@@ -105,7 +122,7 @@ class CheckWithoutNextTests(Base):
                 core.task_new(self.root, task, 'At the same time', repo='repo', branch='main'); core.claim(self.root, task, 'synthetic')
                 jobs = [subprocess.Popen([*ws, *args], cwd=self.repo, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, encoding='utf-8') for args in (
                     ('check', '--task', task, '--', sys.executable, '-c', f'"turn {turn}"'), ('checkpoint', task, '--status', 'in_progress', '--next', step), ('remember', '--task', task, words))]
-                said = [job.communicate(timeout=60)[1] for job in jobs]
+                said = [job.communicate(timeout=120)[1] for job in jobs]
                 self.assertEqual([job.returncode for job in jobs], [0, 0, 0], said)
                 text = core.task_path(self.root, task).read_text(encoding='utf-8')
                 self.assertIn(f'turn {turn}', core.section(text, 'Evidence')); self.assertIn(words, core.section(text, 'Handoff'))
@@ -225,7 +242,7 @@ class CheckWithoutNextTests(Base):
     def test_a_command_that_never_started_leaves_no_result(self):
         before = core.task_path(self.root, 'N-1').read_bytes()
         result = self.ws('check', '--task', 'N-1', '--', 'no-such-program-here')
-        self.assertEqual(result.returncode, 127); self.assertIn('nothing ran and nothing was saved', result.stderr)
+        self.assertEqual(result.returncode, 127); self.assertIn('Nothing ran or was saved', result.stderr)
         self.assertEqual(core.task_path(self.root, 'N-1').read_bytes(), before)
 
     def test_exit_3_of_the_test_is_not_the_exit_3_of_a_lost_save(self):

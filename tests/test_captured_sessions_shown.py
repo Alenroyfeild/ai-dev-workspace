@@ -83,7 +83,7 @@ class CapturedSessionsShownTests(Base):
 
     def test_a_long_record_shows_the_decision_and_not_the_heading_of_the_block(self):
         self.session(CENTS); self.session(QUEUE); self.long_handoff(); text = self.brief()
-        self.assertRegex(text, r'(?m)^\[\d\] \d{4}-\d\d-\d\d unverified: ' + re.escape(CENTS) + '$'); self.assertRegex(text, r'(?m)^\[\d\] \d{4}-\d\d-\d\d unverified: ' + re.escape(QUEUE) + '$')
+        self.assertRegex(text, r'(?m)^\[\d\] \d{4}-\d\d-\d\d From chat \(unverified\): ' + re.escape(CENTS) + '$'); self.assertRegex(text, r'(?m)^\[\d\] \d{4}-\d\d-\d\d From chat \(unverified\): ' + re.escape(QUEUE) + '$')
         self.assertLess(len(resume.brief_with_commands(self.root, text).split()), core.BRIEF_TOTAL_WORDS)
 
     def test_after_one_saved_decision_the_spoken_ones_are_still_there(self):
@@ -99,15 +99,24 @@ class CapturedSessionsShownTests(Base):
             with self.subTest(said):  # the first one was replaced by the saved decision, the others are harmless
                 self.tearDown(); self.setUp(); self.session(said); self.session(KEYS); core.remember(self.root, 'Somebody counts as late only after 45 days without payment', 'T-1'); self.long_handoff(); text = self.brief()
                 shown = said if len(said.split()) < 8 else ' '.join(said.split()[:7]) + '…'
-                self.assertEqual([line[4:] for line in text.splitlines() if said[:20] in line and 'Decision:' not in line], [f'{core.now()[:10]} unverified: ' + shown])
+                self.assertEqual([line[4:] for line in text.splitlines() if said[:20] in line and 'Decision:' not in line], [f'{core.now()[:10]} From chat (unverified): ' + shown])
                 self.assertRegex(text, r'(?m)^\[\d\] (\d{4}-\d\d-\d\d )?Decision: Somebody counts as late only after 45 days without payment$')
 
-    def test_a_sentence_that_is_no_decision_stays_short_in_the_list(self):  # eight words with the mark: the room belongs to what somebody saved
+    def test_a_sentence_that_is_no_decision_stays_short_in_the_list(self):  # seven words behind the label: the room belongs to what somebody saved
         self.session('Only look at ' + ' '.join(f'file{n}' for n in range(30)) + '.'); self.long_handoff()
-        self.assertRegex(self.brief(), r'(?m)^\[\d\] \d{4}-\d\d-\d\d unverified: Only look at file0 file1 file2 file3…$')
+        self.assertRegex(self.brief(), r'(?m)^\[\d\] \d{4}-\d\d-\d\d From chat \(unverified\): Only look at file0 file1 file2 file3…$')
+
+    def test_numbered_chat_rows_keep_the_complete_readable_label(self):
+        for n in range(4): self.session(f'We decided: export group {n} keeps its own subtotal.')
+        for n in range(5): core.remember(self.root, f'Keep export field {n} ' + ' '.join(f'column{i}' for i in range(20)) + '.', 'T-1')
+        text = self.brief()
+        rows = [line for line in text.splitlines() if re.match(r'^\[\d+\]', line) and 'export group' in line]
+        self.assertTrue(rows)
+        for line in rows: self.assertRegex(line, r'\] \d{4}-\d{2}-\d{2} From chat \(unverified\): \S')
+        self.assertLess(len(resume.brief_with_commands(self.root, text).split()), core.BRIEF_TOTAL_WORDS)
 
     def test_a_session_without_a_sentence_of_the_person_has_no_line_in_the_list(self):
-        self.session('Go on.'); self.long_handoff(); self.assertNotIn('unverified:', self.brief())
+        self.session('Go on.'); self.long_handoff(); self.assertNotIn('From chat (unverified):', self.brief())
 
     def test_wishes_of_an_earlier_session_do_not_fill_the_brief(self):
         self.session('You must read the readme first.'); self.session(KEYS); text = self.brief()

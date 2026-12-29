@@ -121,7 +121,7 @@ def show(root, key):
 
 
 def search(root, query, value='', layer='all', include_all=False):
-    words = list(dict.fromkeys(re.findall(r'\w{3,}', query.lower())))[:core.MAX_QUERY_WORDS]
+    words = core.search_words(query)
     if not words: raise core.WsError('Search needs a word of 3+ letters.')
     hits = []
     for row in list_entries(root, value, layer, _index=True, _all=include_all, limit=0)['entries']:

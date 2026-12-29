@@ -193,7 +193,7 @@ class StartTests(unittest.TestCase):
         err = io.StringIO()
         with contextlib.redirect_stderr(err), mock.patch.dict(os.environ, {'WS_ROOT': ''}):
             self.assertEqual(cli.main(['status']), 2)
-        self.assertIn('In a git repo run `ws start`', err.getvalue())
+        self.assertIn('for a new one, run `ws start`', err.getvalue())
 
     def test_preview_explains_why_assistant_files_are_selected(self):
         code, _, preview = self.start('--dry-run')
@@ -564,7 +564,7 @@ class StartTests(unittest.TestCase):
         core.checkpoint(workspace, task['id'], 'in_progress', 'Continue the saved next action')
         subprocess.run(['git', 'checkout', '-q', '--detach'], check=True)
         code, output, _ = self.start('--undo')
-        self.assertEqual(code, 0); self.assertIn('Removed repo wiring', output)
+        self.assertEqual(code, 0); self.assertIn('Removed the ws setup. Your saved notes stay in ', output)
         self.assertEqual((self.repo / '.git/info/exclude').read_bytes(), before)
         self.assertEqual(subprocess.check_output(['git', 'status', '--porcelain'], cwd=self.repo), b'')
         self.assertTrue((workspace / 'workspace.json').exists())

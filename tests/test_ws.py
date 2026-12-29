@@ -625,7 +625,7 @@ class TaskTests(Base):
         self.assertIn('claimed in this workspace', core.task_find(self.root, 'T-1')[0]['claim'])
         self.assertIn('claimed in this workspace', core.task_read(self.root, 'T-1', ['Next action'])['claim'])
         core.checkpoint(self.root, 'T-1', 'in_progress', 'Continue')
-        self.assertIn('Claim: claimed in this workspace', core.brief(self.root))
+        self.assertIn('Claim: yours in this workspace; continue.', core.brief(self.root))
         (self.root / '.ws/claims/T-1.json').unlink()  # as on another machine: no local claim file
         self.assertIn('ask before taking over', core.task_find(self.root, 'T-1')[0]['claim'])
         with self.assertRaises(core.WsError):

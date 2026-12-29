@@ -81,6 +81,18 @@ class CheckTailTests(Base):
             self.assertNotIn('hidden', text)
         self.assertIn('z', log.read_text())
 
+    def test_a_private_mark_without_its_end_hides_nothing_in_the_output(self):
+        """Apple's system logs write a bare <private> for each value that the system hides."""
+        log = ['user <private> signed in'] + [f'step {n} for <private>' for n in range(20)] + ['at <private-ip>10.0.0.5</private-ip>', 'Fatal error in CartView.swift:88']
+        closed = log[:21] + ['<private>my note: hush', 'hush</private>'] + log[21:]  # everything from the first mark to that end is left out, as in `ws paste`
+        for lines, kept in ((log, log), (closed, ['user'] + log[21:])):
+            code = f'print({chr(10).join(lines)!r}); raise SystemExit(3)'
+            for options in ((), ('--tail', '40')):
+                with self.subTest(options=options, lines=len(lines)):
+                    result = _check(self.root, *options, code=code); self.assertEqual(result.returncode, 3, result.stderr)
+                    self.assertEqual([line.strip() for line in result.stdout.splitlines()][:len(kept)], kept)
+            self.assertEqual([line.strip() for line in self.logs()[-1].read_text(encoding='utf-8').splitlines()], kept)
+
     def test_nul_bytes_are_not_printed(self):
         result = _check(self.root, '--tail', '2', code='import sys; sys.stdout.write("a\\x00b\\n")')
         self.assertIn('ab', result.stdout.splitlines()[0])

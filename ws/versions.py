@@ -149,7 +149,7 @@ def observe(start, reload_note):
     try:
         root = core.find_root(start)
     except (OSError, ValueError, RuntimeError) as error:
-        if not str(error).startswith('No workspace.json found'):
+        if not str(error).startswith('No workspace found here'):
             report['workspace'].update(state='unreadable', reason=str(error))
         return report
     workspace, declared = _workspace(root, current)

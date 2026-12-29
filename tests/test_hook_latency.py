@@ -70,6 +70,22 @@ class HookLatencyTests(Base):
             self.assertTrue(calls)
             self.assertEqual(repeated, {})
 
+    def test_more_claimed_tasks_ask_git_no_more_often(self):
+        """A save by hand, too: which task belongs to this branch is one question to Git, not one for each claimed task."""
+        repo = self.git_repo(); home = os.getcwd(); self.addCleanup(os.chdir, home); os.chdir(repo); real, counts = subprocess.run, []
+        def saves(note):
+            calls = []
+            def spy(cmd, *args, **kwargs):
+                if cmd and cmd[0] == 'git': calls.append(tuple(cmd))
+                return real(cmd, *args, **kwargs)
+            with mock.patch.object(subprocess, 'run', spy), contextlib.redirect_stdout(io.StringIO()):
+                for argv in (['remember', note], ['checkpoint', '--status', 'in_progress', '--next', note]): self.assertEqual(cli.main(['--workspace-root', str(self.root), *argv]), 0)
+            return len(calls)
+        saves('the first one, which may ask once more'); counts.append(saves('amounts are cents'))
+        for n in range(4): core.task_new(self.root, f'OTHER-{n}', 'Another branch', branch=f'other-{n}', repo=str(repo)); core.claim(self.root, f'OTHER-{n}', 'synthetic')
+        counts.append(saves('the export is CSV')); self.assertGreater(counts[0], 0); self.assertEqual(counts[1], counts[0])
+        record = core.read_exact(core.task_path(self.root, 'ST-1')); self.assertIn('the export is CSV', record)  # and the save still finds its task
+
     def test_lessons_without_paths_need_no_file_listing(self):
         self.git_repo()
         core.lesson_add(self.root, 'export writes twice -> dedupe before saving')

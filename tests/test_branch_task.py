@@ -42,7 +42,7 @@ class BranchTaskTests(unittest.TestCase):
         before = core.task_path(self.root, first).read_bytes()
         self.git('switch', '-qc', 'feature/b'); self.assertIn('feature/b', self.hook())
         second = next(t['id'] for t in core.task_list(self.root) if t['branch'] == 'feature/b')
-        self.assertNotIn('use amber', core.brief(self.root))
+        self.assertEqual([l for l in core.brief(self.root).splitlines() if 'amber' in l], ['From branch feature/a: use amber.'])  # not as its own
         transcript = self.root / 'session.jsonl'
         transcript.write_text('\n'.join(map(json.dumps, [
             {'type':'user', 'message':{'content':'Never change the public return shape.'}},

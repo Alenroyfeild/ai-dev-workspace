@@ -11,6 +11,21 @@ from testutil import run_ws
 
 
 class ClientCaptureTests(Base):
+    def test_short_chat_only_session_does_not_capture(self):
+        core.claim(self.root, 'T-1', 'synthetic')
+        before = core.task_path(self.root, 'T-1').read_bytes()
+        samples = {
+            'claude': [{'type': 'user', 'message': {'content': 'Decision: use violet.'}},
+                       {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'Next step: inspect input.'}]}}],
+            'codex': [{'type': 'response_item', 'payload': {'type': 'message', 'role': 'user', 'content': [{'type': 'input_text', 'text': 'Decision: use violet.'}]}},
+                      {'type': 'response_item', 'payload': {'type': 'message', 'role': 'assistant', 'content': [{'type': 'output_text', 'text': 'Next step: inspect input.'}]}}]}
+        for client, entries in samples.items():
+            with self.subTest(client=client):
+                path = self.root / (client + '-chat-only.jsonl')
+                path.write_text('\n'.join(map(json.dumps, entries)), encoding='utf-8')
+                self.assertFalse(core.capture_decisions(self.root, str(path), client))
+                self.assertEqual(core.task_path(self.root, 'T-1').read_bytes(), before)
+
     def test_formats_preserve_claimed_handoff_and_replace_session(self):
         core.claim(self.root, 'T-1', 'synthetic')
         samples = {

@@ -2,12 +2,18 @@
 
 [Back to the concise README](../README.md).
 
+**Start here (this page)** · [Tutorial: your first handoff](TUTORIAL.md) · [Concepts: everyday use](CONCEPTS.md)
+
+**Look something up:** [Setup](SETUP.md) · [Commands](COMMANDS.md) · [Advanced](ADVANCED.md) · [All documentation](../README.md#documentation).
+
+**For contributors:** [Architecture](ARCHITECTURE.md) · [Measurements](MEASUREMENTS.md) · [Client verification](CLIENT-VERIFICATION.md) · [Roadmap](ROADMAP.md).
+
 [![Tests](https://github.com/Alenroyfeild/ai-dev-workspace/actions/workflows/test.yml/badge.svg)](https://github.com/Alenroyfeild/ai-dev-workspace/actions/workflows/test.yml)
 [![Release](https://img.shields.io/github/v/release/Alenroyfeild/ai-dev-workspace?include_prereleases)](https://github.com/Alenroyfeild/ai-dev-workspace/releases)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](../LICENSE)
 ![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue)
 
-**Your AI assistant picks up where it left off: tasks, decisions and lessons in Markdown you own.**
+**Set ws up once per project and approve the hooks: your assistant is instructed to save decisions and next steps in Markdown you own.**
 
 Shared memory for **Claude Code and Codex**, with historical [live session results](MEASUREMENTS.md); Cursor, GitHub Copilot and Gemini CLI are fixture-tested (CI). In the recorded Claude-to-Codex runs, decisions carried across sessions. Plain files in a folder you own, a small CLI (`ws`) and an MCP server. No account, no telemetry, nothing to install beyond Python 3.9+ and git.
 
@@ -49,7 +55,7 @@ The decision was captured from the conversation and the session-start brief brou
 
 ## Quick start
 
-The [README](../README.md#quick-start) sets `ws` up in your own repository and saves a decision and the next step; it also has an offline demo for a first look. The [tutorial](TUTORIAL.md) does the same in a disposable repo. Advanced installs and client-specific setup are in [SETUP.md](SETUP.md).
+The [README](../README.md#quick-start) walks you through installing, running `ws start` and approving hooks yourself. After that say “Save this decision and my next step with ws, and what did not work. Then tell me what you saved.” Ask “Run my tests through ws check” for tests. No commands to learn for everyday work; assistants can miss a save, so verify what was saved with `ws brief`. The [tutorial](TUTORIAL.md) also offers a manual exercise in a disposable repo. Advanced installs and client-specific setup are in [SETUP.md](SETUP.md).
 
 ## What you get
 
@@ -76,7 +82,7 @@ The [README](../README.md#quick-start) sets `ws` up in your own repository and s
 
 **Trust**
 - Plain files you can read, diff, commit and share. Setup previews local changes and merges supported files; ambiguous workspace updates go beside them as `.ws-new`. Read the diff before approving.
-- Captures are redacted (keys, tokens, credential URLs), home paths become `~`, `<private>` text is never stored, and `"capture": false` turns capture off.
+- Captures are redacted (keys, tokens, credential URLs), home paths become `~`, `<private>` text is never stored. With `ws start --no-capture`: Nothing is saved from your chats.
 - A confirmation prompt with no input (an assistant running `ws sync` without `--yes`) stops with a message instead of a traceback.
 - Big pastes go to a local inbox instead of your context (`ws paste`, `ws digest --focus`).
 
@@ -123,7 +129,7 @@ Updating? `ws update` updates the ws software (a package install prints the `pip
 
 | Feature | Release status | What it does | Docs link |
 |---|---|---|---|
-| `ws demo` | Stable | Creates an isolated sandbox repo to test commands safely | [Tutorial](TUTORIAL.md) |
+| `ws demo` | Stable | Runs a disposable example repo without starting a live assistant | [Tutorial](TUTORIAL.md) |
 | `ws lesson review` | Stable | Read-only list of lessons with old date stamps (`--days N`); changes or deletes nothing | [Commands](COMMANDS.md#search-and-lessons) |
 | Native imports | Stable | Reads existing Claude and Codex memory files (`ws import native`) | [Commands](COMMANDS.md#import-existing-memory) |
 
