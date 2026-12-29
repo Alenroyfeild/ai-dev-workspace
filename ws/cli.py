@@ -103,6 +103,15 @@ def checkpoint_reply(root, result, given=None):
     return f"Saved to task: {result['task']}\nStatus: {result['status']}\nNext: {step}\nSee saved notes: {see_notes(given)}"
 
 
+def resume_terminal_layout(value):
+    """Break the already rendered ordinary decision list into readable lines."""
+    lines = value.split('\n')
+    for i, line in enumerate(lines):
+        if line.startswith('Handoff: Decision: ') and line.count('; Decision: ') >= 2:
+            lines[i] = line.replace('; Decision: ', ';\n  Decision: ')
+    return '\n'.join(lines)
+
+
 def out(value):
     """The one place printed text passes through: raw terminal controls are removed (JSON text is cleaned value by value, so its structure stays)."""
     if isinstance(value, str): print(_stdout_text(core.printable(value)))
@@ -1498,7 +1507,8 @@ def _main(argv=None):
             out(result['config'] if a.client == 'codex' and not a.write else result)
         elif a.cmd == 'resume':
             from . import resume
-            out(resume.build(root, a.id))
+            value = resume.build(root, a.id)
+            out(resume_terminal_layout(value) if human() else value)
         elif a.cmd == 'export':
             from . import portable_export
             if not a.handoff: raise core.WsError('Nothing to export. Next: pass --handoff [TASK].')
