@@ -37,7 +37,7 @@ class StepAgeTests(Base):
 
     def test_a_newer_decision(self):
         self.decide(130)
-        lines = self.brief(); at = lines.index('Next action saved 2 h before the newest decision.')
+        lines = self.brief(); at = lines.index('Next action saved 2 h before the newest decision; check that it still fits.')
         self.assertEqual(lines[at - 1], 'Next action: Add zero quantity test')
 
     def test_a_newer_passed_check(self):
@@ -50,7 +50,7 @@ class StepAgeTests(Base):
         self.decide(59)
         self.assertEqual(self.line(), '')
         self.decide(60, 'Keep labels stable')
-        self.assertEqual(self.line(), 'Next action saved 1 h before the newest decision.')
+        self.assertEqual(self.line(), 'Next action saved 1 h before the newest decision; check that it still fits.')
 
     def test_the_last_of_several_passed_checks_counts(self):
         self.passed(45); self.passed(180)
@@ -62,7 +62,7 @@ class StepAgeTests(Base):
         self.decide(60 * 24 * 3)  # the same decision again saves nothing
         self.assertEqual(self.line(), 'Next action saved 3 h before the last passed check.')
         self.decide(60 * 24 * 3, 'Keep rounded labels')
-        self.assertEqual(self.line(), 'Next action saved 3 days before the newest decision.')
+        self.assertEqual(self.line(), 'Next action saved 3 days before the newest decision; check that it still fits.')
 
     def test_silent_when_there_is_nothing_to_say(self):
         self.assertEqual(self.line(), '')
@@ -109,7 +109,7 @@ class StepAgeTests(Base):
             with self.at(5): core.checkpoint(self.root, 'T-1', 'in_progress', f'Call the client <private>{secret}</private>')
             marks.append(self.meta()['next_mark'])
         self.assertEqual(marks[0], marks[1])
-        self.decide(130); self.assertEqual(self.line(), 'Next action saved 2 h before the newest decision.')
+        self.decide(130); self.assertEqual(self.line(), 'Next action saved 2 h before the newest decision; check that it still fits.')
 
     def test_a_finished_task_without_a_step_says_nothing(self):
         with self.at(100): core.checkpoint(self.root, 'T-1', 'done')
@@ -126,7 +126,7 @@ class StepAgeTests(Base):
         self.assertEqual(seen, {True, False})
 
     def test_the_limit_in_characters_holds_too(self):
-        line = 'Next action saved 2 h before the newest decision.'; step = 'Next action: Add zero quantity test\n'
+        line = 'Next action saved 2 h before the newest decision; check that it still fits.'; step = 'Next action: Add zero quantity test\n'
         for left, there in ((len(line) + 2, True), (len(line) + 1, False)):
             text = step + 'x' * (answers.LIMIT - left - len(step))
             with self.subTest(left=left):

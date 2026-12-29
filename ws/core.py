@@ -5463,7 +5463,8 @@ def _step_mark(step):
 
 
 def _step_behind(meta, step, evidence):
-    """'Next action saved 2 h before the newest decision.', or the last passed check. A fact, no judgement: the step can still be right.
+    """'Next action saved 2 h before the newest decision; check that it still fits.', or the last passed check, which says nothing against
+    the step. The step can still be right.
     '' when the time of this step is not known."""
     if meta.get('next_mark') != _step_mark(step): return ''
     passed = [run['at'] for run in map(_CHECK_EVIDENCE_RE.match, map(str.strip, evidence.splitlines())) if run and run['kind'] == 'passed']
@@ -5473,7 +5474,7 @@ def _step_behind(meta, step, evidence):
     if not saved or not times: return ''
     what = max(times, key=times.get); minutes = int((times[what] - saved).total_seconds() // 60)
     if minutes < STEP_BEHIND_MINUTES: return ''
-    return f"Next action saved {f'{minutes // 60} h' if minutes < 48 * 60 else f'{minutes // 1440} days'} before {what}."
+    return f"Next action saved {f'{minutes // 60} h' if minutes < 48 * 60 else f'{minutes // 1440} days'} before {what}{'; check that it still fits' if what == 'the newest decision' else ''}."
 
 
 def _place_step_behind(text, line, room):
