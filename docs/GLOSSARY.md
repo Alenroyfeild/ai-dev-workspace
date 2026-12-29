@@ -27,7 +27,7 @@ Agent terms used in this repository, in plain words. Each term points to the `ws
 | Tool | An action the harness lets the model call, such as Read, Edit or Bash. | `tools:` in an agent definition |
 | MCP server | A process that offers tools to a harness over the Model Context Protocol. | `mcp/`, [MCP](MCP.md) |
 | Skill | A folder with a `SKILL.md` the agent loads only when its description matches the task. | `skills/`, [Skills](SKILLS.md) |
-| Hook | A command the harness runs at a fixed point, such as session start or before a tool call. | `hooks/`, `ws pack add guards` |
+| Hook | A command the harness runs at a fixed point, such as session start or before a tool call. | `hooks/`; after initial `ws start`, use `ws pack add guards` and run `ws start` again to review the new setup. |
 | Context window | Everything the model can see in one turn. Subagents keep their own. | |
 | Compaction | The harness summarizing old context so a long session can continue. | |
 | Memory | Notes kept outside the context window and read back later. In `ws` that is the task record and lessons. This repo's read-only subagents also keep local, git-ignored notes. | `ws brief`, `ws lesson add`, [Agent memory](AGENT-TEAM.md#agent-memory) |
@@ -35,6 +35,18 @@ Agent terms used in this repository, in plain words. Each term points to the `ws
 | Sandbox | An OS boundary that limits what tool calls can read, write or reach. | [Write-capable workers](AGENT-ORCHESTRATION.md#worktree-and-execution-boundary) |
 | Worktree | A separate checkout of the repo, so a builder's edits do not touch yours. | `git worktree list` |
 | Permission mode | How the harness asks before tool calls, for example `default` or `dontAsk`. | `permissionMode:` in an agent definition |
+
+## Everyday workspace words
+
+| Term | Meaning | Where to see it |
+|---|---|---|
+| Saved decision | A choice explicitly recorded in the task. | `ws remember`, `ws brief` |
+| Correction | A new decision that replaces an earlier one when you identify it explicitly. A hint alone does not replace it. | `ws remember --replaces` |
+| Next action | The one saved step to take when you return; it can be older than a newer decision. | `ws checkpoint --next`, `ws brief` |
+| Earlier check passed | A saved result from an earlier run, not a new test result. | `ws brief` |
+| Possibly outdated | The saved result may no longer match the files, or ws cannot verify it now. | `ws brief` |
+| Older items | Saved decisions or captured text not shown in the short brief; the brief points to the full record. | `ws task show <ID> --item N` |
+| Review | A task status that can follow a passing recorded check; it is not proof the work is finished. | `ws check`, `ws task list` |
 
 ## Checking agents
 

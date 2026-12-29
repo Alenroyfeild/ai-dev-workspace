@@ -12,6 +12,16 @@
 
 Configuration checks are not proof that a running assistant has received or read your notes.
 
+## What looks different if you used 0.5.0
+
+- Terminal `ws start` can say `Refreshed setup` when it updates existing files.
+- Terminal `ws search` shows five hits with one line each; `ws search "<words>" --full` shows all of them, as before. In a script the output is still complete.
+- Terminal `ws remember` and `ws checkpoint` show the task, what was saved and how to see its notes.
+- A possible correction can bring a hint to use `--replaces`; it does not replace a decision on its own.
+- `ws brief` labels some older checks `(possibly outdated)` or `Earlier check passed`; only a new run shows whether the test passes now.
+- The brief can say when a next step is older than a newer decision or check; the step can still be right.
+- `ws help` puts everyday save, return and check commands first; `ws help all` still lists all commands.
+
 ## Upgrade an existing installation
 
 Upgrade the CLI, private workspace and each repo's wiring separately. Before changes, record `ws --version`, `ws update --check`, `ws status --text` and `ws stats`. Status reports repo wiring versions and edited blockers. Stats reports local counts, record sizes and capture health; keep the output for comparison.
@@ -80,7 +90,7 @@ If verification fails, stop affected sessions and keep the upgraded copies for c
 
 ### Go back to 0.4.2
 
-To keep using 0.4.2, install it with your original manager (pipx: `pipx install --force ai-dev-workspace==0.4.2`) and open a new session. No undo is needed: 0.4.2 reads this version's notes and setup. Its `ws doctor` then says `no assistant connected`, and its `ws start` says that the setup is from a newer version and leaves it as it is; the brief and saving work. To remove `ws` from a project, first run `ws start --undo` there with the newer version, then downgrade. 0.4.2 cannot remove the new Codex, Cursor and Gemini CLI hook lines.
+To keep using 0.4.2, install it with your original manager (pipx: `pipx install --force ai-dev-workspace==0.4.2`) and open a new session. No undo is needed: 0.4.2 reads this version's notes and setup. Its `ws doctor` then says `no assistant connected`, and its `ws start` says that the setup is from a newer version and leaves it as it is; the brief and saving work. One thing looks different: a decision that you only said in a chat and replaced with this version stands in the brief of 0.4.2 again, marked unverified, beside the one that replaced it. To remove `ws` from a project, first run `ws start --undo` there with the newer version, then downgrade. 0.4.2 cannot remove the new Codex, Cursor and Gemini CLI hook lines.
 
 ### Go back to a version older than 0.4.2
 

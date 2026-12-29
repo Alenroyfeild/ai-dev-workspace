@@ -65,7 +65,7 @@ class NothingOpenTests(unittest.TestCase):
     def test_the_command_for_a_tracked_record_works_in_a_subfolder(self):
         self.good('start', '--yes', '--no-import', '--assistants', 'claude'); self.git('add', '-f', '.ws-start.json'); (self.repo / 'src').mkdir(); self.go('src')
         code, _, err = self.run_ws('start', '--undo'); self.assertEqual(code, 2, err); command = err.split('`')[1]; self.assertIn('--cached', command)
-        subprocess.run(shlex.split(command), check=True, capture_output=True); self.assertIn('Removed repo wiring', self.good('start', '--undo'))
+        subprocess.run(shlex.split(command), check=True, capture_output=True); self.assertIn('Removed the ws setup.', self.good('start', '--undo'))
 
     def test_a_repair_that_imports_nothing_keeps_the_chosen_folder_in_its_way_back(self):
         chosen = self.repo.parent / 'chosen notes'; (self.repo / 'CLAUDE.md').write_text('# use tabs\n', encoding='utf-8'); self.git('add', '.'); self.git('commit', '-qm', 'rules')
@@ -189,6 +189,19 @@ class NothingOpenTests(unittest.TestCase):
         self.go(renamed); self.good('start', '--yes', '--no-import'); self.assertIn('amounts are cents', self.good('brief'))
         self.go(app); self.assertEqual(self.start('--no-import', '--assistants', 'claude')[0], 2); self.assertEqual(self.open_files(), []); self.go(renamed); self.assertIn('amounts are cents', self.good('brief'))
 
+    def test_a_decision_saved_after_the_first_commit_names_it(self):
+        """`ws start` ran before that commit, so its claim names none; a renamed project is known by the commits in its notes."""
+        for later in (True, False):
+            with self.subTest(saved_after_the_commit=later):
+                app = self.repo.parent / f'app-{later}'; app.mkdir(); self.go(app); self.git('init', '-q'); self.good('start', '--yes', '--no-import', '--assistants', 'claude'); self.good('remember', 'amounts are cents')
+                claim = next((Path.home() / '.ai-dev-workspace' / app.name / '.ws/claims').glob('*.json')); self.assertNotIn('git_head', json.loads(claim.read_text(encoding='utf-8')))
+                (app / 'one.txt').write_text('1\n'); self.git('add', 'one.txt', cwd=app); self.git('commit', '-qm', 'one', cwd=app); first = self.git('rev-parse', 'HEAD', cwd=app).strip()
+                if later:
+                    self.good('remember', 'the export is CSV'); self.assertEqual(json.loads(claim.read_text(encoding='utf-8'))['git_head'], first)
+                    self.git('commit', '-q', '--allow-empty', '-m', 'two', cwd=app); self.good('remember', 'dates are UTC'); self.assertEqual(json.loads(claim.read_text(encoding='utf-8'))['git_head'], first)  # the one of the claim stays
+                os.chdir(self.repo); renamed = app.rename(app.with_name(app.name + '-renamed')); app.mkdir(); self.git('init', '-q', cwd=app); (app / 'x.txt').write_text('x\n'); self.git('add', 'x.txt', cwd=app); self.git('commit', '-qm', 'another project', cwd=app)
+                self.go(renamed); self.good('start', '--yes', '--no-import'); (self.assertIn if later else self.assertNotIn)('amounts are cents', self.good('brief'))
+
     def test_a_clone_at_the_old_place_that_was_connected_first_keeps_the_notes(self):
         source = self.repo.parent / 'source'; self.git('clone', '-q', str(self.repo), str(source)); app = self.repo.parent / 'app'
         with mock.patch.dict(os.environ, GIT_COMMITTER_DATE='2026-01-05T10:00:00+0000'): self.git('clone', '-q', str(source), str(app))
@@ -209,6 +222,25 @@ class NothingOpenTests(unittest.TestCase):
         try: self.good('start', '--yes', '--no-import')
         finally: exclude.parent.chmod(0o755)
         self.assertEqual(self.open_files(), []); self.assertTrue(self.verdict().startswith('OK'), self.verdict()); self.good('start', '--yes', '--no-import'); self.good('start', '--undo'); self.assertEqual(self.open_files(), [])
+
+    def test_a_list_that_somebody_edited_is_called_what_it_is(self):
+        """Only the marks are gone: Git hides everything still. All lines are gone: they are missing, and nobody knows of a new `.git`."""
+        self.good('start', '--yes', '--no-import', '--assistants', 'claude'); exclude = self.repo / '.git/info/exclude'; whole = exclude.read_text(encoding='utf-8')
+        for marks in (('# ws:start',), ('# ws:start', '# /ws:start')):
+            exclude.write_text(''.join(line for line in whole.splitlines(True) if not line.startswith(marks)), encoding='utf-8'); before = exclude.read_bytes()
+            self.assertNotIn('are missing', self.run_ws('doctor', '--text')[1]); said = self.good('start', '--yes', '--no-import')
+            self.assertNotIn('are missing', said); self.assertEqual(exclude.read_bytes(), before); self.assertEqual(self.open_files(), [])
+        exclude.write_text('', encoding='utf-8'); said = self.good('start', '--yes', '--no-import'); self.assertIn(f'The lines that hide the setup files of ws are missing from {exclude}', said); self.assertNotIn('git init', said); self.assertEqual(self.open_files(), [])
+        exclude.write_text('', encoding='utf-8'); os.chdir(self.repo.parent); renamed = self.repo.rename(self.repo.with_name('renamed')); self.go(renamed); code, out, err = self.run_ws('start', '--yes', '--no-import')
+        self.assertEqual(code, 2, out + err); self.assertNotIn('has a new .git', err); self.assertIn(f'moved or copied, and the lines that hide the setup files of ws are missing from {renamed / ".git/info/exclude"}', err)
+
+    def test_an_undo_that_kept_a_file_hides_it_again_after_a_new_git(self):
+        self.good('start', '--yes', '--no-import', '--assistants', 'claude'); rule = self.repo / '.claude/rules/ai-dev-workspace.md'; whole = rule.read_bytes(); rule.write_bytes(whole + b'mine\n')
+        code, _, err = self.run_ws('start', '--undo'); self.assertEqual(code, 2, err); self.assertEqual(self.open_files(), [])
+        own = self.git('ls-files').split(); rmtree_owned(self.repo / '.git', self.repo); self.git('init', '-q'); self.git('add', *own); self.git('commit', '-qm', 'anew'); self.assertEqual(len(self.open_files()), 2)
+        for _ in range(2):  # the step that `ws doctor` names
+            code, _, err = self.run_ws('start', '--undo'); self.assertEqual(code, 2, err); self.assertEqual(self.open_files(), []); self.assertEqual((self.repo / '.git/info/exclude').read_text(encoding='utf-8').count('# ws:start:'), 1)
+        rule.write_bytes(whole); self.good('start', '--undo'); self.assertEqual(self.open_files(), []); self.assertNotIn('ws:start', (self.repo / '.git/info/exclude').read_text(encoding='utf-8')); self.assertFalse(rule.exists())
 
     def test_own_files_with_such_a_name_stay(self):
         own = [self.repo / '.ws-tmp-notes.txt', self.repo / '.claude/.ws-tmp-settings.local.json']; own[1].parent.mkdir(); [p.write_text('mine', encoding='utf-8') for p in own]

@@ -8,7 +8,7 @@
       "name": "ai-dev-workspace",
       "source": "./",
       "description": "Recover Git task decisions, next steps, and dead ends from local Markdown. Cursor adapter Preview; fixture-tested only. Requires the ws CLI and ws start.",
-      "version": "0.5.0",
+      "version": "0.6.0",
       "category": "Productivity",
       "tags": [
         "memory",

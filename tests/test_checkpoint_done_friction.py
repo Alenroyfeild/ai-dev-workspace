@@ -30,7 +30,7 @@ class DoneFrictionTests(Base):
             result = run_ws('--workspace-root', self.root, 'checkpoint', 'BENCH-1', '--status', status)
             self.assertEqual(result.returncode, 2)
             self.assertEqual(core.task_path(self.root, 'BENCH-1').read_bytes(), before)
-            self.assertIn('one of' if status == 'unknown-state' else 'Next action', result.stderr)
+            self.assertIn('Choose a status' if status == 'unknown-state' else 'Save the next action', result.stderr)
 
     def test_mcp_aliases_save_canonical_status_and_optional_done_next(self):
         for alias, expected in {**core.STATUS_ALIASES, 'wip':'in_progress', 'started':'in_progress'}.items():
@@ -52,7 +52,7 @@ class DoneFrictionTests(Base):
                 result = server.handle(self.root, {'jsonrpc':'2.0','id':1,'method':'tools/call',
                     'params':{'name':'checkpoint','arguments':{'id':'BENCH-1','status':status}}})['result']
                 self.assertTrue(result['isError'])
-                self.assertIn('one of' if status == 'unknown-state' else 'Next action', result['content'][0]['text'])
+                self.assertIn('Choose a status' if status == 'unknown-state' else 'Save the next action', result['content'][0]['text'])
                 self.assertEqual(core.task_path(self.root, 'BENCH-1').read_bytes(), before)
 
     def test_warning_distinguishes_completion_from_work(self):

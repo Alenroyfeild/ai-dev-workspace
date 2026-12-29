@@ -104,10 +104,10 @@ def run():
             except (ValueError, KeyError, TypeError, AttributeError):
                 raise core.WsError('Demo could not read the saved decision in a fresh process.') from None
             outdated = _outdated_check(root, repo) if repo else ''
-    return (f'Saved with ws remember: "{decision}"\n\nFresh process — session start:\n{summary}\nDecision: {decision}\n\n'
-            + (f'A test passed through ws check. Then one line of the code changed, so that result no longer counts. A new session is told:\n{outdated}\n\n' if outdated else '') +
+    return (f'Saved with ws remember: "{decision}"\n\nFresh process — read saved notes (no live assistant):\n{summary}\nDecision: {decision}\n\n'
+            + (f'A test passed through ws check. Then one line of code changed. The old result may no longer match the files; only a rerun shows whether it passes. The brief says:\n{outdated}\n\n' if outdated else '') +
             'This was only an example; its project is removed. No assistant was started.\n'
-            'Want a real restart? Create a throwaway repo using tutorial step 1:\n'
+            'Try this in your own disposable repo, using tutorial step 1:\n'
             'https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/TUTORIAL.md#1-install-and-make-a-demo-repo\n'
             'In that throwaway repo, review: ws start --dry-run --assistants codex --no-import\n'
             'Use claude instead of codex if needed. Apply only after reviewing the preview.')

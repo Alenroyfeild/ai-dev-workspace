@@ -29,7 +29,7 @@ def _localized(root, text):
 def portable(root, text):
     text = core.strip_private(text, '')
     if re.search(r'<[\s/]*private\b', text, re.I): raise core.WsError('Close private markers before sharing.')
-    text = '\n'.join(line for line in text.splitlines() if not re.search(r'#private\b', line, re.I) and not line.lstrip().lower().startswith('/private'))
+    text = '\n'.join(line for line in text.splitlines() if not re.search(r'#private\b', line, re.I) and not core.marked_private(line))  # also behind a list sign; /private/tmp is a folder
     text = core.redact_then(text, lambda redacted: _localized(root, redacted))
     if core.SECRET_RE.search(text) or core.TAILED_SECRET_RE.search(text) or core.SHORT_SECRET_RE.search(text) or core.conflicted(text): raise core.WsError('Unsafe or conflicted projection; edit the private source first.')
     return text.strip()

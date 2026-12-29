@@ -21,6 +21,30 @@ def fold(tasks):
     return (set(ids), f'{UNSURE} for {len(ids)} items: {", ".join(ids)}') if len(ids) > 3 else (set(), '')
 
 
+def recorded_check_summary(root, task_id, evidence, meta):
+    """The newest saved check line, not an assertion of test coverage. No saved command is executed."""
+    line = next((line.strip() for line in reversed(evidence.splitlines())
+                 if line.strip().startswith(('- Check passed', '- Check failed'))), '')
+    if not line: return ''
+    record = core._CHECK_EVIDENCE_RE.match(line)
+    if not record: return 'The latest recorded check could not be read.'
+    changed = None
+    # Failed runs and old records do not carry a comparable file snapshot.
+    if record['format'] == 'files-v1' and record['tree'] != 'changed' and record['kind'] == 'passed':
+        repo = core._task_repo(root, task_id)
+        if repo:
+            age = CheckAge(root)
+            branch = meta.get('branch', '')
+            changed = (age._older(repo, record, branch, meta.get('status') == 'done') if branch
+                       else age.open_files_older(repo, record))
+    files = {True: 'yes (recorded project files differ)', False: 'no (recorded project files match)',
+             None: 'unknown (no comparable recorded snapshot)'}[changed]
+    command = core._clean_command(record['cmd'], core.CHECK_COMMAND_CHARS)
+    earlier = core._failed_earlier_line(evidence, lambda: core._task_repo(root, task_id))
+    return (f'- Command: {command}\n- Result: recorded {record["kind"]} (exit {record["code"]})'
+            f'\n- Files changed since: {files}' + (f'\n- {earlier}' if earlier else ''))
+
+
 class CheckAge:
     """One list of tasks: call it with a task; '' means the check still counts or there is none.
 
@@ -56,6 +80,17 @@ class CheckAge:
             try: self.seen[key] = make()
             except (core.WsError, OSError, ValueError, subprocess.SubprocessError): self.seen[key] = None
         return self.seen[key]
+
+    def open_files_older(self, repo, last):
+        """A branchless task describes the files in its open checkout, like the brief, not the default branch."""
+        def compare():
+            here, top = core.checkout_top(Path.cwd()), core.checkout_top(repo)
+            if not here or not top or not core._same_folder(here, top): return None
+            if self._partial(repo) is not False: return None
+            if not self._say(repo, 'rev-parse', '--verify', '--quiet', last['sha'] + '^{commit}'): return None
+            now = core.tree_fingerprint(self.root, repo, budget=min(4, self.deadline - time.monotonic()))
+            return now[0] != last['tree'] if now and now[1] == last['co'] else None
+        return self._once(('open-files', str(repo), last['sha'], last['tree'], last['co']), compare)
 
     def _older(self, repo, last, branch, done):
         """True or False when proven, None when not. Contents decide: the files a check tested against the files of the

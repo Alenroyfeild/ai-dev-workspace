@@ -22,6 +22,8 @@ class CheckFreshTruthTests(Base):
         super().setUp()
         patch = mock.patch('ws.core.shutil.which', return_value=None)  # no host claude or codex may shape the output
         patch.start(); self.addCleanup(patch.stop)
+        patient = mock.patch.object(core, 'git_timeout', lambda: 60)  # a slow machine is another test: test_a_slow_git_never_leaves_the_old_pass_alone
+        patient.start(); self.addCleanup(patient.stop)
         self.repo = self.root / 'fixture'
         self.repo.mkdir()
         self.addCleanup(os.chdir, os.getcwd())
@@ -117,6 +119,22 @@ class CheckFreshTruthTests(Base):
         self.assertIn('still current', self.one())
         self.write('state.txt', 'old\n')
         self.assertNotIn('still current', self.one())  # the tailed pass is the one named, and it no longer matches
+
+    def test_a_slow_git_never_leaves_the_old_pass_alone(self):
+        self.check(*self.reads('old'))
+        self.write('state.txt', 'new\n'); self.git('add', '.'); self.git('commit', '-qm', 'second')
+        real = subprocess.run
+        for question in ('--verify', '--short', '--count', '--name-only'):
+            asked = []
+            def slow(command, *args, question=question, asked=asked, **more):
+                if command[0] == 'git' and question in command and more.get('timeout'):
+                    asked.append(command); raise subprocess.TimeoutExpired(command, more['timeout'])
+                return real(command, *args, **more)
+            with self.subTest(question), mock.patch.object(core.subprocess, 'run', slow):
+                for text in (core.brief(self.root), resume.build(self.root)):
+                    self.assertIn('cannot tell whether it still matches these files (', text)
+                    self.assertNotIn('still current', text)
+                self.assertTrue(asked)
 
     def test_later_failing_check_is_flagged(self):
         self.check(*self.reads('old'))

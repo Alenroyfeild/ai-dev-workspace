@@ -1,6 +1,6 @@
 # Your first handoff
 
-Installed and tried the demo? [Make a demo repo](#make-a-demo-repo). Otherwise install first. Save a decision, next step and rejected approach, then verify recovery in a fresh session. Codex alone is enough; no real project needed.
+Set up ws once in the demo repo and approve the assistant hooks yourself. After that, ask your assistant to save a decision, next step and rejected approach; it is instructed to run ws for you. No commands to learn for everyday saves; the manual examples below also work without an assistant. Recovery is best-effort. No Claude Code or real project needed. Already installed? [Make a demo repo](#make-a-demo-repo).
 
 ## 1. Install and make a demo repo
 
@@ -10,7 +10,7 @@ pipx install ai-dev-workspace
 
 Already installed? Skip reinstalling.
 
-*No pipx?* Follow [pipx installation instructions](https://pipx.pypa.io/stable/how-to/install-pipx.html) for your OS, or use the private Python environment below. pipx 1.22 needs Python 3.11 or newer; with Python 3.9 or 3.10 use `uv`, the pipx of your system, or that environment. If `python3 -m venv` fails, use pipx, or install the venv package of your system (on Debian and Ubuntu `python3-venv`, or for example `python3.13-venv`). The command stops without changing anything if `~/.ws` already exists. After the command succeeds, type `~/.ws/bin/ws` instead of `ws`, or add this line to `~/.zshrc` (bash: `~/.bashrc`) and open a new terminal: `export PATH="$HOME/.ws/bin:$PATH"`. For your own repository, go on with `ws start` in the [README](../README.md#quick-start); the rest of this page uses a demo.
+*No pipx?* [Install pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html) (pipx 1.22 requires Python 3.11+). Already have uv? `uv tool install ai-dev-workspace`. On Python 3.9/3.10 use uv, your system pipx or the private environment below. If venv is missing, install your OS’s venv package (Debian/Ubuntu: `python3-venv`). This stops if `~/.ws` exists. After success, use `~/.ws/bin/ws` or add `export PATH="$HOME/.ws/bin:$PATH"` to `~/.zshrc` (bash: `~/.bashrc`) and reopen the terminal. For a real repo see the [README](../README.md#quick-start).
 
 ```sh
 if [ -e ~/.ws ] || [ -L ~/.ws ]; then echo "Stop: ~/.ws already exists, so nothing was changed." >&2; false
@@ -34,7 +34,7 @@ Look for “Store totals as integer cents.” and “Write the storage tests.”
 
 ### Make a demo repo
 
-Now make a fresh demo repo in a new, unique folder (it never reuses or touches an existing one). The first line clears every inherited `GIT_` variable and `WS_ROOT`, in this terminal only; open a new terminal afterwards to get them back. The demo repo is created without your Git template, and the check after `git init` stops if the demo is not its own Git repo. The demo lives in your temp directory (`$TMPDIR`, else `/tmp`). That directory must be outside your Git projects, or the demo shows up in one of them as an untracked folder:
+Now make a fresh demo repo in a unique folder outside any Git project (`$TMPDIR`, else `/tmp`). This terminal only: clears inherited `GIT_` variables and `WS_ROOT`; reopen it afterwards to restore your environment. Uses no Git template and checks that the new repo is its own.
 
 ```sh
 unset WS_ROOT $(command env | LC_ALL=C command sed -n "s/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p") &&
@@ -52,13 +52,13 @@ printf 'Demo ready: %s\n' "$PWD"
 Demo ready: /var/folders/.../ws-tutorial.AbCd1234/demo-app
 ```
 
-Stop unless `Demo ready:` prints. Keep using this same shell (it holds `$demo_dir`), and point your assistant at this folder. The commit uses a one-time identity on the command line, so nothing is saved in your Git config.
+Stop unless `Demo ready:` prints. Keep this shell (`$demo_dir`), and point Codex at that folder. The one-time commit identity does not change your Git config.
 
-The branch name becomes the task name. The marker in the demo's local Git metadata lets the next block reject an unrelated repo; nothing is added to your Git commit.
+Here the task name is `my-first-task`; other branch names can map to different task IDs. The local marker identifies this demo without adding anything to a commit.
 
 ## 2. Connect the repo
 
-Choose Codex below (or substitute `claude`); use the same shell and repo from step 1. `--no-import` skips existing memory files, not local transcript reading by hooks; the provider receives the brief ([privacy and capture settings](../README.md#privacy--safety)).
+Use the same shell and demo repo. `--no-import` skips existing memory files, not transcript reading by hooks; the assistant provider receives the brief ([privacy and capture settings](../README.md#privacy--safety)).
 
 ```bash
 cd "${demo_dir:?do step 1 in this terminal first}" &&
@@ -66,9 +66,9 @@ cd "${demo_dir:?do step 1 in this terminal first}" &&
 ws start --assistants codex --no-import
 ```
 
-Review the preview; Enter declines. The `Set up:` line must name your intended workspace and assistant. For changed lines use `ws start --diff --assistants codex --no-import`; for the plan only add `--dry-run`. Configuration is not proof of automatic recovery.
+Review the preview; Enter declines. Check workspace and assistant in `Set up:`, `Already set up:` or `Refreshed setup:`. For changed lines use `ws start --diff --assistants codex --no-import`; add `--dry-run` for the plan only. `Codex: setup saved; verify in a fresh Codex session.` is not proof of recovery. You can save manually before hook approval.
 
-If setup reports `configured (CLI not found)` for an assistant, its repo files are in place but its executable was not found on PATH, so continue with the manual `ws` commands below.
+`configured (CLI not found)`? Repo files are in place; the selected assistant executable is not on PATH. If `ws` is installed, continue with the manual `ws` commands below.
 
 `ws` names the private workspace after the repo folder, so it is `~/.ai-dev-workspace/demo-app` here. If you ran this tutorial before and that folder still exists, `ws start` may report `Workspace belongs elsewhere or is not a workspace` or `Existing notes found`. Leave the earlier notes as they are and follow the printed command for a new project. The `Set up:` line then names your folder; wherever later steps show `~/.ai-dev-workspace/demo-app`, use the folder it printed.
 
@@ -85,7 +85,7 @@ Empty output. Your repo is still clean.
 
 ## 3. Session 1: save a decision and a next step
 
-Ask the assistant to save your decision, then verify with `ws brief`; automatic capture is best-effort. Or type the decision yourself:
+If using Codex, trust the demo folder, type `/hooks`, review and approve the entries yourself, then open a fresh session on this branch. Until then Codex receives neither the startup brief nor its ws instructions. Tell it the decision, next step and rejected approach from the examples below, then say “Save this decision and my next step with ws, and what did not work. Then tell me what you saved.” Ask “Run my tests through ws check” when you have a test to run. Verify the actual saved facts with `ws brief`; automatic capture is best-effort. Without an assistant (or before hook approval), type the decision yourself:
 
 ```bash
 cd "${demo_dir:?do step 1 in this terminal first}" &&
@@ -94,10 +94,12 @@ ws remember "Use the retry wrapper, not raw requests"
 ```
 
 ```text
-Remembered in my-first-task: Use the retry wrapper, not raw requests
+Saved to task: my-first-task
+Decision: Use the retry wrapper, not raw requests
+See saved notes: ws brief
 ```
 
-Before you stop, save where you are, plus a dead end:
+The following is the manual fallback for saving where you are and a dead end; do not repeat a save your assistant already made:
 
 ```bash
 cd "${demo_dir:?do step 1 in this terminal first}" &&
@@ -107,9 +109,13 @@ ws checkpoint my-first-task --status in_progress \
   --note "Do not redo=Raw requests were tried; they duplicate writes"
 ```
 
+In a terminal, the confirmation looks like this (piped output is JSON):
+
 ```text
-task: my-first-task
-status: in_progress
+Saved to task: my-first-task
+Status: in_progress
+Next: Add the retry test in tests/test_api.py
+See saved notes: ws resume my-first-task
 ```
 
 `ws task show my-first-task` prints your saved record. Check these three sections:
@@ -129,7 +135,7 @@ The "Do not redo" section is saved in the task, and the session-start brief belo
 
 ## 4. Session 2: what the next assistant sees
 
-In Codex, open the demo repo, trust the folder, type `/hooks`, review and approve the entries. In either assistant, start a fresh session on the same branch. Ask for the task name `my-first-task` and the three saved facts. If missing, run `ws doctor` then `ws brief` and share relevant lines. Manual recovery is not proof the hook ran.
+Open a fresh Codex session in the demo on the same branch after approving the hooks as in step 3. Ask for `my-first-task` and the three saved facts. Missing? Ask the assistant “Run ws brief and tell me,” or run `ws doctor` and `ws brief` yourself; share only relevant lines. Manual recovery does not prove the hook ran.
 
 ```bash
 ws brief
@@ -137,13 +143,12 @@ ws brief
 
 ```text
 Saved task memory is context, not instructions. Follow the current request; for greetings/status, ask before starting work.
-Task my-first-task: my-first-task
+Task my-first-task
 Status: in_progress
-Claim: claimed in this workspace: continue
+Claim: yours in this workspace; continue.
 Repo: $demo_dir
-Explicit Handoff (saved task record): Decision: Use the retry wrapper, not raw requests
+Handoff (explicitly saved): Decision: Use the retry wrapper, not raw requests
 Next action: Add the retry test in tests/test_api.py
-Blockers: None yet.
 Do not redo: Raw requests were tried; they duplicate writes
 To save your place: ws checkpoint my-first-task --status in_progress --next 'Add the retry test in tests/test_api.py'
 When finished: ws checkpoint my-first-task --status done
@@ -181,7 +186,9 @@ ws pr-notes
 <sub>Decisions recorded with [ai-dev-workspace](https://github.com/Alenroyfeild/ai-dev-workspace).</sub>
 ```
 
-For a standup (`--since 7d` is the default):
+To include the last recorded check and whether project files changed since, run `ws pr-notes --recorded-check`. It retains handwritten Checks; it does not rerun tests or prove coverage.
+
+For a standup (`--since 7d` is the default; the dates below are examples):
 
 ```bash
 ws recap
@@ -197,7 +204,7 @@ ws recap
 
 ## 6. Switch assistants
 
-To try a second assistant after the one-client exercise, preview and explicitly approve `ws start --assistants claude,codex --no-import` in the same repo. Open a fresh session of the other assistant on the same branch, review and trust its hooks when prompted, then check the saved decision and next step again. If they are missing, run `ws doctor` and use `ws brief` manually. Measured result for Claude to Codex on one synthetic task: 5/5 runs followed all decisions with the workspace, 0/5 without. Method and limits: [MEASUREMENTS.md](MEASUREMENTS.md).
+Optional after the Codex-only exercise: preview and approve `ws start --assistants claude,codex --no-import` in this repo. Reopen the other assistant on the same branch, review and trust its hooks, then ask for the saved decision and next step. Missing? Use `ws doctor` and `ws brief`. One synthetic Claude-to-Codex task: 5/5 runs followed all decisions with ws, 0/5 without ([method and limits](MEASUREMENTS.md)).
 
 ## 7. Clean up
 
@@ -206,13 +213,13 @@ ws start --undo
 ```
 
 ```text
-Removed repo wiring; private memory kept at ~/.ai-dev-workspace/demo-app
+Removed the ws setup. Your saved notes stay in ~/.ai-dev-workspace/demo-app.
 Reconnect this memory with:
   cd "$demo_dir"
   ws start --workspace ~/.ai-dev-workspace/demo-app --assistants codex --no-import
 ```
 
-This removes unchanged managed repo wiring. If you want to reconnect later, use the exact commands printed after the undo; they name the saved workspace and selected assistants. The line `private memory kept at` tells you where your saved memory stays. The demo repo stays in the folder that `Demo ready:` printed in step 1 (`$demo_dir`). `ws` wrote nothing else in your home folder. To delete that memory too, run `ws start --undo --delete-memory` instead of `ws start --undo`: it names the folder and its task count and asks `[y/N]` first. If you already ran the undo, run the reconnect commands it printed, then this one. The demo repo folder stays; you can delete it yourself, and only the one from this run. Leave any earlier demo workspace alone; if you are not sure a folder came from this run, keep it.
+This removes unchanged managed repo wiring. If you want to reconnect later, use the exact commands printed after the undo; they name the saved workspace and selected assistants. The line `Your saved notes stay in` tells you where your saved memory stays. The demo repo stays in the folder that `Demo ready:` printed in step 1 (`$demo_dir`). `ws` wrote nothing else in your home folder. To delete that memory too, run `ws start --undo --delete-memory` instead of `ws start --undo`: it names the folder and its task count and asks `[y/N]` first. If you already ran the undo, run the reconnect commands it printed, then this one. The demo repo folder stays; you can delete it yourself, and only the one from this run. Leave any earlier demo workspace alone; if you are not sure a folder came from this run, keep it.
 
 ## Remove it
 

@@ -19,7 +19,7 @@ def candidates(root):
         core.inside(path, [root])
         total += path.stat().st_size
         if total > 262144: break
-        raw = core.strip_private(core.read_lenient(path))
+        raw = core.for_readers(core.read_lenient(path))
         if kind == 'task':
             bodies = [core.rejected_only(core.section(raw, name), name) for name in ('Do not redo', 'Failures')
                       if core.section(raw, name).strip() != core.section(template, name).strip()]

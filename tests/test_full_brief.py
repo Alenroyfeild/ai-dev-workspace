@@ -256,11 +256,11 @@ class FullBriefTests(Base):
         for sizes, mark, step, (count, name, shown), evidence, there in (
                 ((40, 40, 40), 'reconciliation', 12, (90, 't', whole), mixed, []),  # the newest is longer than its line: nothing gives way, and it stands there once
                 ((8, 8, 8, 8), 'c', 12, (120, 't', whole), mixed, [1, 2, 3]),  # the list would show one only
-                ((8, 8, 40), 'c', 70, (90, 't', whole), '', [2]),  # the list would show the two old ones and cut the newest
+                ((8, 8, 40), 'c', 70, (90, 't', whole), '', [1, 2]),  # without the empty blocker placeholder, one more older decision fits whole
                 ((40, 40, 40), 'c', 70, (90, 't', begins), '', [0, 1, 2]),
                 ((20, 20, 20, 20), 'c', 110, (102, 't', begins), '', [0, 1, 2, 3]),  # the next step is shown with more than 45 words
                 ((40, 40, 40), 'c', 70, (60, 'infrastructure', named), mixed, [1, 2]),
-                ((8, 8, 8, 8), 'c', 12, (90, 'infrastructure', named), passed, [0, 1, 2, 3])):
+                ((8, 8, 8, 8), 'c', 12, (93, 'infrastructure', named), passed, [0, 1, 2, 3])):
             with self.subTest(sizes=sizes, mark=mark, step=step, rejected=count):
                 self.tearDown(); self.setUp()
                 for n, size in enumerate(sizes): core.remember(self.root, words(size, f'{mark}{n}x'), 'T-1')
@@ -268,6 +268,10 @@ class FullBriefTests(Base):
                 text = self.save(step=words(step, 's'), Do_not_redo=note, Evidence=evidence)
                 self.assertEqual(self.rejected(text), 'Do not redo: ' + shown(count, name))
                 self.assertEqual([n for n, size in enumerate(sizes) if words(size, f'{mark}{n}x') in text], there)
+                if sizes == (8, 8, 40):
+                    self.assertIn('Next action: ' + words(step, 's') + '\n', text)
+                if name == 'infrastructure':
+                    self.assertIn('Last evidence (saved):', text)
                 self.assertEqual(text.count(f'{mark}{len(sizes) - 1}x1 '), 1)
 
     def test_little_room_shows_the_first_words_of_one_more_decision(self):
@@ -348,7 +352,7 @@ class FullBriefTests(Base):
 
     def test_details_of_the_check_go_before_a_decision_does(self):
         passed = '- Check passed (exit 0): python3 -m pytest tests/test_totals.py at 0000000 on 2026-12-23T20:31:17Z'
-        state = 'Last passing check (information only): python3 -m pytest tests/test_totals.py at 0000000, 1 commit and 1 file changed since; not verified now.'
+        state = 'Last passing check (possibly outdated): python3 -m pytest tests/test_totals.py at 0000000, 1 commit and 1 file changed since; not verified now.'
         for decisions, size, line, shown in ((2, 20, state, False), (9, 20, state, False), (9, 20, '', True), (1, 70, state, False)):
             with self.subTest(decisions=decisions, state=bool(line)), mock.patch.object(core, '_check_freshness', return_value=line):
                 self.tearDown(); self.setUp()
@@ -358,6 +362,22 @@ class FullBriefTests(Base):
         proof = 'The bank answers in two seconds'  # evidence that is no check is no detail of one
         self.tearDown(); self.setUp()
         self.assertIn(proof, self.save(decisions=9, size=20, Evidence=proof))
+
+    def test_a_receipt_of_an_old_check_says_that_it_is_an_earlier_one(self):
+        command = 'python3 -m pytest ' + ' '.join(f'tests/test_{n}_totals_of_invoices.py' for n in range(12))  # too long for the state line, so its receipt stays
+        shown = core._clean_command(command); self.assertTrue(shown.endswith('…'))
+        for state, words_ in ((f'Last passing check (possibly outdated): {shown} at 1234567, 1 commit and 1 file changed since; not verified now.', 'Earlier check passed (exit 0)'),
+                              ("Last passing check's commit is not in this repo; not verified.", 'Earlier check passed (exit 0)'),
+                              (f'Last passing check: {shown} at 1234567, still current.', '- Check passed (exit 0)'), ('', '- Check passed (exit 0)')):
+            with self.subTest(state=state[:40]), mock.patch.object(core, '_check_freshness', return_value=state):
+                self.tearDown(); self.setUp()
+                self.assertIn(f'Last evidence (saved): {"" if words_[0] == "-" else "- "}{words_}', self.save(Evidence=f'- Check passed (exit 0): {command} at 1234567 on 2026-12-23T20:31:17Z'))
+
+    def test_a_newer_failure_beside_an_old_pass_keeps_its_own_words(self):
+        state = 'Last passing check (possibly outdated): pytest at 1234567, the files now differ from the ones it tested; not verified now; the last recorded check failed: ruff check.'
+        with mock.patch.object(core, '_check_freshness', return_value=state):
+            text = self.save(decisions=2, Evidence='- Check passed (exit 0): pytest at 1234567 on 2026-12-23T20:31:17Z\n- Check failed (exit 1): ruff check at 1234567 on 2026-12-23T20:41:17Z')
+        self.assertIn(state, text); self.assertNotIn('- Check passed (exit 0): pytest', text)
 
     # --- always there ---
 

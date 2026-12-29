@@ -5,6 +5,7 @@ import datetime
 import difflib
 import errno
 import hashlib
+import io
 import json
 import os
 import re
@@ -155,12 +156,12 @@ def _git_log(folder):
     except (OSError, IndexError): return []
 
 
-def _saved_by_original(repo, root, task, common, assistants, memory_dir, no_import):
+def _saved_by_original(repo, root, task, common, assistants, memory_dir, no_import, *kept):
     """Why `ws start` does not give a copy or clone the notes that the original saved in this folder, and both ways on."""
     original = common.parent if common.name == '.git' else common
     return (f'Nothing was changed. Task {task} was saved in {repo} by the repository {original}, and this folder now belongs to a copy or clone of it. '
-            f'Next: to go on with its notes here, run\n  {setup_command(["ws", "--workspace-root", str(root), "release", task])}\n  {_rerun(assistants, root, memory_dir, no_import)}\n'
-            f'or, to begin with new notes here,\n  {_rerun(assistants, _free_workspace(root, repo), memory_dir, no_import)}')
+            f'Next: to go on with its notes here, run\n  {setup_command(["ws", "--workspace-root", str(root), "release", task])}\n  {_rerun(assistants, root, memory_dir, no_import, *kept)}\n'
+            f'or, to begin with new notes here,\n  {_rerun(assistants, _free_workspace(root, repo), memory_dir, no_import, *kept)}')
 
 
 def _belongs_elsewhere(repo, root, state):
@@ -223,27 +224,48 @@ def _block_gone(repo, state=None):
     except (OSError, ValueError, TypeError, LookupError, core.WsError, subprocess.SubprocessError): return False  # reported where the block is needed
 
 
+def _lines_missing(repo, state=None):
+    """Whether the setup files are no longer listed in the exclude file: the block is gone, and not only its marks. The lines of
+    another checkout, which shares this file, do not count: they go when that one is undone."""
+    if not _block_gone(repo, state): return False
+    exclude, record = own_exclude(repo), state or load(repo)
+    paths = {line for line in base64.b64decode(record['exclude_block']).splitlines() if line.startswith(b'/')}
+    others = rb'# ws:start:[0-9a-f]+\r?\n(?:/[^\r\n]*\r?\n)*# /ws:start\r?\n'
+    return not paths <= set(re.sub(others, b'', exclude.read_bytes()).splitlines() if exclude.is_file() else [])
+
+
 def open_to_git(root):
     """Started repos where the next `git add -A` would take the setup files."""
-    return [str(p) for p in core.read_roots(root)[1:] if (p / LINK).is_file() and core._git_at(p, 'rev-parse', '--show-prefix') == [''] and _block_gone(p)]  # [''] = the top of a repository
+    return [str(p) for p in core.read_roots(root)[1:] if (p / LINK).is_file() and core._git_at(p, 'rev-parse', '--show-prefix') == [''] and _lines_missing(p)]  # [''] = the top of a repository
 
 
-def hide_again(repo, state, yes, dry_run):
-    """Put the block back when `.git` was replaced or lies elsewhere; one that somebody changed stays as it is. False: the answer was no."""
-    if state.get('complete') is False or not _block_gone(repo, state): return True
+def hide_again(repo, root, state, yes, dry_run, same=False):
+    """Put the block back when `.git` was replaced or lies elsewhere; one that somebody changed stays as it is. False: the answer was no.
+    `same`: a person has just said that the notes belong here."""
+    if state.get('complete') is False: return True
+    if not _lines_missing(repo, state):
+        if core._git_at(repo, 'ls-files', '--', LINK): _take_out(repo, state)  # nobody tracks the record on purpose
+        return True
     exclude = own_exclude(repo)
-    print(f'Git no longer hides the setup files of ws here, as after a new `git init`. Their lines go back into {exclude}.', file=sys.stderr)
+    print(f'The lines that hide the setup files of ws are missing from {exclude}. They go back in.', file=sys.stderr)
+    if not same and _earlier_notes(root, repo)[1] is False and core._git_at(repo, 'rev-parse', '--is-shallow-repository') == ['false']:  # a fresh history of the same project looks alike
+        print('This repository has none of the commits that your notes name. If it is another project, run `ws start --undo`, then `ws start`: it shows the command for notes of its own.', file=sys.stderr)
     agreed = confirm(yes, dry_run); state['exclude'] = str(exclude)
     if not agreed: return dry_run
     with core.lock(Path(state['workspace'])):
-        if _block_gone(repo, state):  # another `ws start` may have written them since the question
+        if _lines_missing(repo, state):  # another `ws start` may have written them since the question
             core.atomic_write(exclude, (exclude.read_bytes() if exclude.is_file() else b'') + base64.b64decode(state['exclude_block']))
         record = load(repo)  # after the lines: a run that stops here is finished by the next one
         if record['exclude'] != str(exclude): core.atomic_write(path(repo, LINK), json.dumps(dict(record, exclude=str(exclude)), indent=2) + '\n')
-    tracked = subprocess.check_output(['git', '-C', str(repo), 'ls-files', '-z', '--', LINK, *state['files']], encoding='utf-8', errors='replace').split('\0')[:-1]
-    if tracked: print('Git tracks some of them already. This takes them out of the next commit; commits that have them keep them:\n  '
-                      + setup_command(['git', '-C', str(repo), 'rm', '--cached', '-f', '--', *tracked]), file=sys.stderr)  # -f: also when they are staged and changed since; the files stay
+    _take_out(repo, state)
     return True
+
+
+def _take_out(repo, state):
+    """Print the command for the setup files that Git tracks; ws itself changes nothing in the index."""
+    tracked = subprocess.check_output(['git', '-C', str(repo), 'ls-files', '-z', '--', LINK, *state['files']], encoding='utf-8', errors='replace').split('\0')[:-1]
+    if tracked: print('Git tracks setup files of ws here. This takes them out of the next commit; commits that have them keep them:\n  '
+                      + setup_command(['git', '-C', str(repo), 'rm', '--cached', '-f', '--', *tracked]), file=sys.stderr)  # -f: also when they are staged and changed since; the files stay
 
 
 def restore_file(repo, state, name, outside=False, tracked=False, redo=False):
@@ -337,7 +359,7 @@ def undo(repo, state, outside=False, redo=False):
     exclude, block = exclusions(repo, state, gone_ok=True)  # with a new `.git` there is nothing to take out
     listed = subprocess.check_output(['git', '-C', str(repo), 'ls-files', '-z', '--', LINK, *state['files']], encoding='utf-8', errors='replace')
     tracked = set(listed.split('\0'))
-    if LINK in tracked: raise core.WsError(f'Git tracks {LINK}, so ws removed nothing; run `{setup_command(["git", "-C", str(repo), "rm", "--cached", "-f", "--", LINK])}`, then ws start --undo again.')
+    if LINK in tracked: raise core.WsError(f'Git tracks {LINK}, so ws removed nothing. Next: run `{setup_command(["git", "-C", str(repo), "rm", "--cached", "-f", "--", LINK])}`, then `ws start --undo` again.')
     kept, left = [], {}
     for name in state.get('left', []):  # tracked files an earlier, unfinished undo could not clear
         if name in FILES and (what := _ws_left(repo, name)): left[name] = what
@@ -358,6 +380,8 @@ def undo(repo, state, outside=False, redo=False):
     if kept:
         state['left'] = sorted(left)
         state['complete'] = False  # the files undo removed are gone: a later ws start must not say "Already set up"
+        if _lines_missing(repo, state):  # a new `.git` since: what stays here must not go into the next commit
+            core.atomic_write(exclude, (exclude.read_bytes() if exclude.is_file() else b'') + base64.b64decode(state['exclude_block'])); state['exclude'] = str(exclude)
         core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
         print('Kept edited local files: ' + ', '.join(kept) + '; restore or delete them, then run ws start --undo again.', file=sys.stderr)
     else:
@@ -547,6 +571,21 @@ def _answer(outcome):
     except KeyboardInterrupt:
         print(f'\nws: Stopped; {outcome}.', file=sys.stderr)
         raise SystemExit(130) from None
+
+
+def _about_chats(root, no_capture):
+    """The lines of a preview about chats: the choice of this run, else the one that the private folder has."""
+    file = root / 'workspace.json'; known = file.is_file()
+    if known and core.chats_off(root) or no_capture and not known: return [core.NO_CHATS]
+    if no_capture:
+        return [core.NO_CHATS, f'  Preview: this changes {file}, for every folder that uses it. What was picked up before stays in your notes: `ws task show <ID> --section Handoff` shows it.']
+    if known and core.config(root).get('capture') is False: return [f'Decisions you say in a chat are not picked up: `"capture": false` in {file}.']
+    return ['Decisions you say in a chat are picked up as unverified; `--no-capture` turns that off.']
+
+
+def _save_no_capture(root):
+    with core.lock(root):
+        if not core.chats_off(root): core.atomic_write(root / 'workspace.json', json.dumps({**core.config(root), **core.NO_CAPTURE}, indent=2) + '\n')
 
 
 def confirm(yes, dry_run, imports=False, outcome='this step was not applied'):
@@ -1000,21 +1039,23 @@ def _named_workspace(folder):
     except (core.WsError, OSError, ValueError, KeyError, TypeError, RuntimeError): return None
 
 
-def _notes_of_its_own(repo, assistants, memory_dir, no_import):
+def _notes_of_its_own(repo, assistants, memory_dir, no_import, *kept):
     """The `ws start` that works at once after an undo here: in the usual place, or beside it when that is taken."""
     usual = Path.home().resolve() / '.ai-dev-workspace' / repo.name
     free = not os.path.lexists(usual) or empty_folder(usual) or bool(core.repository_setups(repo)[0])
-    return _rerun(assistants, None if free else _free_workspace(usual, repo), memory_dir, no_import)
+    return _rerun(assistants, None if free else _free_workspace(usual, repo), memory_dir, no_import, *kept)
 
 
-def rehome(repo, root, state, yes, dry_run, options=(None, None, False)):
-    """The repo folder was moved or copied: link this path to its workspace (memory and hooks stay as they are)."""
+def rehome(repo, root, state, yes, dry_run, options=(None, None, False), same=False):
+    """The repo folder was moved or copied: link this path to its workspace (memory and hooks stay as they are).
+    `same`: a person said that it is the same project with a new `.git`."""
     if not (root / 'workspace.json').is_file(): raise core.WsError('Linked workspace is missing; restore the recorded workspace before retrying ws start.')
     old = moved(repo, state)  # '' when a retry finds the repo already listed
-    if old and state.get('complete') is not False and _block_gone(repo, state):
-        raise core.WsError(f'Nothing was changed. This folder was moved or copied and has a new .git; it may be another project. The old notes stay in {root}. '
-                           'Next: for notes of its own, run\n  ws start --undo\n  ' + _notes_of_its_own(repo, *options))
-    exclude, _ = exclusions(repo, dict(state, exclude=str(own_exclude(repo))))
+    if old and not same and state.get('complete') is not False and _block_gone(repo, state):
+        raise core.WsError(f'Nothing was changed. This folder was moved or copied, and the lines that hide the setup files of ws are missing from {own_exclude(repo)}; it may be another project. The old notes stay in {root}. '
+                           'Next: for notes of its own, run\n  ws start --undo\n  ' + _notes_of_its_own(repo, *options)
+                           + (f'\nor, if it is the same project, go on with the old notes:\n  {setup_command(["ws", "start", "--workspace", str(root)])}' if _place_gone(old) and (repo / '.git').is_dir() else ''))
+    exclude, _ = exclusions(repo, dict(state, exclude=str(own_exclude(repo))), gone_ok=same)
     print(f'This repo was moved or copied. Link {repo} to private workspace {root}:', file=sys.stderr)
     print('  ' + str(root / 'workspace.json') + ' (repo list)', file=sys.stderr)
     print('  ' + str(repo / LINK) + ' (exclude path)', file=sys.stderr)
@@ -1038,6 +1079,7 @@ def branch_file(branch):
 
 
 def branch_task(root, repo, branch):
+    from . import branch_start
     matches, has_memory = [], not empty_folder(root) and root.exists()
     if has_memory: matches = [task['id'] for task in core.branch_matches(root, repo, branch, core.task_list(root))]
     if len(matches) > 1: matches = [task['id'] for task in core._holding_work(root, [task for task in core.task_list(root) if task['id'] in matches])] or matches  # as a brief and a save choose
@@ -1046,7 +1088,7 @@ def branch_task(root, repo, branch):
     name = branch_file(branch)
     if has_memory and core.task_path(root, name).exists():
         base, mark = name[:71] + '-', core.digest_text(str(repo) + '\0' + branch)[:8]
-        while core.task_path(root, base + mark).exists() and core._another_project(root, base + mark, repo): mark = core.digest_text(mark + str(repo))[:8]
+        while core.task_path(root, base + mark).exists() and (core._another_project(root, base + mark, repo) or branch_start.taken(root, base + mark, repo, branch)): mark = core.digest_text(mark + str(repo))[:8]
         name = base + mark
         if core.task_path(root, name).exists(): raise core.WsError('Branch task name collision; resolve existing records before ws start.')
     return name
@@ -1077,7 +1119,10 @@ def memory_instructions(where, command, at_start=True):
     """The instruction text ws start writes into each client's rules file; `where` names the memory, `command` runs ws."""
     first = f'At session start, run `{command} brief` unless saved task memory is already in context. ' if at_start else ''
     return (f'{RULES_MARK.decode()}{where}\n{first}Follow the current request. Save verified decisions and next actions with `{command} checkpoint`.\n'
-            'When the user states a decision or corrects an earlier one, call the MCP `remember` tool with it; for a correction, say what it replaces.\n')
+            'When the user states a decision or corrects an earlier one, call the MCP `remember` tool with it; for a correction, say what it replaces.\n'
+            'Asked to "save this with ws": same command, `remember` instead of `checkpoint` for each confirmed decision, `checkpoint` for the next step and what failed and why '
+            '(--note "Do not redo=..."); show the saved lines or say what could not be saved.\n'
+            'Asked to run tests through ws check: `check -- <test command>`; report only the recorded result.\n')
 
 
 def repo_instructions(root, at_start=True):
@@ -1769,7 +1814,7 @@ def _free_workspace(root, repo):
         number += 1
 
 
-def _tracked_refusal(tracked, clients, workspace, memory_dir, no_import):
+def _tracked_refusal(tracked, clients, workspace, memory_dir, no_import, *kept):
     """Why first setup stops on files in Git, naming who needs each and, when one exists, a selection that avoids them all."""
     def writers(name):
         found = [c for c in clients if (c, name) in HOOK_TABLE or (c != 'codex' and core.MCP_LOCATIONS['vscode' if c == 'copilot' else c][0] == name)]
@@ -1781,7 +1826,7 @@ def _tracked_refusal(tracked, clients, workspace, memory_dir, no_import):
     rest = [c for c in clients if c not in blocked]
     if rest and all(needs.values()):
         return (message + f' Next: to set up without {" and ".join(c.title() for c in clients if c in blocked)}, run:\n  '
-                + _rerun(rest, workspace, memory_dir, no_import))
+                + _rerun(rest, workspace, memory_dir, no_import, *kept))
     return message + ' Next: ws does not edit files that are in Git; untrack them (only if your team agrees), then run `ws start` again.'
 
 
@@ -1813,6 +1858,14 @@ def _lists(root, repo):
     except (OSError, ValueError, AttributeError, TypeError, RecursionError): return False
 
 
+def _named_elsewhere(root, repo):
+    """The workspace that WS_ROOT names, when it lists this checkout and is not the one that `ws start` would use. Without a word about it,
+    the hooks would save in the new folder and a terminal with WS_ROOT in the old one."""
+    if not (named := os.environ.get('WS_ROOT')): return None
+    named = Path(os.path.realpath(named))
+    return named if named != root and (named / 'workspace.json').is_file() and _lists(named, repo) else None
+
+
 def _saved_at(root, task_id, meta):
     """(common Git folder in the claim, every commit that the claim, the checkpoint and the check lines of this task name)."""
     try: claim = json.loads(core._local_claim_path(root, task_id).read_text(encoding='utf-8'))
@@ -1823,20 +1876,23 @@ def _saved_at(root, task_id, meta):
     return claim.get('common') or '', {c for c in named if isinstance(c, str) and re.fullmatch(r'[0-9a-f]{7,64}', c)}
 
 
-def _earlier_notes(root, repo):
-    """(what the notes for this place are, in words; whether this repository has a commit they name) before a first setup takes them over.
+def _earlier_notes(root, repo, place=None):
+    """(what the notes for this place, or for `place`, are, in words; whether this repository has a commit they name) before a first setup takes them over.
 
     '' when nothing was saved. True: at least one commit is here. False: they name commits, and none is here, so another project
     may have been at this place. None: they name no commit, or Git gives no answer."""
     metas, saved, commits = {}, [], set()
     for task in core.task_list(root, metas):
         meta = metas.get(task['id'], {})
-        place, (common, named) = meta.get('repo'), _saved_at(root, task['id'], meta)
-        if place and core.repo_path(root, place).resolve() != repo and not core._same_dir(common, core._common_dir(repo)): continue
+        saved_for, (common, named) = meta.get('repo'), _saved_at(root, task['id'], meta)
+        if saved_for and core.repo_path(root, saved_for).resolve() != (place or repo) and not core._same_dir(common, core._common_dir(repo)): continue
         commits |= named
         if not closed_followup.empty_branch(root, task, include_start=True): saved.append((meta.get('updated', '')[:10], task['id']))
     more = len(core.lesson_search(root, '')) + sum(p.name != 'INDEX.md' for p in (core.vault(root) / 'Knowledge').glob('*.md'))
     words = [f'{len(saved)} task{"s" * (len(saved) != 1)}, the newest {max(saved)[1]} of {max(saved)[0]}'] if saved else []
+    if saved and place:  # a person has to recognise the project
+        read = core.task_read(root, max(saved)[1], ['Next action']); step = core.printable(core.redact(' '.join(core.for_readers(core.saved_next_action(read['sections']['Next action'], read['meta'])).split())))
+        if step: words[0] += f', next step "{step if len(step) <= 100 else step[:99] + "…"}"'
     if more: words.append(f'{more} other note{"s" * (more != 1)}')
     if not words: return '', None
     try:  # one call for all; a short commit that several objects begin with counts as here
@@ -1845,6 +1901,38 @@ def _earlier_notes(root, repo):
         lines = run.stdout.splitlines() if run and run.returncode == 0 else []
     except (OSError, subprocess.SubprocessError): lines = []
     return '; '.join(words), None if not commits or len(lines) != len(commits) else not all(line.endswith(' missing') for line in lines)
+
+
+def _place_gone(old):
+    """Whether a listed folder was renamed or deleted: nothing is there, and the folder above it is. Without that one a disk may be missing."""
+    return not os.path.lexists(old) and os.path.isdir(Path(old).parent)
+
+
+def _renamed_from(root, repo, repos):
+    """(the one listed folder that is gone, so that this one may be it; else what the refusal says about the listed one)."""
+    away = [name for name in repos if not os.path.lexists(core.repo_path(root, name))]
+    if len(away) == 1 and _place_gone(core.repo_path(root, away[0])) and os.path.isabs(away[0]) and (repo / '.git').is_dir(): return away[0], ''
+    if len(repos) != 1: return '', ''
+    place = start_line.shown(core.repo_path(root, repos[0]))
+    if not away: return '', f'These notes belong to {place}, which is still there. '
+    return '', f'These notes were saved for {place}, and {start_line.shown(core.repo_path(root, repos[0]).parent)} is not there; is its disk connected? ' if (repo / '.git').is_dir() else ''
+
+
+def _same_project(repo, root, old, yes, dry_run):
+    """Ask whether the project that was at `old` is the one in `repo` now: with a new `.git` nothing proves it, so a person answers. False: no, or a dry run."""
+    words, known = _earlier_notes(root, repo, Path(old))
+    said = (f'These notes were saved for {start_line.shown(old)}, which is no longer there: {words or "no task yet"}. '
+            + {True: 'This repository has a commit that they name.', False: 'This repository has none of the commits they name.', None: 'They name no commit that ws could look for here.'}[known])
+    if yes and not dry_run:
+        raise core.WsError(f'{said} Nothing was changed. If it is the same project, run `{setup_command(["ws", "start", "--workspace", str(root)])}` in a terminal and answer the question. --yes does not answer it.')
+    print(f'{said} Use them for {start_line.shown(repo)}? Answer yes only if it is the same project.', file=sys.stderr)
+    if dry_run: return False
+    still = _unmoved(old, root); print('Use these notes? [y/N] ', end='', file=sys.stderr)
+    try: agreed = _answer('nothing was changed') in ('y', 'yes')
+    except EOFError: print(file=sys.stderr); raise core.WsError('No answer; nothing was changed. Run the command in a terminal and answer the question.') from None
+    if agreed: still()
+    else: print('Nothing was changed.', file=sys.stderr)
+    return agreed
 
 
 def _one_move_at_a_time(why, found, old):
@@ -1900,13 +1988,14 @@ def start(*args, **kwargs):
     return result
 
 
-def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=None, no_import=False, delete_memory=False, assistants=None, diff=False, approved=None):
+def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=None, no_import=False, delete_memory=False, assistants=None, diff=False, approved=None, no_capture=False):
+    kept = ('--no-capture',) if no_capture else ()  # every command that is printed keeps the choice
     if delete_memory and not remove: raise core.WsError('Use --delete-memory only with --undo.')
     if remove and dry_run: raise core.WsError('Use --undo or --dry-run separately.')
     selected = None
     if assistants is not None:
         if not assistants.strip(): raise core.WsError('No assistants given; valid: ' + ', '.join(name for name in setup.assistant_names() if name != 'ollama') + '.')
-        selected = setup.validate_assistants([name.strip().lower() for name in assistants.split(',')])
+        selected = setup.validate_assistants([name.strip().lower() for name in assistants.split(',')], command='start')
         if 'ollama' in selected: raise core.WsError('Ollama has no repo wiring; choose another assistant for ws start.')
     if why := core.unclear_tree('so nothing was set up or removed'): raise core.WsError(why)
     try: result = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, encoding='utf-8', errors='replace', timeout=10)
@@ -1949,28 +2038,34 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
         elif not os.path.lexists(root):
             raise core.WsError(start_line.gone(root))
         own_workspace_note(repo, root.resolve())
-        listed = str(repo) in core.config(root).get('repos', [])
+        listed = str(repo) in core.config(root).get('repos', []); same = False
         # Listed but the record still names another exclude file: an interrupted relink; finish it (rehome only ever writes this repo's own path).
         if not listed or Path(state['exclude']).resolve() != own_exclude(repo).resolve():
             if not listed and not moved(repo, state): raise core.WsError(_belongs_elsewhere(repo, root, state))
             if not listed or state.get('complete') is False or not _block_gone(repo, state):  # else only the lines are missing, see below
-                if not rehome(repo, root, state, yes, dry_run, (selected, memory_dir, no_import)): return None
+                old = '' if listed else moved(repo, state)
+                if workspace and old and _place_gone(old) and (repo / '.git').is_dir() and state.get('complete') is not False and _block_gone(repo, state):
+                    if not _same_project(repo, root, old, yes, dry_run): return None
+                    same = True
+                if not rehome(repo, root, state, yes or same, dry_run, (selected, memory_dir, no_import, *kept), same): return None
                 state = load(repo)
-        if not hide_again(repo, state, yes, dry_run): return None
+        if not hide_again(repo, root, state, yes or same, dry_run, same): return None
         if not dry_run: clear_temporary(repo, FILES, 60)
+        chats = _about_chats(root, no_capture)
+        if chats[0] == core.NO_CHATS: print('\n'.join(chats), file=sys.stderr)
         previous_clients = state.get('assistants', ['claude', 'codex'])
         if state.get('complete') is False and not core._vtuple(state.get('kit_version') or '0.0.0') > core._vtuple(core.kit_meta()['version']):
             # An interrupted setup is redone from the start: undo returns ws's files, then a clean first run finishes it (saved memory is kept).
             print('Setup was interrupted; ws redoes it from the start (your own file content and saved memory are kept).', file=sys.stderr)
             clients = list(dict.fromkeys(previous_clients + (selected or [])))
-            repair_plan(repo, root, state, clients, '' if diff else _diff_hint(selected, workspace and root, memory_dir, no_import))
+            repair_plan(repo, root, state, clients, '' if diff else _diff_hint(selected, workspace and root, memory_dir, no_import, *kept))
             # A repair imports only what this run asks for: --memory-dir, or a yes to its own question.
             importing = bool(memory_dir) and not no_import
             ours = [repo / n for n in state['files']]  # ws's own files leave with the undo: never an import source
             rows = memory_import.preview(repo, memory_dir, dry_run=dry_run, skip=ours) if importing else []
             if dry_run or not confirm(yes, dry_run): return None
             if not importing and not no_import and state.get('import_memory') is True:
-                if yes: print(f'This repair imports no memory; to import it, run `ws start --undo`, then `{_rerun(selected, None if root == Path.home().resolve() / ".ai-dev-workspace" / repo.name else root, memory_dir, False)}`.', file=sys.stderr)
+                if yes: print(f'This repair imports no memory; to import it, run `ws start --undo`, then `{_rerun(selected, None if root == Path.home().resolve() / ".ai-dev-workspace" / repo.name else root, memory_dir, False, *kept)}`.', file=sys.stderr)
                 elif rows := memory_import.preview(repo, skip=ours):
                     print('Also import these files into private memory? The repair works without it. [y/N] ', end='', file=sys.stderr)
                     try: importing = _answer('the repair was not applied') in ('y', 'yes')
@@ -1979,7 +2074,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
             undone = undo(repo, state, redo=True)
             if undone.get('partial'):
                 print('Setup is incomplete or local files changed; review them before using this recovery:\n' + reconnect_text(repo, state), file=sys.stderr); return undone
-            return start(True, False, root, False, memory_dir, not importing, assistants=','.join(clients), diff=diff, approved=rows if importing else None)
+            return start(True, False, root, False, memory_dir, not importing, assistants=','.join(clients), diff=diff, approved=rows if importing else None, no_capture=no_capture)
         several = finished = False
         try: task = branch_task(root, repo, current)
         except core.WsError:  # several match: only the last line would name one
@@ -2031,8 +2126,14 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
         if additions and (incomplete or newer):  # no refresh below, so do not commit a selection we cannot install
             raise core.WsError(f"Could not add {', '.join(additions)}. Resolve the setup warning above and retry with --assistants {','.join(selected)}.")
         refresh_for = [c for c in wanted if c not in blocked] if blocked else selected  # a client whose file ws cannot read is left out of the merge
-        refreshed = refresh(repo, root, state, yes, dry_run, keep=edited, current=intact, selected=refresh_for, lines='' if diff else _diff_hint(selected, workspace and root, memory_dir, no_import), still=still) if not incomplete and not newer and (still or repairs or state.get('kit_version') != core.kit_meta()['version'] or state.get('hook_packs', []) != hook_packs(root) or state.get('plugin', False) != claude_plugin_enabled(repo, state.get('claude_config_dir', '')) or (claude_dir() and state.get('claude_config_dir', '') != claude_dir()) or customized or additions or set(RETIRED) & set(state['files']) or _stale_here(root, repo)) else []
-        if refreshed is None: return None
+        refreshed = refresh(repo, root, state, yes, dry_run, keep=edited, current=intact, selected=refresh_for, lines='' if diff else _diff_hint(selected, workspace and root, memory_dir, no_import, *kept), still=still) if not incomplete and not newer and (still or repairs or state.get('kit_version') != core.kit_meta()['version'] or state.get('hook_packs', []) != hook_packs(root) or state.get('plugin', False) != claude_plugin_enabled(repo, state.get('claude_config_dir', '')) or (claude_dir() and state.get('claude_config_dir', '') != claude_dir()) or customized or additions or set(RETIRED) & set(state['files']) or _stale_here(root, repo)) else []
+        change = no_capture and not core.chats_off(root)
+        if refreshed is None or change and not refreshed and not dry_run and not confirm(yes, dry_run):  # one question: a refresh has asked already
+            if change: print('`--no-capture` was not applied. ' + _about_chats(root, False)[0], file=sys.stderr)
+            return None
+        if change:
+            if not dry_run: _save_no_capture(root)
+            refreshed = [*refreshed, 'workspace.json']
         if not dry_run and not newer and state.get('repo') != str(repo):  # a record of 0.4.2 or older: it is at its listed place now
             state['repo'] = str(repo)
             core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
@@ -2056,6 +2157,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
     root = workspace_path(workspace or Path.home() / '.ai-dev-workspace' / repo.name)
     shared = None  # the checkout whose workspace this worktree joins
     older = False  # this worktree keeps its own workspace; say so once the answer and the setup record are known
+    renamed = ''  # the folder that the notes were saved for, when a person says that it is this one now
     found, problem = core.repository_setups(repo)
     if workspace:
         shared = next((other for used, other in found if used == root), None)
@@ -2069,6 +2171,11 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
         if not found: raise core.WsError(problem)
         raise core.WsError(f'This repository already has memory in {found[0][0]}, so the empty folder {root} was not set up. '
                            'Run ws start without --workspace to join it.')
+    if not workspace and not shared and (used := _named_elsewhere(root, repo)):
+        raise core.WsError(
+            f'This repository already has notes in {start_line.shown(used)}, the folder that WS_ROOT names. They remain unchanged, and nothing was set up. '
+            'Next: to go on with these notes, run\n  ' + _rerun(selected, used, memory_dir, no_import, *kept)
+            + '\nor, to begin with new notes in another folder:\n  unset WS_ROOT\n  ' + _rerun(selected, None, memory_dir, no_import, *kept))
     if not fresh:
         config_file = root / 'workspace.json'
         if config_file.is_file():
@@ -2083,20 +2190,22 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
                     'or choose an unused location with `ws start --workspace "NEW-WORKSPACE-PATH"`.') from exc
         else:
             repos = []
-        if str(repo) not in repos and not shared:
+        renamed, why = _renamed_from(root, repo, repos) if workspace and not shared and not found and str(repo) not in repos else ('', '')
+        if renamed and not _same_project(repo, root, renamed, yes, dry_run): return None
+        if str(repo) not in repos and not shared and not renamed:
             raise core.WsError(
-                f'Workspace belongs elsewhere or is not a workspace: {root}. Leave it unchanged. Next: use an unused folder:\n  '
-                + _rerun(selected, _free_workspace(root, repo), memory_dir, no_import))
+                f'Workspace belongs elsewhere or is not a workspace: {root}. {why}Leave it unchanged. Next: use an unused folder:\n  '
+                + _rerun(selected, _free_workspace(root, repo), memory_dir, no_import, *kept))
     earlier, known = _earlier_notes(root, repo) if not fresh and not workspace and not shared else ('', None)  # who names the folder has answered
     if earlier and known is False:
         new = found[0][0] if found else _free_workspace(root, repo)  # a worktree joins the notes of its own repository
         raise core.WsError(
             f"Existing notes found in {start_line.shown(root)}: {earlier}. They remain unchanged, and nothing was set up. We can't confirm that they belong "
-            'to this repository: it has none of the commits they name. Next: for a new project, run\n  ' + _rerun(selected, new, memory_dir, no_import)
-            + '\nor, if it is the same project, go on with these notes:\n  ' + _rerun(selected, root, memory_dir, no_import))
-    task = branch_task(root, repo, current)
+            'to this repository: it has none of the commits they name. Next: for a new project, run\n  ' + _rerun(selected, new, memory_dir, no_import, *kept)
+            + '\nor, if it is the same project, go on with these notes:\n  ' + _rerun(selected, root, memory_dir, no_import, *kept))
+    task = branch_task(root, Path(renamed) if renamed else repo, current)
     if not fresh and core.task_path(root, task).is_file() and (saved := core.saved_by_another(root, task, repo)):
-        raise core.WsError(_saved_by_original(repo, root, task, Path(saved[0]), selected, memory_dir, no_import))
+        raise core.WsError(_saved_by_original(repo, root, task, Path(saved[0]), selected, memory_dir, no_import, *kept))
     detected = [d['assistant'] for d in setup.detect() if d['cli_available'] or d['apps']]
     clients = ['claude', 'codex'] + [c for c in detected if c in ('cursor', 'copilot', 'gemini', 'antigravity')]
     if selected is not None: clients = selected
@@ -2104,7 +2213,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
     desired = render(repo, root, clients, lambda n: path(repo, n).read_bytes() if path(repo, n).exists() else None, plugin)
     if 'codex' in clients: desired.update(codex_files(repo, root))
     tracked = subprocess.run(['git', '-C', str(repo), 'ls-files', '--', LINK, *desired], capture_output=True, encoding='utf-8', errors='replace', check=True).stdout.strip()
-    if tracked: raise core.WsError(_tracked_refusal(tracked.splitlines(), clients, workspace and root, memory_dir, no_import))
+    if tracked: raise core.WsError(_tracked_refusal(tracked.splitlines(), clients, workspace and root, memory_dir, no_import, *kept))
     exclude = repo / subprocess.check_output(['git', '-C', str(repo), 'rev-parse', '--git-path', 'info/exclude'], encoding='utf-8', errors='replace').strip()  # root-anchored; absolute output wins
     if exclude.is_symlink(): raise core.WsError('Start refuses a symlinked Git exclude file. Replace it with a plain file, then rerun `ws start`.')
     block = ('\n# ws:start:' + core.digest_text(str(repo))[:12] + '\n' + '\n'.join('/' + n for n in (LINK, *desired, '.claude/worktrees/', TEMPORARY)) + '\n# /ws:start\n').encode()  # Claude Code's linked worktrees live under .claude/worktrees/
@@ -2113,7 +2222,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
     say_taken_back(repo, [LINK, *desired])
     if earlier and known is None: print(f'Notes from before are taken over: {earlier}. Another project was at this place? Then '
                                         + ('use a folder of its own:\n  ws start --undo\n  ' if yes and not dry_run else 'answer no and use a folder of its own:\n  ')
-                                        + _rerun(selected, _free_workspace(root, repo), memory_dir, no_import), file=sys.stderr)
+                                        + _rerun(selected, _free_workspace(root, repo), memory_dir, no_import, *kept), file=sys.stderr)
     if around := core.notes_in_git(root): print(core.notes_in_git_text(around), file=sys.stderr)
     if shared: print(f'Another worktree of this repository ({shared}) uses this workspace; this folder joins it and shares its memory.', file=sys.stderr)
     emptied = fresh and root.exists()  # a disconnected disk can leave an empty folder where saved memory was expected
@@ -2124,33 +2233,68 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
     if missing: which += ' Not found on this computer: ' + ', '.join(missing) + '.'
     if len(clients) > 1:
         one = next((c for c in clients if c in detected), clients[0])
-        which += ' For one only: ' + _rerun([one], workspace and root, memory_dir, no_import)
+        which += ' For one only: ' + _rerun([one], workspace and root, memory_dir, no_import, *kept)
     print('Assistant files: ' + which, file=sys.stderr)
-    if set(desired) & set(HOOK_FILES):
-        print('Once approved in the assistant, the hooks run by themselves. Before compaction and at stop they read the local session transcript, to save '
-              'what sounds like a decision, marked unverified (also with --no-import). What a brief shows goes to the provider of your assistant.', file=sys.stderr)
-    left = left_out(repo, clients, plugin); _say_left_out(left)
+    left = left_out(repo, clients, plugin)
+    # A genuine terminal, fresh files only: keep full previews for imports, existing
+    # content and explicit diffs. Do not change the text seen by scripts.
+    compact = (fresh and not emptied and not shared and not diff and not left
+               and set(clients) <= {'claude', 'codex'} and all(data is None for data in before.values())
+               and exclude == repo / '.git/info/exclude'
+               and sys.stdout.isatty() and sys.stderr.isatty() and not os.environ.get('WS_JSON'))
+    imports = None
+    import_text = ''
+    if compact:
+        buffer = io.StringIO()
+        with contextlib.redirect_stderr(buffer):
+            imports = approved if approved is not None else [] if no_import else memory_import.preview(repo, memory_dir, dry_run=dry_run)
+        import_text = buffer.getvalue()
+        compact = not imports and not import_text
+    chats = _about_chats(root, no_capture); off = chats[0] == core.NO_CHATS; hooks = set(desired) & set(HOOK_FILES)
+    if hooks and compact:
+        print(('Approved hooks run by themselves. ' if off else 'Approved hooks read local transcripts before compaction and at stop (even with --no-import). ')
+              + 'Briefs go to your assistant provider.', file=sys.stderr)
+    elif hooks:
+        print('Once approved in the assistant, the hooks run by themselves. ' + ('' if off else 'Before compaction and at stop they read the local session transcript (also with --no-import). ')
+              + 'What a brief shows goes to the provider of your assistant.', file=sys.stderr)
+    if hooks or off: print('\n'.join(chats), file=sys.stderr)
+    _say_left_out(left)
     if 'copilot' in clients: print('Copilot instructions are normally shared; these stay private for local VS Code. Cloud agents require a committed copy; ask before sharing.', file=sys.stderr)
     quiet = not diff
-    if quiet: print(f'  {LINK}: the record of this setup', file=sys.stderr)
+    if compact:
+        print('Repo files: ' + ', '.join(sorted([LINK, *desired])) + ', .git/info/exclude (local exclusions)', file=sys.stderr)
     else:
-        for name in (LINK, *desired): print('  ' + str(repo / name), file=sys.stderr)
+        if quiet: print(f'  {LINK}: the record of this setup', file=sys.stderr)
+        else:
+            for name in (LINK, *desired): print('  ' + str(repo / name), file=sys.stderr)
     if 'claude' in clients and CLAUDE_RULE not in desired: report_skipped(repo, CLAUDE_RULE, off_limits(repo, CLAUDE_RULE), root)
-    for name, data in desired.items():
-        show_wiring(name, before[name] or b'', data, quiet, root=root)
-    if quiet: print(_diff_hint(selected, workspace and root, memory_dir, no_import), file=sys.stderr)
-    print('  ' + str(exclude) + ' (local exclusions)', file=sys.stderr)
+    if not compact:
+        for name, data in desired.items():
+            show_wiring(name, before[name] or b'', data, quiet, root=root)
+        if quiet: print(_diff_hint(selected, workspace and root, memory_dir, no_import, *kept), file=sys.stderr)
+        print('  ' + str(exclude) + ' (local exclusions)', file=sys.stderr)
     yours = [n for n, data in before.items() if data is not None and n != CODEX_CONFIG]  # existing untracked files join the exclude block
     if yours: print('Hidden from git status until ws start --undo (already yours): ' + ', '.join(yours), file=sys.stderr)
     outside = {'workspace.json', '.ws/lock', core.LINKED, '.ws/claims/' + task + '.json', 'vault/Tasks/' + task + '.md'}
     if fresh: outside |= {p.relative_to(core.KIT / 'template').as_posix() for p in (core.KIT / 'template').rglob('*') if p.is_file()} - {'routing-presets.json'} | set(upgrade.skills()) | set(upgrade.pointer_files()) | {'routing.json', 'vault/Project/Codebase map.md'}
-    if dry_run and diff:
+    if compact:
+        print(f'Private files ({len(outside)}, relative to workspace):', file=sys.stderr)
+        # Show every path literally; group by purpose, never replace names by a wildcard.
+        local = {n for n in outside if '/' not in n or n.startswith('.ws/')}
+        notes = {n for n in outside if n.startswith('vault/')}
+        for group in (local, notes, outside - local - notes):
+            if group: print('  ' + ', '.join(sorted(group)), file=sys.stderr)
+        print('Diff, no writes: ' + _rerun(selected, workspace and root, memory_dir, no_import, *kept, '--dry-run', '--diff'), file=sys.stderr)
+    elif dry_run and diff:
         for name in sorted(outside): print('  ' + str(root / name), file=sys.stderr)
     else:  # the private files are ws's own; --dry-run --diff lists each one
-        print(f'  plus {len(outside)} private workspace files ({_rerun(selected, workspace and root, memory_dir, no_import, "--dry-run", "--diff")} lists them)', file=sys.stderr)
+        print(f'  plus {len(outside)} private workspace files ({_rerun(selected, workspace and root, memory_dir, no_import, *kept, "--dry-run", "--diff")} lists them)', file=sys.stderr)
     # A repair hands on the rows its user approved; apply() writes their stored text and never reads the sources again.
-    imports = approved if approved is not None else [] if no_import else memory_import.preview(repo, memory_dir, dry_run=dry_run)
-    unset = 'nothing was set up' + (f'. To set up without importing, run `{_rerun(selected, workspace and root, None, True)}`' if imports else '')
+    if imports is None:
+        imports = approved if approved is not None else [] if no_import else memory_import.preview(repo, memory_dir, dry_run=dry_run)
+    elif import_text:
+        print(import_text, end='', file=sys.stderr)
+    unset = 'nothing was set up' + (f'. To set up without importing, run `{_rerun(selected, workspace and root, None, True, *kept)}`' if imports else '')
     try: agreed = confirm(yes, dry_run, bool(imports), outcome=unset)
     except core.WsError:  # the input ended at the question
         raise core.WsError(f'No confirmation; use ws start --yes or --dry-run. N{unset[1:]}.') from None
@@ -2163,7 +2307,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
     if path(repo, LINK).exists(): raise core.WsError('Setup record appeared during confirmation; keep it safe and review before ws start.')
     if any((path(repo, n).read_bytes() if path(repo, n).exists() else None) != data for n, data in before.items()): raise core.WsError('Local config changed during confirmation; review it before retrying.')
     tracked = subprocess.run(['git', '-C', str(repo), 'ls-files', '--', LINK, *desired], capture_output=True, encoding='utf-8', errors='replace', check=True).stdout.strip()
-    if tracked: raise core.WsError(_tracked_refusal(tracked.splitlines(), clients, workspace and root, memory_dir, no_import))
+    if tracked: raise core.WsError(_tracked_refusal(tracked.splitlines(), clients, workspace and root, memory_dir, no_import, *kept))
     previous_exclude = exclude.read_bytes() if exclude.exists() else b''
     leftover = _without_stale_block(previous_exclude, core.digest_text(str(repo))[:12], exclude)  # refuses before anything is written
     if not shared and (not root.exists() or empty_folder(root)):  # a joined workspace is never created here
@@ -2183,6 +2327,13 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
             if str(repo) not in cfg['repos']:
                 cfg['repos'].append(str(repo))
                 core.atomic_write(root / 'workspace.json', json.dumps(cfg, indent=2) + '\n')
+    if renamed:
+        with core.lock(root):
+            cfg = core.config(root)
+            if not _place_gone(renamed) or renamed not in cfg['repos']: raise core.WsError('Workspace changed during setup; review it before retrying ws start.')
+            cfg['repos'] = [str(repo) if name == renamed else name for name in cfg['repos']]
+            core.atomic_write(root / 'workspace.json', json.dumps(cfg, indent=2) + '\n'); relink_tasks(root, renamed, str(repo))
+    if no_capture: _save_no_capture(root)  # before a hook exists
     registration = safe_delete.guard(root) if os.name == 'nt' else core.lock(root)
     with registration:
         if not (root / 'workspace.json').is_file() or str(repo) not in core.config(root).get('repos', []):

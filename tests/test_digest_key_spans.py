@@ -21,7 +21,7 @@ class DigestKeySpanTests(Base):
                     self.assertNotIn(body, json.dumps(result))
                     self.assertEqual(core.digest_file(path, root=self.root, focus='KEY_BODY')['focus_matches'], [])
                     self.assertEqual(result['bytes'], len(raw))
-                    self.assertEqual(result['lines'], raw.count('\n') + 1)
+                    self.assertEqual(result['lines'], len(raw.splitlines()))
                     self.assertIn('L1: public start', result['focus_matches'])
                     if closed:
                         self.assertEqual(result['problems'], ['L7 (x1): error: public after'])

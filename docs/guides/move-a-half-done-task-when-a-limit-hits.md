@@ -1,5 +1,7 @@
 # Claude Code usage limit reached: how to continue the task in Codex or another assistant
 
+Was ws already set up and were its hooks approved before the limit? While the assistant can respond, ask it to save the decision, next step and what failed. If the limit has hit, use the plain-file or manual command alternatives below. The other assistant may need you to ask it to run ws brief.
+
 Write a short file: the goal, what is done, the next step and what failed. Ask the other assistant to read it and check it against Git.
 That works with any assistant and needs no tool. You can write the file yourself, so it works after the limit too.
 If you can wait, Claude Code (v2.1.234 or later) can continue the task after the limit resets ([usage limits](https://code.claude.com/docs/en/costs)).
@@ -19,6 +21,8 @@ NOTES
 git status --short
 git diff --stat
 ```
+
+If Git opens a pager, press `q` to leave it.
 
 Open the other assistant in the same folder and say:
 
@@ -68,3 +72,5 @@ It does not overwrite an existing file. Delete it after use, so you do not commi
 - You move rarely: the plain file above is enough.
 - You stay with one assistant: reopen the same conversation ([Claude Code sessions](https://code.claude.com/docs/en/sessions),
   [Codex commands](https://learn.chatgpt.com/docs/developer-commands)).
+
+See the [Two assistants, one project](two-assistants-one-project.md) manual example.

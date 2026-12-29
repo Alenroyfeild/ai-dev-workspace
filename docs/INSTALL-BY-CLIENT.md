@@ -1,5 +1,7 @@
 # Install AI Dev Workspace for your assistant
 
+Install ws, run `ws start` in your project, and review and approve the selected assistant’s hooks yourself. Then your assistant is instructed to use ws to save your work. No commands to learn for everyday saves: say “save this with ws” and ask what was saved. A fresh session can receive the saved context, but neither setup nor a plugin install proves recovery.
+
 **Try the demo first; it leaves no permanent installation of `ws`.** You need macOS or Linux, Python 3.9+, Git and [uv](https://docs.astral.sh/uv/getting-started/installation/). The first download needs internet:
 
 ```bash
@@ -41,8 +43,8 @@ These commands add the project's own marketplace. They do not replace installing
 ## First real restart
 
 1. Follow the [tutorial’s throwaway-repo example](TUTORIAL.md#1-install-and-make-a-demo-repo). Preview repo changes first and leave import off for your first try. Read what the client wants to run before trusting a hook.
-2. Save a decision and a next step. Open a fresh session on that same branch, and ask what to do next without pasting the answer.
-3. If the client doesn’t pick up the saved decision, run `ws brief` and share only relevant lines. Do not treat the manual fallback as proof of automatic setup.
+2. In a session after hook approval, ask “Save this decision and my next step with ws, and what did not work. Then tell me what you saved.” For tests, ask “Run my tests through ws check.” Or use the manual save commands in the tutorial. Open a fresh session on that same branch and ask what to do next without pasting the answer.
+3. If the client doesn’t pick up the saved decision, ask it to run `ws brief`, or run it yourself and share only relevant lines. Codex receives startup notes and instructions only after hook approval. Do not treat the manual fallback as proof of automatic setup.
 4. [Tell us what happened](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml), even if it worked. It’s a public issue; do not include session text or private repo names.
 
 ## Why the public routes differ

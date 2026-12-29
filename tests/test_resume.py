@@ -29,6 +29,12 @@ class ResumeTests(Base):
         return server.handle(self.root, {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
                                          'params': {'name': 'brief', 'arguments': arguments}})
 
+    def test_checkpoint_timestamp_without_unexplained_count(self):
+        result = run_ws('--workspace-root', self.root, 'resume', 'T-1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Last checkpoint:', result.stdout)
+        self.assertNotIn('(count ', result.stdout)
+
     def test_one_result_contains_task_checkpoint_lessons_notices_and_commands(self):
         result = run_ws('--workspace-root', self.root, 'resume', 'T-1')
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -408,7 +414,7 @@ class ResumeTests(Base):
         self.assertNotIn('use the search_lessons tool', no_task)
         self.assertIn('see the search_lessons tool]', resume.build(self.root, 'T-1', mcp=True))
         for mcp in (True, False):  # a local claim suggests no command in either wording
-            self.assertIn('claimed in this workspace: continue\n', resume.build(self.root, 'T-1', mcp=mcp) + '\n')
+            self.assertIn('yours in this workspace; continue.\n', resume.build(self.root, 'T-1', mcp=mcp) + '\n')
 
     def test_unsaved_next_action_says_what_to_do(self):
         core.task_new(self.root, 'T-2', 'Unstarted task')

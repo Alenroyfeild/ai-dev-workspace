@@ -5,7 +5,7 @@ from unittest import mock
 
 from test_ws import Base
 from testutil import run_ws
-from ws import core, resume
+from ws import core, portable_export, resume
 
 
 EARLIER, LATER = '2026-01-05T10:00:00.123Z', '2099-01-05T10:00:00.123Z'
@@ -208,8 +208,8 @@ class SavingKeepsAllTests(Base):
                 core.remember(self.root, 'use Postgres and nothing else', 'T-1', replaces='MySQL'); self.assertNotIn('MySQL', core.brief(self.root, 'T-1'))
 
     def pages(self):
-        """What an assistant gets: `ws brief`, `ws resume` and the tool `brief`."""
-        return core.brief(self.root, 'T-1'), resume.build(self.root, 'T-1'), resume.build(self.root, 'T-1', mcp=True)
+        """What an assistant gets: `ws brief`, `ws resume`, the tool `brief` and `ws export --handoff`."""
+        return core.brief(self.root, 'T-1'), resume.build(self.root, 'T-1'), resume.build(self.root, 'T-1', mcp=True), portable_export.render_handoff(self.root, 'T-1')
 
     def test_no_page_shows_a_replaced_decision_from_a_session(self):
         for said in ('Decision: use MySQL for orders.', 'We decided to use MySQL for orders.', 'use MySQL for orders'):
@@ -229,7 +229,7 @@ class SavingKeepsAllTests(Base):
 
     def test_a_session_without_another_word_goes_with_its_replaced_decision(self):
         self.session('Decision: use MySQL for orders.', answer='All tests pass.'); core.remember(self.root, 'use Postgres for orders', 'T-1', replaces='MySQL')
-        for text in self.pages()[1:]: self.assertNotIn('unverified capture', text); self.assertIn('Handoff: Decision: use Postgres for orders', text)
+        for text in self.pages()[1:3]: self.assertNotIn('unverified capture', text); self.assertIn('Handoff: Decision: use Postgres for orders', text)
 
     def test_a_block_of_an_older_version_loses_only_the_replaced_decision(self):
         core.remember(self.root, 'use MySQL for orders', 'T-1'); path = core.existing_task_path(self.root, 'T-1'); text = path.read_text(encoding='utf-8')
@@ -278,7 +278,11 @@ class SavingKeepsAllTests(Base):
             for command in (check, (*save, seen)):
                 with self.subTest(step, command=command[0]):
                     self.fill(Next_action=step); self.ws(*command); self.assertEqual(self.section('Next action'), step)
-            self.ws(*save, 'Another step'); self.assertEqual(self.section('Next action'), 'Another step')
+            self.ws(*save, 'Another step'); self.assertEqual(self.section('Next action'), 'Another step' + '\n<private>\nask hush\n</private>' * ('\n' in step))  # a part on lines of its own is a note, not a word of the old step
+
+    def test_every_page_says_that_a_private_step_is_there(self):
+        self.fill(Next_action='<private>ask hush</private>')
+        for text in self.pages(): self.assertNotIn('Not saved yet', text); self.assertNotIn('hush', text); self.assertRegex(text, 'hidden by private markers')
 
     def test_a_check_beside_a_wholly_private_step_is_saved(self):
         self.fill(Next_action='<private>ask hush</private>')
@@ -295,8 +299,10 @@ class SavingKeepsAllTests(Base):
                     self.tearDown(); self.setUp(); self.fill(**{first.replace(' ', '_'): '- plain\n<private>\n- hush one', second.replace(' ', '_'): '- hush two\n</private>\n- open'})
                     for _ in range(2): self.ws(*command)
                     text = core.read_exact(core.existing_task_path(self.root, 'T-1')); self.assertNotIn('hush', core.strip_private(text))
-                    if second != 'Next action': self.assertIn('- open', core.strip_private(text)); self.assertIn('hush two', text); self.assertEqual(text.count('<private>'), 1)
-                    elif '--note' in command: self.assertIn('Go on.', core.strip_private(text)); self.assertNotIn('<private>', text)  # its end is replaced too: a mark would hide the rest of the record
+                    for words in ('hush one', 'hush two'): self.assertIn(words, text)
+                    self.assertFalse(core._left_open(text))
+                    if first != 'Next action': self.assertIn('Go on.', core.section(core.strip_private(text), 'Next action'))  # else a note takes its place
+                    if second != 'Next action': self.assertIn('- open', core.strip_private(text))
 
     def test_a_note_brings_no_private_words_and_keeps_the_marks_of_a_session(self):
         block = '<!-- ws:captured:0123456789abcdef -->\n### Captured 2026-01-05 (unverified transcript)\nseen\n<!-- /ws:captured -->'

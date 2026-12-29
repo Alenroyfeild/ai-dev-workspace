@@ -129,7 +129,7 @@ class CommandDemoTests(unittest.TestCase):
     @unittest.skipIf(os.name == 'nt', 'a path of links; the text is the same there')
     def test_the_last_words_say_that_the_shown_command_belongs_to_the_example(self):
         shown = self.demo('ws', 'git')
-        self.assertIn('Then one line of the code changed, so that result no longer counts. A new session is told:\nFirst: ', shown)
+        self.assertIn('Then one line of code changed. The old result may no longer match the files; only a rerun shows whether it passes. The brief says:\nFirst: ', shown)
         self.assertIn('\n\nThis was only an example; its project is removed. No assistant was started.\n', shown)
 
     @unittest.skipIf(os.name == 'nt', 'a path of links; the text is the same there')

@@ -2,6 +2,7 @@
 import codecs
 import collections
 import datetime
+import errno
 import functools
 import glob
 import os
@@ -59,6 +60,7 @@ def _prune(path, task_id):
         except OSError: pass
 
 
+_MARKS = (core.PRIVATE_TAG_RE, core.PASTED_TAG_RE)  # text waits while either sees an open <private>: the first also takes one that goes on in the next line
 _SEAM_TAIL = 512  # longer than any closing </private ...> tag or private-key END ending
 
 
@@ -69,10 +71,12 @@ def _is_open(text):
         end = text.find(f"-----END {' '.join(begin[1].split())}-----", begin.end())
         if end < 0: return 'key'
         pos = end
-    depth = 0
-    for tag in core.PRIVATE_TAG_RE.finditer(text):
-        depth = depth + 1 if not tag[1] else max(0, depth - 1)
-    return 'private' if depth > 0 else ''
+    for marks in _MARKS:
+        depth = 0
+        for tag in marks.finditer(text):
+            depth = depth + 1 if not tag[1] else max(0, depth - 1)
+        if depth: return 'private'
+    return ''
 
 
 def _stays_open(state, tail, line):
@@ -82,7 +86,7 @@ def _stays_open(state, tail, line):
         seam = tail[-9:] + line
         return 'KEY-----' not in seam and 'BLOCK-----' not in seam
     if state != 'private': return False
-    return '>' not in line or not any(tag[1] and tag.end() > len(tail) for tag in core.PRIVATE_TAG_RE.finditer(tail + line))
+    return '>' not in line or not any(tag[1] and tag.end() > len(tail) for marks in _MARKS for tag in marks.finditer(tail + line))
 
 
 class _Seams:
@@ -95,6 +99,11 @@ class _Seams:
         self.continuing = False
         self.quoted_field = False
         self.env_quote = ''
+        self.since = CARRY_CAP + 1  # characters of the carry after the last frame with a sign of a secret; above CARRY_CAP: none is left in it
+
+    def _sign(self, body):
+        """Whether a sign of a secret ends in `body`, the text that comes after the carry."""
+        return _SIGN_RE.search(self.carry[-_SIGN_REACH:] + body) is not None
 
     def frames(self, safe):
         """Keep whole-text redaction, then check the CR seams on the remaining text: (shown, ending) for each frame."""
@@ -107,7 +116,8 @@ class _Seams:
         self.env_quote = ''
         if ending == '\r':
             prefix = self.line_tail or (self.carry + '\r' if self.carry else '')
-            opened = _OPEN_ENV_RE.search(prefix + body)
+            near = self.line_tail or self.since <= CARRY_CAP or self._sign(body)
+            opened = near and _OPEN_ENV_RE.search(prefix + body)
             if quote and quote not in body:
                 self.env_quote = quote
             elif opened:
@@ -120,15 +130,21 @@ class _Seams:
     def _redact_segment(self, shown):
         body = shown.rstrip('\r\n')
         ending = shown[len(body):]
-        # Preserve enough context before a long whitespace run to recognize a
-        # credential label and its opening quote.
-        start = max(0, len(self.carry.rstrip()) - SEAM_WINDOW)
-        window = self.carry[start:]
-        if _LONG_START_RE.search(self.carry[:start]) or _URL_USER_RE.search(self.carry):
-            window = self.carry
-        tail = body if _LONG_START_RE.search(window) else body[:SEAM_AFTER]
-        cr_joined = window + tail
-        found = bool(window and self.redact(cr_joined) != cr_joined)
+        fresh = ending == '\r' and self._sign(body)  # not for ordinary lines: they are always searched, and nothing is carried on
+        near = self.since <= CARRY_CAP  # the carry ends before this frame, so its length does not count yet
+        self.since = 0 if fresh else self.since + len(body)
+        window, cr_joined, found = '', '', False
+        # Without a sign in the carry or in this frame nothing below can match: a progress bar is not searched again at each CR.
+        if fresh or near or self.line_tail or ending != '\r':
+            # Preserve enough context before a long whitespace run to recognize a
+            # credential label and its opening quote.
+            start = max(0, len(self.carry.rstrip()) - SEAM_WINDOW)
+            window = self.carry[start:]
+            if _LONG_START_RE.search(self.carry[:start]) or _URL_USER_RE.search(self.carry):
+                window = self.carry
+            tail = body if _LONG_START_RE.search(window) else body[:SEAM_AFTER]
+            cr_joined = window + tail
+            found = bool(window and self.redact(cr_joined) != cr_joined)
         # An opening quote followed by padding is still waiting for its value.
         found |= self.quoted_field and _SECRET_CHAR_RE.match(body.lstrip()) is not None
         # Track the rendered end, so a run remains hidden through multiple CR rewrites.
@@ -151,14 +167,16 @@ class _Seams:
         elif ending != '\r' or found:
             self.line_tail = ''
         self.carry = (self.carry + body)[-CARRY_CAP:] if ending == '\r' else ''
+        if not self.carry: self.since = CARRY_CAP + 1
         return result, ending
 
 
 class _Redactor:
-    """Redact streamed text with core.redact + strip_private. Those work on a whole text, and every pattern except
+    """Redact streamed text with core.redact + leave_out_private. Those work on a whole text, and every pattern except
     two is confined to one line, so complete lines are redacted one by one. The two multi-line ones (private-key
     blocks, <private> spans) are held back until closed, up to BLOCK_CAP; past that the rest of the output is
-    dropped and replaced by one marker (fail closed)."""
+    dropped and replaced by one marker (fail closed). A <private> that is still open when the output ends hides nothing: a
+    system log of Apple is full of them."""
 
     def __init__(self):
         self.held, self.size = [], 0  # lines of a block still open, joined only when it may have closed
@@ -191,7 +209,7 @@ class _Redactor:
         return text
 
     def _redact(self, text):
-        safe = core.strip_private(text)
+        safe = core.leave_out_private(text, mark=' ')[0]
         earlier, full = self.earlier.frames(safe), self.full.frames(safe)
         if [ending for _, ending in earlier] != [ending for _, ending in full]:  # one view hid a line break: hide it all
             return '[REDACTED]' + (earlier[-1][1] if earlier else '')  # no line end the earlier view did not print
@@ -221,7 +239,39 @@ _LINE_FIELD_RE = re.compile(
 )
 _SECRET_CHAR_RE = re.compile(r'[A-Za-z0-9_\-.~+/=]')
 CARRY_CAP = 8192  # longest stretch of earlier CR-ended segments searched for a secret that continues after the CR
+# Every text that core.redact_views, _OPEN_ENV_RE or _OPEN_FIELD_QUOTE_RE can match holds one of these signs. `\Z`: the rest may come with the next
+# frame. A new pattern in core needs its sign here (tests/test_check_progress_bar.py makes texts from the patterns and looks for it).
+_SIGN_RE = re.compile(
+    r"""-----BEGIN |Bearer\s|eyJ|(?:github_pat_|sk-|sk\.ant\.|glpat-|AIza|gh[pousr]_|npm_|hf_|[prs]k_(?:live|test)_|pypi-AgE)[\w.-]{20}"""
+    r"""|xox[abcdeprs]-[\w-]{10}|A[KS]IA[0-9A-Z]{16}|https://(?i:hooks\.|discord)|://[^\s/@:]*(?:\Z|:[^\s/@]*(?:\Z|@))"""
+    r"""|(?i:api[_-]?key|token|secret|password)[\\"'\s]*(?:\Z|[:=]\s*(?:[\\"']|[\w/+.-]{0,11}\Z|[\w/+.-]{12}|(?=[\w/+.-]*\d)(?=[\w/+.-]*[A-Za-z])[\w/+.-]{6}))"""
+    r"""|(?i:authorization)[\\"'\s]*(?:[:=]|\Z)|(?:KEY|TOKEN|SECRET|PASSWORD)\s*(?:=|\Z)""")
+_SIGN_REACH = 32  # longer than any sign of fixed length; one that goes on without a limit was already seen through its `\Z`
 _SEGMENT_RE = re.compile(rb'[^\r\n]*(?:\r\n|\n|\r)')  # a line, ended by LF, CRLF or a lone CR (a progress bar rewriting itself)
+
+
+class _Display:
+    """Only the output reader went away; do not cancel the test or its save."""
+
+    def __init__(self):
+        self.closed = False
+
+    def call(self, operation, *args):
+        if self.closed: return
+        try:
+            operation(*args)
+        except OSError as exc:
+            if not self.reader_gone(exc): raise
+            self.closed = True
+            # Discard buffered bytes as well, or Python may retry their flush
+            # during shutdown and replace the check's real exit status.
+            try: sys.stdout.close()
+            except OSError as again:
+                if not self.reader_gone(again): raise
+
+    @staticmethod
+    def reader_gone(exc):
+        return isinstance(exc, BrokenPipeError) or core.WINDOWS and exc.errno == errno.EINVAL  # Windows calls a closed pipe an invalid argument
 
 
 def _stream(command):
@@ -233,12 +283,13 @@ def _stream(command):
     except OSError as exc:
         raise CommandNotStarted(exc) from exc
     output = getattr(sys.stdout, 'buffer', None)
+    display = _Display()
     decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
     redactor = _Redactor()
     state = {'total': 0, 'truncated': False}
 
     def write(text):
-        if not text or state['truncated']: return
+        if not text or state['truncated'] or display.closed: return
         data = text.encode('utf-8')
         remaining = MAX_OUTPUT - state['total']
         if len(data) > remaining:
@@ -246,17 +297,17 @@ def _stream(command):
             while cut > 0 and (data[cut] & 0xC0) == 0x80: cut -= 1  # never end inside a multi-byte character
             data, state['truncated'] = data[:cut], True
         state['total'] += len(data)
-        if output is None: sys.stdout.write(data.decode('utf-8', 'replace'))
-        else: output.write(data)
+        if output is None: display.call(sys.stdout.write, data.decode('utf-8', 'replace'))
+        else: display.call(output.write, data)
 
     def flush():
-        (output or sys.stdout).flush()
+        display.call((output or sys.stdout).flush)
 
     fd = process.stdout.fileno()
     pending, over = bytearray(), False  # pending: the unfinished last line; it never grows past LINE_CAP
     try:
         while (chunk := os.read(fd, PIECE)):
-            if state['truncated']: continue  # nothing more is printed: drain without redacting
+            if state['truncated'] or display.closed: continue  # nothing more is printed: drain without redacting
             if over:  # past the line cap: discard until the line ends
                 found = _BREAK_RE.search(chunk)
                 if not found: continue
@@ -272,19 +323,19 @@ def _stream(command):
                 end = max(pending.rfind(b'\n'), pending.rfind(b'\r')) + 1
                 done = bytes(pending[:end]); del pending[:end]
                 for match in _SEGMENT_RE.finditer(done):
-                    if state['truncated']: break
+                    if state['truncated'] or display.closed: break
                     segment = match[0]
                     write(redactor.feed(LINE_DROPPED + '\n' if len(segment) > LINE_CAP else decoder.decode(segment)))
             flush()
-        if not state['truncated']:
+        if not state['truncated'] and not display.closed:
             if pending: write(redactor.feed(decoder.decode(bytes(pending), final=True)))
             write(redactor.finish())
     finally:
         process.stdout.close()
-    if state['truncated']:
+    if state['truncated'] and not display.closed:
         marker = '\n[ws check output truncated after 65536 bytes]\n'
-        if output: output.write(marker.encode())
-        else: sys.stdout.write(marker)
+        if output: display.call(output.write, marker.encode())
+        else: display.call(sys.stdout.write, marker)
     flush()
     return process.wait()
 
@@ -339,9 +390,10 @@ def _stream_tail(root, task_id, command, tail):
     _prune(path, task_id)
     root_path = Path(root).resolve()
     relative = path.relative_to(root_path).as_posix() if root_path in path.parents else path.as_posix()
-    if shown: sys.stdout.write(''.join(f'{line}\n' for line in shown))
-    sys.stdout.write(f'full output: {relative} ({state["lines"]} lines)\n')
-    sys.stdout.flush()
+    display = _Display()
+    if shown: display.call(sys.stdout.write, ''.join(f'{line}\n' for line in shown))
+    display.call(sys.stdout.write, f'full output: {relative} ({state["lines"]} lines)\n')
+    display.call(sys.stdout.flush)
     return code, relative
 
 
@@ -351,17 +403,17 @@ def kept_command(text):
     return f'{text[:core.CHECK_COMMAND_CHARS - core.LONG_MARK]}…#{core.digest_text(text)[:core.LONG_MARK - 2]}'
 
 
-def _with_line(evidence, line, since=None):
+def _with_line(evidence, line, since=None, repo=None):
     """Evidence plus this line, without the oldest of `ws check`'s own lines beyond MAX_CHECK_LINES. The newest pass always
     stays: after many failures in a row it is still what the files are compared with. So does the last run of a command that has
     not passed since. Every other line stays as written. A pass goes before a failure that is not in `since`, the lines from
-    when it started: it tested the files as they were then, so it does not answer for that failure."""
+    when it started: it tested the files as they were then, so it does not answer for that failure. `repo` as in `core.failed_earlier`."""
     lines = core._pieces(evidence.replace('\r\n', '\n'), close=False); last = len(lines) - core._left_open(evidence)  # below a private part without its end it would be hidden too
     at = next((n for n, i in enumerate(lines) if i.startswith(FAIL_LINE) and i not in since), last) if since is not None and line.startswith(CHECK_LINE) else last
     lines.insert(at, line)
     ours = [n for n, i in enumerate(lines) if i.startswith((CHECK_LINE, FAIL_LINE))]
     passed = [n for n in ours if lines[n].startswith(CHECK_LINE)][-1:]
-    keep = core.open_failures(lines)
+    keep = core.open_failures(lines, repo)
     settled = [n for n in ours if n not in passed and n not in keep and n != ours[-1]]
     drop = {*settled[:max(0, len(ours) - MAX_CHECK_LINES)], *sorted(keep)[:max(0, len(keep) - MAX_OPEN_FAILURES)]}
     return '\n'.join(i for n, i in enumerate(lines) if n not in drop).strip('\n')
@@ -394,13 +446,14 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         core._adopt_branch_task(root, lambda record: core.refuse_private_notes(next_action or '', notes, record))
     task_id = core.claimed_task_id(
         root, task_id, 'pass the ID: `ws check --task <id> --next "<exact next action>" -- <command>`')
-    snapshot = core.task_read(root, task_id, ['Next action', 'Evidence'])
+    snapshot = core.task_read(root, task_id, ['Next action', 'Evidence'], apart=True)
     if snapshot.get('conflicted'):
         raise core.WsError(core.conflict_hint(root, task_id))
     if not given:  # only to refuse early; what is saved is read again after the run
         next_action = _saved_step(snapshot)
         core.refuse_placeholder_next(core.plain_text(next_action))
     core.refuse_private_notes(next_action, notes, core.read_exact(core.existing_task_path(root, task_id)))
+    step_before_run = next_action if not given else None
 
     log_ref = None
     repo = core._task_repo(root, task_id)
@@ -425,6 +478,8 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
             code = _stream(command)
         else:
             code, log_ref = _stream_tail(root, task_id, command, tail)
+    except KeyboardInterrupt:  # the command got the same signal
+        print('\nws check: check interrupted; no new result saved; the last recorded check stays as it was.', file=sys.stderr); return 130
     except CommandNotStarted as exc:
         cause = exc.__cause__ or exc
         if core.hide_argv(command[:1]) != command[:1]:  # one quoted command line: the error would repeat it, secret and all
@@ -432,7 +487,7 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         else:
             detail = core.redact(str(cause))
         hint = ' Pass the words unquoted after --.' if len(command) == 1 and any(c.isspace() for c in command[0]) else ''
-        print(f'ws check: command did not start: {detail}; nothing ran and nothing was saved; the last recorded check stays as it was.{hint}', file=sys.stderr)
+        print(f'Check could not start: {detail}. Nothing ran or was saved; your last recorded check is unchanged.{hint}', file=sys.stderr)
         return 127
     note_values, own_lines, result_only = dict(notes or {}), '', not next_action
     text_given = note_values.get('Evidence')
@@ -456,20 +511,20 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         if log_ref: line += f' (full output: {log_ref})'
         end = time.monotonic() + SAVE_SECONDS
         while True:
-            after = core.task_read(root, task_id, ['Next action', 'Evidence'])  # the check may have run long: use the task as it is now
+            after = core.task_read(root, task_id, ['Next action', 'Evidence'], apart=True)  # the check may have run long: use the task as it is now
             if after.get('conflicted'):
                 raise core.WsError(core.conflict_hint(root, task_id))
             if not given: next_action = _saved_step(after)  # also one saved in another terminal while the check ran
             result_only = not next_action
             evidence = after['sections']['Evidence']
-            note_values['Evidence'] = _with_line(evidence if text_given is None else core.with_checks(core.plain_text(text_given), evidence), line, snapshot['sections']['Evidence'].splitlines())
+            note_values['Evidence'] = _with_line(evidence if text_given is None else core.with_checks(core.plain_text(text_given), evidence), line, snapshot['sections']['Evidence'].splitlines(), lambda: repo)
             finished = after['meta'].get('status') == 'done'
             if result_only: status = after['meta'].get('status') or ''  # no checkpoint: a pass finishes nothing, and a finished task stays finished
             elif code == 0: status = 'done' if finished else 'review'
             else: status = 'in_progress'
             try:
                 saved = core.checkpoint(root, task_id, status, next_action, after['sha'] if expected_sha is None else expected_sha, worker, token,
-                                        note_values, own_lines=f"{own_lines}\n{note_values['Evidence']}\n{next_action}", notes_only=result_only)
+                                        note_values, own_lines=f"{own_lines}\n{note_values['Evidence']}\n{next_action}", notes_only=result_only, step_given=given)
                 break
             except core.TaskChanged:  # another save came between this reading and this save: read again, so that neither is lost
                 if expected_sha is not None or time.monotonic() >= end: raise
@@ -485,11 +540,18 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
             hidden = core.saved_next_action(after['sections']['Next action'], after['meta'])  # a step is there, all of it private
             step = '' if finished else ' Next step: private, it stays as it is.' if hidden else f' Next step: not saved. Save it with: ws checkpoint {task_id} --status in_progress --next "<exact next step>"'
             print(f'ws check: {f"failed (exit {code})" if code else "passed"} and recorded.{step}', file=sys.stderr)
+        elif code == 0 and status == 'review':
+            print(f'Check passed; task status saved as review. Review the work; if it is finished: ws checkpoint {task_id} --status done', file=sys.stderr)
+        elif code != 0:
+            print(f'Check failed (exit {code}); checkpoint saved with status {status}.', file=sys.stderr)
         else: print(f'ws check: checkpoint saved with status {status}.', file=sys.stderr)
+        if code == 0 and not given and step_before_run and next_action == step_before_run and status == 'review':
+            print(f'Next step unchanged. To change it: ws checkpoint {task_id} --status in_progress --next "<exact next step>".', file=sys.stderr)
         if code == 0 and tag.startswith(' [files-v1 changed '):
             print(_changed_note(*seen), file=sys.stderr)
         if 'replaced_next' in saved: print(f'ws check: replaced the next step: {core.printable(saved["replaced_next"])}', file=sys.stderr)
         if 'replaced_hint' in saved: print(f'ws check: {saved["replaced_hint"]}', file=sys.stderr)
+        if 'kept_blocker' in saved: print(f'ws check: still saved as a blocker: {core.printable(saved["kept_blocker"])}. {saved["blocker_hint"]}', file=sys.stderr)
         from . import resume
         if said := resume.left_out(root, task_id, [next_action if given else '', *(notes or {}).values()]): print(said, file=sys.stderr)
     except (core.WsError, OSError) as exc:

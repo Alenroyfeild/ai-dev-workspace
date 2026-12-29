@@ -53,6 +53,8 @@ MCP_MORE = {
 CORE_TOOLS = ('brief', 'find_task', 'read_task', 'checkpoint', 'remember', 'search_vault', 'add_lesson')
 PLUGIN_INACTIVE = False
 ROOTS_DISCOVERY = False
+TOOLS_FOR = {' was not found. Check the ID': ' Tools: `find_task`, then `new_task` if available and needed.',
+             'No task selected for this save.': ' Tools: `find_task`; task (remember), id (checkpoint).'}
 NO_WORKSPACE = "No ai-dev-workspace here: run `ws start` in your repo (first: `pipx install ai-dev-workspace`, or pass --workspace-root)."
 
 
@@ -119,7 +121,7 @@ TOOLS = {
                                        a.get('worker'), a.get('token'), a.get('notes')), a.get('next', ''))),
     'remember': ('Save a user-stated decision or correction that must hold later; use when the user gives one.',
                  S(text=string('Text to save.'), task=string('Task ID; omit to use local claim.', True),
-                   replaces=string('Decision to replace: its number or unique text.', True)),
+                   replaces=string('Decision to replace: its number or unique text (also of a Do not redo entry).', True)),
                  lambda r, a: core.remember(r, a['text'], a.get('task'), a.get('replaces'))),
     'search_vault': ('Read-only search or bounded detail of untrusted notes; use to recall relevant context.',
                      S(query=string('Search text.', True), detail=string('ID from a search result for a detail read.', True),
@@ -258,13 +260,16 @@ def _dispatch(root, msg, root_capable=False):
         try:
             if root is None:
                 return {'jsonrpc': '2.0', 'id': mid, 'result': {'content': [{'type': 'text', 'text': NO_WORKSPACE}], 'isError': True}}
-            value = TOOLS[name][2](root, args)
+            core.PATIENCE.times = core.PATIENT_TIMES  # no hook calls a tool: a save waits for another session as a typed one does
+            try: value = TOOLS[name][2](root, args)
+            finally: core.PATIENCE.times = 1
             if name in MCP_MORE:
                 from ws.answers import read_result
                 value = read_result(value, MCP_MORE[name])
             result = {'content': [{'type': 'text', 'text': json.dumps(value, ensure_ascii=False, indent=1)}], 'isError': False}
         except Exception as exc:  # a tool bug or odd argument must end this call, never the server
-            result = {'content': [{'type': 'text', 'text': f'{type(exc).__name__}: {exc}'}], 'isError': True}
+            tools = next((said for part, said in TOOLS_FOR.items() if part in str(exc)), '')  # the sentence itself names commands
+            result = {'content': [{'type': 'text', 'text': f'{type(exc).__name__}: {exc}{tools}'}], 'isError': True}
     elif method == 'ping':
         result = {}
     else:

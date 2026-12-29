@@ -100,8 +100,8 @@ class NewestTruth(Base):
     def save_between_read_and_write(self, times):
         """Another terminal saves right after `ws check` read the record for its own save."""
         real, left = check.core.task_read, [times]
-        def read(root, task_id, sections=None):
-            record = real(root, task_id, sections)
+        def read(root, task_id, sections=None, **more):
+            record = real(root, task_id, sections, **more)
             if sections == ['Next action', 'Evidence'] and left[0]:
                 left[0] -= 1
                 core.checkpoint(self.root, 'N-1', 'in_progress', f'{STEP_B} {left[0]}')
@@ -281,7 +281,7 @@ class NewestTruth(Base):
         self.run_check('unit-suite')
         before = self.section('Evidence')
         said = self.ws('check', '--task', 'N-1', '--', 'no-such-runner-for-this-test', code=127).stderr
-        self.assertIn('the last recorded check stays as it was', said)
+        self.assertIn('your last recorded check is unchanged', said)
         self.assertEqual(self.section('Evidence'), before)
         self.assertIn('last recorded check still counts', self.views()['start'])
 

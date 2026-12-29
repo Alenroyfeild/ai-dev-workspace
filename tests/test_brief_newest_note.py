@@ -61,7 +61,7 @@ class NewestNoteTests(Base):
 
     def test_a_long_newest_note_is_cut_and_the_newest_decision_stays_whole(self):
         core.remember(self.root, LONG, 'T-1'); self.save(Handoff=' '.join(f'word{n}' for n in range(200)) + '.', **{'Do not redo': ' '.join(f'tried{n}' for n in range(90))}); text = self.flat()
-        self.assertIn('Explicit Handoff (saved task record): word0 word1 ', text); self.assertIn('Decision: ' + LONG, text); self.assertIn('[truncated: see task record]', text)
+        self.assertIn('Handoff (explicitly saved): word0 word1 ', text); self.assertIn('Decision: ' + LONG, text); self.assertIn('[truncated: see task record]', text)
 
     def test_the_second_line_of_a_decision_belongs_to_it(self):
         nightly = 'Decision: delete the orders of the test shop every night\n  except the orders of March, which the tax office still needs'

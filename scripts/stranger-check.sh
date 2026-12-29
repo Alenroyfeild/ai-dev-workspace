@@ -98,7 +98,7 @@ def correct_brief(output, repo):
     repos = [line for line in lines if line.startswith('Repo:')]
     return (len(headers) == 1 and headers[0].startswith(f'Task {TASK}: ')
             and repos == ['Repo: ' + str(repo)]
-            and 'Explicit Handoff (saved task record): Decision: ' + DECISION in lines
+            and any(label + ' Decision: ' + DECISION in lines for label in ('Handoff (explicitly saved):', 'Explicit Handoff (saved task record):'))
             and 'Next action: ' + NEXT_STEP in lines
             and 'Do not redo: ' + DEAD_END in lines)
 

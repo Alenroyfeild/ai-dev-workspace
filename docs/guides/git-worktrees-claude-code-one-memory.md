@@ -1,5 +1,7 @@
 # Claude Code with Git worktrees: how to share memory between them
 
+Connect and approve hooks in each checkout yourself. Afterwards ask the assistant to save the decision and next step with ws, and verify the branch and task it actually saved. The command examples below are the manual alternative; startup recovery is best-effort.
+
 Claude Code's own auto memory is already shared by all worktrees of a repository ([Claude memory docs](https://code.claude.com/docs/en/memory)).
 If you also want the decisions and next step you save, per branch, in Markdown you own and readable by Codex,
 use `ws` (AI Dev Workspace): run `ws start` in the main checkout and once in each worktree.
@@ -16,12 +18,17 @@ ws start --assistants claude
 ws remember "Store totals as integer cents."
 ```
 
-Add a worktree, set it up too, and save there. The `&&` stops at the first command that fails, so nothing is saved for the wrong branch:
+Add a worktree and set it up too. The `&&` stops at the first command that fails:
 
 ```sh
 git worktree add -b search ../app-search &&
 cd ../app-search &&
-ws start --assistants claude &&
+ws start --assistants claude
+```
+
+Check that the setup names the new worktree. If you answer no to the preview, nothing is set up. Then save:
+
+```sh
 ws remember "Search uses the existing index." &&
 ws checkpoint --status in_progress --next "Add the index test." &&
 ws brief
@@ -35,7 +42,7 @@ and it reads the assistant only from its last message.
 
 ## Limits
 
-**Hook files.** `ws start` writes its hook and rule files into the folder where you run it, and Git does not copy them to a new worktree.
+**Hook files.** `ws start` writes hook and rule files in the current folder. Git does not copy them to a new worktree.
 Claude Code can read `.claude/settings.local.json` from the main checkout while in a worktree, with exceptions such as Windows
 ([settings docs](https://code.claude.com/docs/en/settings)), and Codex can read hooks from the main checkout
 ([Codex hooks](https://learn.chatgpt.com/docs/hooks)). We did not check either in a live session, so run `ws start` in each worktree.

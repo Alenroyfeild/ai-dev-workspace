@@ -130,8 +130,8 @@ class SplitLogTests(unittest.TestCase):
         self.fill()
         before = self.path.read_text(encoding='utf-8')
         real = core._split_plan
-        def lossy(text, task_id, link):
-            record, chunk, names = real(text, task_id, link)
+        def lossy(*args):
+            record, chunk, names = real(*args)
             return record, chunk.replace('evidence line 3 ', 'changed '), names
         with mock.patch.object(core, '_split_plan', lossy):
             with self.assertRaisesRegex(core.WsError, 'would be lost'):
@@ -186,6 +186,19 @@ class SplitLogTests(unittest.TestCase):
         self.assertEqual(after[1:], [before[0], *before[-5:]])  # after the line that names the log
         self.assertEqual([l for l in before[1:-5] if l not in log], [])
         self.assertNotIn(before[0], log)
+
+    def test_a_failed_file_outside_the_testpaths_of_the_project_stays(self):
+        """A plain `pytest` never ran it, so the brief still names it; without `testpaths` the plain run settles it, and it moves."""
+        app = self.root / 'app'; app.mkdir(); self.path.write_text(core.set_meta(self.path.read_text(encoding='utf-8'), {'repo': str(app)}), encoding='utf-8')
+        for settings, stays in (('[pytest]\ntestpaths = tests/unit\n', True), ('[pytest]\n', False)):
+            with self.subTest(settings=settings):
+                (app / 'pytest.ini').write_text(settings, encoding='utf-8'); self.checks('-pytest tests/integration/test_a.py', *['+pytest'] * 7)
+                core.task_split_log(self.root, 'BIG'); self.assertEqual('test_a.py' in self.evidence(), stays)
+
+    def test_the_project_folder_is_looked_up_once(self):
+        self.checks(*(f'-pytest tests/integration/test_{n}.py' for n in range(3)), *['+pytest'] * 7)
+        with mock.patch.object(core, '_task_repo', wraps=core._task_repo) as asked: core.task_split_log(self.root, 'BIG', dry_run=True)
+        self.assertEqual(asked.call_count, 1)
 
     def test_the_newest_pass_stays_before_more_than_five_failures(self):
         self.checks('+old', '+good', *(f'-bad{n}' for n in range(7)))

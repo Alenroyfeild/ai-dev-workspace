@@ -1,6 +1,8 @@
 # Claude Code keeps trying the same failed fix: how to stop it
 
-In the same session, say what failed and why, and ask for a different approach. A new session does not know that unless it is written down, so it can try the dead end again. A line in a notes file that you ask it to read is enough. `ai-dev-workspace` keeps such lines in the task record and shows them in the start-up brief; when not all fit, it says how many more there are.
+With ws set up and hooks approved, ask your assistant to save what failed and why, the decision and your next step with ws. Check what it saved. The manual checkpoint below is an alternative if the assistant did not save the dead end.
+
+In the same session, say what failed and why, and ask for a different approach. A new session does not know that unless it is written down, so it can try the dead end again. A line in a notes file that you ask it to read is enough. `ai-dev-workspace` saves these lines in the task record and shows them in the start-up brief. If some do not fit, it counts the rest.
 
 ## Record a dead end
 
@@ -23,11 +25,11 @@ Next action: Add the rate limit to /login
 Do not redo: Session cookies were tried; they break the mobile app
 ```
 
-`ws pr-notes` also lists tried-and-rejected approaches in PR text. The brief is context, not an order: an assistant can still ignore it, and hooks do not warn before it runs a command that failed before.
+`ws pr-notes` also lists tried-and-rejected approaches in PR text. The brief is context, not an order. An assistant can ignore it. Hooks do not warn before it repeats a failed command.
 
 ## Optional packs
 
-Both are off by default. Turn one on, then run `ws start` again in each repo; it previews the hook change first:
+Both are off by default. First set up the repository with `ws start` and review its preview. Turn on the optional pack you want, then run `ws start` again in each repo; it previews the hook change first:
 
 ```sh
 ws pack add discipline

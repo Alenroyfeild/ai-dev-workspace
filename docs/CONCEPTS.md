@@ -16,9 +16,9 @@ An AI Dev Workspace is a local folder that keeps useful project context between 
 | Assist | See local improvement suggestions and decide before applying. | `ws assist` |
 | PR notes | A task's decisions, reasons, tried-and-rejected approaches and checks as a pull request description. | `ws pr-notes APP-1` |
 | Audit | A read-only scorecard of a repo's AI assistant setup with the top fixes. | `ws audit` |
-| Demo | An offline, disposable run that saves a decision, reads it back in a fresh process and shows a test result that no longer counts. | `ws demo` |
-| Dead ends | Approaches that failed, listed in the brief as `Do not redo:` so the next session skips them. | `ws brief` |
-| Hook packs | Opt-in `guards` (deny risky commands) and `discipline` (advise after repeated failures) hooks. | `ws pack add guards` |
+| Demo | An offline, disposable run that saves a decision, reads it back in a fresh process and shows why an earlier test result may be outdated. | `ws demo` |
+| Dead ends | Approaches that failed, listed in the brief as `Do not redo:` so you and the next session know what not to retry. | `ws brief` |
+| Hook packs | Opt-in `guards` (deny risky commands) and `discipline` (advise after repeated failures) hooks. | After initial `ws start`, use `ws pack add guards` and run `ws start` again to review the new setup. |
 | Pack | An optional set of domain-specific files and tools. | `ws packs` |
 
 Claims prevent overlapping edits to one task record. A checkpoint gives the next session a concrete next step. Delegation only prepares work unless you explicitly choose a supported run option; the lead still reviews any worker output.
@@ -26,3 +26,5 @@ Claims prevent overlapping edits to one task record. A checkpoint gives the next
 Lesson paths are optional relative repo globs; repeat `--path` for multiple patterns. Briefs prefer lessons matching files changed from the task repo's commit at claim time (`git diff --name-only`), then title/area words, with at most three bounded lessons. The diff includes committed and tracked working changes, including any pre-existing edits; untracked files are not included. Old claims or unavailable Git fall back to title/area matching. Resuming a claim keeps its original commit.
 
 Agent terms such as harness, subagent, skill and hook are in the [Glossary](GLOSSARY.md). How this repo's own Claude subagents work together is in [Agent team](AGENT-TEAM.md).
+
+To find work, use `ws task list` for saved tasks and their status, and `ws task find <branch-or-ID>` to locate a particular task. `ws needs-you` lists reviews, blockers and pending worker requests, not every unfinished task.

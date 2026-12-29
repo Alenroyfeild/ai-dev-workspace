@@ -10,7 +10,7 @@ FILES = ('README.md', 'docs/ADVANCED.md', 'docs/OVERVIEW.md', 'docs/SETUP.md',
          'docs/PACKS.md', 'docs/CLIENT-VERIFICATION.md', 'llms.txt', 'llms-full.txt')
 
 # The version currently published on PyPI. Bumped after PyPI publish.
-PUBLISHED_VERSION = '0.5.0'
+PUBLISHED_VERSION = '0.6.0'
 PUBLISHED_CANONICAL = packaging.package_version(PUBLISHED_VERSION)
 PUBLISHED_BETA = PUBLISHED_VERSION.split('-')[-1] if '-' in PUBLISHED_VERSION else PUBLISHED_VERSION
 
@@ -49,9 +49,9 @@ class PublishedDocsTests(unittest.TestCase):
         self.assertNotIn('## coming next', text)  # the README names what works; parked ideas stand in docs/INSTALL-BY-CLIENT.md
 
     def test_readme_plugins_keep_preview_and_their_distinct_limits(self):
-        # Claude Code plugin lives in docs/ADVANCED.md; Codex and Cursor plugins are Experimental (docs/EXPERIMENTAL.md).
+        # Claude Code plugin and the Experimental table for Codex and Cursor live in docs/ADVANCED.md.
         readme = (ROOT / 'README.md').read_text()
-        text = readme + '\n' + (ROOT / 'docs/EXPERIMENTAL.md').read_text() + '\n' + (ROOT / 'docs/ADVANCED.md').read_text()
+        text = readme + '\n' + (ROOT / 'docs/ADVANCED.md').read_text()
         expected = {'Claude Code plugin': ('ws start', 'directory', 'Windows'),
                     'Codex plugin': ('trusted', 'desktop', 'no MCP'),
                     'Cursor plugin': ('fixture-tested', 'not submitted')}
@@ -89,8 +89,8 @@ class PublishedDocsTests(unittest.TestCase):
                 self.assertNotIn('/blob/dev/docs/guides/', text)
 
     def test_release_labels_follow_the_candidate_changelog(self):
-        # Each row may sit in the README (1.0 promise) or docs/EXPERIMENTAL.md, with the same label.
-        text = (ROOT / 'README.md').read_text() + '\n' + (ROOT / 'docs/EXPERIMENTAL.md').read_text() + '\n' + (ROOT / 'docs/OVERVIEW.md').read_text()
+        # Each row may sit in the README (1.0 promise) or the Experimental section of ADVANCED, with the same label.
+        text = (ROOT / 'README.md').read_text() + '\n' + (ROOT / 'docs/ADVANCED.md').read_text().split('## Experimental features\n', 1)[1].split('\n## ', 1)[0] + '\n' + (ROOT / 'docs/OVERVIEW.md').read_text()
         for name, label in (('Lesson promotion', 'Stable'), ('Skills packaging', 'Stable'),
                             ('`digest_file` MCP tool', 'Preview')):
             with self.subTest(feature=name):

@@ -9,9 +9,59 @@ Most workspaces need only `ws tools`, `ws assist` and the defaults. These settin
 | Claude Code plugin | Preview | Hooks + MCP + the handoff, pickup, lesson and thinkbeforeact skills; needs CLI + `ws start`; not in Anthropic directory; Windows untested | [Advanced](#claude-code-plugin-preview) |
 | `ws task next` | Experimental | Selects and claims the next eligible task atomically (also over MCP) | [Commands](COMMANDS.md#tasks-and-checkpoints) |
 
-See [Experimental features](EXPERIMENTAL.md) for the full list and its limits.
+See [Experimental features](#experimental-features) for the full list and its limits.
 
-See [Long runs](LONG-RUNS.md) for using workspace checkpoints with the Claude Code Ralph Loop plugin.
+See [Long runs](#long-runs-with-ralph-loop) for using workspace checkpoints with the Claude Code Ralph Loop plugin.
+
+## Experimental features
+
+Experimental means: ships, but outside the 1.0 promise; the test level shown is today's.
+
+Expect changes and gaps. Decision recorded 2026-11-12. Each line gives the label the feature carried in the README until now and its limit, copied from the README and docs; where a feature has no README label, the row says so. The 1.0 promise itself is in the [README](../README.md).
+
+### Delegation, workers and routing
+
+| Feature | Label until now | Limit | Docs |
+|---|---|---|---|
+| Delegation (`ws delegate`), workers (`ws worker`), routing (`ws route`), orchestration | No README label; listed under "Advanced and experimental" in COMMANDS.md | `ws delegate --run` starts only declared assistant CLIs or sends a redacted brief to an explicitly configured gateway; output is unverified. Write workers cannot be launched in this version (design note) | [Commands](COMMANDS.md#advanced-and-experimental), [Advanced](ADVANCED.md#routing), [Orchestration note](AGENT-ORCHESTRATION.md) |
+| Worker fallback chain | Preview | Only declared providers and read-only roles run; timeout is a failed attempt | [Advanced](ADVANCED.md#routing) |
+| Gateway provider | Preview | Local fake-server tests only; sends a redacted brief to configured base_url, without tools | [Advanced](ADVANCED.md#openai-compatible-gateway-preview) |
+
+### Packs, imports and analysis
+
+| Feature | Label until now | Limit | Docs |
+|---|---|---|---|
+| `ws audit` | Stable | Read-only stack/wiring suggestions from bounded local manifests; no login or live-client proof | [Commands](COMMANDS.md#daily-use) |
+| `ws import claude-mem` | Preview | Fixture-tested SQLite copy import; newer upstream schemas may not import | [Advanced](ADVANCED.md#import-a-claude-mem-copy) |
+| `ws digest` (digest pack) | Stable | Summarizes logs or JSON; focus scans the first 4096 characters per line | [Commands](COMMANDS.md#search-and-lessons) |
+| Discipline pack | Stable | Advisory nudge when the same command fails repeatedly in a session | [Packs](PACKS.md) |
+| MCP Registry | Preview | Pre-configured `server.json` catalog entry for MCP client discovery | [MCP](MCP.md) |
+| `digest_file` MCP tool | Preview | Opt-in size-only advice; scoped file summaries, no automatic compression | [Packs](PACKS.md#optional-digest-advice) |
+| Behavior pack | Stable | Opt-in engineering guidelines; advice, not enforcement or learned session patterns | [Packs](PACKS.md#behavior-guidelines) |
+| Lesson promotion | Stable | Repeated-note similarity suggests a draft; no automatic rule installation | [Advanced](ADVANCED.md#draft-a-rule-from-repeated-lessons) |
+
+### Team sharing and plugins
+
+| Feature | Label until now | Limit | Docs |
+|---|---|---|---|
+| Team sharing | Preview | Private git-backed knowledge repo with consent-based pulls and previews. Multi-user flow tested on one Mac over a local HTTPS Git server: three separate profiles, sharing in both directions, generated Claude Code and Codex hook output. A hosted GitHub check and live assistant sessions are pending | [Team](TEAM-WORKSPACE.md), [Roadmap](ROADMAP.md) |
+| Codex plugin | Preview | Hooks need a trusted manual desktop install; no MCP; hooks not live-tested | [Advanced](ADVANCED.md#codex-plugin-preview) |
+| Cursor plugin | Preview | Fixture-tested only; not submitted; no verified install command | [Advanced](ADVANCED.md#cursor-plugin-preview) |
+| Codex SessionStart catch-up | Preview | Recovers changed transcript content for the claimed task; fixture-tested, not live-tested with Codex resume | [Advanced](ADVANCED.md#codex-sessionstart-catch-up) |
+| MCP plugin roots discovery | Preview | Plugin server finds a `ws start` repo from client roots; Codex offers no roots | [Advanced](ADVANCED.md#plugin-runtime-packaging-preview) |
+
+### Other assistants
+
+No live session is on record for these, so they are fixture-tested only. Cursor is now called Grok Build; `ws` commands keep the name `cursor`. Reports are welcome through [Something broke](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=bug.yml).
+
+| Assistant | Status until now | Test proof |
+|---|---|---|
+| Cursor | fixture-tested (CI); live reports welcome | CI-tested |
+| Copilot (VS Code) | fixture-tested (CI); live reports welcome | CI-tested |
+| Gemini CLI | fixture-tested (CI); live reports welcome | CI-tested |
+| Antigravity | Preview, fixture-tested; rules, MCP, SessionStart/PreToolUse hooks; no automatic capture | CI-tested |
+
+See also [client verification](CLIENT-VERIFICATION.md).
 
 ## Commands added in 0.4.2
 
@@ -82,7 +132,7 @@ Worktrees of one repository normally share one private workspace; each branch ha
 - `ws start` in the worktree joins the same workspace, shows that in the preview, and adds the hooks and instruction files there. Those files are local, so a new worktree loads nothing automatically until you do this.
 - A worktree that already has its own workspace keeps it. `ws start` there prints both folders and the commands to switch; nothing is merged or deleted. An empty folder is not set up as new memory there.
 - `ws start --undo` removes only that folder's files. `--delete-memory` refuses while another worktree is still connected.
-- A branch's task follows the branch: when the branch is checked out in another worktree, that worktree uses the same task. After a worktree is removed, this works only if this computer still holds the task's claim.
+- A branch's task follows the branch: when the branch is checked out in another worktree, that worktree uses the same task. After a worktree is removed, this works only on the computer where the task was made in that worktree or claimed, and not after `ws release`.
 - A passing `ws check` from one checkout is not shown as current in another.
 - A removed worktree that had run `ws start` stays in `repos` in `workspace.json`; `ws start --undo --delete-memory` names it, and you delete that entry first.
 
@@ -272,7 +322,7 @@ Every line in this section is opt-in. `ws` does not write these settings: copy w
 - `"model": "opusplan"` uses Opus in plan mode and Sonnet when executing. Plan before you implement: the costs page recommends plan mode for complex tasks to avoid expensive re-work. Docs: [model configuration](https://code.claude.com/docs/en/model-config), [manage costs](https://code.claude.com/docs/en/costs#work-efficiently-on-complex-tasks).
 - Compact instructions: add a section to your project `CLAUDE.md`, for example `# Compact instructions` followed by "When you are using compact, please focus on test output and code changes". For a single run, `/compact <what to keep>` works the same way. Docs: [manage costs](https://code.claude.com/docs/en/costs#manage-context-proactively).
 - Check spending with `/usage`: the Session block shows token use and an estimated cost, and a `Prompt cache (main)` line shows the share of input tokens served from cache, misses and whether the cache is warm (Claude Code v2.1.251 or later; main conversation only). Docs: [manage costs](https://code.claude.com/docs/en/costs#prompt-cache-statistics).
-- Start with a single agent before going multi-agent. Anthropic's engineering post reports that agents use about 4x more tokens than chat and multi-agent systems about 15x ([How we built our multi-agent research system](https://www.anthropic.com/engineering/multi-agent-research-system)); those multiples describe that research system, not Claude Code in general. The Claude Code costs page separately says agent teams use approximately 7x more tokens than standard sessions when teammates run in plan mode.
+- Start with a single agent before going multi-agent. Anthropic's engineering post reports that agents use about 4x more tokens than chat and multi-agent systems about 15x ([How we built our multi-agent research system](https://www.anthropic.com/research/multi-agent-research-system)); those multiples describe that research system, not Claude Code in general. The Claude Code costs page separately says agent teams use approximately 7x more tokens than standard sessions when teammates run in plan mode.
 
 ## Long output
 
@@ -302,3 +352,40 @@ If your agent keeps pasting huge test or build logs into its context, use one of
   Then run `ws start` and restart the client, as in [Packs](PACKS.md#optional-digest-advice).
 
 No `ws` hook rewrites or trims tool output. The provider's own cap is the hard limit: for Claude Code that is `BASH_MAX_OUTPUT_LENGTH`, see [Claude Code cost settings](#claude-code-cost-settings-opt-in) above.
+
+## Long runs with ralph-loop
+
+Anthropic's official `ralph-loop` Claude Code plugin ([source](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/ralph-loop)) keeps one session working on the same prompt until a check passes. ws supplies what the loop lacks: saved state that survives compaction. ws does not install or manage the plugin.
+
+### How the plugin works
+
+A Stop hook blocks the session from ending and feeds the same prompt back. Its state is `.claude/ralph-loop.local.md`, tied to the session that started the loop. The loop ends when the last assistant message contains `<promise>TEXT</promise>` with exactly the promise text you set, or when `--max-iterations` is reached (the default is unlimited). There is one promise string only: no second one for "blocked". On Windows the plugin needs Git Bash.
+
+### When a loop fits
+
+Use it for a task with an automatic check: tests that must pass, a linter that must be clean, a migration with a verifier. Do not use it for work that needs judgment, design decisions or production debugging; the loop cannot tell good from passing, and nobody is there to decide.
+
+### Prompt template
+
+Always set `--max-iterations`. It is your only stop when the task is stuck, because printing the promise means done, never "gave up".
+
+The plugin pastes your arguments into a shell command line. Put the prompt in single quotes and leave out apostrophes. Inside double quotes, backticks and `$` would run as commands when the loop starts, and `<` or `>` would be read as file redirects. Example for task T-12 whose check is `python3 -m pytest tests/test_parser.py`:
+
+```text
+/ralph-loop 'Task T-12. Start with ws resume T-12 and follow its next action. Do one step. Run python3 -m pytest tests/test_parser.py. Then record the result with ws checkpoint T-12, status in_progress, and the exact next step as next. If the check passes, use status review in that checkpoint and print <promise>CHECK PASSES</promise>. Never print the promise while the check fails.' --completion-promise 'CHECK PASSES' --max-iterations 20
+```
+
+Each iteration then starts from the saved next action and blockers, not from chat history. If the loop reaches the limit, the last checkpoint holds the state; run `ws resume <ID>` yourself and decide. Record a real blocker with `ws checkpoint <ID> --status blocked --next "<what unblocks it>"` and stop the loop with `/cancel-ralph`. The `pickup` skill does the same as `ws resume`; the `handoff` skill does the same as `ws checkpoint`.
+
+### How the ws hooks interact
+
+Claude runs every matching hook for an event, and a block from any of them wins. ws installs SessionStart, PreCompact, Stop and UserPromptSubmit hooks, so they run alongside ralph's Stop hook.
+
+- The ws Stop hook (`ws nudge`) can block once. It does when work is unrecorded or a claimed task has no checkpoint for 30 minutes, and it asks for a checkpoint. It does not block again when `stop_hook_active` is set, so it cannot trap the loop. The checkpoint step in the template keeps it quiet.
+- PreCompact tells the summary to keep the stale-checkpoint reminder. Compaction will happen in a long run; the task record is what survives it.
+- With the `guards` pack, the PreToolUse guard still screens risky commands and edits on every iteration. The loop does not bypass it.
+- Add `.claude/ralph-loop.local.md` to `.gitignore` if your repo does not ignore `*.local.md`. The ws template `.gitignore` already contains `*.local.md`, which covers it.
+
+### Cost
+
+Each iteration is a full turn in the same session, and the context keeps growing. Pick a small `--max-iterations`, check progress after the first few rounds, and clear the loop with `/cancel-ralph` if it repeats itself.

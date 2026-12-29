@@ -475,7 +475,7 @@ class SharedMemory(unittest.TestCase):
         try: code, _, err = self.ws_proc(wt, 'brief')
         finally: os.environ['PATH'] = old
         self.assertEqual(code, 2)
-        self.assertIn('No workspace.json', err)
+        self.assertIn('No workspace found here', err)
 
     # one branch is one task, however many folders hold it
     def test_same_branch_checked_out_twice_keeps_one_task(self):
@@ -613,7 +613,7 @@ class SharedWorkspaceOfTwoRepositories(unittest.TestCase):
             for word in ('ALPHA', self.a + ' '):
                 self.assertNotIn(word, out, args)
         self.assertIn(f'Branch {branch} has no task yet', self.in_b(b, 'brief')[1])
-        for args, said in (([], 'Next step: not saved.'), (['--next', 'x'], 'checkpoint saved with status review')):
+        for args, said in (([], 'Next step: not saved.'), (['--next', 'x'], 'Check passed; task status saved as review.')):
             code, out, err = self.in_b(b, 'check', *args, '--', sys.executable, '-c', 'pass')  # it makes this repository's own task
             self.assertEqual(code, 0, err)
             self.assertIn(said, err)
@@ -648,8 +648,11 @@ class SharedWorkspaceOfTwoRepositories(unittest.TestCase):
         b = self.other('feature-b')
         wt = self.worktree(Path(self.tmp.name).resolve() / 'a two', 'topic')
         for args in (['brief'], ['resume']):
-            self.assertNotIn('ALPHA', self.ok(wt, *args))
+            # `topic` was made from the branch in the main folder: its decision is shown under that name, its next step never.
+            found = [line for line in self.ok(wt, *args).splitlines() if 'ALPHA' in line]
+            self.assertEqual(found, [f'From branch {self.main}: ALPHA decision'])
         self.ok(wt, 'remember', 'TOPIC decision')
+        self.assertNotIn('ALPHA', self.ok(wt, 'brief'))
         self.check_isolated(b, 'feature-b')
         out = self.ok(wt, 'brief')
         self.assertIn('TOPIC decision', out)

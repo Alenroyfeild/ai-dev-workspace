@@ -92,10 +92,10 @@ class DefaultBranchTaskTests(unittest.TestCase):
         core.task_new(self.root, 'add-dark-mode', 'Add dark mode', repo=str(self.root))
         core.claim(self.root, 'add-dark-mode', 'fixture')
         core.checkpoint(self.root, 'add-dark-mode', 'in_progress', 'Add the theme toggle')
-        self.assertNotIn('has saved notes', core.brief(self.root))  # setup's own task holds nothing yet
+        self.assertNotIn('belongs to this branch too', core.brief(self.root))  # setup's own task holds nothing yet
         core.checkpoint(self.root, mine, 'in_progress', 'Write the refund test', notes={'Handoff': 'Decision: Totals are integer cents'})
         for text in (core.brief(self.root), self.hook()):
-            self.assertIn(f'`ws resume {mine}`', text)
+            self.assertIn(f'Task {mine} belongs to this branch too: `ws resume {mine}`', text)
             self.assertIn('ws claim add-dark-mode', text)
         self.assertIn('Totals are integer cents', resume.build(self.root, mine))
 

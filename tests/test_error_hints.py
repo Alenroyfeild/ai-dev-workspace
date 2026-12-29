@@ -27,7 +27,7 @@ class ErrorHintTests(Base):
 
     def test_unknown_assistant_and_role_list_the_valid_choices(self):
         err = self.ws('setup', '--assistants', 'nosuch')[2]
-        self.assertIn('Unknown assistant nosuch. Choose from: claude, codex', err)
+        self.assertIn('Assistant nosuch is not supported here. Choose one of: claude, codex', err)
         self.assertNotIn('routing preset', err)
         self.assertIn('Unknown role nosuch. Choose from: lead, planner', self.ws('route', 'nosuch')[2])
 

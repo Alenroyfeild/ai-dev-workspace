@@ -79,7 +79,7 @@ def with_check(root, task, summary):
     if not task or not summary.startswith(('Remembered: ', NOTHING_YET)): return summary
     try:
         record = core.task_read(root, task, ['Evidence'])
-        evidence = core.strip_private(record['sections']['Evidence'])
+        evidence = core.for_readers(record['sections']['Evidence'])
         newest = next((l.strip() for l in reversed(evidence.splitlines()) if l.strip().startswith(('- Check passed', '- Check failed'))), '')
         if not newest: return summary
         checked = getattr(core._BRIEF_GIT, 'checked', None)  # the brief just compared these files: one answer, and not twice the time
@@ -88,7 +88,7 @@ def with_check(root, task, summary):
     except (core.WsError, OSError, ValueError): return summary
     words = next((short for start, short in CHECK_WORDS if said.startswith(start)), 'last recorded check still counts')
     words += next((f', {passed}' for passed in PASS_WORDS.values() if f'; {passed}: ' in said), '')
-    if newest.startswith('- Check passed') and (open_ := len(core.failed_earlier(evidence))): words += f', {open_} earlier failed check{"s" * (open_ > 1)} not run again since'
+    if newest.startswith('- Check passed') and (open_ := len(core.failed_earlier(evidence, lambda: core._task_repo(root, task)))): words += f', {open_} earlier failed check{"s" * (open_ > 1)} not run again since'
     if summary.startswith(NOTHING_YET): summary = 'No decision or next step saved yet for ' + summary[len(NOTHING_YET):]  # the check is saved
     before, found, after = summary.partition('next: ')
     return f'{before if before.endswith(("· ", "Remembered: ")) else before + " · "}{words}' + (f' · {found}{after}' if found else '')
@@ -111,7 +111,7 @@ def failed(client, exc, root=None):
     `root` is the private folder that the hook command names; when it is the trouble, the line says so."""
     text = str(exc)
     if root and (trouble := folder_trouble(root)): exc = core.WsError(trouble); text = trouble
-    if isinstance(exc, core.WsError) and text.startswith(('No workspace.json found', 'Hook input must be')): return {}
+    if isinstance(exc, core.WsError) and text.startswith(('No workspace found here', 'Hook input must be')): return {}
     if isinstance(exc, OSError): text = f'{shown(exc.filename or "a file")}: {exc.strerror or exc}. Next: check that path, then run `ws brief`.'
     elif not isinstance(exc, core.WsError): text = f'{type(exc).__name__}: {text}. Next: run `ws doctor`.'
     text = ' '.join(core.redact(core.printable(text)).split())
