@@ -51,6 +51,36 @@ class CodeburnTests(Base):
             core.import_codeburn(self.root)
         with self.assertRaises(core.WsError): core.import_codeburn(self.root, since='not-a-date')
 
+    def imported(self, data, export):
+        with mock.patch.object(core.shutil, 'which', return_value='codeburn'), mock.patch.object(core.subprocess, 'run', side_effect=export):
+            return core.import_codeburn(self.root)
+
+    def test_both_formats_give_the_same_entry(self):
+        data, export = self.fixture()
+        self.assertEqual(self.imported(data, export), {'imported': 1, 'ambiguous': 0, 'unmatched': 0})
+        before = [entry for entry in core.run_entries(self.root, 'T-1') if entry.get('source') == 'codeburn']
+        # The fields that v3 adds to a record, as CodeBurn 0.10.1 writes them. The same session again: nothing new to import.
+        data['schema'] = 'codeburn.export.v3'
+        data['records'][0].update(costBasis='metered', totalOutputTokens=9, reasoningTokens=6, retained=True, listCost=0.5, identity='work')
+        self.assertEqual(self.imported(data, export), {'imported': 0, 'ambiguous': 0, 'unmatched': 0})
+        self.assertEqual([entry for entry in core.run_entries(self.root, 'T-1') if entry.get('source') == 'codeburn'], before)
+        data['records'][0]['sessionId'] = 'synthetic-2'
+        self.assertEqual(self.imported(data, export)['imported'], 1)
+        entry = core.run_entries(self.root, 'T-1')[-1]
+        self.assertEqual((entry['tokens_in'], entry['tokens_out']), (35, 3))
+
+    def test_another_format_is_refused_by_name_and_imports_nothing(self):
+        data, export = self.fixture(); runs = core.run_entries(self.root, 'T-1')
+        for schema, named in (('codeburn.export.v4', 'codeburn.export.v4'), ('codeburn.export.v3 and /Users/example/private', 'something else'),
+                              (None, 'something else'), (['codeburn.export.v3'], 'something else'), (3, 'something else')):
+            with self.subTest(schema=schema):
+                data['schema'] = schema
+                with self.assertRaises(core.WsError) as caught: self.imported(data, export)
+                self.assertIn(f'Codeburn wrote {named}; no usage imported', str(caught.exception))
+        data.update(schema='codeburn.export.v3', records={'0': data['records'][0]})
+        with self.assertRaisesRegex(core.WsError, 'no accounting records'): self.imported(data, export)
+        self.assertEqual(core.run_entries(self.root, 'T-1'), runs)
+
     def test_reimport_updates_the_existing_session_entry(self):
         data, export = self.fixture()
         with mock.patch.object(core.shutil, 'which', return_value='codeburn'), \

@@ -1,9 +1,12 @@
-"""Import local Codeburn v2 accounting records without storing private paths."""
+"""Import local Codeburn accounting records without storing private paths."""
 import datetime
 import json
+import re
 import tempfile
 from pathlib import Path
 from . import core
+
+SCHEMAS = ('codeburn.export.v2', 'codeburn.export.v3')  # v3 since CodeBurn 0.9.28; every field read here is the same in both
 
 
 def timestamp(value):
@@ -33,8 +36,12 @@ def import_usage(root, since=None, task_id=None):
         raise
     except (OSError, ValueError, core.subprocess.TimeoutExpired) as exc:
         raise core.WsError('Codeburn export unavailable or invalid; no usage imported.') from exc
-    if not isinstance(data, dict) or data.get('schema') != 'codeburn.export.v2' or not isinstance(data.get('records'), list):
-        raise core.WsError('Expected codeburn.export.v2 with accounting records.')
+    schema = data.get('schema') if isinstance(data, dict) else None
+    if schema not in SCHEMAS:
+        found = schema if isinstance(schema, str) and re.fullmatch(r'codeburn\.export\.v[0-9]{1,4}', schema) else 'something else'
+        raise core.WsError(f'ws reads codeburn.export.v2 and v3, and Codeburn wrote {found}; no usage imported. A newer ws may read it.')
+    if not isinstance(data.get('records'), list):
+        raise core.WsError('This Codeburn export has no accounting records; no usage imported.')
     selected = [task_id] if task_id else [task['id'] for task in core.task_list(root)]
     windows = []
     for identifier in selected:

@@ -187,7 +187,7 @@ enables no write worker. Scope is a review contract, not a filesystem sandbox.
 
 ## Usage import
 
-`ws run import codeburn [--since YYYY-MM-DD] [--task ID]` reads local `codeburn.export.v2` records. Matches require canonical repository paths and task windows; ambiguous records are skipped. Input totals include cache reads/writes, and reasoning tokens are not counted twice. Re-importing a growing session updates its existing entry keyed by task, session, provider and model. Task text remains unchanged; run logs retain neither raw exports nor project paths. CodeBurn exports 30 days by default. See [the export implementation](https://github.com/getagentseal/codeburn/blob/main/src/export.ts).
+`ws run import codeburn [--since YYYY-MM-DD] [--task ID]` reads the local records of CodeBurn, in its formats `codeburn.export.v2` and `codeburn.export.v3` (CodeBurn 0.9.28 and later). Any other format is refused by name and nothing is imported. Matches require canonical repository paths and task windows; ambiguous records are skipped. Input totals include cache reads/writes, and reasoning tokens are not counted twice. Re-importing a growing session updates its existing entry keyed by task, session, provider and model. Task text remains unchanged; run logs retain neither raw exports nor project paths. CodeBurn exports 30 days by default. See [the export implementation](https://github.com/getagentseal/codeburn/blob/main/src/export.ts).
 
 
 ## Provider definitions
