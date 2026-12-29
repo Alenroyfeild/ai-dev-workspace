@@ -1,1 +1,0 @@
-Changed: `/private` marks a line as private also behind the signs of a heading or a table and behind `1)`, `(2)` and `a)`. The assistant tool `search_sessions` leaves out every message that `ws` would not capture; before, it looked for `/private` in the first line only.

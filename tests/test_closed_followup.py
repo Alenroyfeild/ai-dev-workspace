@@ -274,6 +274,16 @@ class ClosedFollowupTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(),before)
         self.assertNotIn('Hiddenword',core.task_read(self.root,task,shown=True)['text'])
 
+    def test_a_secret_written_into_the_followup_by_hand_does_not_stop_the_next_one(self):
+        task,sid,source=self.claude_closed()
+        self.claude_append(source,sid,'Correction: always use violet.')
+        self.assertTrue(core.capture_decisions(self.root,str(source),'claude',task,sid))
+        path=core.existing_task_path(self.root,task); text=path.read_text(); line=next(l for l in text.splitlines() if 'violet' in l)
+        path.write_text(text.replace(line,line+'\ntoken:\n  q7Zk2Vw9Xr4T'))
+        self.claude_append(source,sid,'Correction: never pay on Friday.')
+        core.capture_decisions(self.root,str(source),'claude',task,sid)
+        self.assertIn('Friday',path.read_text())
+
     def test_a_sentence_marked_before_the_end_stays_hidden_when_it_is_said_after_it(self):
         task, sid, source = self.claude_closed(); path = core.task_path(self.root, task)
         path.write_text(path.read_text(encoding='utf-8').replace('## Handoff\n', '## Handoff\n\n<!-- ws:captured:0 -->\n### Captured 2026-12-01 (unverified transcript)\nUser constraints (oldest first; later lines override earlier):\n- Never paint it Hiddenword. #private\n<!-- /ws:captured -->\n'), encoding='utf-8')

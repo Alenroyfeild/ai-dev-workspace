@@ -3,6 +3,23 @@
 The pre-1.0 tool is usable for personal session memory and consent-based team sharing.
 Compatibility claims stay limited to tested behavior; see the [client table](CLIENT-VERIFICATION.md).
 
+## 0.6.0 (released)
+
+See [the 0.6.0 changelog](../CHANGELOG.md#060-2026-12-29) for the full release and its limits.
+
+- [x] On a new branch without a saved decision, the brief, `ws resume` and session start show decisions of the branch it came from.
+- [x] `ws remember --replaces` can replace a rejected approach, and a likely correction gets a hint.
+- [x] `ws start --no-capture` saves nothing from your chats.
+- [x] `ws brief` says when a test result or the next step may be out of date.
+- [x] `ws task list --unfinished` lists open tasks, and `ws pr-notes --recorded-check` adds the last recorded check.
+- [x] A line that you mark private by hand is left out by the brief, by search and by the other commands that print notes.
+- [x] Notes are kept and shown right with renamed or reused branches, removed worktrees, a new `.git` and several projects in one notes folder.
+- [x] Search finds words in Telugu, Hindi, Tamil, Chinese, Japanese and Korean.
+- [x] In a terminal `ws remember`, `ws checkpoint` and `ws search` answer in short plain lines.
+- [x] Saving waits longer while another session works, and says so in the terminal.
+- [x] Everyday errors and mistyped commands say what to type, and `ws status` can say that another assistant has a newer brief.
+- [x] The quick start, tutorial and help are shorter, and `docs/HANDOFF-COMPARISON.md` says when a plain handoff file is enough.
+
 ## 0.5.0 (released)
 
 See [the 0.5.0 changelog](../CHANGELOG.md#050-2026-12-26) for the full release and its limits.

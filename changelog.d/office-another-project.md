@@ -1,1 +1,0 @@
-Added: When `.git` was replaced and your saved notes name none of the commits in the new history, `ws start` says so and names the way to notes of its own for another project. It goes on as before; in a shallow clone it says nothing.

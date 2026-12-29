@@ -127,6 +127,7 @@ class EarlierBranchTests(unittest.TestCase):
         side = self.base / 'side'; self.git(self.repo, 'worktree', 'add', '-q', '-b', 'two', str(side)); self.ws(side, 'start', '--yes', '--assistants', 'claude')
         self.assertEqual(self.shown(side), [f'From branch one: {CENTS}'])
         # and the other way round: decided and committed in the worktree
+        time.sleep(1.1)  # saved times are whole seconds; on a fast machine both decisions fell into the same one
         self.commit('side_file', side); self.remember(HALF, repo=side); self.git(self.repo, 'merge', '-q', 'two'); self.new('three')
         self.assertEqual(self.shown(), [f'From branch two: {HALF}', f'From branch one: {CENTS}'])
 

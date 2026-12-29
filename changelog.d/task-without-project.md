@@ -1,1 +1,0 @@
-Fixed: a task that was made without a project, in notes that list several, is no longer shown in a project that these notes do not list, and a save there no longer goes into it. Name its ID to use it there.

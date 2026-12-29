@@ -145,7 +145,7 @@ def store(root, task, original, body, state, source):
                  omitted=STORE_OMITTED)
     if data == '> ' + STORE_OMITTED: return False  # never overwrite a good earlier record with the omitted text
     stored = core.section(original, SECTION); same = stored == data
-    if core.for_readers(stored) != stored: return False  # somebody marked it private; the chat knows nothing of that and would show it again
+    if core.for_readers(stored, hide=False) != stored: return False  # somebody marked it private; the chat knows nothing of that and would show it again
     if same and state.get('followup_sha') == core.digest_text(data): return False
     from . import transcripts
     try: seen = dict(source_size=transcripts.size(source[1]), source_sha=transcripts.sha(source[1]))

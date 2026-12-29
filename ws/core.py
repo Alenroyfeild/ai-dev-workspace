@@ -224,6 +224,75 @@ SHORT_SECRET_RE = re.compile(
     r'(?<!claim_)(?i:(?:api[_-]?key|token|secret|password)(?:\\*["\'])?\s*[:=]\s*(?:\\*["\'])?)(?=[A-Za-z0-9/+_.-]*\d)(?=[A-Za-z0-9/+_.-]*[A-Za-z])(?!v?\d+(?:\.\d+)+(?![A-Za-z0-9/+_.(\[-]))[A-Za-z0-9/+_.-]{6,11}(?![A-Za-z0-9/+_.(\[-])', re.S)
 PRIVATE_KEY_BEGIN_RE = re.compile(r'-----BEGIN ([^-]*PRIVATE KEY(?: BLOCK)?)-----')
 URL_CREDENTIALS_RE = re.compile(r'(?<=[A-Za-z0-9+.-])(://)[^\s/@:]+:[^\s/@]+@')  # anchored on `://`: no rescan of a long scheme-like run
+# What the three patterns above miss. redact() only adds these spans, so nothing that was hidden can show. Each one has at most one group: the value;
+# the name in front of it stays. A value needs a letter and a digit, so words, type hints, paths, calls, versions and variables stay readable.
+_IN = r'[A-Za-z0-9/+_.~!@#$%^*?-]'
+_VALUE = r'(?:' + _IN + r'|&(?!\w{1,40}=))'  # one sign of a password; `&name=` begins the next part of an address
+_HIDDEN_FOLDER = r'(?:(?:\.{0,2}|~)/)?\.\w[\w.-]{0,80}/'  # `~/.ssh/`, `.config/`
+_DATE = r'\d{4}-\d\d-\d\d'
+def _mixed(chars):
+    """For the looser places, where ordinary words stand too: one run of letters and digits mixes them (letter, digits, letter or digit,
+    letters, digit), and the value does not begin like a date, an address or a path."""
+    return (r'(?!' + _DATE + r'|\w{1,20}://|(?:\.{0,2}|~|[A-Za-z]:)[\\/]{1,2}\.?\w|' + _HIDDEN_FOLDER + r')'
+            r'(?=' + chars + r'{0,200}?(?:[A-Za-z]\d{1,20}[A-Za-z]|\d[A-Za-z]{1,20}\d))')
+def _password(least):
+    """What a password looks like behind its name: letters, digits and signs, at least one letter and one digit, no version, address, path or call."""
+    return (r'(?=' + _IN + r'{0,200}?\d)(?=' + _IN + r'{0,200}?[A-Za-z])(?!v?\d+(?:\.\d+)+(?!' + _IN + r'))(?!' + _DATE + r'|' + _HIDDEN_FOLDER + r'|\w{1,20}://|(?:\.{0,2}|~)/\w[\w.-]{0,80}/|(?:[A-Za-z_]\w{0,60}\.){1,6}[A-Za-z_]\w{0,60}(?!' + _IN + r'))'
+            r'([A-Za-z0-9/+_.~!^*-]' + _VALUE + r'{' + str(least - 1) + r',300}={0,2})(?![A-Za-z0-9/+_~$%(\[{-])')
+_CLOSE = r'(?:\\*["\'`]\]?|\*\*)?\s{0,8}(?::\s{0,8}[Ss]tr(?:ing)?\s{0,8}(?==))?(?::=|=>|[:=])'
+_OPEN = r'(?:\*\*)?\s{0,8}(?:[bfru]?\\*["\'`])?'
+NAMED_SECRET_RE = re.compile(  # signs in a password, more names (`aws_secret_access_key`, `passwd`), and names as Markdown and code write them
+    r'(?:(?<!claim_)(?i:pass(?:word|wd|phrase)|token|secret)|(?<![A-Za-z])(?i:pwd))' + _CLOSE + _OPEN + _password(6) +
+    r'|\b(?i:pass(?:word|phrase))\s{1,3}(?i:is|was)\s{1,3}(?:(?i:now)\s{1,3})?(?:\\*["\'`])?(?!(?i:sha|aes|md5|argon|bcrypt|scrypt|pbkdf|base64|rsa|oauth|utf|1password))'
+    r'(?:' + _mixed(_VALUE) +  # or a capital, a small letter and a digit, or a sign other than - _ . / (`_password` asks for a letter and a digit)
+    r'|(?!' + _DATE + r'|\w{1,20}://|(?:\.{0,2}|~|[A-Za-z]:)/\.?\w|' + _HIDDEN_FOLDER + r')'
+    r'(?:(?=' + _VALUE + r'{0,200}?[A-Z])(?=' + _VALUE + r'{0,200}?[a-z])|(?=' + _VALUE + r'{0,200}?[+~!@#$%^*?&])))' + _password(8) +
+    r'|(?:(?<!claim_)(?i:pass(?:word|wd|phrase)|token|secret)|(?<![A-Za-z])(?i:pwd))' + _CLOSE + r'\s{0,8}[bru]?["\'`](?=[^\s"\'`]{0,200}?\d)(?=[^\s"\'`]{0,200}?[A-Za-z])(?!\w{1,20}://|\$|' + _DATE + r'|' + _HIDDEN_FOLDER + r')([^\s"\'`<>{}\\]{6,200})["\'`]'
+    r'|(?<![A-Za-z0-9_])[A-Z][A-Z0-9_]*(?:KEY|TOKEN|SECRET|PASSWORD)\s{0,8}=\s{0,8}(?:"([^"\n]{4,2000})|\'([^\'\n]{4,2000}))(?=\n|$)'
+    r'|(?i:(?:api|access|secret|private|signing|encryption|account|auth|master)[ _-]?key(?:_base)?)' + _CLOSE + _OPEN + _mixed(_VALUE) + _password(12))
+_DIGIT = r'(?=[^\s"\'<>`]{0,300}?\d)'
+_COOKIE = r'[^\s"\'<>`;]'  # one sign of a cookie value
+PLACED_SECRET_RE = re.compile(  # a login or a key that its place gives away: in an address, a header, a cookie, an option of a command, a tag
+    r'(?<=[A-Za-z0-9+.-]):(?:\\?/){2}[^\s/:<>"\'`]{0,200}:([^\s/@<>"\'`]{1,300})@'  # also without a name (redis), with an @ in the name, and as JSON writes it
+    r'|\b(?i:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?|mssql|sqlserver)://[^\s/@:<>"\'`]{0,200}:(?!\d{1,5}(?:[/?]|$))([^\s@<>"\'`]{1,300})@'  # a / in the password
+    r'|\bhttps?://(?=[\w.-]{0,300}?\d)([\w.-]{20,300})@'  # a token in place of the name
+    r'|(?i:\bauthorization)(?:\\*["\'])?\s{0,8}[:=]\s{0,8}(?:\\*["\'])?(?:(?i:bearer|basic)\s{1,8}' + _DIGIT + r'|(?:[A-Za-z][\w-]{0,30}\s{1,8})?' + _mixed(r'[^\s"\'<>`,;()]') + r')([^\s"\'<>`,;()]{16,2000})(?![^\s"\'<>`,;)])'
+    r'|(?i:\bbearer)(?:\\*["\'])?\s{1,8}(?:\\*["\'])?(?=[\w.~+/=-]{0,300}?\d)([\w.~+/=-]{20,8000})'
+    r'|(?i:\b(?:set-)?cookie)(?:\\*["\'])?\s{0,8}:\s{0,8}(?:\\*["\'])?'  # one of its values has 8 signs or more and is mixed; then the whole cookie
+    r'(?=(?:[\w.-]{1,80}=' + _COOKIE + r'{1,4000};\s{0,8}){0,60}?[\w.-]{1,80}=(?=' + _COOKIE + r'{8})' + _mixed(_COOKIE) + r')'
+    r'([\w.-]{1,80}=' + _COOKIE + r'{1,4000}(?:;\s{0,8}[\w.-]{1,80}=' + _COOKIE + r'{1,4000}){0,60})'
+    r'|\bcurl(?=\s)[^\n]{0,300}?\s(?:-u|--user)\s{0,4}["\']?[^\s:"\']{1,100}:' + _password(6) +
+    r'|--(?:[a-z]{1,20}-){0,3}(?:password|passwd|passphrase|token|secret|api-key)\s{1,8}["\']?' + _password(6) +
+    r'|<(?i:password|passwd|secret|token|api_?key)>\s{0,8}(?=[^\s<>]{0,300}?[A-Za-z])(?=[^\s<>]{0,300}?\d)([^\s<>]{6,300})\s{0,8}</')
+_HEX = r'[0-9a-f]'
+MORE_TOKENS_RE = re.compile(
+    r'(?:(?=[Ggwx])(?:'
+    r'xapp-\d-[A-Z0-9]{6,20}-\d{6,20}-(?=[A-Za-z0-9]{0,40}\d)[A-Za-z0-9]{32,}'  # Slack app
+    r'|gl(?:ptt|dt|rt|cbt|ft|oas|agent|imt|soat|ffct)-(?=[\w-]{0,40}\d)[\w-]{20,}'  # GitLab
+    r'|GOCSPX-[\w-]{28}'  # Google
+    r'|whsec_(?=[A-Za-z0-9+/]{0,40}\d)[A-Za-z0-9+/]{24,}={0,2})'  # Stripe and other webhooks
+    r'|(?<![A-Za-z0-9])(?:'
+    r'ya29\.(?=[\w-]{0,60}\d)[\w-]{30,}'  # Google
+    r'|SG\.[\w-]{16,32}\.[\w-]{32,64}'  # SendGrid
+    r'|do[opr]_v1_' + _HEX + r'{64}'  # DigitalOcean
+    r'|shp(?:at|ca|pa|ss)_[a-fA-F0-9]{32}'  # Shopify
+    r'|lin_(?:api|oauth)_(?=[A-Za-z0-9]{0,40}\d)[A-Za-z0-9]{32,}'  # Linear
+    r'|fig[dour]_(?=[\w-]{0,40}\d)[\w-]{36,}'  # Figma
+    r'|tskey-[a-z]{2,12}-[A-Za-z0-9]{8,}-[A-Za-z0-9]{16,}'  # Tailscale
+    r'|AT(?:ATT3x|BB|CTT3x)(?=[\w-]{0,40}\d)[\w=-]{24,}'  # Atlassian, Bitbucket
+    r'|hv[bs]\.(?=[\w-]{0,60}\d)[\w-]{24,}'  # Vault
+    r'|dckr_[op]at_[\w-]{20,}'  # Docker
+    r'|dapi' + _HEX + r'{32}'  # Databricks
+    r'|sb(?:p_' + _HEX + r'{40}|_secret_[\w-]{20,})'  # Supabase
+    r'|PMAK-' + _HEX + r'{24}-' + _HEX + r'{34}'  # Postman
+    r'|AGE-SECRET-KEY-1[A-Z0-9]{40,}'  # age
+    r'|\d{8,10}:AA[\w-]{33}(?![\w-])'  # Telegram
+    r'|SK' + _HEX + r'{32}(?![A-Za-z0-9])'  # Twilio
+    r'|(?:gsk_|xai-|r8_|pplx-|nvapi-|tvly-|rubygems_|pul-|sntry[su]_)(?=[\w-]{0,40}\d)[\w-]{32,}'  # Groq, xAI, Replicate, Perplexity, NVIDIA, Tavily, RubyGems, Pulumi, Sentry
+    r'|(?<![_-])eyJ[\w-]{10,512}\.\.[\w-]{10,2048}(?:\.[\w-]{1,4096}){1,3}'  # an encrypted token has an empty second part
+    r'))[\w-]*')
+# Each with words of which one stands in every match (in small letters): most texts hold none, and then nothing is searched. `\u017f` counts as an s.
+ADDED_SECRET_RES = ((NAMED_SECRET_RE, ('pass', 'token', 'secret', 'key', 'pwd', '\u017f')), (PLACED_SECRET_RE, ('://', ':\\/', 'author', 'bearer', 'cook', 'curl', '--', '</')), (MORE_TOKENS_RE, ('',)))
 PRIVATE_TAG_RE = re.compile(r'<\s{0,64}(?:(/)\s{0,64}private\b[^>]{0,256}>|private\b)', re.I)  # opener prefix fails closed for long attributes; group 1 = complete closer
 PASTED_TAG_RE = re.compile(r'<\s{0,64}(\\?/)?\s{0,64}private(?:\s[^<>]{0,256})?>', re.I)  # exactly this name, not <private-ip>; JSON may write the end as <\/private>
 PRIVATE_RE = re.compile(r'<private>.*?(?:</private>|\Z)', re.I | re.S)  # Deprecated: .sub() misses nested spans; use strip_private() (kept so older branches still import)
@@ -307,6 +376,20 @@ def earlier_redact(text):
     return URL_CREDENTIALS_RE.sub(r'\1[REDACTED]@', SHORT_SECRET_RE.sub('[REDACTED]', text))
 
 
+def _added_spans(text):
+    """(start, end) of the values that the patterns of ADDED_SECRET_RES find. A `#private` mark inside one stays readable, else it would be lost
+    with the value; what stands on both sides of it is hidden. No end of word is asked for: without its tag the next word stands against the mark."""
+    small, spans = text.lower(), []
+    for regex, words in ADDED_SECRET_RES:
+        for match in regex.finditer(text) if any(word in small for word in words) else ():
+            start, end = match.span(match.lastindex or 0)
+            for mark in re.compile('#private', re.I).finditer(text, start, end):
+                if start < mark.start(): spans.append((start, mark.start()))
+                start = mark.end()
+            if start < end: spans.append((start, end))
+    return spans
+
+
 def _secret_spans(text):
     """(start, end) of each secret in a text without key blocks; they can overlap."""
     spans, shown, marks = [], text, []
@@ -319,6 +402,7 @@ def _secret_spans(text):
             spans.append((_origin(marks, starts, low, 0), _origin(marks, starts, high, 1)))
         if len(spans) > found: shown, marks = _render(text, spans)
     spans += [match.span() for match in TAILED_SECRET_RE.finditer(text)]
+    spans += _added_spans(text)
     if not spans: return []  # nothing found by any pattern: the passes below have nothing to add to
     # A match above may have eaten the label or URL scheme glued after a token (`ghp_..._token=x`): look on `text` itself too.
     # A short value counts only when its label starts inside something already hidden.
@@ -364,7 +448,7 @@ def redact_then(text, finish):
 def redact_views(text):
     """(earlier_redact(text), redact(text)), without computing the second when nothing at all is found."""
     earlier = earlier_redact(text)
-    if earlier == text and not TAILED_SECRET_RE.search(text): return earlier, earlier
+    if earlier == text and not TAILED_SECRET_RE.search(text) and not _added_spans(text): return earlier, earlier
     return earlier, redact(text)
 
 
@@ -522,9 +606,26 @@ def strip_private(text, replacement=' '):
 
 
 _MARK_RE = re.compile(r'<\s{0,64}(?:\\?/)?\s{0,64}private\b[^<>]{0,256}>', re.I)
-_KEY_LINES_RE = re.compile(r'(?:\s*[A-Za-z0-9+/=]{40,}(?=\s|$))*')
+_KEY_LINES_RE = re.compile(r'(?:\s*(?:Proc-Type|DEK-Info|Version|Comment|Hash):[^\n]*(?=\n))*(?:(?:\s|\\[nr])*[A-Za-z0-9+/=]{40,}(?![A-Za-z0-9+/=]))*'
+                           r'(?:(?<=[A-Za-z0-9+/=]{40})[ \t\r]*\n[ \t]*(?=[A-Za-z]{0,75}[0-9+/=])[A-Za-z0-9+/=]{1,76}[ \t\r]*(?=\n|$))?')  # the last line of a key is shorter; a word alone is none
 _NAME_ONLY_RE = re.compile(r'(?:[^:=\0]*[:=])?\s*(?:bearer|basic|digest|token)?\s*[\\"\']*(?:\0[\\"\']*)*@?', re.I)  # what may stay of a secret: its name, never a piece
 _LOGIN_RE = re.compile(r'(://)[^\s/@:]+:[^\s/@]+@')  # URL_CREDENTIALS_RE without the letter in front: a mark can hold a line end there
+
+
+_HEADING_RE = re.compile(r'^(?:## |---$|<!-- /?ws:)', re.M)
+
+
+def _key_blocks(text, within=False):
+    """(start and end of each private key, the text with spaces in their place). A key without its last line: only the lines that look like one,
+    not the whole rest. `within`: the same when a heading stands between the first and the last line."""
+    spans, kept, endless, pos = [], [], set(), 0
+    while begin := PRIVATE_KEY_BEGIN_RE.search(text, pos):
+        last = f"-----END {' '.join(begin[1].split())}-----"; end = -1 if last in endless else text.find(last, begin.end())
+        if end < 0: endless.add(last)
+        elif within and _HEADING_RE.search(text[begin.end():end]): end = -1
+        kept += [text[pos:begin.start()]]; pos = end + len(last) if end >= 0 else _KEY_LINES_RE.match(text, begin.end()).end()
+        spans.append((begin.start(), pos)); kept.append(' ' * (pos - begin.start()))
+    return spans, ''.join(kept) + text[pos:]
 
 
 def _with_cut_secrets(text, parts):
@@ -536,13 +637,7 @@ def _with_cut_secrets(text, parts):
         stop = tag.start() if tag else len(text)
         if stop > pos: starts.append(size); moved.append(pos); bare.append(text[pos:stop]); size += stop - pos
         pos = tag.end() if tag else stop
-    bare, spans, kept, endless, pos = ''.join(bare), [], [], set(), 0
-    while begin := PRIVATE_KEY_BEGIN_RE.search(bare, pos):
-        last = f"-----END {' '.join(begin[1].split())}-----"; end = -1 if last in endless else bare.find(last, begin.end())
-        if end < 0: endless.add(last)  # a key without its last line: only the lines that look like one, not the whole rest
-        kept += [bare[pos:begin.start()]]; pos = end + len(last) if end >= 0 else _KEY_LINES_RE.match(bare, begin.end()).end()
-        spans.append((begin.start(), pos)); kept.append(' ' * (pos - begin.start()))
-    bare = ''.join(kept) + bare[pos:]
+    spans, bare = _key_blocks(''.join(bare))
     spans = [(low, low, high) for low, high in spans + _secret_spans(bare)]  # (from where it must be whole to be seen, its begin, its end)
     # redact() knows the password of an address by the letter in front of `://` and by the `@`: a mark that takes one of them away cuts it too.
     spans += [(max(match.start() - 1, 0), match.end(1), match.end()) for match in _LOGIN_RE.finditer(bare)]
@@ -1857,7 +1952,7 @@ def _put_section(text, name, body):
     carried = collections.Counter(flat(line) for start, end in _private_parts(body) for line in lines(body[start:end]))  # a Handoff note has kept its decisions
     def came(line): found = carried[flat(line)] > 0; carried[flat(line)] -= found; return found  # each one counts once
     sent = [flat(line) for line in body.split('\n') if marked_private(line)]; there = lambda line: any(flat(line[_LINE_LEAD_RE.match(line).end():]) in it for it in sent)
-    unseen = [line for line, was, now in zip(old.replace('\r', '\n').split('\n'), masked.split('\n'), without_marked('\n' + masked).split('\n')[1:]) if was != now and not there(line)]  # `\n`: a section has no front matter
+    unseen = [line for line, was, now in zip(old.replace('\r', '\n').split('\n'), masked.split('\n'), without_marked('\n' + masked, hide=False).split('\n')[1:]) if was != now and not there(line)]  # `\n`: a section has no front matter
     if unseen: own.append('\n'.join(['<private>', *(PRIVATE_TAG_RE.sub('', _open_text(line)) for line in unseen), '</private>']))
     for start, end in _private_parts(old + '\n'):
         around = masked[masked.rfind('\n', 0, start) + 1:start] + masked[end:].split('\n')[0]; no_end = end > len(old)
@@ -1958,21 +2053,54 @@ _MARKED_KEEPS_RE = re.compile(r'## |### (?:Captured|Imported) \d{4}-\d\d-\d\d \(
 _MAYBE_MARKED_RE = re.compile(r'^.*[#/]private.*$', re.I | re.M)
 
 
-def without_marked(text):
+# How a line ends when its value stands on the next one; quotes and Markdown signs behind it do not count.
+_GOES_ON = (':', '=', 'bearer', 'basic', 'digest', 'token', 'key', 'secret', 'password', 'passwd', 'passphrase', 'pwd', 'password>', 'token>', 'secret>')
+_WORD_RE = re.compile(r'\S')
+
+
+def _over_lines(text):
+    """(start, end) of each place where a name and its value can stand on two lines: from the line of the name to the next line with words."""
+    places, pos = [], 0
+    while (stop := text.find('\n', pos)) >= 0:
+        if text[pos:stop].rstrip(' \t\r"\'`\\*')[-10:].lower().endswith(_GOES_ON):
+            word = _WORD_RE.search(text, stop); end = text.find('\n', word.start()) if word else -1; end = len(text) if end < 0 else end
+            if places and pos <= places[-1][1]: places[-1][1] = end
+            else: places.append([pos, end])
+        pos = stop + 1
+    return places
+
+
+def _hide_over_lines(text):
+    """The text with each private key, and each password that goes over several lines, hidden, and as many lines as before. The pages take
+    a record apart line by line, and there the second line of a key, or a value below its name, looks like ordinary text."""
+    blocks, bare = _key_blocks(text, within=True)
+    blocks = [(low, high) for low, high in blocks if not PRIVATE_KEY_BEGIN_RE.fullmatch(text, low, high)]  # the first line alone holds nothing
+    for start, end in _over_lines(bare):
+        for low, high in _secret_spans(bare[start:end]):  # not from one heading to the next, and only a value with a digit
+            piece = bare[start + low:start + high]
+            if '\n' in piece and not _HEADING_RE.search(piece) and re.search(r'\d', piece.rpartition('\n')[2]): blocks.append((start + low, start + high))
+    out, pos = [], 0
+    for low, high in sorted(blocks):
+        if high > pos: out += [text[pos:max(low, pos)], '[REDACTED]' * (low >= pos) + '\n' * text.count('\n', max(low, pos), high)]; pos = high
+    return ''.join(out) + text[pos:]
+
+
+def without_marked(text, hide=True):
     """The text for whoever reads along: each line that somebody marked private in the file is left empty, so the numbers of the lines hold.
-    What such a line cuts off of a key or a password goes with it. Take <private> parts out first."""
+    What such a line cuts off of a key or a password goes with it. Take <private> parts out first. `hide`: also `_hide_over_lines`."""
     parts, out, pos = [], [], 0
     head = re.match(r'\ufeff?---\n(?:[\w-]+:.*\n)*---$', text, re.M)  # ws writes the front matter: `#private` in the name of a folder or a branch is no mark
     for line in _MAYBE_MARKED_RE.finditer(text, head.end() if head else 0):
         kept = _MARKED_KEEPS_RE.match(line[0])
         if marked_private(line[0]): parts.append((line.start() + (kept.end() if kept else 0), line.end()))
     for start, end in _with_cut_secrets(text, parts): out += [text[pos:start], '\n' * text.count('\n', start, end)]; pos = end
-    return ''.join(out) + text[pos:]
+    text = ''.join(out) + text[pos:]
+    return _hide_over_lines(text) if hide else text
 
 
-def for_readers(text, replacement=' '):
-    """What anybody may see of a record or of a part of it: without its <private> parts and without the lines marked private by hand."""
-    return without_marked(strip_private(text, replacement))
+def for_readers(text, replacement=' ', hide=True):
+    """What anybody may see of a record or of a part of it: without its <private> parts, the lines marked private by hand and a secret over several lines."""
+    return without_marked(strip_private(text, replacement), hide)
 
 
 def refuse_private(text, known=''):
@@ -2451,17 +2579,17 @@ def existing_task_path(root, task_id):
 
 
 def task_read(root, task_id, sections=None, shown=False, apart=False):
-    """The record, or some of its sections. `shown`: for whoever reads along, a person or an assistant: without what stands in <private> or in a marked line.
-    `apart`: for whoever saves them again: a private part that comes from the section above has its marks here too."""
+    """The record, or some of its sections. `shown`: for whoever reads along, a person or an assistant: without what stands in <private> or in a marked line, and with
+    secrets hidden that somebody wrote into the file by hand. `apart`: for whoever saves them again: a private part that comes from the section above has its marks here too."""
     path = task_path(root, task_id)
     if not path.is_file():
         raise no_task(task_id)
     text = read_lenient(path)
     bad = {'conflicted': True} if conflicted(text) else {}
     if not sections:
-        return {'task': task_id, 'sha': digest_text(text), 'text': for_readers(text) if shown else text, **bad}
+        return {'task': task_id, 'sha': digest_text(text), 'text': redact(for_readers(text)) if shown else text, **bad}
     sha, text = digest_text(text), keep_ours(text) if bad else text
-    if shown: text = for_readers(text)
+    if shown: text = redact(for_readers(text))
     for name in sections if apart else (): text = _apart(text, name)
     meta = parse_meta(text)
     return {'task': task_id, 'sha': sha, 'meta': meta, 'claim': '' if bad else claim_note(root, task_id, meta),
@@ -6491,7 +6619,7 @@ def _lines_with_marks(clauses, step, own, handoff, before=(0, 0)):
     if not hidden and not beside: return None, ''
     whole = [_flat_line(clause) for clause in clauses]; lines, extra, forms = {}, set(), {}  # number of a sentence -> its line, '' when that stands already
     marked = lambda n: f'- {_capture_words(clauses[n], 95)} #private'
-    shown = {_flat_line(_plain_line(line)) for line in without_marked(strip_private('<private>' * before[0] + own, '')).split('\n') if not _is_summary(line)}
+    shown = {_flat_line(_plain_line(line)) for line in without_marked(strip_private('<private>' * before[0] + own, ''), hide=False).split('\n') if not _is_summary(line)}
     for plain, line in hidden.items():
         if _is_summary(line): continue
         for at, n in enumerate(_said_as(plain, clauses, whole, own, True, forms)):
@@ -6576,7 +6704,7 @@ def _shortens_to(clause, plain, forms):
 
 def _hidden_lines(text):
     """Words -> line of what somebody marked private in this text; a line that stands there a second time without a mark is not hidden."""
-    if (left := without_marked(beyond := _private_as_spaces(text))) == text: return {}
+    if (left := without_marked(beyond := _private_as_spaces(text), hide=False)) == text: return {}
     read = [_flat_line(_plain_line(line)) for line in left.split('\n')]; hidden = {}
     shown = {name for name, line in zip(read, left.split('\n')) if not _is_summary(line)}  # the assistant's last word may repeat what you marked
     for line, seen, outside in zip(text.split('\n'), read, beyond.split('\n')):
@@ -6674,7 +6802,7 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
     own = re.search(re.escape(marker) + r'.*?<!-- /ws:captured -->\n?', section_text, re.S)
     was, at = own.group() if own else '', match.start()
     before, _ = _private_depth(text[:at + own.start()]) if own else (0, 0); after, low = _private_depth(was, before)  # a private part may begin or end in the block
-    marks = None if low or for_readers(section_text) == section_text and not before and not after else (was, section_text, (before, _private_depth(text[:at])[0]))  # `low`: nothing of it is shown
+    marks = None if low or for_readers(section_text, hide=False) == section_text and not before and not after else (was, section_text, (before, _private_depth(text[:at])[0]))  # `low`: nothing of it is shown
     marked = _hidden_lines('<private>' * before + was) if marks else {}
     earlier = [line[2:] for line in was.splitlines() if line.startswith('- ') and _plain_line(line) not in marked] if clipped else []
     block = block_of(compose(earlier, marks) if earlier or marks else body)

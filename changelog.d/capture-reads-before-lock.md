@@ -1,1 +1,0 @@
-Fixed: after each answer `ws` reads the chat before it locks the notes, not while it holds them. With a very long chat, a save in another session was refused with "Another workspace update is running".
