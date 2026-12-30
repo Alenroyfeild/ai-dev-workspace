@@ -3,7 +3,9 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 import unittest
+import unittest.mock
 from pathlib import Path
 
 from testutil import isolate_home, rmtree_owned, run_ws
@@ -140,6 +142,22 @@ class NoteCheckTests(unittest.TestCase):
         text = self.ws('brief').stdout
         self.assertLessEqual(len(text.split()), core.BRIEF_TOTAL_WORDS); self.assertIn('number 11', text)
         self.assertEqual(len(self.warnings()), 1)
+
+
+
+class OneLimitForAllFiles(unittest.TestCase):
+    def test_every_question_to_git_gets_only_the_time_that_is_left(self):
+        waits = []
+        def slow(command, **options):
+            waits.append(options['timeout']); time.sleep(0.01)
+            return subprocess.CompletedProcess(command, 0, stdout='')
+        found = [(n, f'Load it with src/part{n}/loader{n}.py') for n in range(1, 5)]
+        with tempfile.TemporaryDirectory() as repo, unittest.mock.patch.object(note_check.subprocess, 'run', slow):
+            self.assertEqual(note_check.gone_files(repo, 'main', found, 0.5), [])
+        self.assertEqual(len(waits), 8)
+        self.assertLessEqual(waits[0], 0.5)
+        self.assertEqual(waits, sorted(waits, reverse=True))
+        self.assertLess(waits[-1], waits[0] - 0.05)
 
 
 if __name__ == '__main__':

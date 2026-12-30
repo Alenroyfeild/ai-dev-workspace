@@ -6,6 +6,7 @@ import functools
 import re
 import shlex
 import subprocess
+import time
 
 from . import core
 
@@ -23,7 +24,7 @@ _AMOUNT = re.compile(r'(?i)\b(?:to|is|are|be|of|after|within|every|most|least|un
 _ORDER = re.compile(r'(?i)^(?:set|keep|use|limit|cap|pin|raise|lower|retry|round|wait|expire|stop|run|allow|give|make|lock|time out|log out|sign out|block|hold|cache|store|poll|refresh|send)\b|\b(?:is|are|must be|should be|expires?|stays?)\b')
 _GONE = re.compile(r"(?i)\b(?:delet\w*|remov\w*|drop\w*|replac\w*|renam\w*|mov(?:e|ed|ing)|gone|retir\w*|instead|no longer|not|never|don['’]t|old|former|was|were|split|merg\w*|creat\w*|add\w*|new|generat\w*|writ\w*|will)\b")
 _PATH = re.compile(r'(?<![\w./:@~$%{*-])(?:\./)?((?:[\w.@-]+/)+[\w.@-]*\w\.\w{1,8})(?![\w/*}]|\.\w)')
-SECONDS = 0.5  # for Git's history, in a brief; without an answer in time nothing is said
+SECONDS = 0.5  # for Git's history in a brief, all files together; without an answer in time nothing is said
 
 
 def _plain(text):
@@ -86,8 +87,9 @@ def gone_files(repo, branch, found, seconds=None):
     try:
         asked = {path: item for path, item in asked.items() if '..' not in path.split('/') and not core.os.path.lexists(core.os.path.join(str(repo), path))}
         result, tip = [], f'refs/heads/{branch}' if branch else 'HEAD'
+        until = time.monotonic() + (seconds or 0)  # for all files together: a brief waits at most this long
         for path, item in list(asked.items())[:5]:
-            run = lambda *args: subprocess.run(['git', '-c', 'core.fsmonitor=false', '-C', str(repo), *args], capture_output=True, encoding='utf-8', errors='replace', timeout=seconds or core.git_timeout()).stdout
+            run = lambda *args: subprocess.run(['git', '-c', 'core.fsmonitor=false', '-C', str(repo), *args], capture_output=True, encoding='utf-8', errors='replace', timeout=until - time.monotonic() if seconds else core.git_timeout()).stdout
             if run('ls-tree', '--full-tree', '--name-only', tip, '--', path).strip(): continue  # still on the branch
             commit = run('-c', 'log.showSignature=false', 'log', '-1', '--no-color', '--diff-filter=D', '--format=%H', tip, '--', f':(top,literal){path}').strip()
             if not commit: continue  # never there, for example in another project, or the branch is gone
