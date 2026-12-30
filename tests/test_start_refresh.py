@@ -48,6 +48,22 @@ class RefreshTests(unittest.TestCase):
         self.assertEqual(json.loads(record.read_text(encoding='utf-8'))['kit_version'], core.kit_meta()['version'])  # every assistant was named
         self.assertNotIn('Not yet refreshed', self.start('--yes', '--assistants', 'claude')[1])
 
+    def test_a_new_version_that_changes_no_setup_file_says_what_it_writes(self):
+        self.assertEqual(self.start('--yes', '--assistants', 'codex')[0], 0)
+        record, now = self.repo / '.ws-start.json', core.kit_meta()['version']
+        old = json.dumps(dict(json.loads(record.read_text(encoding='utf-8')), kit_version='0.4.1'), indent=2) + '\n'
+        record.write_text(old, encoding='utf-8')
+        code, out, err = self.start('--dry-run')
+        self.assertEqual(code, 0, out + err)
+        self.assertIn(f"No setup file needs a change for this version; ws start only writes {now} instead of 0.4.1 into ws's own record, .ws-start.json.", err)
+        self.assertEqual(record.read_text(encoding='utf-8'), old)
+        code, out, err = self.start()
+        self.assertEqual(code, 0, out + err)
+        self.assertIn(f"No setup file needed a change for this version; ws's own record, .ws-start.json, now says {now} instead of 0.4.1.", err)
+        self.assertEqual(json.loads(record.read_text(encoding='utf-8'))['kit_version'], now)
+        for args in ((), ('--dry-run',)):
+            self.assertNotIn('No setup file need', self.start(*args)[2], args)
+
     def test_replaced_hooks_are_named_in_preview(self):
         self.start('--yes')
         target = self.repo / '.codex/hooks.json'
