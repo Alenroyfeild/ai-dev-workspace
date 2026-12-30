@@ -316,7 +316,7 @@ Every line in this section is opt-in. `ws` does not write these settings: copy w
 }
 ```
 
-- `CLAUDE_CODE_SUBAGENT_MODEL` sets the default model for subagents that are not given a model another way; it accepts an alias such as `haiku` or a full model name. A subagent's own `model` field takes precedence, and it does not change the built-in Explore and Plan subagents unless you also set `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` to `1`. Docs: [model configuration](https://code.claude.com/docs/en/model-config), [sub-agents](https://code.claude.com/docs/en/sub-agents#run-every-subagent-on-one-model).
+- `CLAUDE_CODE_SUBAGENT_MODEL` sets the default model for subagents that are not given a model another way; it accepts an alias such as `haiku` or a full model name. A subagent's own `model` field takes precedence, and it does not change the built-in Explore and Plan subagents unless you also set `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` to `1` (Claude Code 2.1.257 or later). Docs: [model configuration](https://code.claude.com/docs/en/model-config), [sub-agents](https://code.claude.com/docs/en/sub-agents#run-every-subagent-on-one-model).
 - `CLAUDE_CODE_AUTO_COMPACT_WINDOW` is a token count (100000 or more) for how full the context gets before auto-compaction. It takes precedence over the `/autocompact` command, the `--autocompact` flag and the `autoCompactWindow` setting. Docs: [environment variables](https://code.claude.com/docs/en/env-vars), [set the auto-compact window](https://code.claude.com/docs/en/model-config#set-the-auto-compact-window). One user's measurement, not from the docs: in one setup a percentage override for auto-compaction was not honoured while this variable was.
 - `BASH_MAX_OUTPUT_LENGTH` caps the characters of bash output read back into a command result (default 30000, maximum 150000; the value above is the default, lower it to trim). If the `bashOutputMaxChars` setting is set, Claude Code ignores this variable. Docs: [environment variables](https://code.claude.com/docs/en/env-vars).
 - `"model": "opusplan"` uses Opus in plan mode and Sonnet when executing. Plan before you implement: the costs page recommends plan mode for complex tasks to avoid expensive re-work. Docs: [model configuration](https://code.claude.com/docs/en/model-config), [manage costs](https://code.claude.com/docs/en/costs#work-efficiently-on-complex-tasks).
@@ -355,7 +355,7 @@ No `ws` hook rewrites or trims tool output. The provider's own cap is the hard l
 
 ## Long runs with ralph-loop
 
-Anthropic's official `ralph-loop` Claude Code plugin ([source](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/ralph-loop)) keeps one session working on the same prompt until a check passes. ws supplies what the loop lacks: saved state that survives compaction. ws does not install or manage the plugin.
+Anthropic's official `ralph-loop` Claude Code plugin ([source](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/ralph-loop)) repeats the same prompt in one session until your completion phrase appears or the limit of rounds is reached. The phrase is what the assistant says, not a proof that a check passed. ws keeps the task notes that were saved, also across a compaction. ws does not install or manage the plugin.
 
 ### How the plugin works
 
@@ -367,7 +367,7 @@ Use it for a task with an automatic check: tests that must pass, a linter that m
 
 ### Prompt template
 
-Always set `--max-iterations`. It is your only stop when the task is stuck, because printing the promise means done, never "gave up".
+Always set `--max-iterations`. It stops a loop whose task is stuck, because printing the promise means done, never "gave up"; `/cancel-ralph` stops it by hand.
 
 The plugin pastes your arguments into a shell command line. Put the prompt in single quotes and leave out apostrophes. Inside double quotes, backticks and `$` would run as commands when the loop starts, and `<` or `>` would be read as file redirects. Example for task T-12 whose check is `python3 -m pytest tests/test_parser.py`:
 

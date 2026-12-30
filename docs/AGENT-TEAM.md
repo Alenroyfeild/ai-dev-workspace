@@ -53,14 +53,7 @@ For other assistants, `ws delegate APP-1 --role explorer` and `--role reviewer` 
 
 ## Optional: an advisor model
 
-Claude Code has an experimental advisor: a second model, ranked at or above the main model, that the main session can consult. This kit does not configure it; you turn it on yourself. See the [advisor docs](https://code.claude.com/docs/en/advisor).
-
-- Enable it with `claude --advisor opus`, `/advisor opus` in a session, or the `advisorModel` setting. Turn it off with `/advisor off` or the env var `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1`.
-- The advisor must rank at or above the main model. A Sonnet main session can use an Opus advisor.
-- Claude decides when to consult it, often before committing to an approach, when an error keeps recurring and before declaring a task done. The timing is model-driven, and no setting forces or caps calls.
-- The advisor sees the full conversation. Its tokens bill at the advisor model's rates and count toward plan usage limits.
-- Subagents, including the three above, inherit the configured advisor.
-- It is available on the Anthropic API, but not on Bedrock, Vertex Agent Platform or Foundry.
+Claude Code's advisor, a second model that the main session can ask, is deprecated, so do not build on it. Its documentation (read on 30 December 2026) recommends one strong main model instead and names the dates on which it turns off: 5 January 2027 UTC for Claude subscriptions and Anthropic Console accounts, 20 January 2027 UTC for Enterprise organizations billed through AWS Marketplace, for Claude Platform on AWS and for Claude Models on Google Cloud. See the [advisor docs](https://code.claude.com/docs/en/advisor) for your account and version. This kit never configured it. For a second opinion, use the reviewer above.
 
 ## Agent spec checklist
 
