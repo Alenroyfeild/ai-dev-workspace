@@ -88,6 +88,10 @@ Compare the saved decision and next action with the task record. Verify custom h
 
 If verification fails, stop affected sessions and keep the upgraded copies for comparison. Move them aside before restoring the matching CLI version and workspace/repo backups to their recorded original paths. Restart and repeat the checks. Avoid copying a backup into a nonempty destination, where files would be mixed.
 
+### Go back to 0.5.0
+
+Install it with your original manager (pipx: `pipx install --force ai-dev-workspace==0.5.0`) and open a new session. Leave your notes as they are: 0.5.0 reads the notes and the setup of this version, also what you saved since the update. Do not put the backup from before the update back, because newer notes would be lost. The `ws start` of 0.5.0 says that the setup is from a newer version and leaves it as it is. Then compare your decisions and your next step in `ws brief`. We tried this in small example projects on Linux and macOS, not in a signed-in assistant. To remove `ws` from a project, first run `ws start --undo` there with the newer version, then downgrade.
+
 ### Go back to 0.4.2
 
 To keep using 0.4.2, install it with your original manager (pipx: `pipx install --force ai-dev-workspace==0.4.2`) and open a new session. No undo is needed: 0.4.2 reads this version's notes and setup. Its `ws doctor` then says `no assistant connected`, and its `ws start` says that the setup is from a newer version and leaves it as it is; the brief and saving work. One thing looks different: a decision that you only said in a chat and replaced with this version stands in the brief of 0.4.2 again, marked unverified, beside the one that replaced it. To remove `ws` from a project, first run `ws start --undo` there with the newer version, then downgrade. 0.4.2 cannot remove the new Codex, Cursor and Gemini CLI hook lines.
