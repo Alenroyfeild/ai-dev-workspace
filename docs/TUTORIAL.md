@@ -133,6 +133,12 @@ Decision: Use the retry wrapper, not raw requests
 
 The "Do not redo" section is saved in the task, and the session-start brief below shows it.
 
+Use the same commands in different kinds of repositories:
+
+- **Documents only, no test suite:** save decisions and the next action as above. If there are no executable checks, skip `ws check`; review the changed text directly and record that review in a note. No saved `ws check` result is expected.
+- **Two parts using different languages:** from the repository root, run your existing repeatable command that checks both parts through `ws check`. If you only checked one part, say which one: for example, `ws check -- npm --prefix server test` verifies the server command, not the web part.
+- **Notebook:** a JSON syntax check is not a notebook execution. Use a repeatable notebook-run command through `ws check` if you have the kernel. Otherwise, save the next action to run it in the appropriate environment; do not report a notebook execution that did not happen.
+
 ## 4. Session 2: what the next assistant sees
 
 Open a fresh Codex session in the demo on the same branch after approving the hooks as in step 3. Ask for `my-first-task` and the three saved facts. Missing? Ask the assistant “Run ws brief and tell me,” or run `ws doctor` and `ws brief` yourself; share only relevant lines. Manual recovery does not prove the hook ran.

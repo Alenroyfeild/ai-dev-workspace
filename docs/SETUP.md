@@ -4,6 +4,40 @@ Quick path: `ws start` ([README](../README.md), [tutorial](TUTORIAL.md)). This p
 
 Every step after 2 is optional. `ws doctor` checks your workspace and assistant setup: a short text summary in a terminal, JSON when piped or with `--json`. For optional products, explicitly run `ws tools`.
 
+## Let Claude Code set it up
+
+Optional: paste into Claude Code in your repo (tested with Claude only). Review each step and approve hooks yourself.
+```text
+Set up ws (the PyPI package
+ai-dev-workspace) in this repository.
+It saves my decisions and my next
+step for a new session. Keep this
+order, and do not go on without my yes:
+1. Run `ws --version`. If it is
+   missing, show me
+   `pipx install ai-dev-workspace`
+   and wait for my yes before you run it.
+2. Run `ws start --dry-run --no-import`.
+   Tell me the repository, the files
+   it would write and the private
+   folder, and that its hooks read
+   local session transcripts.
+   Then wait for my yes.
+3. Only after that yes run
+   `ws start --yes --no-import`.
+   After a no, change nothing.
+4. Ask me for one decision and my
+   next step. Save my words with
+   `ws remember "..."` and
+   `ws checkpoint --status in_progress`
+   with `--next "..."`, then show me
+   `ws brief`.
+5. Tell me to open a new session in
+   this folder and to ask it what
+   was decided. Never approve hooks
+   or permissions for me.
+```
+
 ## 1. Install the kit
 
 For an isolated CLI, install from PyPI with `pipx install ai-dev-workspace`. This includes templates, packs, skills and the MCP server; generated client configs and hooks use the install's Python environment. `ws update` prints `pipx upgrade ai-dev-workspace` for this installation. It does not run pipx for you; `ws update --check` still checks release notes. A plain venv installation uses that venv's pip with the original source to update. The git-clone alternative follows:
@@ -129,7 +163,7 @@ ws pack add local-llm
 python3 ~/ai-dev-workspace/packs/local-llm/summarize.py build.log
 ```
 
-Without Homebrew, see https://ollama.com/download; instead of `ollama serve` you can start the Ollama app. The model above needs about 3 GB; any small instruct model works.
+Without Homebrew, see https://ollama.com/download; instead of `ollama serve` you can start the Ollama app. The model above is a download of several GB, depending on the variant. Runtime RAM depends on the model and context; smaller instruct models may work, but quality varies.
 
 The model only sees the deterministic digest, and its answer is checked against the source file.
 

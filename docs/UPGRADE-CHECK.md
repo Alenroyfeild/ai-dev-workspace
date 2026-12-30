@@ -58,7 +58,7 @@ The update check uses local refs and does not fetch. A local branch without a re
 
 ### Upgrade memory and refresh each repo
 
-Each connected project has a private workspace folder of its own, unless you gave several projects the same one. Do this for each folder: from the workspace folder or from its project, preview first:
+Each connected project has a private workspace folder of its own, unless you gave several projects the same one. If several repos share a notes folder, upgrade that folder once, then review and refresh each connected repo separately. Do this for each folder: from the workspace folder or from its project, preview first:
 
 ```sh
 ws upgrade --dry-run
@@ -76,7 +76,7 @@ For older wiring, migration output and status print `Repo wiring for <repo>: <ol
 
 **If Python changes:** older hook commands may stop working. After this update, preview and run `ws start` once in each connected repo. With pipx, `uv tool` or a private environment, this version's hooks and tool server keep working if that environment is rebuilt with another Python at the same place. For other installs (such as `pip install --user`), repeat the refresh after each Python change. If a hook names a missing program, `ws brief` and `ws status` say so; saved notes remain.
 
-**Codex asks once more:** the first `ws start` with this version changes the hook lines for Codex. Review and approve them with `/hooks`; until then Codex skips them. Read your saved notes manually with `ws brief`.
+**If Codex asks again:** when `ws start` changes the hook lines for Codex, review the changed entries and approve only the intended changes with `/hooks`; until approved, Codex skips them. Read your saved notes manually with `ws brief`.
 
 If a message names an edited file, compare it with the backup before confirming. For `.codex/config.toml`, `ws connect codex` prints the expected ai-dev-workspace block; repair that block by hand while preserving other servers and settings, then preview again. Missing or edited files can keep setup pending.
 

@@ -29,18 +29,18 @@ ws start --assistants codex
 ```
 Use your repo path; generated files stay out of commits. Saved notes live outside your checkout by default. `Set up:`, `Refreshed setup:` or `Already set up:` means that it worked; if the same line says `manual step pending`, also do the step printed further up. **configured (CLI not found)** means that this assistant is not installed here yet; your notes work without it. Until then, type the `ws` commands yourself. If it finds notes that do not seem to belong to this project, it stops and shows your options.
 
-**2. Let your assistant save.** Only after setup confirms the intended repository, open a new session in it (an open chat may not carry over). In Claude Code, trust the project when it asks. In Codex, trust the folder, type `/hooks`, review the entries and approve only the ones that start `ws`, then open another new session; until then, Codex gets neither your notes nor the instruction to save. Work as usual. Before you stop, write in the chat: **"Save this decision and my next step with ws, and what did not work. Then tell me what you saved."** If the assistant asks before it runs a `ws` command, look at the command and approve it. Or type it yourself:
+**2. Let your assistant save.** Only after setup confirms the intended repository, open a new session in it (an open chat may not carry over). In Claude Code, trust the project when it asks. In Codex, trust the folder, type `/hooks`, review the entries and approve only the ones that start `ws`, then open another new session; until then, Codex gets neither your notes nor the instruction to save. Before you stop, ask: **"Save this decision and my next step with ws. Save what did not work, and why, as a separate Do not redo note. Then tell me what you saved."** If the assistant asks before it runs a `ws` command, look at the command and approve it. Or type it yourself:
 ```bash
 ws remember "<your actual decision>" &&
 ws checkpoint --status in_progress --next "<your actual next step>" && ws brief
 ```
-Something did not work? Add `--note "Do not redo: <what failed, and why>"` to `ws checkpoint`. For tests, write "Run my tests through ws check" or type `ws check -- <the test command of your project>`. A passing test says only that it ran, not that your work is finished, even when the task then shows `review`. Rerun after dependency, interpreter or ignored-file changes too. Save before pausing, switching assistants or starting a new session. When a next step is finished, ask your assistant to save the new one.
+Something did not work? Add `--note "Do not redo=<what failed, and why>"` before `&& ws brief`. For tests, write "Run my tests through ws check" or type `ws check -- <your test command>`. A passing check saves `review`, not a completed task. Continue the saved next step; mark done only when finished. Rerun after dependency, interpreter or ignored-file changes too. Before switching sessions, save the latest next step.
 
-**3. Come back another day.** Open a fresh session on the same branch and ask: "What did we decide, what approach failed, what comes next, and what is still unverified?" Missing? Write "Run ws brief and tell me" ([diagnosis](docs/TUTORIAL.md#4-session-2-what-the-next-assistant-sees)). What was never saved is not there: say it again and ask the assistant to save it. Saved notes do not restore your conversation. Switching assistants does not transfer a live session. To see it work without an assistant, open a new terminal in the project and run `ws brief`. [Tell us](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) how recovery went (public form; no private names or session text).
+**3. Come back another day.** Open a fresh session on the same branch and ask: "What did we decide, what approach failed, what comes next, and what is still unverified?" Missing? Write "Run ws brief and tell me" ([diagnosis](docs/TUTORIAL.md#4-session-2-what-the-next-assistant-sees)). What was never saved is not there: say it again and ask the assistant to save it. Saved notes do not restore or transfer a live conversation. To see it work without an assistant, open a new terminal in the project and run `ws brief`. [Tell us](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) how recovery went (public form; no private names or session text).
 
 ![Offline simulation, no live assistant: a decision saved under Claude Code shows up in the brief that Codex starts from (animation)](https://raw.githubusercontent.com/Alenroyfeild/ai-dev-workspace/main/docs/demo.gif)
 
-More: [Tutorial](docs/TUTORIAL.md) · [CLI commands](docs/COMMANDS.md) · [Advanced usage](docs/ADVANCED.md). [Claude-assisted setup](#let-claude-code-set-it-up); Codex needs no Claude install.
+<a id="let-claude-code-set-it-up"></a>More: [Tutorial](docs/TUTORIAL.md) · [CLI commands](docs/COMMANDS.md) · [Advanced usage](docs/ADVANCED.md). [Claude-assisted setup](docs/SETUP.md#let-claude-code-set-it-up); Codex needs no Claude install.
 
 ## Everyday commands
 Run `ws start` yourself, once in each repository. Your assistant can run `remember`, `checkpoint`, `check` and `brief` for you; type them if you prefer.
@@ -70,18 +70,6 @@ For Cursor (Grok Build), Copilot (older VS Code Local sessions), Gemini CLI (com
 
 Other installs: [Setup guide](docs/SETUP.md).
 
-## Let Claude Code set it up
-
-Optional: paste into Claude Code in your repo (tested with Claude only). Review each step and approve hooks yourself.
-```text
-Set up ws (the PyPI package ai-dev-workspace) in this repository. It saves my decisions and my next step for a new session. Keep this order, and do not go on without my yes:
-1. Run `ws --version`. If it is missing, show me `pipx install ai-dev-workspace` and wait for my yes before you run it.
-2. Run `ws start --dry-run --no-import`. Tell me the repository, the files it would write and the private folder, and that its hooks read local session transcripts. Then wait for my yes.
-3. Only after that yes run `ws start --yes --no-import`. After a no, change nothing.
-4. Ask me for one decision and my next step. Save my words with `ws remember "..."` and `ws checkpoint --status in_progress --next "..."`, then show me `ws brief`.
-5. Tell me to open a new session in this folder and to ask it what was decided. Never approve hooks or permissions for me.
-```
-
 ## Plugin and videos
 
 [Client installs and plugin previews](docs/INSTALL-BY-CLIENT.md) · [Two unfinished branches in 25 seconds (video)](https://youtu.be/-ARPb5tfL9I) · [Video lessons (published editions)](docs/video/README.md#watch-published-videos). The plugin alone is not enough. Install ws and set it up in your project. The plugin is not an official directory listing.
@@ -102,12 +90,10 @@ ws saves the task’s notes in local Markdown files. A new session can read a sh
 
 ## Compared with
 
-| Alongside | What it gives you | What `ws` adds |
-|---|---|---|
-| Built-in automatic memory (Claude Code auto memory, Codex memories) | Notes of one assistant, saved or generated; settings differ by client | One branch brief: next action, decisions, blockers, `Do not redo:`. [Import existing memory](docs/COMMANDS.md#import-existing-memory) |
-| Built-in memory files (CLAUDE.md, AGENTS.md) | Shared project rules (including `AGENTS.md`) | The state of one task on one branch |
-| A plain HANDOFF.md | Manual notes; it did well in earlier runs ([bench/README.md](bench/README.md)) | The brief of this branch, and whether the files of your last recorded check still match |
-| [claude-mem](https://github.com/thedotmack/claude-mem) | Hook-based AI summaries, searchable SQLite, intentional notes | Your Markdown, no background memory model calls, branch next steps and dead ends ([guide](docs/guides/keep-decisions-without-background-ai.md)) |
+- **Built-in automatic memory (Claude Code auto memory, Codex memories):** Notes of one assistant, saved or generated; settings differ by client. **ws adds:** One branch brief: next action, decisions, blockers, `Do not redo:`. [Import existing memory](docs/COMMANDS.md#import-existing-memory).
+- **Built-in memory files (CLAUDE.md, AGENTS.md):** Shared project rules (including `AGENTS.md`). **ws adds:** The state of one task on one branch.
+- **A plain HANDOFF.md:** Manual notes; it did well in earlier runs ([bench/README.md](bench/README.md)). **ws adds:** The brief of this branch, and whether the files of your last recorded check still match.
+- **[claude-mem](https://github.com/thedotmack/claude-mem):** Hook-based AI summaries, searchable SQLite, intentional notes. **ws adds:** Your Markdown, no background memory model calls, branch next steps and dead ends ([guide](docs/guides/keep-decisions-without-background-ai.md)).
 
 ## Known limits
 

@@ -1,19 +1,40 @@
 # How to keep your next step when Claude Code or Codex compacts the conversation
 
-Install ws, run ws start and approve the hooks. Before compaction, ask your assistant to save the current decision and next step with ws. Ask what it actually saved. Typing the commands below is an alternative, and ws brief is the fallback if the new context misses a fact.
+For a plain file, use the template below. If using ws, run ws start and approve the hooks after installation. Before compaction, ask your assistant to save the current decision and next step with ws. Ask what it actually saved. Typing the commands below is an alternative, and ws brief is the fallback if the new context misses a fact.
 
 Compaction replaces a long conversation with a summary, and a new session starts without it. Either way the assistant can lose the plan or retry a dead end. [Claude Code forgot what we decided after /compact](claude-code-forgot-after-compact.md) covers ways without extra tools. This page shows the way with `ws`. `ai-dev-workspace` saves the next action, decisions and dead ends outside the chat. A fresh brief can show them again. It does not stop compaction, and it makes no model calls.
 
-## Without another tool
+## A plain handoff file
 
-Keep a short `HANDOFF.md` in the project and update it before you stop or switch sessions:
+Keep a short `HANDOFF.md` in the project and update it before you stop or switch sessions.
 
-- the goal and the exact next step
-- each decision with its reason, and what you ruled out
-- the last test command, its result, and the commit it ran on
-- what changed since that test; if you are not sure, write "not verified now"
+Copy this template and replace the prompts with facts from your own task. You do not need to install anything.
 
-Commit small finished steps: Git keeps the code, not your reasons. In the new session, point the assistant at the file and run the test again before you rely on the old result. To go back to the same conversation, use the client's own resume ([Claude Code sessions](https://code.claude.com/docs/en/sessions)).
+```markdown
+## Current task
+Goal and branch; what is unfinished?
+
+## Decisions
+What did we decide, and why? Note any replaced decision.
+
+## Do not retry
+Which approach failed, and under what conditions?
+
+## Last check
+Command, actual result, commit and what it covered.
+
+## Still unverified
+What has changed or remains untested?
+
+## Next action
+One concrete thing to do when you return.
+```
+
+If you are not sure the old check applies to the current files, write "not verified now". Keep secrets out of the handoff, and share only what the next session needs.
+
+In the next session, ask the assistant to read the file and compare it with Git; rerun the check before relying on an old result.
+
+Commit small finished steps: Git keeps the code, not your reasons. To go back to the same conversation, use the client's own resume ([Claude Code sessions](https://code.claude.com/docs/en/sessions)).
 
 This works as long as somebody updates the file and compares it with the code. `ws` takes over the comparing: a brief says when the files differ from the ones the last check tested.
 

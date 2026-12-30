@@ -10,7 +10,7 @@ Use a repository that is connected already (see the [quick start](../../README.m
 
 ## Spec Kit
 
-Spec Kit's `/speckit.specify` creates a numbered branch and a matching folder, for example branch `003-chat-system` and `specs/003-chat-system/` ([spec-driven.md](https://github.com/github/spec-kit/blob/main/spec-driven.md)). Use the branch name as the id and tie it to that branch:
+Spec Kit's `/speckit.specify` creates a feature spec directory, for example `specs/003-chat-system/`. With its Git integration it may also create a branch, but the names need not match ([Specify documentation](https://github.com/github/spec-kit/blob/main/templates/commands/specify.md)). Check both actual names; the following example assumes they match.
 
 ```sh
 ws task new 003-chat-system "Chat system" --branch 003-chat-system --repo .
@@ -22,7 +22,7 @@ On that branch, `ws checkpoint` and `ws brief` without an id use this task. Cave
 
 ## OpenSpec
 
-An OpenSpec change lives in `openspec/changes/<name>/`, for example `openspec/changes/add-dark-mode/` ([README](https://github.com/Fission-AI/OpenSpec)). Use the folder name:
+An OpenSpec change lives in `openspec/changes/<name>/`, for example `openspec/changes/add-dark-mode/` ([OpenSpec concepts](https://github.com/Fission-AI/OpenSpec/blob/main/docs/concepts.md)). Use the folder name:
 
 ```sh
 ws task new add-dark-mode "Add dark mode"

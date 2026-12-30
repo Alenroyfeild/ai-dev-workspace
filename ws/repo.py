@@ -1999,7 +1999,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
         if 'ollama' in selected: raise core.WsError('Ollama has no repo wiring; choose another assistant for ws start.')
     if why := core.unclear_tree('so nothing was set up or removed'): raise core.WsError(why)
     try: result = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, encoding='utf-8', errors='replace', timeout=10)
-    except (OSError, subprocess.SubprocessError) as exc: raise core.WsError('Cannot inspect this Git repo; check git and retry ws start: ' + str(exc))
+    except (OSError, subprocess.SubprocessError) as exc: raise core.WsError('Cannot inspect this Git repo. Run git --version to check that Git is installed and available on PATH, then retry ws start from your repository: ' + str(exc))
     if result.returncode: raise core.WsError('This folder is in no Git repository. Go to your project folder and run `ws start` there; for a new project run `git init` first.')
     repo = Path(result.stdout.strip()).resolve(); current = setup.branch(repo)
     if not current and not remove: raise core.WsError('Choose a git branch before ws start; detached HEAD has no task name.')

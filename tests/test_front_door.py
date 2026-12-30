@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 class FrontDoorTests(unittest.TestCase):
     def test_walkthrough_precedes_more_link_within_80_lines(self):
         lines = (ROOT / 'README.md').read_text(encoding='utf-8').splitlines()
-        more = next((i for i, line in enumerate(lines) if line.startswith('More:')), None)
+        more = next((i for i, line in enumerate(lines) if re.match('(<a id="[a-z-]+"></a>)?More:', line)), None)
         self.assertIsNotNone(more, 'add the More: link after the walkthrough')
         self.assertLessEqual(more + 1, 80)
         first = '\n'.join(lines[:more])

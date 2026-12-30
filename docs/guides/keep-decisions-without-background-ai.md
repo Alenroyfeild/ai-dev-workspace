@@ -6,9 +6,9 @@ Each Claude Code session begins with a fresh context. `CLAUDE.md` and Claude's a
 
 ## How they differ
 
-**claude-mem** (Apache-2.0, per its README) captures tool usage through lifecycle hooks (SessionStart, PostToolUse, Stop and others). AI compresses it into summaries. SQLite stores sessions and observations with full-text and optional semantic search. It can also save a note on purpose. It has a local web viewer and optional cloud sync. Its README lists Claude Code, Codex, Gemini and several other clients.
+**claude-mem** (Apache-2.0 open-source core, per its [licensing documentation](https://github.com/thedotmack/claude-mem/blob/main/docs/license.md)) captures tool usage through lifecycle hooks (SessionStart, PostToolUse, Stop and others). AI compresses it into summaries. SQLite stores sessions and observations with full-text and optional semantic search. It can also save a note on purpose. It has a local web viewer and optional cloud sync. Its README lists Claude Code, Codex, Gemini and several other clients.
 
-**ai-dev-workspace** keeps only what is written explicitly: decisions, the next action, blockers and dead ends, as plain Markdown outside your repo. It makes no model calls of its own ([Concepts](../CONCEPTS.md)). A short brief is injected at session start in Claude Code, Codex and the other connected assistants. Hooks can also capture cue-word decisions, but those are redacted, unverified and best-effort ([Commands](../COMMANDS.md)).
+**ai-dev-workspace** focuses on explicitly saved decisions, next actions, blockers and dead ends, as plain Markdown outside your repo. It makes no model calls of its own ([Concepts](../CONCEPTS.md)). A short brief is injected at session start in Claude Code, Codex and the other connected assistants. Hooks can also capture cue-word decisions, but those are redacted, unverified and best-effort ([Commands](../COMMANDS.md)).
 
 ## Try the explicit way
 
