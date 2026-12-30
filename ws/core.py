@@ -6145,7 +6145,9 @@ def _brief_once(root, task_id=None, hint=False, state=None):
     if len(lessons) > 3: fields.append(('Lessons:', f'{len(lessons) - 3} more (ws lesson search)', 8))
     # The hook appends the checkpoint commands, which repeat the next action: keep brief plus commands under the total.
     commands = ' '.join(resume.command_lines(resume.checkpoint_commands(task['id'], next_action if saved_next else '', unsaved=task['status'] in resume.OFFER_NEXT and not saved_next and not hidden_next, once=True, status=task['status'])))
-    most = BRIEF_TOTAL_WORDS - len(commands.split())
+    from . import tries as saved_tries
+    measured = saved_tries.lines(root, task['id'], meta); held_tries = len(measured[-1].split()) if measured else 0  # the shortest one always has its room
+    most = BRIEF_TOTAL_WORDS - len(commands.split()) - held_tries
     # One limit for everything: the start text with its commands stays under BRIEF_TOTAL_WORDS. The count of open points always has its room,
     # also when there is none: so a point never costs another line a word (_place_done_when).
     total = most - 1 - reserved - DONE_WHEN_WORDS
@@ -6375,6 +6377,7 @@ def _brief_once(root, task_id=None, hint=False, state=None):
         if shown := longer.count('\nFrom branch ') - text.count('\nFrom branch '):
             summary = summary.replace(' · next: ws remember ', f" · {shown} decision{'s' * (shown > 1)} from earlier branches shown · next: ws remember ", 1)
         text = longer
+    text = saved_tries.add(text, measured, most + held_tries - 1, answers.LIMIT)
     # Explain capture-only context without competing for the room given to saved facts,
     # including the earlier-branch decisions rendered above.
     if captured:

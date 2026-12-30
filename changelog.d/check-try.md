@@ -1,0 +1,1 @@
+Added: `ws check --try "<what was tried>" -- <command>` saves each measured try with its result, and `ws task tries` lists them all with `kept`, `undone` or `failed`, also after `git reset` or `git revert`. The next session reads the last kept result and what was undone.

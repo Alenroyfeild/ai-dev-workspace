@@ -76,6 +76,16 @@ def receipt(root, task, place):
 NOTHING_YET = 'No saved memory yet for '  # core._summary_line
 
 
+def with_tries(root, task, summary):
+    """The summary line plus the number of tries, when `ws check --try` saved some."""
+    from . import tries
+    if not (count := len(tries.rows(root, task))): return summary
+    if summary.startswith(NOTHING_YET): summary = 'No decision or next step saved yet for ' + summary[len(NOTHING_YET):]
+    before, found, after = summary.partition('next: ')
+    said = f'{count} measured tr{"ies" if count > 1 else "y"}: ws task tries'
+    return f'{before if before.endswith(("· ", "Remembered: ")) else before + " · "}{said}' + (f' · {found}{after}' if found else '')
+
+
 def with_check(root, task, summary):
     """The summary line plus whether the last `ws check` of this task still counts; unchanged when there was none."""
     if not task or not summary.startswith(('Remembered: ', NOTHING_YET)): return summary
@@ -83,6 +93,7 @@ def with_check(root, task, summary):
         record = core.task_read(root, task, ['Evidence'])
         evidence = core.for_readers(record['sections']['Evidence'])
         newest = next((l.strip() for l in reversed(evidence.splitlines()) if l.strip().startswith(('- Check passed', '- Check failed'))), '')
+        summary = with_tries(root, task, summary)
         if not newest: return summary
         checked = getattr(core._BRIEF_GIT, 'checked', None)  # the brief just compared these files: one answer, and not twice the time
         said = (('' if checked[2] else CHECK_WORDS[0][0]) if checked and checked[:2] == (task, newest) else

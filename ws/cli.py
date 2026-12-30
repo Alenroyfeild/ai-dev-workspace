@@ -752,6 +752,8 @@ def _main(argv=None):
     s.add_argument('id'); s.add_argument('step', nargs='?', default='list', choices=('list', 'add', 'pass', 'fail'))
     s.add_argument('value', nargs='?', default='', help='criterion text (add) or number (pass/fail)'); s.add_argument('--evidence', default='')
     s = t.add_parser('sha', help='print the task record\'s current sha (pass it as --expected-sha)'); s.add_argument('id')
+    s = t.add_parser('tries', help='every measured try with its result, and whether it was kept or undone')
+    s.add_argument('id', nargs='?', help='task ID (default: your only claimed task or the current branch task)')
     s = t.add_parser('show', help='print one task record'); s.add_argument('id'); s.add_argument('--section', action='append', help='print only this section; repeat for several')
     s.add_argument('--start-here', action='store_true', help='print a human start-here page built from the saved memory (Markdown)')
     s.add_argument('--item', type=int, help='print one numbered Handoff item')
@@ -774,6 +776,8 @@ def _main(argv=None):
     length.add_argument('--tail', type=int, default=None, metavar='N', help='last N lines only; full output in Tasks/logs/<ID>.check-<stamp>.txt')
     length.add_argument('--full', action='store_true', help='show up to 64 KiB, as a terminal does, not only the start and the end')
     check.add_argument('--note', action='append', default=[], metavar='SECTION=TEXT')
+    check.add_argument('--try', dest='tried', metavar='TEXT', help='what this try changed: saves its result as one row of `ws task tries` instead of a check')
+    check.add_argument('--result', metavar='TEXT', help='with --try: the result is the last line that has this text (default: the last line)')
     check.add_argument('command', nargs=argparse.REMAINDER, help='command after --')
 
     s = sub.add_parser('checkpoint', help='save task status and next action',
@@ -1557,6 +1561,12 @@ def _main(argv=None):
             elif a.action == 'criteria':
                 out(core.task_criteria(root, a.id, a.step, a.value, a.evidence))
                 if a.step != 'list': say_left_out(a.id)
+            elif a.action == 'tries':
+                from . import resume, tries
+                task = a.id or core.sole_local_claim(root) or (resume._task(root, None) or {}).get('id')
+                if not task: raise core.WsError('No task is selected here. See `ws task list`, then `ws task tries <ID>`.')
+                core.existing_task_path(root, task)
+                out(tries.table(root, task))
             elif a.action == 'split-log': out(core.task_split_log(root, a.id, a.dry_run, a.worker, a.token))
             elif a.action == 'fix-status': out(core.task_fix_status(root, a.yes))
             elif a.action == 'import':
@@ -1591,6 +1601,12 @@ def _main(argv=None):
             if (bad := [n for n in a.note if not _note_parts(n)]):
                 raise core.WsError(f'--note needs SECTION=TEXT; got "{bad[0]}".')
             notes = _notes(a.note)
+            if a.tried is not None or a.result is not None:
+                if a.tried is None: raise core.WsError('--result needs --try "<what was tried>".')
+                if not command or a.next is not None or a.tail is not None or a.full or notes or a.status or a.expected_sha or a.worker or a.token:
+                    raise core.WsError('--try saves only the try. Example: ws check --try "bigger cache" --result seconds -- python measure.py')
+                from . import tries
+                return tries.run(root, a.id, command, a.tried, a.result)
             if command:
                 if a.status is not None: raise core.WsError('With a command, status comes from its exit code; omit `--status`. Example: `ws check -- python -m unittest`.')
                 from . import check as check_command

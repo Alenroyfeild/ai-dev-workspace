@@ -41,23 +41,23 @@ LINE_DROPPED = '[ws: line over 8 MiB dropped]'
 BLOCK_CAP = 1 << 20  # longest open private-key block or <private> span held back for redaction
 
 
-def _open_log(root, task_id):
-    """Create a fresh Tasks/logs/<ID>.check-<UTC stamp>.txt next to split-log's file (O_EXCL: never reuses a name)."""
+def _open_log(root, task_id, kind='check'):
+    """Create a fresh Tasks/logs/<ID>.check-<UTC stamp>.txt (or .try-) next to split-log's file (O_EXCL: never reuses a name)."""
     logs = core.inside(core.vault(root) / 'Tasks' / 'logs', [root])
     logs.mkdir(parents=True, exist_ok=True)
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
     n = 0
     while True:
-        path = logs / (f'{task_id}.check-{stamp}.txt' if not n else f'{task_id}.check-{stamp}-{n:03d}.txt')
+        path = logs / (f'{task_id}.{kind}-{stamp}.txt' if not n else f'{task_id}.{kind}-{stamp}-{n:03d}.txt')
         try:
             return path, open(path, 'x', encoding='utf-8', newline='\n')
         except FileExistsError:
             n += 1
 
 
-def _prune(path, task_id):
-    """Keep the file just written plus the newest others, KEEP_CHECK_LOGS in all; names sort by time."""
-    others = sorted((n for n in glob.glob(glob.escape(str(path.parent / f'{task_id}.check-')) + '*.txt') if n != str(path)),
+def _prune(path, task_id, kind='check'):
+    """Keep the file just written plus the newest others of its kind, KEEP_CHECK_LOGS in all; names sort by time."""
+    others = sorted((n for n in glob.glob(glob.escape(str(path.parent / f'{task_id}.{kind}-')) + '*.txt') if n != str(path)),
                     key=lambda n: n[:-4])
     for old in others[:max(0, len(others) - (KEEP_CHECK_LOGS - 1))]:
         try: os.remove(old)
@@ -303,9 +303,9 @@ def _named(line):
 class _Log:
     """The full redacted output in Tasks/logs. A log that cannot be written never stops the check."""
 
-    def __init__(self, root, task_id):
-        self.root, self.task_id = Path(root).resolve(), task_id
-        self.path, self.file = _open_log(root, task_id)
+    def __init__(self, root, task_id, kind='check'):
+        self.root, self.task_id, self.kind = Path(root).resolve(), task_id, kind
+        self.path, self.file = _open_log(root, task_id, kind)
         self.lines, self.bytes, self.capped, self.fault = 0, 0, False, ''
         self.name = self.path.relative_to(self.root).as_posix() if self.root in self.path.parents else self.path.as_posix()
         self.shown = self.name if Path.cwd() == self.root else self.path.as_posix()  # a path that opens from the folder of the check
@@ -330,7 +330,7 @@ class _Log:
 
     def close(self):
         self._try(self.file.close)
-        _prune(self.path, self.task_id)
+        _prune(self.path, self.task_id, self.kind)
 
     def reference(self):
         return f'full output: {self.shown} ({self.lines} lines' + (f'; not complete: {self.fault})' if self.fault else ')')
@@ -506,14 +506,15 @@ def _stream(root, task_id, command, live):
     return code, finish(code != 0)
 
 
-def _stream_tail(root, task_id, command, tail):
+def _stream_tail(root, task_id, command, tail, kind='check', heard=None):
     """Run the command; redact its output line by line into a log file (no raw output reaches disk) and print only
-    the last `tail` lines and the path. Memory stays bounded however long the output is."""
+    the last `tail` lines and the path. Memory stays bounded however long the output is. `heard` gets each redacted line too,
+    also when the log is full or cannot be written."""
     try:
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env={**os.environ, **core.CALLER_GIT})
     except OSError as exc:
         raise CommandNotStarted(exc) from exc
-    log = _Log(root, task_id)
+    log = _Log(root, task_id, kind)
     decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
     redactor = _Redactor()
     shown = collections.deque(maxlen=tail) if tail else None
@@ -521,6 +522,7 @@ def _stream_tail(root, task_id, command, tail):
     def emit(text):
         for line in text.splitlines():
             if shown is not None: shown.append(line.replace('\x00', ''))
+            if heard: heard(line.replace('\x00', ''))
             log.add(line)
 
     try:
