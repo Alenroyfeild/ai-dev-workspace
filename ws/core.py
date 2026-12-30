@@ -3232,9 +3232,11 @@ def remember(root, text, task_id=None, replaces=None):
             text = set_meta(set_section(original, 'Handoff', new), branch_start.at_save(root, task_id, meta, meta.get('status') == 'done'))
             atomic_write(path, set_meta(text, {'updated': now(), 'remembered_at': now()})); _name_commit(root, task_id, meta)
         refresh_native(root, locked=True)  # also when unchanged: it repairs a stale client file and writes only differences
-    both = old is None and not saved and CORRECTS.match(decision) and any(text != decision for text in _decision_texts(body))
+    from . import note_check
+    against = note_check.at_save(original, decision) if old is None and not saved else ''
+    both = against or old is None and not saved and CORRECTS.match(decision) and any(text != decision for text in _decision_texts(body))
     return {'task': task_id, 'remembered': decision, **({'replaced': old} if old is not None else {}), **({'already_saved': True} if saved and old is None else {}),
-            **({'if_it_corrects': 'The earlier decisions still count too. If this replaces one, save it again with --replaces "<words of the old one>" (MCP: replaces).'} if both else {})}
+            **({'if_it_corrects': against or 'The earlier decisions still count too. If this replaces one, save it again with --replaces "<words of the old one>" (MCP: replaces).'} if both else {})}
 
 
 PROJECT_URL = 'https://github.com/Alenroyfeild/ai-dev-workspace'
@@ -6377,6 +6379,8 @@ def _brief_once(root, task_id=None, hint=False, state=None):
         if shown := longer.count('\nFrom branch ') - text.count('\nFrom branch '):
             summary = summary.replace(' · next: ws remember ', f" · {shown} decision{'s' * (shown > 1)} from earlier branches shown · next: ws remember ", 1)
         text = longer
+    from . import note_check
+    text = note_check.add(text, note_check.notes(root, task['id'], raw, note_check.SECONDS), most - 1, answers.LIMIT)
     text = saved_tries.add(text, measured, most + held_tries - 1, answers.LIMIT)
     # Explain capture-only context without competing for the room given to saved facts,
     # including the earlier-branch decisions rendered above.
@@ -7379,6 +7383,7 @@ _NON_STRING_BRANCH = re.compile(
 
 
 def validate(root):
+    from . import note_check
     errors, warnings, texts = [], [], {}
     v = vault(root)
     budget_kb = task_record_budget_kb(root)
@@ -7428,6 +7433,7 @@ def validate(root):
         keys = re.findall(r'^([A-Za-z_][\w-]*):', text.split('\n---', 1)[0][4:], re.M) if text.startswith('---\n') else []
         for key in sorted({k for k in keys if keys.count(k) > 1}):
             warnings.append(f'{path.name}: duplicate frontmatter key {key}; the last value wins')
+        if status != 'done': warnings.extend(f'{path.name}: {said}' for said in note_check.notes(root, path.stem, text))
         graph[path.stem] = [d.strip() for d in meta.get('depends_on', '').split(',') if d.strip()]
     for task, deps in graph.items():
         for dep in deps:

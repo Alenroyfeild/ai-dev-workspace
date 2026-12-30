@@ -76,6 +76,7 @@ ws brief
 Check that the corrected decision appears in the brief and the old one does not. You can also ask your assistant to save it with the MCP `remember` tool and its `replaces` argument, then confirm with `ws brief`. A correction made only in chat is not a reliable saved record.
 
 - `--replaces` takes the number that stands before the earlier decision in the brief (`[2]`; the newest one stands there without a number), or text that matches exactly one. This can also be a decision that was only said in a session: the session stays in the task, and the brief no longer shows that sentence until it is said again. Text is looked for in the saved decisions first, and only then in the said ones. No match, or several, saves nothing and lists the candidates.
+- When a new decision contradicts one that stays saved, `ws remember` names the old one and prints the command that replaces it. Until then the brief and `ws resume` say `Check this note: ...` when they have room for it, and `ws validate` always lists it. Only plain cases count: one decision picks what the other rejects (`Use Postgres, not SQLite` and `Switch to SQLite`), the same sentence with and without `never`, or with another amount (`Retry after 3 failures`, `Retry after 5 failures`). A decision that says where or when it applies (`in tests`, `for exports`) is not compared by what it picks. No hint does not mean that all notes agree. The same line names a decision that tells to use a file which is gone since, with its new name when Git knows it.
 - The old line stays in the task record as `Replaced <date> by: ... | was: ...` (see `ws task show <ID> --section Handoff`); the brief, checkpoints and recaps no longer treat it as a decision.
 - An approach under `Do not redo` can become right, for example with a new version. Say what holds now and name it by its text: `ws remember "use zod 4, it can wait for a request now" --replaces zod`. When no decision matches, the one entry of `Do not redo` (or the one failure that you wrote yourself) that matches goes to the same `Replaced` line, and the brief no longer shows it. An entry with a private part stays; change that one in the file.
 - Without `--replaces`, `ws remember` appends and keeps earlier notes; review the task's Handoff if old notes conflict.
@@ -102,7 +103,7 @@ Check that the corrected decision appears in the brief and the old one does not.
 | `ws next [--json]` | List open tasks that are ready to work on. |
 | `ws pr-notes [ID] [--no-link] [--recorded-check] [--json]` | Print the task as Markdown for a pull request, for example `gh pr create --body "$(ws pr-notes)"`. |
 | `ws recap [--since 7d\|YYYY-MM-DD] [--json]` | Summarise tasks changed in a period (default `7d`), for standups and handoffs. |
-| `ws validate` | Check task records, links and secrets. Warns when a task record is over 20 KB (set `task_record_max_kb` in `workspace.json`); the warning names `ws task split-log <ID>`. |
+| `ws validate` | Check task records, links and secrets. Warns when a task record is over 20 KB (set `task_record_max_kb` in `workspace.json`); the warning names `ws task split-log <ID>`. For unfinished tasks it also names decisions to look at again: two that contradict each other, and one that tells to use a file which Git had and which is gone. |
 
 Details:
 

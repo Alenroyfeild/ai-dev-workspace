@@ -358,7 +358,10 @@ def build(root, task_id=None, *, notices=None, mcp=False, state=None):
         raise core.WsError('Resume result exceeds its safety limit. ' + (
             'Use the read_task tool with the sections argument (for example "Next action") to read one section at a time.' if mcp
             else 'Use `ws task show <id> --section "Next action"` to read one section at a time.'))
-    from . import earlier_branch, tries
+    from . import earlier_branch, note_check, tries
+    if not record.get('conflicted'):
+        noted = note_check.add(output, note_check.notes(root, task['id'], raw, note_check.SECONDS, mcp), MAX_CHARS, MAX_CHARS)
+        if not too_long(noted): output = noted
     output = next((longer for line in tries.lines(root, task['id'], meta, mcp) if not too_long(longer := f'{output}\n{line}')), output)
     return _with_earlier(output, earlier_branch.for_task(root, task['id'], raw, meta), too_long, mcp)
 
