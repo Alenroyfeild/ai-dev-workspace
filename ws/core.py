@@ -2876,9 +2876,10 @@ def _with_dead_ends(saved, note, name):
     return '\n'.join([*kept, *new, *last]).strip()
 
 
-def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=None, token=None, notes=None, *, own_lines='', notes_only=False, step_given=True):
+def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=None, token=None, notes=None, *, own_lines='', notes_only=False, step_given=True, only_first=False):
     """Save status, next action and notes. `step_given` is False when the caller only passes on the saved step. `notes_only` is `ws check` without a saved next step: the same checks and the same
-    lock, but only the notes change. It is no checkpoint, so status, next action and the checkpoint fields stay as they are."""
+    lock, but only the notes change. It is no checkpoint, so status, next action and the checkpoint fields stay as they are. `only_first` writes nothing
+    when a checkpoint is there already: another program can save between two steps of one command."""
     status = status_aliases(root).get(status.strip().lower(), status.strip().lower())
     if status not in STATUSES and not notes_only:
         raise WsError(f'Choose a status (CLI: --status): {", ".join(STATUSES[:-1])}, or {STATUSES[-1]}.')
@@ -2899,6 +2900,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
         text = before = read_exact(path)
         if conflicted(text): raise WsError(conflict_hint(root, task_id))
         meta = parse_meta(text)
+        if only_first and meta.get('checkpoint_count') not in ('0', '', None): return {'task': task_id, 'status': meta.get('status', ''), 'sha': digest_text(text)}
         if meta.get('claimed_by') and (worker != meta['claimed_by'] or token != meta.get('claim_token')):
             raise claimed_by_other(task_id, meta)
         refuse_private_notes(next_action, notes, f'{text}\n{own_lines}')
@@ -4674,7 +4676,7 @@ def session_task(root, cwd=None, *, session_id=None, client=None, anew=False):
         raise MemoryTrouble(start_line.NOT_LOADED + conflict_hint(root, task))
     if record['meta'].get('status') == 'done': return None
     claim(root, task, 'local')
-    if created: checkpoint(root, task, 'in_progress', BRANCH_NEXT)
+    if created: checkpoint(root, task, 'in_progress', BRANCH_NEXT, only_first=True)
     return task
 
 

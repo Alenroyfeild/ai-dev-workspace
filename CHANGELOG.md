@@ -22,6 +22,7 @@ Your assistant can try ideas on its own, and you see afterwards what it tried, w
 
 - `ws check` saves the result also when the script after `sh -c` has no ordinary space but, for example, a no-break space copied from a web page. Before, the test ran, then `ws check` stopped with a `RecursionError` and saved nothing. A script that `ws` cannot take apart is hidden whole as soon as it seems to hold a secret option.
 - `ws run import codeburn` reads the export of CodeBurn 0.9.28 and later (`codeburn.export.v3`) as well; before it was refused. Any other format is refused by name.
+- The first automatic note of `ws` on a new branch no longer writes over a next step that another terminal has just saved.
 
 ### Known limits
 
