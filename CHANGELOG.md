@@ -7,7 +7,7 @@ Your assistant can try ideas on its own, and you see afterwards what it tried, w
 ### New
 
 - `ws check --try "<what was tried>" -- <command>` saves each measured try with its result, and `ws task tries` lists them all with `kept`, `undone` or `failed`, also after `git reset` or `git revert`. The next session reads the last kept result and what was undone. Your assistant runs both; you give it the goal ([guide](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/guides/let-your-ai-try-ideas-overnight.md)).
-- `ws remember`, the brief, `ws resume` and `ws validate` name a saved decision that a newer one contradicts, and one that tells to use a file which is gone since.
+- `ws remember` says at once when a new decision contradicts a saved one. The brief, `ws resume` and `ws validate` name both, and also a decision that tells to use a file which is gone since.
 
 ### Improved
 
@@ -26,7 +26,7 @@ Your assistant can try ideas on its own, and you see afterwards what it tried, w
 ### Known limits
 
 - `ws task tries` asks Git. Code that somebody puts back by hand in a new commit, or a revert whose message was rewritten, still reads `kept`. A try that was measured before its commit reads `not committed`. The list stays on this computer; `ws search` and `ws export` do not include it.
-- The hint about contradicting decisions reads only plain sentences in English, such as `Use Postgres, not SQLite` and `Switch to SQLite`. No hint does not mean that all notes agree.
+- The hint about contradicting decisions reads only plain sentences in English, such as `Use Postgres, not SQLite` and `Switch to SQLite`. No hint does not mean that all notes agree. A gone file is found when the decision names it with its folder, such as `docs/plan.md`.
 - When output is long, `ws check` keeps the newest 5 logs of a task and at most 64 MiB of each. The lines that may name a failure are found by their words; the log has the rest.
 - An assistant can still miss a save or a check. For what matters, say "save this with ws".
 - The new parts were tried on Linux and macOS from the command line, not yet in a live Claude Code or Codex session.

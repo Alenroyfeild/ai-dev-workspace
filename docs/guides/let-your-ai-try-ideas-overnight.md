@@ -8,15 +8,16 @@ You need `ws` 0.7.0 or later, a Git project with `ws start` done once, and one c
 
 ## What you say in the evening
 
-You type no `ws` commands. Paste this into Claude Code or Codex and change the three marked parts:
+You type no `ws` commands. Paste this into Claude Code or Codex and change the parts in brackets:
 
 ```text
 Work on a new branch. Goal: make [the route in plan.py] shorter. Edit only [plan.py].
-Repeat until I stop you:
-1. Change one thing and commit it.
-2. Measure it with: ws check --try "<what you changed, in a few words>" --result route_km -- [python3 measure.py]
-3. Better than the last kept number: leave the commit. Not better, or it failed: undo it with git revert --no-edit HEAD.
-Before each new idea, look at ws task tries, so that nothing is tried twice.
+Measure the start first: ws check --try "baseline" --result route_km -- [python3 measure.py]
+Then repeat up to [10] times, or until I stop you:
+1. Look at ws task tries. Do not try an idea again without a new reason.
+2. Change one thing and commit it.
+3. Measure it in the same way, with --try "<what you changed, in a few words>".
+4. Better than the last kept number: leave the commit. Not better, or it failed: undo it with git revert --no-edit HEAD.
 ```
 
 `--result route_km` saves the last printed line that has `route_km` in it. Without it, `ws` saves the last line.
@@ -41,7 +42,7 @@ Ask "what did you try last night?", or run `ws task tries`. This is from a real 
 
 The undone lines are worth as much as the kept ones. Here 200 random swaps gave the same route as 60 and took three times as long, so nobody has to try 500.
 
-A new session, in Claude Code or Codex, reads the short form by itself:
+With the hooks approved, a new session in Claude Code or Codex starts with the short form:
 
 > Tries: 15 measured, 7 kept, 7 undone, 1 failed. Last kept: try every stop as the first one and keep the shortest (route_km: 233.94); the one before: route_km: 234.30. Do not try again without a new reason: ...
 
@@ -49,11 +50,11 @@ A new session, in Claude Code or Codex, reads the short form by itself:
 
 - **Permissions:** keep the permission checks of your assistant on. Allow only what the loop needs, for example `git commit`, `git revert` and your measure command. The loop waits when it needs anything else.
 - **Let it measure one thing.** An assistant improves exactly the number you gave it. Say in the prompt what must not get worse, and let the measure command fail when it does.
-- **Usage:** the loop uses your plan until you stop it or a limit ends it. The tries saved until then stay.
+- **Usage:** the loop uses your plan. Say how many tries you want, and start with a few. When you stop it or a limit ends it, the tries saved until then stay.
 
 ## How ws knows what was kept
 
-It asks Git each time you look. A try counts as kept while its commit is on the branch, also after a rebase. It counts as undone after `git revert` or `git reset`. So the assistant has nothing to remember, and later clean-ups are seen too.
+It asks Git each time you look. A try whose command passed counts as kept while its commit is on the branch, also after a rebase, and as undone after `git revert` or `git reset`. One whose command failed stays `failed`. The list shows the commit from the time of the measurement. So the assistant has nothing to remember, and later clean-ups are seen too.
 
 ## Limits
 
