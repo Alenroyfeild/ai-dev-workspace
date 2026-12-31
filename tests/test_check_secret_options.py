@@ -80,6 +80,20 @@ class CheckSecretOptionTests(Base):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assert_hidden(result)
 
+    def test_a_script_whose_only_blank_is_no_ordinary_space_is_saved(self):
+        # str.isspace() takes these for blanks and shlex does not: reading the script again and again ended in a RecursionError, after the test had run.
+        for blank in '\v\f\x1c\x85\xa0\u2003\u2028\u3000':
+            with self.subTest(blank=ascii(blank)):
+                self.assertEqual(core.hide_argv(['sh', '-c', f'./run{blank}all']), ['sh', '-c', f'./run{blank}all'])
+                self.assertEqual(core.hide_argv([f"'a{blank}b'"]), [f"'a{blank}b'"])
+                for script in (f'tool{blank}--token{blank}{SECRET}', f'--token={SECRET}{blank}{SECRET}', f'curl{blank}-u{blank}name:{SECRET}'):
+                    self.assertNotIn(SECRET, core.command_text(['sh', '-c', script]))
+        for blank in '\v\xa0':
+            result = self.check(sys.executable, '-c', 'pass', '-c', f'./run{blank}all')
+            self.assertEqual(result.returncode, 0, result.stderr); self.assertNotIn('Traceback', result.stderr)
+            self.assertIn('Check passed', self.saved())
+        self.assertEqual(self.saved().count('Check passed (exit 0)'), 2)
+
     def test_command_really_run_is_unchanged(self):
         code = 'import sys; raise SystemExit(0 if sys.argv[1:] == ["--password", "%s"] else 9)' % SECRET
         self.assertEqual(self.check(sys.executable, '-c', code, '--password', SECRET).returncode, 0)

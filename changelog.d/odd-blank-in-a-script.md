@@ -1,0 +1,1 @@
+Fixed: `ws check` saves the result also when the script after `sh -c` has no ordinary space but, for example, a no-break space copied from a web page. Before, the test ran, then `ws check` stopped with a `RecursionError` and saved nothing.

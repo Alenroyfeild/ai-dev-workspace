@@ -500,7 +500,8 @@ def _hidden_script(text):
     lex = shlex.shlex(text, posix=True, punctuation_chars=True)
     lex.whitespace_split, lex.commenters = True, ''
     try: words = list(lex)
-    except ValueError:  # unbalanced quotes: the values cannot be told apart
+    except ValueError: words = [text]
+    if words == [text]:  # unbalanced quotes, or only blanks like a no-break space, at which shlex does not split: the values cannot be told apart
         return '[REDACTED]' if SECRET_FLAG_RE.search(text) or re.search(r'(?:^|\s)(?:-[A-Za-z]*[uUp]|--(?:proxy-)?user)|(?:redis|valkey)-cli', text) else text
     hidden = hide_argv(words)
     return text if hidden == words else ' '.join(w if '[REDACTED]' in w or not w.strip('();<>|&') else shlex.quote(w) for w in hidden)
