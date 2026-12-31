@@ -1080,7 +1080,29 @@ def vault_notes(v):
     return [p for p in sorted(v.rglob('*.md')) if not any(part.startswith('.') for part in p.relative_to(v).parts)]
 
 
-def read_text(path, roots=None, errors='replace', preserve_newlines=False):
+# Four ordinary letters in a row as UTF-16 or UTF-32 write them; no chance. It begins with the zero byte, so the search stays fast.
+WIDE_TEXT_RE = re.compile('\\x00(?<=[\\t\\r\\n -~]\\x00)\\x00{0,2}(?:[\\t\\r\\n -~]\\x00{1,3}){3}')
+_WIDE_BYTES_RE = re.compile(WIDE_TEXT_RE.pattern.encode())
+_MARKS_OF_TEXT = ((b'\xff\xfe\0\0', 'utf-32'), (b'\0\0\xfe\xff', 'utf-32'), (b'\xff\xfe', 'utf-16'), (b'\xfe\xff', 'utf-16'))
+
+
+def file_text(data, errors='replace'):
+    """The text of the bytes of a file or a pipe that another program wrote. Read as UTF-8, a UTF-16 file (what `>` writes in
+    Windows PowerShell 5.1) has a zero byte between all letters, so that nothing to hide is found in it. A mark at the start
+    says what it is. Without one it is UTF-16 when the zero bytes stand on one side, all through. Other zero bytes between
+    letters are refused."""
+    for mark, encoding in _MARKS_OF_TEXT:
+        if data.startswith(mark): return data.decode(encoding, errors)
+    if b'\0' in data and _WIDE_BYTES_RE.search(data):
+        for encoding, high in (('utf-16-le', 1), ('utf-16-be', 0)):
+            parts = (data, data[:4096], data[(len(data) - 4096) // 2 * 2 if len(data) > 4096 else 0:])
+            if all(part[high::2].count(0) > len(part) // 10 and part[1 - high::2].count(0) * 10 < part[high::2].count(0) for part in parts):
+                return data.decode(encoding, errors)
+        raise WsError('This holds UTF-16 or UTF-32 text that ws cannot read safely, so it shows nothing of it. Save it as UTF-8, then retry.')
+    return data.decode('utf-8', errors)
+
+
+def read_text(path, roots=None, errors='replace', preserve_newlines=False, foreign=False):
     try:
         path = (inside(path, roots) if roots is not None else Path(path).expanduser()).resolve()
         info = path.stat()
@@ -1091,7 +1113,7 @@ def read_text(path, roots=None, errors='replace', preserve_newlines=False):
             if not stat.S_ISREG(os.fstat(source.fileno()).st_mode): raise WsError('Non-regular file refused; run ws doctor.')
             data = source.read(MAX_READ_BYTES + 1)
         if len(data) > MAX_READ_BYTES: raise WsError('Read exceeds 50 MB; run ws digest on a smaller file.')
-        text = data.decode('utf-8', errors=errors).removeprefix('\ufeff')  # Windows editors add a BOM; it is not content.
+        text = (file_text(data, errors) if foreign else data.decode('utf-8', errors=errors)).removeprefix('\ufeff')  # Windows editors add a BOM; it is not content.
         return text if preserve_newlines else text.replace('\r\n', '\n')  # Default reads recognize Windows frontmatter.
     except (OSError, RuntimeError) as exc:
         if WINDOWS and isinstance(exc, PermissionError): raise
@@ -2362,7 +2384,7 @@ _CHECK_RE = re.compile(r'^\s*[-*] \[([ xX])\] (T\d+)\b\s*(.*)$')
 
 def _parse_import(path):
     """Return (items, ignored): items are {key, title, objective, status, deps} with file-local keys."""
-    text = read_text(path)
+    text = read_text(path, foreign=True)
     items, ignored = [], 0
     if Path(path).suffix.lower() == '.json':
         try: data = json.loads(text)
@@ -7193,7 +7215,7 @@ def _focus_pattern(source):
 def digest_file(path, max_lines=60, root=None, focus=None):
     """Deterministic summary of a big file: JSON shape, or deduplicated error lines of a log."""
     path = Path(path)
-    raw = read_text(path, read_roots(root) if root is not None else None)
+    raw = read_text(path, read_roots(root) if root is not None else None, foreign=True)
     out = {'file': redact(str(path)), 'bytes': len(raw), 'lines': raw.count('\n') + (raw[-1:] not in ('', '\n'))}  # as `grep -n` numbers them: a lone CR or a form feed ends no line
     shown, said = leave_out_private(raw, keep_lines=True)
     if said: out['private'] = said

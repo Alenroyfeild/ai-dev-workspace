@@ -68,6 +68,9 @@ _MARKS = (core.PRIVATE_TAG_RE, core.PASTED_TAG_RE)  # text waits while either se
 _SEAM_TAIL = 512  # longer than any closing </private ...> tag or private-key END ending
 
 
+WIDE_DROPPED = '[ws check: UTF-16 output left out, because ws cannot look for secrets in it; write it to a file and run `ws digest <file>`]'
+
+
 def _is_open(text):
     """'key' while text holds a private-key BEGIN without its END, 'private' for an unclosed <private> span, else ''."""
     pos = 0
@@ -186,6 +189,7 @@ class _Redactor:
         self.held, self.size = [], 0  # lines of a block still open, joined only when it may have closed
         self.tail, self.state = '', ''
         self.dropping = False
+        self.wide = False
         # Two views of the same output; a frame is hidden when either hides it. The first reads context redacted without
         # core's added spans, so a label glued after a token still counts for the value on the next line or CR segment.
         views = functools.lru_cache(maxsize=4)(lambda text: core.redact_views(text))  # both mostly ask for the same text
@@ -194,6 +198,10 @@ class _Redactor:
 
     def feed(self, line):
         if self.dropping: return ''
+        if self.wide and '\x00' in line: return ''
+        if '\x00' in line and core.WIDE_TEXT_RE.search(line):  # nothing to hide is found in it
+            self.wide = True
+            return self.finish() + WIDE_DROPPED + '\n'
         self.held.append(line)
         self.size += len(line)
         if not _stays_open(self.state, self.tail, line): self.state = _is_open(''.join(self.held))

@@ -14,6 +14,10 @@ def _private(text):
     return bool(re.search(r'#private\b', text, re.I) or text.lstrip().lower().startswith('/private'))
 
 
+def _text(path):
+    return core.file_text(path.read_bytes()).replace('\r\n', '\n').replace('\r', '\n')  # as read_text() ends lines
+
+
 def _line(text, limit=ITEM_CHARS):
     text = str(text)
     if _private(text): return ''
@@ -62,8 +66,8 @@ def _claude(root):
             for path in sorted(directory.glob('*.md'), key=lambda p: p.stat().st_mtime, reverse=True):
                 if path.name == 'MEMORY.md' or path.is_symlink():
                     continue
-                try: text = path.read_text(encoding='utf-8', errors='replace').lstrip('\ufeff')  # BOM off first so the privacy checks see the real start
-                except OSError: continue
+                try: text = _text(path).lstrip('\ufeff')  # BOM off first so the privacy checks see the real start
+                except (OSError, core.WsError): continue
                 if _private(text): continue  # whole file first, so a marker past the window still hides it
                 text = core.strip_private(text, ' ')[:20000]
                 head = re.match(r'---\n(.*?)\n---\n?(.*)', text, re.S)
@@ -90,8 +94,8 @@ def _codex(root):
 
 def _gemini(root):
     path = Path.home() / '.gemini/GEMINI.md'
-    try: text = path.read_text(encoding='utf-8', errors='replace')[:200000]
-    except OSError: return []
+    try: text = _text(path)[:200000]
+    except (OSError, core.WsError): return []
     text = core.strip_private(text, ' ')
     found = re.search(r'^## Gemini Added Memories[ \t]*\n(.*?)(?=^## |\Z)', text, re.M | re.S)
     return [{'client': 'gemini', 'source': 'gemini:GEMINI.md', 'text': _line(l[2:])}

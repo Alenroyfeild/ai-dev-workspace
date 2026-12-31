@@ -20,7 +20,7 @@ def _read(path, base):
         raise core.WsError('not a regular file')
     if info.st_size > 16384:
         raise core.WsError('larger than 16 KiB')
-    return core.read_text(path, [base], errors='strict')
+    return core.read_text(path, [base], errors='strict', foreign=True)
 
 
 def _label(label):

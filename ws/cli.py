@@ -21,7 +21,7 @@ def _read_limited_stdin():
         raw = stream.read(limit + 1)
         if len(raw) > limit:
             raise InputTooLarge('Input exceeds 50 MB.')
-        try: return raw.decode('utf-8')
+        try: return core.file_text(raw, 'strict')
         except UnicodeDecodeError: raise core.WsError('Paste input must be UTF-8 text; re-save the input as UTF-8.')
     text = sys.stdin.read(limit + 1)
     try: size = len(text.encode('utf-8'))
