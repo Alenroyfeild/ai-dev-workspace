@@ -28,7 +28,7 @@ Your assistant can try ideas on its own, and you see afterwards what it tried, w
 ### Known limits
 
 - `ws task tries` asks Git. Code that somebody puts back by hand in a new commit, or a revert whose message was rewritten, still reads `kept`. A try that was measured before its commit reads `not committed`. The list stays on this computer; `ws search` and `ws export` do not include it.
-- The hint about contradicting decisions reads only plain sentences in English, such as `Use Postgres, not SQLite` and `Switch to SQLite`. No hint does not mean that all notes agree. A gone file is found when the decision names it with its folder, such as `docs/plan.md`.
+- The hint about contradicting decisions reads only plain sentences in English, such as `Use Postgres, not SQLite` and `Switch to SQLite`. A pair that names a place, such as `Use Postgres for the orders` and `Use SQLite for the orders, not Postgres`, brings no hint. No hint does not mean that all notes agree. A gone file is found when the decision names it with its folder, such as `docs/plan.md`.
 - When output is long, `ws check` keeps the newest 5 logs of a task and at most 64 MiB of each. The lines that may name a failure are found by their words; the log has the rest.
 - An assistant can still miss a save or a check. For what matters, say "save this with ws".
 - The new parts were tried on Linux and macOS from the command line, not yet in a live Claude Code or Codex session.
