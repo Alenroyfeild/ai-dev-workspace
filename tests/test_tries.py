@@ -265,6 +265,15 @@ class TryTests(unittest.TestCase):
         table = self.ws('task', 'tries').stdout
         self.assertIn('250 tries', table); self.assertIn('(1 to 150: ', table); self.assertIn('250 undone', table)
 
+    def test_the_list_is_there_in_the_morning_when_the_task_was_finished_at_night(self):
+        self.ws('checkpoint', '--status', 'done'); self.assertNotIn('ws task tries', self.ws('brief').stdout)
+        self.ws('checkpoint', self.task, '--status', 'in_progress', '--next', 'Try more'); self.attempt(80, 'index')
+        listed = self.ws('task', 'tries').stdout
+        self.ws('checkpoint', '--status', 'done')
+        self.assertEqual(self.ws('task', 'tries').stdout, listed)
+        self.assertIn(f'Its measured tries: ws task tries {self.task}.', self.ws('brief').stdout)
+        self.git('switch', '-q', '--detach'); self.assertIn('No task is selected here', self.ws('task', 'tries', code=2).stderr)
+
     def test_no_tries_says_how_to_save_one(self):
         self.assertIn('ws check --try', self.ws('task', 'tries').stdout)
         self.assertNotIn('Tries:', self.ws('brief').stdout)

@@ -1564,6 +1564,7 @@ def _main(argv=None):
             elif a.action == 'tries':
                 from . import resume, tries
                 task = a.id or core.sole_local_claim(root) or (resume._task(root, None) or {}).get('id')
+                if not task and (here := core._branch_task_target(root)) and core.task_path(root, here[2]).exists(): task = here[2]  # finished since: the list is read in the morning
                 if not task: raise core.WsError('No task is selected here. See `ws task list`, then `ws task tries <ID>`.')
                 core.existing_task_path(root, task)
                 out(tries.table(root, task))

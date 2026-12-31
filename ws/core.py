@@ -5920,9 +5920,10 @@ def _save_outlook(root):
 
 
 def _done_branch_task_text(root, task, name):
-    from . import branch_start
+    from . import branch_start, tries
     unsure = branch_start.older(root, task, task_read(root, task, ['Next action'])['meta'])  # Git cannot tell whether this one is new: the person can
     return (f'Task {task} for branch {name} is done. To reopen it: ws checkpoint {task} --status in_progress --next "<next step>"; for new work, create a branch. To read what it saved: ws task show {task}.'
+            + (f' Its measured tries: ws task tries {task}.' if tries.rows(root, task) else '')
             + (f' If this branch is new: ws checkpoint {task} --status done, then save again.' if unsure else ''))
 
 
