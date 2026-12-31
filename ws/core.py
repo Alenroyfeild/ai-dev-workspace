@@ -5148,6 +5148,12 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False, suggest=Fa
         return unknown('git could not compare') if unknown else ''
 
 
+def dated_evidence(root, task_id, evidence, when='When this was written'):
+    """The saved Evidence with a line in front that says whether the last check still fits the files: for a text whose reader has no ws to ask. The files go on changing, so with its time."""
+    fresh = _check_freshness(root, task_id, evidence)
+    return f"{when}: {fresh.replace(' with `ws check`', '')}\n{evidence}" if fresh else evidence
+
+
 def failed_earlier(evidence, repo=None):
     """The commands whose newest recorded run failed, newest first, without the newest run of all: that one has its own line.
     A later pass settles a failure when it ran the same command or one that covers it; a pass of any other command says nothing about it.
@@ -5707,7 +5713,7 @@ def start_here(root, task_id):
     for heading, items in (('Standing rules', rules), ('Next action', [saved_next_action(section(text, 'Next action'), meta) and body('Next action')]), ('Blockers', [body('Blockers')]),
                            ('Decisions (newest first)', list(reversed(decisions))[:15]), ('Do not redo', [body('Do not redo')]),
                            ('Objective', [body('Objective')]), ('Acceptance criteria', [body('Acceptance criteria')]),
-                           ('Evidence', [body('Evidence')])):
+                           ('Evidence', [dated_evidence(root, task_id, body('Evidence'), 'When this page was written')])):
         items = [i for i in items if i]
         if not items: continue
         out += ['', f'## {heading}', '']
@@ -6037,7 +6043,7 @@ def _brief_once(root, task_id=None, hint=False, state=None):
             rules = [(f"Task {task['id']}:", task['title'], 10),
                      ('Status:', task['status'], 1), ('Claim:', display_claim(task['claim']), 12)] + rules
         note = foreign_task_note(root, closed[0]['id']) if hint else ''
-        return closed_followup.render(closed, '\n'.join(filter(None, (note, _bounded_brief(rules, budget=120)))), next_hint=bool(placeholder) and not task['id'].startswith('BR-')), ''
+        return closed_followup.render(closed, '\n'.join(filter(None, (note, _bounded_brief(rules, budget=120)))), next_hint=bool(placeholder) and not task['id'].startswith('BR-'), root=root), ''
     if not task:
         from . import answers, earlier_branch, knowledge
         stop = guard or unlisted_hint(root) or open_hint or several_claims_hint(root) or unread_hint(root)

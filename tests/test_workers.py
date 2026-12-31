@@ -61,6 +61,18 @@ class WorkerPrepareTests(Base):
         self.assertFalse((self.root / '.ws/workers').exists()); self.assertNotIn('claim_token', result)
         self.assertEqual(core.task_read(self.root, 'W-1')['sha'], before)
 
+    def test_the_brief_never_calls_a_check_of_the_leads_files_current_for_its_own_checkout(self):
+        (self.repo / 'calc.py').write_text('answer = 2\n')  # not committed: the helper's checkout does not have it
+        cwd = os.getcwd(); os.chdir(self.repo)
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(cli.main(['--workspace-root', str(self.root), 'check', '--task', 'W-1', '--', 'git', 'grep', '-q', 'answer = 2']), 0)
+            brief = (Path(self.prepare(apply=True)['record']).parent / 'brief.md').read_text(encoding='utf-8')
+        finally: os.chdir(cwd)
+        self.assertIn('Check passed', brief); self.assertNotIn('still current', brief)
+        self.assertIn("These checks ran in the lead's files, not in this checkout; run them again here.", brief)
+        self.assertLess(brief.index("the lead's files"), brief.index('Check passed'))
+
     def test_private_clone_uses_committed_bytes_and_separate_git_metadata(self):
         (self.repo / 'calc.py').write_text('user edit\n'); (self.repo / 'ignored.txt').write_text('private fixture\n')
         before = self.git('status', '--porcelain'); head = self.git('rev-parse', 'HEAD')

@@ -23,6 +23,7 @@ Your assistant can try ideas on its own, and you see afterwards what it tried, w
 - `ws check` saves the result also when the script after `sh -c` has no ordinary space but, for example, a no-break space copied from a web page. Before, the test ran, then `ws check` stopped with a `RecursionError` and saved nothing. A script that `ws` cannot take apart is hidden whole as soon as it seems to hold a secret option.
 - `ws run import codeburn` reads the export of CodeBurn 0.9.28 and later (`codeburn.export.v3`) as well; before it was refused. Any other format is refused by name.
 - The first automatic note of `ws` on a new branch no longer writes over a next step that another terminal has just saved.
+- The file that `ws export --handoff` writes, the page of `ws task show ID --start-here` and the brief of `ws delegate` now say whether the last `ws check` still fits the files. Before, a test that had passed before the last edit stood there without a word about it. The brief of `ws worker prepare` says that those checks ran in your files, not in the helper's copy.
 
 ### Known limits
 

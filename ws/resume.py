@@ -289,7 +289,7 @@ def build(root, task_id=None, *, notices=None, mcp=False, state=None):
         return f'Evidence: {shown}' + (' (all: read_task tool, section Evidence)' if mcp else f' (all: ws task show {task["id"]} --section Evidence)')
     from . import closed_followup
     closed = closed_followup.recent(root, ignore_task=task['id']) if closed_followup.empty_branch(root, task, include_start=True) else None
-    closed_lines = closed_followup.render(closed).splitlines()[1:] if closed else []  # drop its repeated safety line
+    closed_lines = closed_followup.render(closed, root=root).splitlines()[1:] if closed else []  # drop its repeated safety line
     lines = [SAFETY, f'Task: {_clean(task["id"], 100)} — {_clean(safe_title, 120)}',
              f'State: {_clean(status, 30)}; {_clean(core.display_claim(claim), 120) or "unclaimed"}{age and f" · {age}"}'] + closed_lines + _standing(root, mcp=mcp) + [
              *([reach] if (reach := core.private_reach(raw, core.task_path(root, task['id']))) else []),

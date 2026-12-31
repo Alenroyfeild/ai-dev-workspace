@@ -317,7 +317,8 @@ def _brief_paths(root, text):
     return core.localize_paths(text, root)
 
 
-def brief_task(root, task_id):
+def brief_task(root, task_id, same_files=True):
+    """`same_files`: the helper works in the lead's own folder, so that the line about the last check is true for it too."""
     task = core.task_read(root, task_id)
     raw = task.pop('text')
     if task.get('conflicted'):
@@ -325,8 +326,11 @@ def brief_task(root, task_id):
     # Strip private spans before parsing sections: a heading inside a span
     # must not turn the rest of the span into a new, unprotected section.
     safe = _brief_paths(root, core.plain_text(raw))
-    return dict(task, meta=core.parse_meta(raw), sections={
-        name: core.section(safe, name) for name in ('Objective', 'Next action', 'Blockers', 'Evidence')})
+    sections = {name: core.section(safe, name) for name in ('Objective', 'Next action', 'Blockers', 'Evidence')}
+    evidence = sections['Evidence']
+    if same_files: evidence = core.dated_evidence(root, task_id, evidence)
+    elif any(core._CHECK_EVIDENCE_RE.match(line.strip()) for line in evidence.splitlines()): evidence = "These checks ran in the lead's files, not in this checkout; run them again here.\n" + evidence
+    return dict(task, meta=core.parse_meta(raw), sections={**sections, 'Evidence': evidence})
 
 
 def delegate(root, task_id, role, run=False, diff=None):

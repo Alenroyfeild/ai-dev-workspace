@@ -5,8 +5,8 @@ import subprocess
 import sys
 
 import test_ws
-from testutil import needs_symlinks
-from ws import core, portable_export
+from testutil import needs_symlinks, run_ws
+from ws import core, orchestration, portable_export
 
 
 class PortableExportTests(test_ws.Base):
@@ -110,6 +110,38 @@ class PortableExportTests(test_ws.Base):
         self.assertIn('Working tree: dirty', content)
         self.assertIn('changed since: app.py', content)
         self.assertNotIn(str(repo), content)
+
+    def test_says_whether_the_last_check_still_fits_the_files(self):
+        # Whoever reads this file has no ws to ask: a passed test of before the last edit must not stand there as if it were still true.
+        repo = Path(self.tmp.name) / 'shop'
+        repo.mkdir()
+        def git(*args): subprocess.run(['git', '-C', str(repo), '-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', *args], check=True, capture_output=True, text=True)
+        env = dict(os.environ, HOME=self.tmp.name, USERPROFILE=self.tmp.name, WS_ROOT='', WS_OFFLINE='1')
+        def ws(*args): return run_ws(*args, cwd=repo, env=env)
+        def evidence(): return ws('export', '--handoff').stdout.partition('## Last evidence')[2].partition('\n## ')[0]
+        def others():  # two more texts for a reader who does not ask ws: the page for a person, and the brief of a helper
+            root = next((Path(self.tmp.name).resolve() / '.ai-dev-workspace').glob('*/workspace.json')).parent
+            here = os.getcwd(); os.chdir(repo)
+            try: helper = orchestration.brief_task(root, 'main')['sections']['Evidence']
+            finally: os.chdir(here)
+            return ws('task', 'show', 'main', '--start-here').stdout.partition('## Evidence')[2], helper
+        git('init', '-q', '-b', 'main'); (repo / 'app.py').write_text('one\n', encoding='utf-8'); (repo / 'notes.md').write_text('one\n', encoding='utf-8')
+        git('add', '.'); git('commit', '-qm', 'start')
+        ws('start', '--yes', '--no-import'); ws('checkpoint', '--status', 'in_progress', '--next', 'Print the receipt.')
+        check = ('check', '--', sys.executable, '-c', 'assert "one" in open("app.py").read()')
+        self.assertEqual(ws(*check).returncode, 0)
+        self.assertIn('When this file was written: Last passing check: ', evidence()); self.assertIn('still current.', evidence())
+        for text in others(): self.assertIn('Last passing check: ', text); self.assertIn('still current.', text)
+        (repo / 'app.py').write_text('broken\n', encoding='utf-8')
+        self.assertIn('the files now differ from the ones it tested; rerun before relying on it.', evidence()); self.assertNotIn('still current', evidence())
+        for text in others(): self.assertIn('the files now differ from the ones it tested; rerun before relying on it.', text); self.assertNotIn('still current', text)
+        git('commit', '-qam', 'edit')
+        self.assertIn('; rerun before relying on it.', evidence()); self.assertNotIn('still current', evidence())
+        self.assertEqual(ws(*check).returncode, 1)
+        self.assertIn('the last recorded check failed', evidence())
+        (repo / 'app.py').write_text('one\n', encoding='utf-8'); self.assertEqual(ws(*check).returncode, 0)
+        (repo / 'notes.md').write_text('two\n', encoding='utf-8')
+        self.assertIn('only notes.md changed since; run it again if it uses that file.', evidence()); self.assertNotIn('ws check', evidence())
 
     @needs_symlinks
     def test_will_not_follow_existing_destination_symlink(self):
