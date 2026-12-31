@@ -554,9 +554,11 @@ def _stream_tail(root, task_id, command, tail, kind='check', heard=None):
 
 
 def kept_command(text):
-    """A command as Evidence keeps it: a long one cut, with a mark that tells it from others with the same beginning."""
+    """A command as Evidence keeps it: a long one cut, with a mark that tells it from others with the same beginning, and with its `#private`, which hides the line."""
     if len(text) <= core.CHECK_COMMAND_CHARS: return text
-    return f'{text[:core.CHECK_COMMAND_CHARS - core.LONG_MARK]}…#{core.digest_text(text)[:core.LONG_MARK - 2]}'
+    cut = lambda end='': f'{text[:core.CHECK_COMMAND_CHARS - core.LONG_MARK - len(end)]}…#{core.digest_text(text)[:core.LONG_MARK - 2]}{end}'
+    marked = core._PRIVATE_MARK_RE.search
+    return cut(' #private') if marked(text) and not marked(cut()) else cut()
 
 
 def _with_line(evidence, line, since=None, repo=None):

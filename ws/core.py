@@ -492,27 +492,37 @@ _NOT_A_SECRET_RE = re.compile(r'(?i)[-_](?:file|path|dir|type|name|stdin|format|
 _COUNT_FLAG_RE = re.compile(r'(?i)^--?(?:max|min)[-_]|[-_](?:limit|length|size|count)$')  # hidden unless the value is a number
 _CURL_USER_RE = re.compile(r'^(?:--(?:proxy-)?user(?:=|$)|-[#012346aBfgGiIjJklLMnNOpqRsSvVZ]*[uU])')  # `-u`, `-sSu`, `-uNAME:PW`
 _MYSQL = {'mysql', 'mysqladmin', 'mysqldump', 'mariadb', 'mariadb-admin', 'mariadb-dump'}
+_ASSIGNED_RE = re.compile(r'(?i)(?:--?[\w-]+=|\$env:)?([a-z_]\w*)=')  # `NAME=value`, also in `--env=NAME=value`
+_SECRET_NAME_RE = re.compile(r'(?i)(?:password|passwd|passphrase|token|secret|credentials?|authorization)$|(?:^|_|api|access|secret|private)key$|(?:^|_)(?:pass|pwd)$|_auth$')  # of a variable: its last word, so that `KEYS` and `MAX_TOKENS` stay
 _SCRIPT_FLAG_RE = re.compile(r'(?i)^(?:-[a-z]*c|/c|-command)$')  # the next argument is a command line of its own
 
 
-def _hidden_script(text):
-    """`text`, a whole command line in one argument, with its secret option values hidden; unchanged when it has none."""
-    lex = shlex.shlex(text, posix=True, punctuation_chars=True)
+def _hidden_script(script, earlier=False):
+    """`script`, a whole command line in one argument, with its secret option values hidden; unchanged when it has none."""
+    lex = shlex.shlex(script, posix=True, punctuation_chars=True)
     lex.whitespace_split, lex.commenters = True, ''
     try: words = list(lex)
-    except ValueError: words = [text]
-    if words == [text]:  # unbalanced quotes, or only blanks like a no-break space, at which shlex does not split: the values cannot be told apart
-        return '[REDACTED]' if any(map(SECRET_FLAG_RE.search, re.split(r'''[\s=;<>|&()'"]+''', text))) or re.search(r'(?:^|\s)(?:-[A-Za-z]*[uUp]|--(?:proxy-)?user)|(?:redis|valkey)-cli', text) else text
-    hidden = hide_argv(words)
-    return text if hidden == words else ' '.join(w if '[REDACTED]' in w or not w.strip('();<>|&') else shlex.quote(w) for w in hidden)
+    except ValueError: words = [script]
+    if earlier and words == [script]: return '[REDACTED]' if any(map(SECRET_FLAG_RE.search, re.split(r'''[\s=;<>|&()'"]+''', script))) or re.search(r'(?:^|\s)(?:-[A-Za-z]*[uUp]|--(?:proxy-)?user)|(?:redis|valkey)-cli', script) else script
+    if words == [script] or not earlier and re.search(r'[^\S \t\r\n]', script):  # unbalanced quotes, or a blank like a no-break space, at which shlex does not split: which word is a value cannot be told
+        rough = script + ' ' + re.sub(r'''['"\\]''', '', script)
+        if any(map(SECRET_FLAG_RE.search, re.split(r'''[\s=;<>|&()'"\\`]+''', rough))) or re.search(r'''(?:^|[\s'"\\`])(?:-[#0-9A-Za-z]*[uUp]|--(?:proxy-)?user)|(?:redis|valkey)-cli''', rough): return '[REDACTED]'
+        if words == [script]: return script
+    hidden = hide_argv(words, earlier)
+    if hidden == words: return script
+    line = ' '.join(w if '[REDACTED]' in w or not w.strip('();<>|&') else shlex.quote(w) for w in hidden)
+    if earlier: return line
+    line = redact(line)
+    return '[REDACTED]' if _shows_more(line, redact(strip_private(_hidden_script(script, earlier=True))), redact(script), strip_private(script)) else line
 
 
-def hide_argv(args):
+def hide_argv(args, earlier=False):
     """A command line with the values of its secret options replaced, everything else as given. Secret-named flags (a flag
     whose name holds key, token, secret, passw, passphrase, auth or credential, and `-pass`, `-passin`, `-passout`, `--pwd`)
     hide `--flag=VALUE`, and the next argument of `--flag VALUE` unless it starts with `-` (that is another flag, not a
     value). After curl, `-u/-U/--user/--proxy-user` hide the password of `name:password`; `docker login -p`, `sshpass -p`, `redis-cli -a` and `mysql -pVALUE` hide the value.
-    A command line in one argument (`sh -c "..."`) is read the same way."""
+    A command line in one argument (`sh -c "..."`) is read the same way.
+    `earlier`: as it was hidden before these rules, for `_shows_more`."""
     out, hide, programs, previous = [], '', set(), ''
     password = lambda value: value.partition(':')[0] + ':[REDACTED]' if value.partition(':')[2] else value
     for arg in args:
@@ -525,10 +535,11 @@ def hide_argv(args):
         if hide == 'user':
             out.append(password(arg)); hide = ''; continue
         if hide and not flag:
+            if hide == 'blank': programs.add(re.split(r'[\\/]', arg)[-1].lower().removesuffix('.exe'))
             out.append('[REDACTED]'); hide = ''; continue
         hide = ''
         if script:
-            out.append(_hidden_script(arg)); continue
+            out.append(_hidden_script(arg, earlier)); continue
         if not flag:
             programs.add(re.split(r'[\\/]', arg)[-1].lower().removesuffix('.exe'))
         takes_p = 'sshpass' in programs or {'docker', 'podman'} & programs and 'login' in programs
@@ -536,11 +547,11 @@ def hide_argv(args):
             out.append(arg); hide = 'value'; continue
         if 'curl' in programs and (user := _CURL_USER_RE.match(arg)):
             value = arg[user.end():]
-            if value: out.append(user[0] + password(value))
+            if value: out.append(user[0] + password(value)); hide = '' if earlier or value.strip() else 'blank'
             else: out.append(arg); hide = '' if arg.endswith('=') else 'user'
             continue
         if arg.startswith('-p') and (takes_p or len(arg) > 2 and _MYSQL & programs):
-            if len(arg) > 2: out.append('-p[REDACTED]')
+            if len(arg) > 2: out.append('-p[REDACTED]'); hide = '' if earlier or arg[2:].strip() else 'blank'
             else: out.append(arg); hide = 'value'
             continue
         name, equals, value = arg.partition('=') if flag else ('', '', '')
@@ -548,19 +559,48 @@ def hide_argv(args):
         if secret and _COUNT_FLAG_RE.search(name):
             following = value if equals else next(iter(args[len(out) + 1:]), '')
             secret = not str(following).isdigit()
-        out.append(f'{name}=[REDACTED]' if secret and equals else arg)
         if secret and not equals: hide = 'value'
+        part = not earlier and flag and re.match(r'([^\s=]+)\s+', arg)  # `--pass<no-break space>word`, as copied from a web page, is one argument
+        if part and (SECRET_FLAG_RE.search(part[1]) and not _NOT_A_SECRET_RE.search(part[1]) and not _COUNT_FLAG_RE.search(part[1])
+                     or part[1] in ('--user', '--proxy-user') and 'curl' in programs or part[1] == '-a' and {'redis-cli', 'valkey-cli'} & programs):
+            if arg[part.end():]: arg, equals = part[0] + '[REDACTED]', ''
+            else: hide = hide or 'blank'
+        named = not earlier and _ASSIGNED_RE.match(arg)  # here the end of the value is known, but `redact` ends at a blank or a `:`: two of the three signs hide all of it
+        if named and (bool(_SECRET_NAME_RE.search(named[1])) + bool(re.search(r'\s', arg[named.end():])) + (redact(arg) != arg)) > 1: arg = named[0] + '[REDACTED]'
+        out.append(f'{name}=[REDACTED]' if secret and equals else arg)
     return out
+
+
+_NAME_BEFORE_RE = re.compile(r'--?[A-Za-z][\w-]*=(?=\[REDACTED\])')
+
+
+def _shows_more(text, earlier, *rules):
+    """Whether `text` shows a word that `earlier`, the same command as it was hidden before these rules, or one of `rules`, hidden by one rule alone, does not show at that place.
+    The name of an option right before a hidden value (`--token=[REDACTED]`) may show where only a rule for text hides it too. One hidden word can be what the
+    next secret is known by (`Bearer`, the first line of a key, the start of a private part), so no rule for single words can promise that it never does."""
+    plain = lambda t: re.sub(r'''['"\\]+''', '', t)  # a script is written again from its words: with other quotes and blanks
+    for said, other in ((text, earlier), *((_NAME_BEFORE_RE.sub('', text), rule) for rule in rules)):
+        seen, at = plain(other).replace('[REDACTED]', '\0'), 0
+        for word in filter(None, re.split(r'\[REDACTED\]|[\s();<>|&]+', plain(said))):
+            at = seen.find(word, at)
+            if at < 0: return True
+            at += len(word)
+    return False
 
 
 def shown_argv(args, limit=200):
     """`shown` for each argument of a command line, after `hide_argv` has hidden the secret option values."""
-    return [shown(arg, limit) for arg in hide_argv(args)]
+    return ['[REDACTED]' if isinstance(arg, str) and _shows_more(shown(new), shown(old), shown(arg)) else shown(new, limit)
+            for new, old, arg in zip(hide_argv(args), hide_argv(args, earlier=True), args)]
 
 
 def command_text(args):
-    """A command line as one string that may be saved or printed. Only for reading: never run it."""
-    return redact(strip_private(shlex.join(hide_argv(args))))
+    """A command line as one string that may be saved or printed. Only for reading: never run it.
+    What the rules for text, the private marks or the hiding before these rules hide in it never shows: then all of it is hidden."""
+    given = shlex.join(args); marked = strip_private(given)
+    new, old = (redact(strip_private(shlex.join(hide_argv(args, earlier)))) for earlier in (False, True))
+    if _shows_more(new, old, redact(given), marked): new = '[REDACTED]'
+    return new + ' #private' if _PRIVATE_MARK_RE.search(marked) and not _PRIVATE_MARK_RE.search(new) else new  # it marks the whole line
 
 
 def shown_tree(value, limit=500):
