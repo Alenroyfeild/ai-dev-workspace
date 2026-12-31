@@ -3520,23 +3520,28 @@ def _search_session_records(stream, tool):
             content = message.get('content', '')
             if isinstance(content, list):
                 content = [p for p in content if isinstance(p, str) or isinstance(p, dict) and p.get('type') == 'text']
-            yield _session_text(content), record.get('timestamp')
+            yield record['type'], _session_text(content), record.get('timestamp')
     else:
         for line in stream:
             try: record = json.loads(line)
             except ValueError: continue
             if not isinstance(record, dict): continue
+            if text := _typed_meanwhile(record): yield 'meanwhile', text, None
             payload, message = record.get('payload', {}), record.get('message', {})
             text = _session_text(message.get('content', '')) if isinstance(message, dict) else ''
             if not text and isinstance(payload, dict):
                 text = _session_text(payload.get('content', payload.get('message', payload.get('text', ''))))
-            yield text, record.get('timestamp') or (payload.get('timestamp') if isinstance(payload, dict) else '')
+            role = payload.get('role') or payload.get('type') if isinstance(payload, dict) else None
+            parts = message.get('content') if isinstance(message, dict) else None
+            if isinstance(parts, list) and any(isinstance(part, dict) and part.get('type') == 'tool_result' for part in parts): role = 'tool'  # printed by a tool, not said by the user
+            yield 'user' if role == 'user_message' else role or record.get('type'), text, record.get('timestamp') or (payload.get('timestamp') if isinstance(payload, dict) else '')
 
 
 def session_search(query, roots=None, hide_private=False):
     """Search bounded local transcripts; return redacted conversation snippets."""
     query = ' '.join(query.split())
     if not query: raise WsError('Session search needs words to find; pass at least one search word.')
+    from .private_words import Private
     roots = roots if roots is not None else {'claude': Path.home() / '.claude/projects', 'codex': Path.home() / '.codex/sessions',
                                            'cursor': Path.home() / '.cursor/projects', 'gemini': Path.home() / '.gemini/tmp'}
     hits = []
@@ -3550,11 +3555,17 @@ def session_search(query, roots=None, hide_private=False):
                 if not path.is_file() or path.stat().st_size > 50 * 1024 * 1024: continue
                 fallback = datetime.datetime.fromtimestamp(path.stat().st_mtime, datetime.timezone.utc).isoformat()
                 with path.open(encoding='utf-8', errors='replace') as stream:
-                    for text, timestamp in _search_session_records(stream, tool):
+                    private = Private()
+                    for kind, text, timestamp in _search_session_records(stream, tool):
+                        if kind == 'meanwhile':  # such a message is not found here, but its marks count
+                            if not _marks_private(private, 'user', text): private.said_openly(text)
+                            continue
                         if hide_private:  # the rule of the capture
-                            if marked_private(text) or text.lstrip().lower().startswith('/private'): continue
+                            if _marks_private(private, kind, text): continue
                             text = strip_private(text)
+                            if kind == 'user': private.said_openly(text)
                         if query.lower() not in text.lower(): continue
+                        if private and query.lower() not in (text := private.without(text)).lower(): continue
                         timestamp = timestamp or fallback
                         compact = ' '.join(redact(text).split())
                         at = compact.lower().find(query.lower())
@@ -6551,6 +6562,64 @@ def _is_closed(root, task_id):
     except (WsError, OSError, ValueError): return True  # read it under the lock, which says why
 
 
+def _marks_private(private, kind, text):
+    """Whether a message of a chat is marked private as a whole. What the user marks in it goes into `private`, to know it again in later answers."""
+    from .private_words import typed
+    whole = marked_private(text) or text.lstrip().lower().startswith('/private')  # a path at the start leaves the message out too, but its words are not marked
+    if kind != 'user' or not (text := typed(text)): return whole
+    marked = marked_private(text); rest = text
+    for start, end in reversed(_private_parts(text)):
+        if not PASTED_TAG_RE.match(text, start): continue  # `<private-ip>`
+        inside = _MARK_RE.sub(' ', text[start:end]).strip(); rest = rest[:start] + ' ' + rest[end:]
+        private.add(' '.join((*text[max(0, start - 60):start].split()[-1:], inside, *text[end:end + 60].split()[:1])) if inside.isdigit() and len(inside) == 1 else inside)
+    if not marked: return whole
+    for line in _PRIVATE_MARK_RE.sub(' ', rest).splitlines():
+        bare = line[_LINE_LEAD_RE.match(line).end():].strip()
+        private.add(bare[len('/private'):] if _PRIVATE_LINE_RE.match(bare) else line)
+    return True
+
+
+def _said_text(content):
+    """The text of a message, without tool calls and their results."""
+    return content if isinstance(content, str) else _session_text([item for item in content if isinstance(item, dict) and item.get('type') == 'text']) if isinstance(content, list) else ''
+
+
+_ANSWERED_RE = re.compile(r"\s*(?:User has answered your questions|Your questions have been answered|The user doesn't want to)\b")
+
+
+def _typed_meanwhile(entry):
+    """What a person typed in another place than the prompt: while the assistant worked (Claude Code keeps it as an attachment of the
+    running turn), or in the answer to a question or to a refused tool (a result of that tool)."""
+    if entry.get('type') == 'user' and isinstance(content := (entry.get('message') or {}).get('content') if isinstance(entry.get('message'), dict) else None, list):
+        given = [item.get('content') for item in content if isinstance(item, dict) and item.get('type') == 'tool_result']
+        return '\n'.join(text for text in map(_said_text, given) if _ANSWERED_RE.match(text))
+    queued = entry.get('attachment') if entry.get('type') == 'attachment' else None
+    if not isinstance(queued, dict) or queued.get('type') != 'queued_command': return ''
+    origin = queued.get('origin'); return _said_text(queued.get('prompt')) if not isinstance(origin, dict) or origin.get('kind') == 'human' else ''
+
+
+def _hear_private(private, path, tail, client):
+    """The marks in the part of a large log before the end that is read: they still count for its last answer."""
+    from .transcripts import _open, records
+    with _open(path) as stream:
+        lines, left = [], tail.start
+        while left > 0 and (block := stream.read(min(left, 1 << 20))):
+            if len(block) < left: block += stream.readline()
+            left -= len(block)
+            if b'rivate' in block or b'RIVATE' in block: lines += [line.decode('utf-8', 'replace') for line in block.splitlines(True) if b'rivate' in line or b'RIVATE' in line]
+    if client == 'vscode' and tail.head: lines.insert(0, tail.head.decode('utf-8', 'replace'))
+    for entry in map(_json_or_none, lines) if client == 'claude' else records(io.StringIO(''.join(lines)), client):
+        if not isinstance(entry, dict): continue
+        if text := _typed_meanwhile(entry): _marks_private(private, 'user', text)
+        if entry.get('type') != 'user' or entry.get('isMeta') or entry.get('isCompactSummary') or entry.get('isSidechain') or not isinstance(entry.get('message'), dict): continue
+        _marks_private(private, 'user', _said_text(entry['message'].get('content')))
+
+
+def _json_or_none(line):
+    try: return json.loads(line)
+    except ValueError: return None
+
+
 def _read_chat(root, transcript_path, client, task_id=None, session_id=None, *, _source=None, last_assistant_message=None, ahead=False):
     """What a chat holds for its task: why nothing, or (source, decisions, when each was said, the last words,
     whether earlier text is missing, the follow-up of a finished task). It writes nothing, except for a finished task, whose follow-up needs the
@@ -6562,7 +6631,8 @@ def _read_chat(root, transcript_path, client, task_id=None, session_id=None, *, 
             return 'disabled_by_config'
     except (OSError, ValueError, AttributeError):
         pass  # Unreadable config keeps the default: capture on.
-    decisions, summaries, summary, worked, recognized = [], [], '', False, False
+    from .private_words import Private, typed
+    decisions, summaries, summary, worked, recognized, private, reported = [], [], '', False, False, Private(), set()  # reported: numbers of the sentences that no person typed
     spoken = {}  # when each of the decisions was said last
     source = None
     followup = None
@@ -6598,6 +6668,7 @@ def _read_chat(root, transcript_path, client, task_id=None, session_id=None, *, 
                 clipped = data.start > followup['size']
                 data = data[max(0, followup['size'] - data.start):]
             else: data = source[1][followup['size']:].decode('utf-8')
+        if large and not followup: _hear_private(private, path, data, client)
         if large:  # decode line by line; a half-written line is skipped like any unparsable one
             if client == 'vscode' and getattr(data, 'start', 0) and b'"session.start"' in data.head: data = data.head + data
             stream = io.TextIOWrapper(io.BytesIO(data), encoding='utf-8', errors='replace', newline='\n')
@@ -6611,15 +6682,14 @@ def _read_chat(root, transcript_path, client, task_id=None, session_id=None, *, 
                     content = message.get('content')
                 except (ValueError, AttributeError):
                     continue
+                if (text := _typed_meanwhile(entry)) and not _marks_private(private, 'user', text): private.said_openly(text)
                 if kind not in ('user', 'assistant') or entry.get('isMeta') or entry.get('isCompactSummary'):
                     continue
                 recognized = True
-                text = content if isinstance(content, str) else ''
-                if isinstance(content, list):
-                    text = _session_text([item for item in content if isinstance(item, dict) and item.get('type') == 'text'])
+                text = _said_text(content)
                 # Private markers: `#private`, or `/private` at the start of a line, drops the message; <private> blocks are cut.
-                if marked_private(text) or text.lstrip().lower().startswith('/private'):
-                    continue
+                if _marks_private(private, 'other' if entry.get('isSidechain') else kind, text): continue
+                if kind == 'user' and text and not entry.get('isSidechain'): private.said_openly(text)
                 if kind == 'assistant':
                     worked |= isinstance(content, list) and any(isinstance(item, dict) and item.get('type') == 'tool_use' for item in content)
                     if text: summaries.append(text)  # only the last one is kept, so clean it after the loop
@@ -6636,6 +6706,7 @@ def _read_chat(root, transcript_path, client, task_id=None, session_id=None, *, 
                                      and (re.match(r'\s*decision\s*:', sentence, re.I) or not re.search(r'\bsession\b', sentence, re.I))
                                      for item in re.split(r';?\s+(?=\(\d+\)\s)', sentence))
                     spoken.update((_spoken_key(item), entry.get('timestamp')) for item in decisions[before:])
+                    if not typed(text) or entry.get('isSidechain'): reported.update(range(before, len(decisions)))
         # Newest assistant message that still has text once private spans are cut. What it says about test results is left out below.
         summary = next(filter(str.strip, (localize_paths(redact(strip_private(text)), root) for text in reversed(summaries))), '')
         # Claude Stop can include its latest message before the transcript is fully updated.
@@ -6648,6 +6719,10 @@ def _read_chat(root, transcript_path, client, task_id=None, session_id=None, *, 
             candidate = _captured_step(localize_paths(redact(strip_private(last_assistant_message)), root))
             if candidate: summary = candidate
         spoke, summary = bool(summary), _without_said_results(summary)
+        if private and reported: decisions = [text for n, text in enumerate(decisions) if n not in reported or private.without(text) == text]
+        if private and spoke:  # an answer of which nothing may stay does not replace the one before
+            earlier = (_without_said_results(localize_paths(redact(strip_private(text)), root)) for text in reversed(summaries))
+            summary = next(filter(str.strip, (private.without(_captured_step(text) or text) for text in itertools.chain([summary], earlier))), '')
     except WsError:
         return 'unreadable_transcript'
     except (OSError, UnicodeError, ValueError, TypeError, AttributeError, KeyError, RecursionError):
