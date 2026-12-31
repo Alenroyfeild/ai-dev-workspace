@@ -1131,7 +1131,7 @@ def _main(argv=None):
                     if client not in ('claude', 'codex', 'cursor', 'gemini') or not separator or not directory:
                         raise core.WsError('Use ws sessions search <query> --root cursor=<dir> (or claude, codex, gemini).')
                     roots[client] = Path(directory).expanduser()
-            out(core.session_search(a.query, roots)); return 0
+            out(core.session_search(a.query, roots, hide_private=True)); return 0
         if a.cmd == 'lesson' and getattr(a, 'user', False):
             from . import user_standing
             if a.action == 'add':
