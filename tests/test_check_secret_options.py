@@ -86,13 +86,20 @@ class CheckSecretOptionTests(Base):
             with self.subTest(blank=ascii(blank)):
                 self.assertEqual(core.hide_argv(['sh', '-c', f'./run{blank}all']), ['sh', '-c', f'./run{blank}all'])
                 self.assertEqual(core.hide_argv([f"'a{blank}b'"]), [f"'a{blank}b'"])
-                for script in (f'tool{blank}--token{blank}{SECRET}', f'--token={SECRET}{blank}{SECRET}', f'curl{blank}-u{blank}name:{SECRET}'):
+                for script in (f'tool{blank}--token{blank}{SECRET}', f'--token={SECRET}{blank}{SECRET}', f'curl{blank}-u{blank}name:{SECRET}',
+                               *(f'tool{blank}{flag}{blank}{SECRET}' for flag in ('--pass', '-pass', '--pwd', '--passin', '--PASS'))):
                     self.assertNotIn(SECRET, core.command_text(['sh', '-c', script]))
         for blank in '\v\xa0':
             result = self.check(sys.executable, '-c', 'pass', '-c', f'./run{blank}all')
             self.assertEqual(result.returncode, 0, result.stderr); self.assertNotIn('Traceback', result.stderr)
             self.assertIn('Check passed', self.saved())
         self.assertEqual(self.saved().count('Check passed (exit 0)'), 2)
+
+    def test_a_script_with_an_open_quote_is_hidden_whole(self):
+        for flag in ('--pass', '--pwd', '--passout', '--token'):
+            for script in (f"tool {flag} {SECRET} 'open", f'tool "{flag}" {SECRET} "open', f"tool;run {flag}={SECRET} 'open"):
+                with self.subTest(script=script.replace(SECRET, '...')): self.assertNotIn(SECRET, core.command_text(['sh', '-c', script]))
+        self.assertEqual(core.hide_argv(['sh', '-c', "./bypass --passing 'open"]), ['sh', '-c', "./bypass --passing 'open"])
 
     def test_command_really_run_is_unchanged(self):
         code = 'import sys; raise SystemExit(0 if sys.argv[1:] == ["--password", "%s"] else 9)' % SECRET

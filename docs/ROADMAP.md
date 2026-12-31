@@ -8,7 +8,7 @@ Compatibility claims stay limited to tested behavior; see the [client table](CLI
 See [the 0.7.0 changelog](../CHANGELOG.md#070-unreleased) for the full release and its limits.
 
 - [x] `ws check --try` saves each measured try, and `ws task tries` lists which were kept, undone or failed.
-- [x] `ws remember`, the brief, `ws resume` and `ws validate` name decisions that contradict each other; the last three also name one that tells to use a file which is gone.
+- [x] `ws remember` and `ws validate` name decisions that contradict each other, `ws validate` also one that tells to use a file which is gone. So do the brief and `ws resume` when they have room.
 - [x] Of a long output, `ws check` shows an assistant the start, the lines that may name a failure and the end; a log keeps the rest.
 - [x] After a README edit alone, the brief names the document, so a code change can be told apart.
 - [x] `--note "Do not redo: ..."` with a colon is saved too.

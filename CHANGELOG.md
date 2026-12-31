@@ -7,7 +7,7 @@ Your assistant can try ideas on its own, and you see afterwards what it tried, w
 ### New
 
 - `ws check --try "<what was tried>" -- <command>` saves each measured try with its result, and `ws task tries` lists them all with `kept`, `undone` or `failed`, also after `git reset` or `git revert`. The next session reads the last kept result and what was undone. Your assistant runs both; you give it the goal ([guide](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/guides/let-your-ai-try-ideas-overnight.md)).
-- `ws remember` says at once when a new decision contradicts a saved one. The brief, `ws resume` and `ws validate` name both, and also a decision that tells to use a file which is gone since.
+- `ws remember` says at once when a new decision contradicts a saved one. `ws validate` names both, and also a decision that tells to use a file which is gone since. So do the brief and `ws resume` when they have room.
 
 ### Improved
 
@@ -20,7 +20,7 @@ Your assistant can try ideas on its own, and you see afterwards what it tried, w
 
 ### Fixed
 
-- `ws check` saves the result also when the script after `sh -c` has no ordinary space but, for example, a no-break space copied from a web page. Before, the test ran, then `ws check` stopped with a `RecursionError` and saved nothing.
+- `ws check` saves the result also when the script after `sh -c` has no ordinary space but, for example, a no-break space copied from a web page. Before, the test ran, then `ws check` stopped with a `RecursionError` and saved nothing. A script that `ws` cannot take apart is hidden whole as soon as it seems to hold a secret option.
 - `ws run import codeburn` reads the export of CodeBurn 0.9.28 and later (`codeburn.export.v3`) as well; before it was refused. Any other format is refused by name.
 
 ### Known limits
