@@ -22,11 +22,12 @@ class FirstTenMinutesTests(unittest.TestCase):
             'No permanent install or assistant; it saves and removes an example, not your tests.',
             'In Claude Code, trust the project when it asks.',
             'In Codex, trust the folder, type `/hooks`',
-            'with uv, run `uv tool install ai-dev-workspace`; without either tool, use [Python alone]',
-            'Use your repo path; generated files stay out of commits.',
+            'With uv, run `uv tool install ai-dev-workspace`',
+            'without uv and pipx, use [Python alone]',
+            'Replace the path.',
             'Open a fresh session on the same branch',
             'type `y` and Enter to accept; Enter alone declines.',
-            '`Set up:`, `Refreshed setup:` or `Already set up:` means that it worked',
+            '`Set up:`, `Refreshed setup:` or `Already set up:` means setup succeeded',
             'Only after setup confirms the intended repository',
             'Or type it yourself:',
             'ws remember "<your actual decision>"',
@@ -37,6 +38,22 @@ class FirstTenMinutesTests(unittest.TestCase):
         self.assertLess(text.index('type `y` and Enter to accept'), text.index('ws remember'))
         self.assertLess(text.index('Or type it yourself:'), text.index('ws remember'))
         self.assertIn('until then, Codex gets neither your notes nor the instruction to save.', text)
+        setup = (ROOT / 'docs/SETUP.md').read_text(encoding='utf-8')
+        self.assertIn('without either tool, use [Python alone]', setup)
+        self.assertIn('Use your repo path; generated files stay out of commits.', setup)
+        self.assertIn('`Set up:`, `Refreshed setup:` or `Already set up:` means that it worked', setup)
+        self.assertIn('manual step pending', text)
+        self.assertIn('they read local transcripts even with `--no-import`', text.lower())
+
+    def test_quick_start_word_budget_keeps_tutorial_and_setup_details(self):
+        text = quick_start()
+        self.assertLessEqual(len(text.split()), 490)  # with the game; it was 662
+        self.assertIn('docs/TUTORIAL.md#1-install-and-make-a-demo-repo', text)
+        self.assertIn('docs/SETUP.md', text)
+        tutorial = (ROOT / 'docs/TUTORIAL.md').read_text(encoding='utf-8')
+        self.assertIn('play-you-are-the-ai.png', text)
+        for phrase in ('docs/demo.gif', 'Rerun after dependency, interpreter or ignored-file changes too.', 'Before switching sessions, save the latest next step.', 'public form; no private names or session text'):
+            self.assertIn(phrase, tutorial)
 
     def test_opening_and_results_position(self):
         text = (ROOT / 'README.md').read_bytes().replace(b'\r\n', b'\n')  # Git on Windows checks it out with CRLF

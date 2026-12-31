@@ -4,6 +4,14 @@ Quick path: `ws start` ([README](../README.md), [tutorial](TUTORIAL.md)). This p
 
 Every step after 2 is optional. `ws doctor` checks your workspace and assistant setup: a short text summary in a terminal, JSON when piped or with `--json`. For optional products, explicitly run `ws tools`.
 
+## Quick-start help
+
+Install `ws` in one of three ways: with [uv](https://docs.astral.sh/uv/getting-started/installation/), run `uv tool install ai-dev-workspace`; without either tool, use [Python alone](TUTORIAL.md#1-install-and-make-a-demo-repo); with [pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html) (needs Python 3.11+), run `pipx install ai-dev-workspace`.
+
+Use your repo path; generated files stay out of commits. Saved notes live outside your repository folder by default. `Set up:`, `Refreshed setup:` or `Already set up:` means that it worked; if the same line says `manual step pending`, also do the step printed further up. **configured (CLI not found)** means that this assistant is not installed here yet; your notes work without it. Until then, type the `ws` commands yourself. If it finds notes that do not seem to belong to this project, it stops and shows your options. For the preview, check the repository, the files it would write and the saved-notes folder; accept only the intended changes.
+
+Codex needs no Claude install. If you connect both assistants to the same repository, save important facts once and verify the saved notes with `ws brief`; a new session still needs its own normal trust and hook approval. More: [CLI commands](COMMANDS.md) · [Advanced usage](ADVANCED.md) · [Claude-assisted setup](#let-claude-code-set-it-up).
+
 ## Let Claude Code set it up
 
 Optional: paste into Claude Code in your repo (tested with Claude only). Review each step and approve hooks yourself.
