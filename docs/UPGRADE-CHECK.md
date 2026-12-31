@@ -17,7 +17,7 @@ Configuration checks are not proof that a running assistant has received or read
 - `ws start` says that no setup file needed a change, and writes the new version into its own record. Nothing has to be approved again.
 - Your assistant sees less of a long test output: the start, the lines that may name a failure and the end. The log with all of it is named there. In your own terminal `ws check` shows up to 64 KiB, as before.
 - The brief can hold two new lines. `Check this note: ...` names saved decisions that contradict each other, or that name a file which is gone. `Tries: ...` stands there only after `ws check --try`.
-- After a README edit alone, the brief says `only README.md changed since` instead of asking for a new test run.
+- After a README edit alone, the brief names the changed document (`only README.md changed since`) and says to run the check again if it uses that file.
 
 ## What looks different if you used 0.5.0
 

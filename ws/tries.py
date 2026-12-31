@@ -209,7 +209,7 @@ def run(root, task_id, command, tried, result=None):
     if code and last: print('\n'.join(last))
     found = with_state(root, task_id)
     before = next((row for row in reversed(found[:-1]) if row['state'] == KEPT), None)
-    print(f'Try {len(found)} saved: {said or "no result"}{f" (exit {code})" if code else ""}. ' + (f'Last kept: {_said(before)}.' if before else 'Nothing was kept before it.'))
+    print(f'Try {len(found)} saved: {said or "no result"}{f" (exit {code})" if code else ""}. ' + (f'Kept before it: {_said(before)}.' if before else 'Nothing was kept before it.'))
     if private: print('ws check: the line with the result is marked private, so it is not saved.', file=sys.stderr)
     if result and not heard['named'] and not code: print(f'ws check: no line of the output has "{core.shown(result, 60)}".', file=sys.stderr)
     if unsaved: print('ws check: this try is not committed, so ws cannot tell later whether it was kept. Commit each try first, then measure it.', file=sys.stderr)

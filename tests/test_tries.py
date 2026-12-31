@@ -55,7 +55,11 @@ class TryTests(unittest.TestCase):
     def record(self): return core.task_path(self.root, self.task).read_text(encoding='utf-8')
 
     def test_kept_undone_and_failed_tries_are_told_apart_after_a_reset(self):
-        self.attempt(80, 'index'); self.attempt(85, 'threads', keep=False)
+        first = self.attempt(80, 'index')
+        self.assertIn('Try 1 saved: seconds: 80. Nothing was kept before it.', first.stdout)
+        second = self.attempt(85, 'threads', keep=False)
+        self.assertIn('Try 2 saved: seconds: 85. Kept before it: index (seconds: 80).', second.stdout)
+        self.assertNotIn('Last kept:', second.stdout)
         self.attempt(1, 'no cache', code=3, keep=False); self.attempt(70, 'batches')
         self.assertEqual(self.states(), [('index', 'seconds: 80', 'kept'), ('threads', 'seconds: 85', 'undone'),
                                          ('no cache', '', 'failed'), ('batches', 'seconds: 70', 'kept')])
