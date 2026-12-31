@@ -32,7 +32,7 @@ Your assistant can try ideas on its own, and you see afterwards what it tried, w
 - The hint about contradicting decisions reads only plain sentences in English, such as `Use Postgres, not SQLite` and `Switch to SQLite`. A pair that names a place, such as `Use Postgres for the orders` and `Use SQLite for the orders, not Postgres`, brings no hint. No hint does not mean that all notes agree. A gone file is found when the decision names it with its folder, such as `docs/plan.md`.
 - When output is long, `ws check` keeps the newest 5 logs of a task and at most 64 MiB of each. The lines that may name a failure are found by their words; the log has the rest.
 - An assistant can still miss a save or a check. For what matters, say "save this with ws".
-- The new parts were tried on Linux and macOS from the command line, not yet in a live Claude Code or Codex session.
+- The list of tries, the shorter view of a long test output and the line about contradicting decisions in the brief were each seen to work once in a live Claude Code session (macOS, small invented projects). The rest was tried from the command line on Linux and macOS only, and nothing yet in a live Codex session.
 - The [known limits of 0.6.0](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/CHANGELOG.md#060-2026-12-29) still hold.
 
 ## 0.6.0 (2026-12-29)
