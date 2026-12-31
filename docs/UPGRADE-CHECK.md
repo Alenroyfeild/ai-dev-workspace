@@ -6,11 +6,18 @@
 
 1. Before updating, save your work in each connected project and record `ws --version`, `ws doctor --text` and `ws brief`; the `Workspace:` line of the second one names the folder with your saved notes. Keep a separate verified backup as described below, including your repository and custom settings.
 2. Close the sessions of your assistants first: a tool server of `ws` that still runs would mix the old and the new version, and a save through it can end with an error although the text was saved. Then update ws using the package manager you originally used. If Python itself changed, use that manager's normal reinstall for the new interpreter. A `ws` that works in the terminal does not prove that the hooks still find it.
-3. **Do this in each connected project.** Preview `ws upgrade --dry-run`, review it and apply it with `ws upgrade --yes`; it updates the private workspace of this project, the folder that `ws status --versions --text` names on the `Workspace:` line. Then run `ws start`: preview with `ws start --dry-run` first and confirm only intended changes; review custom files. With this version the first run writes new hook lines for Codex (approve them as in step 4) and usually for Claude Code; later runs leave them as they are. Later Python changes need this only for some installations (see below).
+3. **Do this in each connected project.** Preview `ws upgrade --dry-run`, review it and apply it with `ws upgrade --yes`; it updates the private workspace of this project, the folder that `ws status --versions --text` names on the `Workspace:` line. Then run `ws start`: preview with `ws start --dry-run` first and confirm only intended changes; review custom files. From 0.5.0 or 0.6.0 the hook lines stay as they are. From an older version the first run writes new hook lines for Codex (approve them as in step 4) and usually for Claude Code; later runs leave them as they are. Later Python changes need this only for some installations (see below).
 4. Open a fresh Claude Code session and inspect its integration in the normal way. In Codex, changed hook definitions require approval again, and until then Codex skips them: type `/hooks`, review and approve the intended definitions, then [verify them in a fresh session](#verify-custom-hooks-in-a-fresh-session).
 5. Quick check in each project: run `ws doctor --text`, `ws status --versions --text` and `ws brief`. Compare the task, decision and next action with your saved copy; compare the recorded check if you have one. Ask the fresh assistant about the task separately. If anything is missing or incorrect, stop affected work, keep both copies and follow the restore instructions below.
 
 Configuration checks are not proof that a running assistant has received or read your notes.
+
+## What looks different if you used 0.6.0
+
+- `ws start` says that no setup file needed a change, and writes the new version into its own record. Nothing has to be approved again.
+- Your assistant sees less of a long test output: the start, the lines that may name a failure and the end. The log with all of it is named there. In your own terminal `ws check` shows up to 64 KiB, as before.
+- The brief can hold two new lines. `Check this note: ...` names saved decisions that contradict each other, or that name a file which is gone. `Tries: ...` stands there only after `ws check --try`.
+- After a README edit alone, the brief says `only README.md changed since` instead of asking for a new test run.
 
 ## What looks different if you used 0.5.0
 
@@ -87,6 +94,10 @@ Compare client settings and hook commands with the backup. Check both the interp
 Compare the saved decision and next action with the task record. Verify custom hooks through the client's normal hook inspection; a current version label alone does not prove execution.
 
 If verification fails, stop affected sessions and keep the upgraded copies for comparison. Move them aside before restoring the matching CLI version and workspace/repo backups to their recorded original paths. Restart and repeat the checks. Avoid copying a backup into a nonempty destination, where files would be mixed.
+
+### Go back to 0.6.0
+
+Install it with your original manager (pipx: `pipx install --force ai-dev-workspace==0.6.0`) and open a new session. Leave your notes as they are: 0.6.0 reads them and the setup of this version, also what you saved since the update. It does not show the list of tries and the hints about contradicting decisions; both are there again after the next update. The `ws start` of 0.6.0 says that the setup is from a newer version and leaves it as it is. We tried this in small example projects on Linux and macOS, not in a signed-in assistant.
 
 ### Go back to 0.5.0
 

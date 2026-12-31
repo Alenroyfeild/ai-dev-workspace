@@ -1,1 +1,0 @@
-Changed: After an update that changes none of your setup files, `ws start --dry-run` and `ws start` now say that only the version in ws's own record changes. Before, they said only `Already set up`, while `ws status --versions` said `behind`.

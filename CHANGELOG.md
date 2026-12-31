@@ -1,5 +1,37 @@
 # Changelog
 
+## 0.7.0 (Unreleased)
+
+Your assistant can try ideas on its own, and you see afterwards what it tried, what each try measured and what was kept. `ws` says when a new decision contradicts a saved one, and of a long test output your assistant sees the lines that may name the failure, also when they stand at the end. After you update the program, run these two commands in each project: `ws upgrade --yes`, then `ws start`. The hooks are the same as in 0.6.0, so Codex asks for no new approval.
+
+### New
+
+- `ws check --try "<what was tried>" -- <command>` saves each measured try with its result, and `ws task tries` lists them all with `kept`, `undone` or `failed`, also after `git reset` or `git revert`. The next session reads the last kept result and what was undone. Your assistant runs both; you give it the goal ([guide](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/guides/let-your-ai-try-ideas-overnight.md)).
+- `ws remember`, the brief, `ws resume` and `ws validate` name a saved decision that a newer one contradicts, and one that tells to use a file which is gone since.
+
+### Improved
+
+- `ws check` shows an assistant the start of a long output, the lines that may name a failure and the end, and saves all of it in a log; `--full` shows up to 64 KiB as before.
+- When only documents changed since your last `ws check`, the brief, `ws resume` and the line at session start name them (`only README.md changed since`), so you or your assistant can tell a README edit from a code change. The result still counts as out of date.
+- `--note "Do not redo: …"` with a colon, or with the section in small letters, is saved like `--note "Do not redo=…"`; before it was refused. `ws remember … --note` names the command that takes the note.
+- In a terminal, `ws resume` shows each decision on its own line when a task has three or more. The output for programs is unchanged.
+- After an update that changes none of your setup files, `ws start --dry-run` and `ws start` now say that only the version in ws's own record changes. Before, they said only `Already set up`, while `ws status --versions` said `behind`.
+- When the next step is an hour or more older than the newest decision, the brief adds "check that it still fits".
+
+### Fixed
+
+- `ws check` saves the result also when the script after `sh -c` has no ordinary space but, for example, a no-break space copied from a web page. Before, the test ran, then `ws check` stopped with a `RecursionError` and saved nothing.
+- `ws run import codeburn` reads the export of CodeBurn 0.9.28 and later (`codeburn.export.v3`) as well; before it was refused. Any other format is refused by name.
+
+### Known limits
+
+- `ws task tries` asks Git. Code that somebody puts back by hand in a new commit, or a revert whose message was rewritten, still reads `kept`. A try that was measured before its commit reads `not committed`. The list stays on this computer; `ws search` and `ws export` do not include it.
+- The hint about contradicting decisions reads only plain sentences in English, such as `Use Postgres, not SQLite` and `Switch to SQLite`. No hint does not mean that all notes agree.
+- When output is long, `ws check` keeps the newest 5 logs of a task and at most 64 MiB of each. The lines that may name a failure are found by their words; the log has the rest.
+- An assistant can still miss a save or a check. For what matters, say "save this with ws".
+- The new parts were tried on Linux and macOS from the command line, not yet in a live Claude Code or Codex session.
+- The [known limits of 0.6.0](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/CHANGELOG.md#060-2026-12-29) still hold.
+
 ## 0.6.0 (2026-12-29)
 
 More of what you save is kept and shown right, also with renamed or reused branches, removed worktrees, a new `.git` and several projects in one notes folder. A line that you mark private by hand is left out by the brief, by search and by the other commands that print notes. The brief says when files changed after the last passing check. Search finds words in Telugu, Hindi, Tamil, Chinese, Japanese and Korean. After you update the program, run these two commands in each project: `ws upgrade --yes`, then `ws start`. The hooks are the same as in 0.5.0.

@@ -39,6 +39,18 @@ Commands beyond the core list are Experimental and may change or be removed. Exp
 - Codex plugin and Cursor plugin (Preview), MCP plugin roots discovery (Preview), Codex SessionStart catch-up (Preview).
 - Cursor, Copilot (older Local sessions in VS Code), Gemini CLI (company licenses and paid API keys) and Antigravity: fixture-tested (CI); [live reports welcome](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml).
 
+## Released in 0.7.0
+
+Labels in the release sections below are as published in that release; the current split between the 1.0 promise and Experimental is in the sections above.
+
+- `ws check --try` saves each measured try, and `ws task tries` lists which were kept, undone or failed.
+- `ws remember`, the brief, `ws resume` and `ws validate` name decisions that contradict each other, or that name a file which is gone.
+- Of a long output, `ws check` shows an assistant the start, the lines that may name a failure and the end; a log keeps the rest.
+- After a README edit alone, the brief names the document, so a code change can be told apart.
+- `--note "Do not redo: ..."` with a colon is saved too.
+- `ws run import codeburn` reads the export of CodeBurn 0.9.28 and later.
+- Full list: [CHANGELOG](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/CHANGELOG.md).
+
 ## Released in 0.6.0
 
 Labels in the release sections below are as published in that release; the current split between the 1.0 promise and Experimental is in the sections above.

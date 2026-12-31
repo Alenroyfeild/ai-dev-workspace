@@ -43,7 +43,7 @@ Something did not work? Add `--note "Do not redo=<what failed, and why>"` before
 <a id="let-claude-code-set-it-up"></a>More: [Tutorial](docs/TUTORIAL.md) · [CLI commands](docs/COMMANDS.md) · [Advanced usage](docs/ADVANCED.md). [Claude-assisted setup](docs/SETUP.md#let-claude-code-set-it-up); Codex needs no Claude install.
 
 ## Everyday commands
-Run `ws start` yourself, once in each repository. Your assistant can run `remember`, `checkpoint`, `check` and `brief` for you; type them if you prefer.
+Run `ws start` yourself, once in each repository. Your assistant can run `remember`, `checkpoint`, `check` and `brief` for you; type them if you prefer. It can also try several ideas alone, and afterwards you see each one with its result, and whether it was kept or undone ([what to say](docs/guides/let-your-ai-try-ideas-overnight.md)).
 
 | Command | What it does |
 |---|---|

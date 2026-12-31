@@ -1,1 +1,0 @@
-Changed: `--note "Do not redo: …"` with a colon, or with the section in small letters, is saved like `--note "Do not redo=…"`; before it was refused. `ws remember … --note` names the command that takes the note.

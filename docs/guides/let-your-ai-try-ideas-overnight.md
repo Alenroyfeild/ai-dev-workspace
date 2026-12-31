@@ -4,7 +4,7 @@ You have a number to improve: a slow query, a big download, a long test run. You
 
 The weak point is the morning. Undone work is gone from the code, so nobody sees what was tried, and the next session tries it again. `ws` keeps one line for each try outside the code: what was tried, the number, and whether it was kept.
 
-You need a `ws` newer than 0.6.0, a Git project with `ws start` done once, and one command that prints the number.
+You need `ws` 0.7.0 or later, a Git project with `ws start` done once, and one command that prints the number.
 
 ## What you say in the evening
 
