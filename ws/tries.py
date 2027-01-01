@@ -1,8 +1,10 @@
 """Work that is tried, measured, and kept or undone: `ws check --try "<what was tried>" -- <command>` and `ws task tries`.
 
 One row per try stands in Tasks/logs/<ID>.tries.tsv, outside the repository, so `git reset` does not take it along. Whether a try
-was kept is not asked and not stored: Git is asked each time, so an answer cannot get old."""
+was kept is not asked and not stored: Git is asked each time, so an answer cannot get old. `kept` and `undone` need a proof; what
+Git cannot tell is `not known`."""
 import collections
+import datetime
 import re
 import subprocess
 import sys
@@ -15,7 +17,9 @@ RESULT_CHARS, TRIED_CHARS = 100, 200
 SHOWN = 100  # rows of `ws task tries`; the file has them all
 LAST_LINES = 20  # of a try that failed
 WORDS = 70  # of the line in a brief
+MOST = 16 << 20  # bytes of the files that are compared with the branch
 KEPT, UNDONE, FAILED, OPEN, UNKNOWN = 'kept', 'undone', 'failed', 'not committed', 'not known'
+IN, OUT, LATER, PART = 'in', 'out', 'later', 'part'  # a change is in the files; it is not, and what it took out is back; its lines are gone, but so are the old ones; a part, or nothing tells
 _GIT = ('-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false', '--no-optional-locks')
 _REVERT = re.compile(r'^This reverts commit ([0-9a-f]{4,64})\b', re.M)  # a short name with `git revert --reference`
 
@@ -45,10 +49,13 @@ def rows(root, task_id):
     return found
 
 
-def _git(repo, *args, data=None):
-    done = subprocess.run(['git', *_GIT, '-C', str(repo), *args], input=data, capture_output=True, encoding='utf-8', errors='replace', timeout=core.git_timeout())
+def _raw(repo, *args, data=b''):
+    done = subprocess.run(['git', *_GIT, '-C', str(repo), *args], input=data, capture_output=True, timeout=core.git_timeout())
     if done.returncode: raise OSError(f'git {args[0]} failed')
     return done.stdout
+
+
+def _git(repo, *args, data=''): return _raw(repo, *args, data=data.encode()).decode('utf-8', 'replace')
 
 
 def _patches(repo, commits, back=False):
@@ -65,20 +72,79 @@ def _change(repo, commit):
     except (OSError, KeyError, ValueError, subprocess.SubprocessError): return ''  # a merge or an empty commit has no change
 
 
+def _blobs(repo, ids):
+    """{ID: content} of the files with these IDs; without those that are too big to compare."""
+    sizes = [line.split() for line in _raw(repo, 'cat-file', '--batch-check', data=b'\n'.join(ids) + b'\n').splitlines()] if ids else []
+    room, wanted = MOST, []
+    for cells in sizes:
+        if cells[1:2] == [b'blob'] and int(cells[2]) <= room: room -= int(cells[2]); wanted.append(cells[0])
+    if not wanted: return {}
+    text, found, at = _raw(repo, 'cat-file', '--batch', data=b'\n'.join(wanted) + b'\n'), {}, 0
+    for name in wanted:
+        start = text.index(b'\n', at) + 1; end = start + int(text[at:start].split()[2])
+        found[name] = text[start:end]; at = end + 1
+    return found
+
+
+def _lines(content):
+    """The lines of a text, whatever their indent; without blank ones and those with brackets only, which tell nothing."""
+    return {line for line in (b' '.join(row.split()) for row in content.split(b'\n')) if line.strip(b' (){}[];,')}
+
+
+def _held(before, after, now):
+    """What a file says today about a change that made `after` of `before`: IN, OUT, LATER or PART."""
+    if None in (before, after, now) or any(b'\0' in text for text in (before, after, now)): return PART
+    before, after, now = map(_lines, (before, after, now))
+    added, taken = after - before, before - after  # a line that stands in both proves nothing
+    if not added and not taken: return PART
+    if added <= now and not taken & now: return IN
+    if added & now: return PART
+    return OUT if taken <= now else LATER if added else PART
+
+
+def _in_files(repo, tip, commits):
+    """{commit: what the files of the branch say about its change}. A squash, an amend or a rebase writes a commit again under another number,
+    with other files in it or other lines around it; the changed lines are the same. One that Git threw away is not in the answer."""
+    if not commits: return {}
+    changed, commit = {}, ''
+    cells = iter(_raw(repo, 'diff-tree', '--stdin', '--root', '-r', '-z', '--no-renames', data='\n'.join(commits).encode() + b'\n').split(b'\0'))
+    for cell in cells:
+        if cell.startswith(b':'): _, _, before, after, _ = cell.split(); changed.setdefault(commit, []).append((next(cells), before, after))
+        else: commit = cell.decode()
+    paths = sorted({path for files in changed.values() for path, *_ in files if b'\n' not in path})
+    if not paths: return {}
+    said = _raw(repo, 'cat-file', '--batch-check', data=b''.join(tip.encode() + b':' + path + b'\n' for path in paths)).splitlines()
+    now = {path: line.split()[0] if re.fullmatch(rb'[0-9a-f]+ blob \d+', line) else b'' for path, line in zip(paths, said)}
+    texts = _blobs(repo, {name for files in changed.values() for path, *names in files for name in (*names, now.get(path)) if name and name.strip(b'0')})
+    texts.update({b'0' * 40: b'', b'0' * 64: b''})  # no file
+    found = {}
+    for one, files in changed.items():
+        told = {IN if now.get(path) == after else OUT if now.get(path) == before else _held(texts.get(before), texts.get(after), texts.get(now.get(path)))
+                for path, before, after in files}
+        found[one] = told.pop() if len(told) == 1 else LATER if told == {OUT, LATER} else PART
+    return found
+
+
+def _seconds(stamp):
+    try: return datetime.datetime.fromisoformat(stamp).timestamp()
+    except ValueError: return 0
+
+
 def _on_branch(repo, branch, found):
-    """{commit: True or False}: whether what this try changed is on the branch now; {} when the branch is gone."""
+    """{commit: True, False or None}: whether what this try changed is on the branch now, None when nothing proves it; {} when the branch is gone."""
     tip = core.git_read(repo, 'rev-parse', '--verify', '--quiet', f'refs/heads/{branch}^{{commit}}' if branch else 'HEAD').strip()
     if not tip: return {}
     tried = {row['commit']: row['change'] for row in found}
     known = map(str.split, _git(repo, 'cat-file', '--batch-check', data='\n'.join(tried) + '\n').splitlines())
     there = [cells[0] for cells in known if cells[1:2] == ['commit']]  # Git throws undone commits away after some weeks
-    away = set(_git(repo, 'rev-list', '--stdin', data='\n'.join([*there, '^' + tip]) + '\n').split()) if there else set()
+    away = {row.split()[0]: row.split()[1:] for row in _git(repo, 'rev-list', '--parents', '--stdin', data='\n'.join([*there, '^' + tip]) + '\n').splitlines()} if there else {}
     now = {commit: commit for commit in there if commit not in away}  # the commit of each try as it stands on the branch today
     # Since the first try, the newest first: commits that a rebase wrote again (it keeps the author's time), and reverts.
     since, order, written, reverts = min((row['time'] for row in found), default=''), [], {}, []
-    for entry in _git(repo, 'log', '--topo-order', '--no-color', f'--since={since}', '--format=%x1e%H%x1f%at%x1f%B', tip, '--').split('\x1e')[1:]:
-        commit, made, message = entry.split('\x1f', 2)
-        order.append(commit); written.setdefault(made, []).append(commit)
+    saved = {}
+    for entry in _git(repo, 'log', '--topo-order', '--no-color', f'--since={since}', '--format=%x1e%H%x1f%at%x1f%ct%x1f%B', tip, '--').split('\x1e')[1:]:
+        commit, made, written_at, message = entry.split('\x1f', 3)
+        order.append(commit); written.setdefault(made, []).append(commit); saved[commit] = int(written_at)
         if names := _REVERT.findall(message): reverts.append((commit, names))
     again = {commit: written.get(change.partition('.')[0], []) for commit, change in tried.items() if commit not in now and change}
     patches = _patches(repo, [new for same in again.values() for new in same])
@@ -97,7 +163,21 @@ def _on_branch(repo, branch, found):
                     patches = _patches(repo, [*now.values(), *of]); opposite = _patches(repo, of, back=True)
                 old = next((one for one in older if one not in taken_back and patches.get(one) and patches[one] == opposite.get(commit)), None)
             if old: taken_back.add(old)
-    return {commit: commit in now and now[commit] not in taken_back for commit in tried}
+    lost = [commit for commit in there if commit not in now]
+    files, measured = _in_files(repo, tip, lost), {row['commit']: _seconds(row['time']) for row in reversed(found)}
+    elsewhere = set(lost) - set(_git(repo, 'rev-list', '--stdin', data='\n'.join([*lost, '--not', '--all']) + '\n').split()) if lost else set()
+    built_upon = {one for before in away.values() for one in before}
+    def proven(commit):
+        if commit in now: return now[commit] not in taken_back
+        said = files.get(commit)
+        if said == IN: return True
+        if commit in elsewhere: return None  # on another branch, or checked out without one: neither kept here nor undone
+        if said != LATER: return False if said == OUT else None
+        # Its lines were changed again since. `git reset` took it out when the branch went on from the commit before it, no try was built upon it, and nobody wrote it again.
+        before = away.get(commit, [])
+        again_or_upon = commit in built_upon or any(saved[one] > measured[commit] for one in again.get(commit, []) if one not in now.values())
+        return False if before and not again_or_upon and all(one not in away or one in now for one in before) else None
+    return {commit: proven(commit) for commit in tried}
 
 
 def with_state(root, task_id, meta=None):
@@ -109,8 +189,10 @@ def with_state(root, task_id, meta=None):
         repo = core._task_repo(root, task_id)
         on = _on_branch(repo, meta.get('branch', ''), [row for row in found if row['commit']]) if repo and any(row['commit'] for row in found) else {}
     except (core.WsError, OSError, ValueError, RuntimeError, subprocess.SubprocessError): on = {}
+    measured = {}  # commit: the words of its first try. Another one on the same commit is in no file of it (a setting, an ignored file), so Git cannot tell
     for row in found:
-        row['state'] = FAILED if row['exit'] else OPEN if row['open'] else {True: KEPT, False: UNDONE}.get(on.get(row['commit']), UNKNOWN)
+        other = not row['open'] and measured.setdefault(row['commit'], row['tried']) != row['tried']
+        row['state'] = FAILED if row['exit'] else OPEN if row['open'] else UNKNOWN if other else {True: KEPT, False: UNDONE}.get(on.get(row['commit']), UNKNOWN)
     return found
 
 
@@ -164,8 +246,22 @@ def table(root, task_id):
     for number, row in enumerate(shown, first):
         out.append(f'{number:>{numbers}}  {row["state"]:<{states}}  {row["result"]:<{results}}  {row["commit"][:7] or "no Git":<7}  {row["tried"]}{"  <- last kept" if row is last else ""}')
     if any(row['state'] == OPEN for row in found): out += ['', 'Not committed: measured before its commit, so ws cannot tell whether it was kept. Commit each try first, then measure it.']
-    if any(row['state'] == UNKNOWN for row in found): out += ['', 'Not known: the branch of this task is not in this copy of the repository, or Git did not answer in time.']
+    if any(row['state'] == UNKNOWN for row in found): out += ['', 'Not known: nothing proves whether it was kept. Its lines were changed again after a squash or an amend, Git threw its commit away, its commit is on another branch or is the one of another try, the branch is gone, or Git did not answer in time.']
     return '\n'.join(out)
+
+
+def _new_files(here):
+    """Files that are not in Git and that Git does not ignore: one of them can be the try itself, or only its results."""
+    try: return sorted(row[3:] for row in core.git_read(here, 'status', '--porcelain', '-z').split('\0') if row.startswith('?? '))
+    except (core.WsError, OSError, ValueError, subprocess.SubprocessError): return []
+
+
+def _not_its_own(root, task_id, here, commit):
+    """Whether the commit was there before this try: another one was measured on it, or another branch has it too."""
+    if any(row['commit'] == commit for row in rows(root, task_id)): return True
+    try: names = core.git_read(here, 'for-each-ref', '--format=%(refname)', '--contains', commit, 'refs/heads', 'refs/remotes').split()
+    except (core.WsError, OSError, ValueError, subprocess.SubprocessError): return False
+    return len({name.split('/', 2 if name.startswith('refs/heads/') else 3)[-1] for name in names}) > 1  # the pushed copy of a branch is the same branch
 
 
 def run(root, task_id, command, tried, result=None):
@@ -183,6 +279,8 @@ def run(root, task_id, command, tried, result=None):
     here = core.checkout_top(Path.cwd()) if repo is not None else None
     commit = core.git_read(here, 'rev-parse', '--verify', '--quiet', 'HEAD').strip() if here else ''
     unsaved = bool(commit and core.git_read(here, 'status', '--porcelain', '--untracked-files=no').strip())
+    new = _new_files(here) if commit and not unsaved else []
+    unsaved = unsaved or bool(new) and _not_its_own(root, task_id, here, commit)
     change = _change(here, commit) if commit and not unsaved else ''
     started, heard = core.now(), {'last': '', 'named': ''}
     last = collections.deque(maxlen=LAST_LINES)
@@ -213,5 +311,6 @@ def run(root, task_id, command, tried, result=None):
     print(f'Try {len(found)} saved: {said or "no result"}{f" (exit {code})" if code else ""}. ' + (f'Kept before it: {_said(before)}.' if before else 'Nothing was kept before it.'))
     if private: print('ws check: the line with the result is marked private, so it is not saved.', file=sys.stderr)
     if result and not heard['named'] and not code: print(f'ws check: no line of the output has "{core.shown(result, 60)}".', file=sys.stderr)
-    if unsaved: print('ws check: this try is not committed, so ws cannot tell later whether it was kept. Commit each try first, then measure it.', file=sys.stderr)
+    if unsaved and not new: print('ws check: this try is not committed, so ws cannot tell later whether it was kept. Commit each try first, then measure it.', file=sys.stderr)
+    if new: print(f'ws check: new files that are not in Git: {core.shown(", ".join(new[:3]), 120)}{f" and {len(new) - 3} more" if new[3:] else ""}. If this try needs one, commit it first; ws cannot tell later whether it was kept.', file=sys.stderr)
     return code

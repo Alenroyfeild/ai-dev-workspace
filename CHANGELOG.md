@@ -6,7 +6,7 @@ Your assistant can try ideas on its own, and you see afterwards what it tried, w
 
 ### New
 
-- `ws check --try "<what was tried>" -- <command>` saves each measured try with its result, and `ws task tries` lists them all with `kept`, `undone` or `failed`, also after `git reset` or `git revert`. The next session reads the last kept result and what was undone. Your assistant runs both; you give it the goal ([guide](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/guides/let-your-ai-try-ideas-overnight.md)).
+- `ws check --try "<what was tried>" -- <command>` saves each measured try with its result, and `ws task tries` lists them all with `kept`, `undone` or `failed`, also after `git reset`, `git revert`, a rebase or a squash, and with `not known` where nothing proves it. The next session reads the last kept result and what was undone. Your assistant runs both; you give it the goal ([guide](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/guides/let-your-ai-try-ideas-overnight.md)).
 - `ws remember` says at once when a new decision contradicts a saved one. `ws validate` names both, and also a decision that tells to use a file which is gone since. So do the brief and `ws resume` when they have room.
 
 ### Improved
@@ -29,7 +29,7 @@ Your assistant can try ideas on its own, and you see afterwards what it tried, w
 
 ### Known limits
 
-- `ws task tries` asks Git. Code that somebody puts back by hand in a new commit, or a revert whose message was rewritten, still reads `kept`. A try that was measured before its commit reads `not committed`. The list stays on this computer; `ws search` and `ws export` do not include it.
+- `ws task tries` asks Git and compares the changed lines. It says `not known` when they were changed again after a squash or an amend, when Git threw the commit away after some weeks, and for a setting of the command, which is in no commit. Code that somebody puts back by hand in a new commit, or a revert whose message was rewritten, still reads `kept`. A try that was measured before its commit reads `not committed`. New files that are not in Git are named when you measure; `ws` cannot tell whether the try needed them. The list stays on this computer; `ws search` and `ws export` do not include it.
 - The hint about contradicting decisions reads only plain sentences in English, such as `Use Postgres, not SQLite` and `Switch to SQLite`. A pair that names a place, such as `Use Postgres for the orders` and `Use SQLite for the orders, not Postgres`, brings no hint. No hint does not mean that all notes agree. A gone file is found when the decision names it with its folder, such as `docs/plan.md`.
 - When output is long, `ws check` keeps the newest 5 logs of a task and at most 64 MiB of each. The lines that may name a failure are found by their words; the log has the rest.
 - An assistant can still miss a save or a check. For what matters, say "save this with ws".

@@ -15,7 +15,7 @@ Work on a new branch. Goal: make [the route in plan.py] shorter. Edit only [plan
 Measure the start first: ws check --try "baseline" --result route_km -- [python3 measure.py]
 Then repeat up to [10] times, or until I stop you:
 1. Look at ws task tries. Do not try an idea again without a new reason.
-2. Change one thing and commit it.
+2. Change one thing and commit it, new files too.
 3. Measure it in the same way, with --try "<what you changed, in a few words>".
 4. Better than the last kept number: leave the commit. Not better, or it failed: undo it with git revert --no-edit HEAD.
 ```
@@ -54,14 +54,14 @@ With the hooks approved, a new session in Claude Code or Codex starts with the s
 
 ## How ws knows what was kept
 
-It asks Git each time you look. A try whose command passed counts as kept while its commit is on the branch, also after a rebase, and as undone after `git revert` or `git reset`. One whose command failed stays `failed`. The list shows the commit from the time of the measurement. So the assistant has nothing to remember, and later clean-ups are seen too.
+It asks Git each time you look. A try whose command passed counts as kept while its commit is on the branch, and as undone after `git revert` or `git reset`. When you clean up in the morning with a rebase, an amend or a squash, `ws` compares the changed lines with the files of the branch. Where nothing proves an answer, it says `not known`, and the next session is not told to avoid that idea. One whose command failed stays `failed`. The list shows the commit from the time of the measurement. So the assistant has nothing to remember.
 
 ## Limits
 
-- Commit first, then measure. For a try that was measured before its commit, `ws` says `not committed` and does not guess.
+- Commit first, with new files, then measure. For a try that was measured before its commit, `ws` says `not committed` and does not guess. `git commit -am` leaves new files out; `ws` names them when it measures, but it cannot tell whether the try needed them.
 - Undo with `git revert` or `git reset`. When the old code is put back by hand in a new commit, the try still counts as kept.
 - A number belongs to the moment when it was measured. Later commits on the branch can change it, so measure once more before you rely on the last one.
-- After a squash merge with the branch deleted, it says `not known`.
+- It says `not known` after a squash merge with the branch deleted, when a later idea changed the same lines and both were squashed, when Git threw an undone commit away after some weeks, and for an idea that is only a setting of the command.
 - `ws` saves the number. It does not know whether lower or higher is better, and it undoes nothing.
 - The optional guards pack refuses `git reset --hard`. `git revert` works with it.
 - The list stays on this computer, beside the check logs of the task. `ws export` does not include it. To hide a line from the brief and the list, add `#private` to it in the file.
