@@ -35,7 +35,7 @@ def _plain(text):
 def _same(name): return re.sub(r'[`\'"]', '', name).casefold().strip('. ')
 
 
-@functools.lru_cache(maxsize=1024)
+@functools.lru_cache(maxsize=1 << 16)  # more than the decisions of any task: each one is compared with all newer ones
 def _read(text):
     """What a comparison needs of one decision, read once: (text, never, rest, numbers, text without numbers, orders something, chosen, refused)."""
     text = _plain(text)

@@ -61,11 +61,11 @@ class TryTests(unittest.TestCase):
         self.assertIn('Try 2 saved: seconds: 85. Kept before it: index (seconds: 80).', second.stdout)
         self.assertNotIn('Last kept:', second.stdout)
         self.attempt(1, 'no cache', code=3, keep=False); self.attempt(70, 'batches')
-        self.assertEqual(self.states(), [('index', 'seconds: 80', 'kept'), ('threads', 'seconds: 85', 'undone'),
+        self.assertEqual(self.states(), [('index', 'seconds: 80', 'kept'), ('threads', 'seconds: 85', 'not known'),
                                          ('no cache', '', 'failed'), ('batches', 'seconds: 70', 'kept')])
         table = self.ws('task', 'tries').stdout
-        self.assertIn('4 tries on', table); self.assertIn('2 kept, 1 undone, 1 failed', table)
-        self.assertRegex(table, r'2  undone +seconds: 85 +[0-9a-f]{7}  threads\n')
+        self.assertIn('4 tries on', table); self.assertIn('2 kept, 1 failed, 1 not known', table)
+        self.assertRegex(table, r'2  not known +seconds: 85 +[0-9a-f]{7}  threads\n')
         self.assertRegex(table, r'batches  <- last kept')
 
     def test_the_next_session_reads_the_last_kept_number_and_what_was_undone(self):
@@ -93,7 +93,7 @@ class TryTests(unittest.TestCase):
         old = self.git('rev-parse', 'HEAD')
         self.git('switch', '-q', 'main'); self.commit(1, 'other.txt'); self.git('switch', '-q', 'night'); self.git('rebase', '-q', 'main')
         self.assertNotEqual(self.git('rev-parse', 'HEAD'), old)
-        self.assertEqual([s for *_, s in self.states()], ['kept', 'undone', 'kept'])
+        self.assertEqual([s for *_, s in self.states()], ['kept', 'not known', 'kept'])  # the line of the second one was changed again
 
     def rebase(self, name):
         self.git('switch', '-q', 'main'); self.commit(1, name); self.git('switch', '-q', 'night'); self.git('rebase', '-q', 'main', clock=int(time.time()) + 5)
@@ -182,7 +182,7 @@ class TryTests(unittest.TestCase):
         (self.repo / 'w.bin').write_bytes(b'\0\1\2'); self.git('add', '-A'); self.git('commit', '-qm', 'weights'); self.attempt(0, 'weights', commit=False)
         (self.repo / 'other.py').write_text('slow = 1\n', encoding='utf-8'); self.git('add', '-A'); self.git('commit', '-qm', 'other'); self.attempt(0, 'other', commit=False)
         self.git('mv', 'other.py', 'renamed.py'); self.squash()
-        self.assertEqual(self.by_state(), {'new file': 'kept', 'weights': 'kept', 'other': 'not known'})
+        self.assertEqual(self.by_state(), {'new file': 'kept', 'weights': 'not known', 'other': 'not known'})
 
     def test_a_reset_try_that_was_put_back_by_hand_is_kept(self):
         self.twelve_lines(); self.idea('f is 3', f=3, keep=False); self.assertEqual(self.by_state(), {'f is 3': 'undone'})
@@ -211,14 +211,110 @@ class TryTests(unittest.TestCase):
         self.twelve_lines(); self.idea('f is 3', f=3); self.idea('f is 2', f=2); self.assertEqual(self.by_state(), {'f is 3': 'kept', 'f is 2': 'kept'})
         self.squash(); self.assertEqual(self.by_state(), {'f is 3': 'not known', 'f is 2': 'kept'}); self.assertEqual(self.not_again(), '')
 
+    SHOP = 'def load():\n    return read()\n\ndef parse():\n    return split()\n\nLIMIT = 10\nSLOW = True\nEND = 1\n'
+
+    def change(self, tried, old, new, keep=True, name='app.py'):
+        """One try that replaces a piece of a small program."""
+        text = (self.repo / name).read_text(encoding='utf-8'); self.assertIn(old, text)
+        (self.repo / name).write_text(text.replace(old, new, 1), encoding='utf-8'); self.git('commit', '-qam', tried); self.attempt(0, tried, commit=False)
+        if not keep: self.git('reset', '-q', '--hard', 'HEAD~1')
+
+    def shop(self):
+        (self.repo / 'app.py').write_text(self.SHOP, encoding='utf-8'); self.git('add', 'app.py'); self.git('commit', '-qm', 'a small program'); self.git('branch', '-f', 'main')
+
+    def test_the_same_line_at_another_place_does_not_make_an_undone_try_kept(self):
+        self.shop(); self.change('cache parse', 'def parse', '@lru_cache\ndef parse', keep=False); self.change('cache load', 'def load', '@lru_cache\ndef load')
+        self.assertIn(self.by_state().pop('cache parse'), ('undone', 'not known')); self.assertEqual(self.by_state()['cache load'], 'kept')
+        self.squash(); self.assertIn(self.by_state().pop('cache parse'), ('undone', 'not known')); self.assertEqual(self.by_state()['cache load'], 'kept')
+
+    def test_a_line_taken_out_and_reset_is_not_kept_when_a_later_try_changes_it(self):
+        self.shop(); self.change('without SLOW', 'SLOW = True\n', '', keep=False); self.change('SLOW is False', 'SLOW = True', 'SLOW = False')
+        self.assertEqual(self.by_state(), {'without SLOW': 'not known', 'SLOW is False': 'kept'})
+
+    def test_a_new_line_that_the_next_try_tunes_is_not_undone_after_a_squash(self):
+        self.shop(); self.change('a cache', 'LIMIT = 10\n', 'LIMIT = 10\nCACHE = 100\n'); self.change('a bigger cache', 'CACHE = 100', 'CACHE = 500'); self.squash()
+        self.assertEqual(self.by_state(), {'a cache': 'not known', 'a bigger cache': 'kept'}); self.assertEqual(self.not_again(), '')
+
+    def test_work_that_is_no_try_but_built_upon_one_counts_too(self):
+        self.shop(); self.change('a cache', 'LIMIT = 10\n', 'LIMIT = 10\nCACHE = 100\n')
+        text = (self.repo / 'app.py').read_text(encoding='utf-8'); (self.repo / 'app.py').write_text(text.replace('CACHE = 100', 'CACHE = 500'), encoding='utf-8'); self.git('commit', '-qam', 'tidy'); self.squash()
+        self.assertEqual(self.by_state(), {'a cache': 'not known'}); self.assertEqual(self.not_again(), '')
+
+    def test_a_setting_that_is_measured_after_a_revert_is_not_known(self):
+        self.shop(); self.change('limit 20', 'LIMIT = 10', 'LIMIT = 20'); self.git('revert', '--no-edit', 'HEAD'); self.attempt(0, 'with eight workers', commit=False)
+        self.assertEqual(self.by_state(), {'limit 20': 'undone', 'with eight workers': 'not known'}); self.assertNotIn('Last kept', self.ws('brief').stdout)
+        self.git('revert', '--no-edit', 'HEAD'); self.attempt(0, 'with nine workers', commit=False)
+        self.assertEqual(self.by_state(), {'limit 20': 'kept', 'with eight workers': 'not known', 'with nine workers': 'not known'})
+
+    def test_a_reverted_try_that_was_picked_again_is_not_called_undone(self):
+        self.shop(); self.change('limit 20', 'LIMIT = 10', 'LIMIT = 20'); commit = self.git('rev-parse', 'HEAD'); time.sleep(1.1)
+        self.git('revert', '--no-edit', 'HEAD'); self.assertEqual(self.by_state(), {'limit 20': 'undone'}); self.git('cherry-pick', commit); self.assertEqual(self.by_state(), {'limit 20': 'not known'})
+        self.git('commit', '-q', '--amend', '-m', 'limit again', '--date', '2020-01-01T00:00:00Z'); self.assertEqual(self.by_state(), {'limit 20': 'not known'}); self.assertEqual(self.not_again(), '')
+
+    def test_a_new_file_of_a_reset_try_is_undone_and_a_file_mode_is_not_known(self):
+        self.shop(); (self.repo / 'fast.py').write_text('x = 1\n', encoding='utf-8'); self.git('add', '-A'); self.git('commit', '-qm', 'new'); self.attempt(0, 'a new file', commit=False); self.git('reset', '-q', '--hard', 'HEAD~1')
+        self.git('update-index', '--chmod=+x', 'app.py'); self.git('commit', '-qm', 'mode'); self.git('reset', '-q', '--hard'); self.attempt(0, 'can be started', commit=False); self.git('reset', '-q', '--hard', 'HEAD~1')
+        self.assertEqual(self.by_state(), {'a new file': 'undone', 'can be started': 'not known'}); self.change('limit 20', 'LIMIT = 10', 'LIMIT = 20')
+        self.assertEqual(self.by_state(), {'a new file': 'undone', 'can be started': 'not known', 'limit 20': 'kept'})
+
+    def test_lines_that_moved_to_another_place_or_file_are_not_called_undone(self):
+        self.shop(); self.change('a fast way', 'LIMIT = 10\n', 'LIMIT = 10\ndef fast():\n    return 1\n'); text = (self.repo / 'app.py').read_text(encoding='utf-8')
+        (self.repo / 'app.py').write_text(text.replace('def fast():\n    return 1\n', ''), encoding='utf-8'); (self.repo / 'fast.py').write_text('def fast():\n    return 1\n', encoding='utf-8')
+        self.git('add', '-A'); self.git('commit', '-qm', 'a file of its own'); self.assertEqual(self.by_state(), {'a fast way': 'kept'}); self.squash()
+        self.assertEqual(self.by_state(), {'a fast way': 'not known'}); self.assertEqual(self.not_again(), '')
+
+    def test_history_and_files_that_contradict_each_other_prove_nothing(self):
+        self.shop(); self.change('limit 20', 'LIMIT = 10', 'LIMIT = 20'); self.assertEqual(self.by_state(), {'limit 20': 'kept'})
+        self.git('revert', '--no-commit', 'HEAD'); self.git('commit', '-qm', 'back to ten'); self.assertEqual(self.by_state(), {'limit 20': 'not known'}); self.assertNotIn('Last kept', self.ws('brief').stdout)
+
+    def test_two_tries_on_one_line_that_are_both_reset_are_not_kept(self):
+        self.shop(); self.change('limit 20', 'LIMIT = 10', 'LIMIT = 20'); self.change('no limit', 'LIMIT = 20\n', ''); self.git('reset', '-q', '--hard', 'HEAD~2')
+        self.assertEqual(self.by_state(), {'limit 20': 'undone', 'no limit': 'not known'})
+
+    @unittest.skipIf(os.name == 'nt', 'Windows has no such file names')
+    def test_a_file_name_with_a_line_break_is_compared_too(self):
+        name = 'a\nb "c".py'; (self.repo / name).write_text('x = 1\ny = 1\n', encoding='utf-8'); self.git('add', '-A'); self.git('commit', '-qm', 'an odd name'); self.git('branch', '-f', 'main')
+        self.change('x is 2', 'x = 1', 'x = 2', name=name); self.change('x is 3', 'x = 2', 'x = 3', name=name); self.squash()
+        self.assertEqual(self.by_state(), {'x is 2': 'not known', 'x is 3': 'kept'})
+
+    def test_a_line_that_moved_to_another_file_does_not_make_a_deletion_kept(self):
+        self.shop(); self.change('without SLOW', 'SLOW = True\n', '', keep=False); text = (self.repo / 'app.py').read_text(encoding='utf-8')
+        (self.repo / 'app.py').write_text(text.replace('SLOW = True\n', ''), encoding='utf-8'); (self.repo / 'slow.py').write_text('SLOW = True\n', encoding='utf-8'); self.git('add', '-A'); self.git('commit', '-qm', 'a file of its own')
+        self.assertEqual(self.by_state(), {'without SLOW': 'not known'})
+
+    def test_a_reverted_try_that_was_picked_again_and_moved_is_not_called_undone(self):
+        self.shop(); self.change('a cache', 'LIMIT = 10\n', 'LIMIT = 10\nCACHE = 100\n'); commit = self.git('rev-parse', 'HEAD'); time.sleep(1.1); self.git('revert', '--no-edit', 'HEAD'); self.git('cherry-pick', commit)
+        text = (self.repo / 'app.py').read_text(encoding='utf-8'); (self.repo / 'app.py').write_text(text.replace('CACHE = 100\n', ''), encoding='utf-8'); (self.repo / 'cache.py').write_text('CACHE = 100\n', encoding='utf-8')
+        self.git('add', '-A'); self.git('commit', '-qm', 'a file of its own'); self.assertEqual(self.by_state(), {'a cache': 'not known'})
+
+    def test_a_picked_try_is_found_beside_an_earlier_one_with_the_same_change_and_after_a_rebase(self):
+        self.shop(); self.change('first time', 'SLOW = True\n', '', keep=False); time.sleep(1.1); self.change('second time', 'SLOW = True\n', ''); commit = self.git('rev-parse', 'HEAD'); time.sleep(1.1)
+        self.git('revert', '--no-edit', 'HEAD'); self.assertEqual(self.by_state(), {'first time': 'undone', 'second time': 'undone'}); self.git('cherry-pick', commit); self.assertNotIn('undone', self.by_state().values())
+        self.rebase('one.txt'); self.assertNotIn('undone', self.by_state().values()); self.assertEqual(self.not_again(), '')
+
+    def test_a_picked_try_that_was_changed_after_a_rebase_is_not_called_undone(self):
+        self.shop(); self.change('limit 20', 'LIMIT = 10', 'LIMIT = 20'); commit = self.git('rev-parse', 'HEAD'); time.sleep(1.1); self.git('revert', '--no-edit', 'HEAD'); self.git('cherry-pick', commit); self.rebase('one.txt')
+        text = (self.repo / 'app.py').read_text(encoding='utf-8'); (self.repo / 'app.py').write_text(text.replace('SLOW = True', 'SLOW = 0'), encoding='utf-8'); self.git('commit', '-qam', 'beside it')
+        self.assertEqual(self.by_state(), {'limit 20': 'not known'})
+
+    def test_a_blank_line_of_a_try_that_was_changed_since_leaves_it_open(self):
+        two = self.SHOP.replace('LIMIT = 10', 'LIMIT = 20').replace('def load():\n', 'def load():\n\n')
+        self.shop(); self.change('two places', self.SHOP, two); self.change('fill it', 'def load():\n\n', 'def load():\n    x = 1\n'); self.squash()
+        self.assertEqual(self.by_state()['two places'], 'not known')
+
+    def test_all_answers_of_git_together_have_one_time_limit(self):
+        self.shop(); self.change('limit 20', 'LIMIT = 10', 'LIMIT = 20'); real = tries.subprocess.run
+        def slow(*args, **more): time.sleep(.3); return real(*args, **more)
+        with mock.patch.object(tries.subprocess, 'run', slow), mock.patch.object(tries, 'ALL', .8): begun = time.monotonic(); states = self.by_state(); took = time.monotonic() - begun
+        self.assertEqual(states, {'limit 20': 'not known'}); self.assertLess(took, 2.5); self.assertEqual(self.by_state(), {'limit 20': 'kept'})
+
     def test_two_tries_with_the_same_words_are_judged_apart(self):
         self.twelve_lines(); self.idea('tune f', f=3, keep=False); self.idea('tune f', f=2); self.squash()
-        self.assertEqual([state for *_, state in self.states()], ['undone', 'kept']); self.assertEqual(self.not_again(), '')  # the words worked later
+        self.assertEqual([state for *_, state in self.states()], ['not known', 'kept']); self.assertEqual(self.not_again(), '')
 
-    def test_a_try_on_another_branch_or_without_one_is_not_undone(self):
-        self.twelve_lines(); self.idea('f is 3', f=3); self.git('branch', 'aside'); self.git('reset', '-q', '--hard', 'HEAD~1'); self.assertEqual(self.by_state(), {'f is 3': 'not known'})
-        self.git('branch', '-D', 'aside'); self.assertEqual(self.by_state(), {'f is 3': 'undone'})
-        self.git('checkout', '-q', '--detach', 'ORIG_HEAD'); self.assertEqual(self.by_state(), {'f is 3': 'not known'})
+    def test_a_try_that_is_only_on_another_branch_is_undone_here(self):
+        self.twelve_lines(); self.idea('f is 3', f=3); self.git('branch', 'aside'); self.git('reset', '-q', '--hard', 'HEAD~1'); self.assertEqual(self.by_state(), {'f is 3': 'undone'})
+        self.git('merge', '-q', 'aside'); self.assertEqual(self.by_state(), {'f is 3': 'kept'})
 
     def test_a_branch_that_was_merged_and_deleted_is_not_known(self):
         self.twelve_lines(); self.idea('f is 3', f=3); self.git('switch', '-q', 'main'); self.git('merge', '-q', 'night'); self.git('branch', '-d', 'night')
@@ -254,9 +350,11 @@ class TryTests(unittest.TestCase):
             tree = subprocess.run(['git', '-C', str(self.repo), 'mktree'], input=self.git('ls-tree', base).replace(self.git('rev-parse', f'{base}:app.py'), blob) + '\n', check=True, capture_output=True, text=True).stdout.strip()
             rows.append(f'{core.now()}\t{self.git("commit-tree", tree, "-p", base, "-m", "try")}\t\t0\tseconds: {number}\tf is {number + 100}\n')
         tries.path(self.root, self.task).parent.mkdir(parents=True, exist_ok=True); tries.path(self.root, self.task).write_text(tries.HEAD + ''.join(rows), encoding='utf-8')
-        (self.repo / 'app.py').write_text(text.replace('f = 6', 'f = 142').replace('a = 1\n', 'a = 0\n'), encoding='utf-8'); self.git('commit', '-qam', 'the one that stays')
+        (self.repo / 'app.py').write_text(text.replace('a = 1\n', 'a = 0\n'), encoding='utf-8'); self.git('commit', '-qam', 'the one that stays')
         with mock.patch.object(subprocess, 'run', wraps=subprocess.run) as asked: states = self.by_state()
-        self.assertEqual((states.pop('f is 142'), set(states.values())), ('kept', {'undone'})); self.assertLess(asked.call_count, 16)
+        self.assertEqual(set(states.values()), {'undone'}); self.assertLess(asked.call_count, 16)
+        (self.repo / 'app.py').write_text(text.replace('f = 6', 'f = 142'), encoding='utf-8'); self.git('commit', '-qam', 'one of them'); states = self.by_state()
+        self.assertEqual((states.pop('f is 142'), set(states.values())), ('kept', {'not known'}))
 
     def test_many_squashed_tries_ask_git_a_few_times(self):
         self.twelve_lines()
@@ -342,6 +440,14 @@ class TryTests(unittest.TestCase):
         self.assertIn('Last kept: (private)', self.ws('brief').stdout)
         run = self.ws('check', '--try', 'a', '--', sys.executable, '-c', 'print("seconds: 5 for Sam #private")')
         self.assertIn('marked private', run.stderr); self.assertNotIn('Sam', run.stdout); self.assertEqual(tries.rows(self.root, self.task)[-1]['result'], '')
+
+    def test_a_private_mark_at_any_place_of_a_row_hides_it(self):
+        self.attempt(80, 'the zebra plan'); self.attempt(70, 'index'); place = tries.path(self.root, self.task); head, first, second = place.read_text(encoding='utf-8').splitlines(); cells = first.split('\t')
+        for name, row in (('at the end', first + ' #private'), ('at the start', '#private ' + first), ('a command', '/private ' + first), ('over two cells', '\t'.join([*cells[:4], '<private>' + cells[4], cells[5] + '</private>'])),
+                          ('around it', '<private>' + first + '</private>'), ('begun and never closed', '\t'.join([*cells[:4], '<private>' + cells[4], cells[5]]))):
+            with self.subTest(name):
+                place.write_text(f'{head}\n{second}\n{row}\n', encoding='utf-8'); self.assertEqual([state for *_, state in self.states()], ['kept', 'kept'])
+                for command in (('task', 'tries'), ('brief',), ('resume',)): self.assertNotIn('zebra', self.ws(*command).stdout, command)
 
     def test_rows_inside_a_private_part_are_not_shown(self):
         self.attempt(80, 'index'); self.attempt(70, 'the zebra plan'); self.attempt(60, 'batches'); place = tries.path(self.root, self.task); text = place.read_text(encoding='utf-8')

@@ -172,6 +172,10 @@ class NoteCheckTests(unittest.TestCase):
                     place.write_text(text, encoding='utf-8')
         self.assertIn('an open idea', self.ws('task', 'tries').stdout)
 
+    def test_each_decision_is_read_once_also_when_there_are_very_many(self):
+        found = [(number, f'Use tool{number} for the part {number}') for number in range(1100)]; note_check._read.cache_clear()
+        self.assertEqual(note_check.contradictions(found), []); self.assertEqual(note_check._read.cache_info().misses, 1100)
+
     def test_a_finished_task_is_left_alone(self):
         self.ws('remember', 'Use Postgres, not SQLite'); self.ws('remember', 'Switch to SQLite')
         self.ws('checkpoint', '--status', 'done')
