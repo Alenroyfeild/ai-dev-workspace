@@ -1083,22 +1083,28 @@ def vault_notes(v):
 # Four ordinary letters in a row as UTF-16 or UTF-32 write them; no chance. It begins with the zero byte, so the search stays fast.
 WIDE_TEXT_RE = re.compile('\\x00(?<=[\\t\\r\\n -~]\\x00)\\x00{0,2}(?:[\\t\\r\\n -~]\\x00{1,3}){3}')
 _WIDE_BYTES_RE = re.compile(WIDE_TEXT_RE.pattern.encode())
+_NARROW_BYTES_RE = re.compile(rb'\A[\r\n -~]{16,}|[\r\n -~]{40,}|[\r\n -~]{16,}\Z')  # ordinary letters without a zero byte: a part that another program wrote as UTF-8
+_NARROW_LINE_RE = re.compile(rb'\r\n|(?s:.)[\n ](?s:.)')  # with a blank or a line end in it; a drawn line (two such bytes for each sign) has none
 _MARKS_OF_TEXT = ((b'\xff\xfe\0\0', 'utf-32'), (b'\0\0\xfe\xff', 'utf-32'), (b'\xff\xfe', 'utf-16'), (b'\xfe\xff', 'utf-16'))
+_UNCLEAR = 'This holds UTF-16 or UTF-32 text that ws cannot read safely, so it shows nothing of it. Save it as UTF-8, then retry.'
 
 
 def file_text(data, errors='replace'):
     """The text of the bytes of a file or a pipe that another program wrote. Read as UTF-8, a UTF-16 file (what `>` writes in
     Windows PowerShell 5.1) has a zero byte between all letters, so that nothing to hide is found in it. A mark at the start
     says what it is. Without one it is UTF-16 when the zero bytes stand on one side, all through. Other zero bytes between
-    letters are refused."""
+    letters are refused, and so is a file in two encodings, as `>>` in that PowerShell makes it of an UTF-8 log."""
+    mixed = lambda start: any(_NARROW_LINE_RE.search(part[0]) for part in _NARROW_BYTES_RE.finditer(memoryview(data)[start:]))
     for mark, encoding in _MARKS_OF_TEXT:
-        if data.startswith(mark): return data.decode(encoding, errors)
+        if data.startswith(mark):
+            if mixed(len(mark)): raise WsError(_UNCLEAR)
+            return data.decode(encoding, errors)
     if b'\0' in data and _WIDE_BYTES_RE.search(data):
         for encoding, high in (('utf-16-le', 1), ('utf-16-be', 0)):
             parts = (data, data[:4096], data[(len(data) - 4096) // 2 * 2 if len(data) > 4096 else 0:])
-            if all(part[high::2].count(0) > len(part) // 10 and part[1 - high::2].count(0) * 10 < part[high::2].count(0) for part in parts):
+            if all(part[high::2].count(0) > len(part) // 10 and part[1 - high::2].count(0) * 10 < part[high::2].count(0) for part in parts) and not mixed(0):
                 return data.decode(encoding, errors)
-        raise WsError('This holds UTF-16 or UTF-32 text that ws cannot read safely, so it shows nothing of it. Save it as UTF-8, then retry.')
+        raise WsError(_UNCLEAR)
     return data.decode('utf-8', errors)
 
 

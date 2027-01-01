@@ -25,7 +25,12 @@ def encodings(text):
 
 # An UTF-8 log that PowerShell has added to with `>>`, and UTF-32 without a mark: no one way to read them.
 UNCLEAR = {'UTF-16 added to UTF-8': b'start\r\n' * 900 + LOG.encode('utf-16-le') + b'end\r\n' * 900,
-           'UTF-32 without a mark': LOG.encode('utf-32-le')}
+           'UTF-32 without a mark': LOG.encode('utf-32-le'),
+           'more UTF-16 added to UTF-8': (LOG + 'step 1 ok\r\n' * 3).encode() + ('error: second\r\n' * 60).encode('utf-16-le'),
+           'UTF-16 added to one line of UTF-8': b'DB_PASSWORD=zz-synthetic-value-81\r\n' + ('error: second\r\n' * 60).encode('utf-16-le'),
+           'UTF-8 added to UTF-16 with a mark': ('error: first\r\n' * 60).encode('utf-16') + LOG.encode(),
+           'one line of UTF-8 added to UTF-16': ('error: first\r\n' * 60).encode('utf-16-le') + b'DB_PASSWORD=zz-synthetic-value-81\r\n',
+           'UTF-8 between UTF-16': ('error: first\r\n' * 60).encode('utf-16') + LOG.encode() + ('error: third\r\n' * 60).encode('utf-16-le')}
 
 
 class Utf16ReadTests(unittest.TestCase):
@@ -39,7 +44,17 @@ class Utf16ReadTests(unittest.TestCase):
         return core.digest_file(self.path, **options)
 
     def assert_hidden(self, value):
-        for word in HIDDEN: self.assertNotIn(word, str(value).replace('\\x00', '').replace('\x00', ''))
+        value = str(value).replace('\\x00', '').replace('\x00', '')
+        for word in HIDDEN:
+            for odd in (word, ('x' + word)): self.assertNotIn(odd[:len(odd) // 2 * 2].encode().decode('utf-16-le')[1:-1], value)  # two letters read as one sign
+            self.assertNotIn(word, value)
+
+    def test_texts_in_other_scripts_are_read(self):
+        for text in ('错误：第二步失败了\r\n' * 40, 'त्रुटि: दूसरा चरण विफल\r\n' * 40, 'ошибка: второй шаг\r\n' * 40, 'エラー：二番目\r\nerror: two\r\n' * 40,
+                     '╔' + '═' * 60 + '╗\r\n' + '║ error: two ║\r\n' * 12 + '╚' + '═' * 60 + '╝\r\n', '═' * 30 + '\r\n' + 'error: two\r\n' * 12 + '═' * 30, 'പരിശോധനയിൽ error: two\r\nപ്രവർത്തനം', 'ここにかいてください\r\nerror: two\r\nここにかいてください'):
+            for name, data in encodings(text).items():
+                with self.subTest(text=text[:8], name=name):
+                    if 'without' not in name or 'error' in text: self.assertEqual(core.file_text(data).removeprefix('\ufeff'), text)
 
     def test_digest_is_the_same_as_for_utf8(self):
         for focus in (None, 'error'):

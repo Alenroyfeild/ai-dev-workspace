@@ -24,7 +24,7 @@ Your assistant can try ideas on its own, and you see afterwards what it tried, w
 - `ws run import codeburn` reads the export of CodeBurn 0.9.28 and later (`codeburn.export.v3`) as well; before it was refused. Any other format is refused by name.
 - The first automatic note of `ws` on a new branch no longer writes over a next step that another terminal has just saved.
 - The file that `ws export --handoff` writes, the page of `ws task show ID --start-here` and the brief of `ws delegate` now say whether the last `ws check` still fits the files. Before, a test that had passed before the last edit stood there without a word about it. The brief of `ws worker prepare` says that those checks ran in your files, not in the helper's copy.
-- Logs written by Windows PowerShell (UTF-16) are read as text.
+- Logs written by Windows PowerShell (UTF-16) are read as text. A log in two encodings, as `>>` there can make it, is refused with a hint.
 
 ### Known limits
 
