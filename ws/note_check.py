@@ -60,10 +60,10 @@ def against(old, new):
 
 def decisions(record):
     """[(number, text)] of what somebody decided and nobody replaced, the oldest first, under the numbers that `--replaces` takes."""
-    body, found = core._handoff_body(record), []
+    body, shown, found = core._handoff_body(record), core._handoff_body(core._private_as_spaces(record)), []  # a private part can begin in an earlier section
     for number, start, end in core._handoff_entries(body):
         if not number or body.startswith(core._CAPTURED_START, start): continue
-        text = ' '.join(core.strip_private(core._ITEM_RE.sub('', body[start:end], count=1)).split())
+        text = ' '.join(core.strip_private(core._ITEM_RE.sub('', shown[start:end], count=1)).split())
         if text and not core.marked_private(text): found.append((number, text))
     return found
 

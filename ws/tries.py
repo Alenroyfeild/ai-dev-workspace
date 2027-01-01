@@ -35,10 +35,11 @@ def rows(root, task_id):
     try: text = core.read_text(path(root, task_id), [root])
     except (core.WsError, OSError): return []
     found = []
-    for line in text.splitlines():
-        cells = line.split('\t')
+    inside = core._inside_private(text)
+    for number, line in enumerate(text.split('\n')):
+        cells = line.rstrip('\r').split('\t')
         if len(cells) != 6 or not re.fullmatch(r'-?\d+', cells[3]) or not re.fullmatch(r'(?:[0-9a-f]{40,64}\+?)?', cells[1]): continue
-        private = core.marked_private('\n'.join(cells[4:]))
+        private = number in inside or core.marked_private('\n'.join(cells[4:]))
         found.append({'time': cells[0], 'commit': cells[1].rstrip('+'), 'change': cells[2], 'open': cells[1].endswith('+'), 'exit': int(cells[3]), 'private': private,
                       'result': '' if private else _one_line(cells[4], RESULT_CHARS), 'tried': '(private)' if private else _one_line(cells[5], TRIED_CHARS)})
     return found

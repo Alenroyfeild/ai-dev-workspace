@@ -24,6 +24,7 @@ Your assistant can try ideas on its own, and you see afterwards what it tried, w
 - `ws run import codeburn` reads the export of CodeBurn 0.9.28 and later (`codeburn.export.v3`) as well; before it was refused. Any other format is refused by name.
 - The first automatic note of `ws` on a new branch no longer writes over a next step that another terminal has just saved.
 - The file that `ws export --handoff` writes, the page of `ws task show ID --start-here` and the brief of `ws delegate` now say whether the last `ws check` still fits the files. Before, a test that had passed before the last edit stood there without a word about it. The brief of `ws worker prepare` says that those checks ran in your files, not in the helper's copy.
+- One privacy rule now covers a chat, the answer saved from it and both searches of earlier sessions. The same thing said in other words is not recognized.
 - Logs written by Windows PowerShell (UTF-16) are read as text. A log in two encodings, as `>>` there can make it, is refused with a hint.
 
 ### Known limits
@@ -67,7 +68,7 @@ More of what you save is kept and shown right, also with renamed or reused branc
 - `ws start` says `Refreshed setup` when it renewed files of an older version and `Already set up` when nothing changed, and names missing Git exclude lines, as `ws doctor` does, without writing lost marks twice. `ws doctor --text` names one next step for ordinary setup problems.
 - `ws help` puts five first-week commands first, including recording a check. The short help lists `check` and `release`, and uses plain `ws start` (Claude Code and Codex; `--assistants` picks one). Help of `ws task`, `check`, `checkpoint` and `remember` is shorter.
 - A fresh terminal setup without imports shows a compact plan naming each file and explains what works without the assistant installed. In a terminal, `ws upgrade` ends with the next step and names the notes folder above its file list.
-- `/private` marks a line as private also behind the signs of a heading or a table and behind `1)`, `(2)` and `a)`. The assistant tool `search_sessions` and the command `ws sessions search` leave out every message that `ws` would not capture.
+- `/private` marks a line as private also behind the signs of a heading or a table and behind `1)`, `(2)` and `a)`. The assistant tool `search_sessions` leaves out every message that `ws` would not capture.
 - The save instruction for assistants names the long command once and asks to show the saved lines.
 - The quick start and shorter tutorial show how to recover your first task, the current checkpoint confirmation, recorded check versus task review, and check results in PR notes. The quick start names installs without pipx, how to answer the preview and where to turn chat saving off.
 - The setup page says that a short chat in which the assistant used no tool may save nothing by itself, and how to save a decision. `llms.txt` says when a plain handoff file is enough, what goes to your provider, and what a passed check does not prove.
@@ -81,7 +82,6 @@ More of what you save is kept and shown right, also with renamed or reused branc
 - The reminder to save before a stop or compaction names the open branch's task saved last and claimed on this computer, also one without a branch or with a renamed one, and asks nothing after a fresh save. The two-failed-tries warning also keeps to the open branch.
 - A line you mark private by hand (`#private`, or `/private` at its start) is left out by `ws brief`, `resume`, `search`, `recap`, `needs-you`, `pr-notes`, `lesson search`, `export --handoff`, `task` commands, `--replaces` replies, the `brief` and `read_task` tools and team text. A later save keeps it wrapped in `<private>`.
 - A line that you mark private in what `ws` saved from a running chat stays marked, also when it returns shortened, in another chat of the task, as the assistant's last words, or after the task ends. `ws lesson add` refuses text marked `#private`, like every other save.
-- A private sentence of a chat is kept out of the saved answer too. The same thing said in other words is not recognized.
 - Text between `<private>` and `</private>` in a task file stays when a save replaces the text around it, if alone on its line or spanning lines. A part over a heading is closed and reopened, so new text below stays readable. Private words inside a sentence go with that sentence.
 - `ws resume`, the `brief` tool and `ws export --handoff` say "Saved text hidden by private markers." for private Blockers, Handoff, Evidence, next step or `Do not redo` text, instead of "None" or "Not saved yet". The export no longer prints a replaced decision.
 - `ws remember --replaces` leaves a decision marked private alone, also when its number is given or the private part begins in an earlier section, and a rejected approach with a marked line. It says so and saves nothing.

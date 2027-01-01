@@ -2,6 +2,7 @@
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -151,6 +152,25 @@ class NoteCheckTests(unittest.TestCase):
         path.write_text(text.replace('Decision: Use Postgres, not SQLite', 'Decision: <private>Use Postgres, not SQLite</private>\nDecision: Never use SQLite, says Sam #private'), encoding='utf-8')
         self.assertNotIn('contradicts', self.ws('remember', 'Use SQLite').stderr)
         self.assertEqual(self.checked(), []); self.assertEqual(self.warnings(), [])
+
+    def test_a_private_part_that_begins_in_an_earlier_section_hides_what_it_covers_everywhere(self):
+        """The mark stands in the Objective and is closed after the last section, or never: every output that 0.7.0 added or changed."""
+        self.ws('remember', 'Use zebrabank for the money, see src/pricing.py'); self.ws('remember', 'Use falconpay, not zebrabank')
+        self.ws('check', '--next', 'Write to the zebra people', '--', sys.executable, '-c', 'print("zebra ok")')
+        self.ws('check', '--try', 'an open idea', '--', sys.executable, '-c', 'print(7)')
+        self.git('rm', '-q', 'src/pricing.py'); self.git('commit', '-qm', 'gone')
+        place = next((self.root / 'vault' / 'Tasks').glob('feat.md')); text = place.read_text(encoding='utf-8')
+        self.assertIn('zebra', self.ws('brief').stdout); self.assertRegex(text, r'(?m)^## Objective$')
+        commands = [('brief',), ('resume',), ('validate',), ('task', 'show', 'feat'), ('task', 'tries'), ('export', '--handoff'), ('start',), ('doctor',)]
+        for end in ('\n</private>\n', ''):
+            for ending in ('\n', '\r\n'):
+                with self.subTest(end=end, ending=ending):
+                    place.write_bytes((text.replace('## Objective\n', '## Objective\nPay the bills. <private>\n', 1).rstrip('\n') + '\n' + end).replace('\n', ending).encode())
+                    for command in commands:
+                        run = run_ws(*command, cwd=self.repo); said = (run.stdout + run.stderr).replace(str(self.base), '')
+                        for word in ('zebra', 'falconpay', 'pricing'): self.assertNotIn(word, said, command)
+                    place.write_text(text, encoding='utf-8')
+        self.assertIn('an open idea', self.ws('task', 'tries').stdout)
 
     def test_a_finished_task_is_left_alone(self):
         self.ws('remember', 'Use Postgres, not SQLite'); self.ws('remember', 'Switch to SQLite')

@@ -199,6 +199,14 @@ class TryTests(unittest.TestCase):
         run = self.ws('check', '--try', 'a', '--', sys.executable, '-c', 'print("seconds: 5 for Sam #private")')
         self.assertIn('marked private', run.stderr); self.assertNotIn('Sam', run.stdout); self.assertEqual(tries.rows(self.root, self.task)[-1]['result'], '')
 
+    def test_rows_inside_a_private_part_are_not_shown(self):
+        self.attempt(80, 'index'); self.attempt(70, 'the zebra plan'); self.attempt(60, 'batches'); place = tries.path(self.root, self.task); text = place.read_text(encoding='utf-8')
+        for end, ending in (('</private>\n', '\n'), ('', '\n'), ('</private>\n', '\r\n')):
+            with self.subTest(end=end, ending=ending):
+                lines = text.splitlines(keepends=True); place.write_bytes(''.join([*lines[:2], '<private>\n', lines[2], end, *lines[3:]]).replace('\n', ending).encode())
+                shown = self.ws('task', 'tries').stdout + self.ws('brief').stdout + self.ws('resume').stdout
+                self.assertNotIn('zebra', shown); self.assertNotIn('seconds: 70', shown); self.assertIn('index', shown); self.assertEqual('batches' in shown, bool(end))
+
     def test_a_row_that_was_cut_off_takes_no_other_one_with_it(self):
         self.attempt(80, 'index')
         with tries.path(self.root, self.task).open('a', encoding='utf-8') as out: out.write('2026-01-01T00:00:00+00:00\t12')
