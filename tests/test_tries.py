@@ -344,16 +344,17 @@ class TryTests(unittest.TestCase):
 
     def test_a_hundred_lost_tries_are_judged_in_a_fixed_number_of_git_calls(self):
         self.twelve_lines(); base = self.git('rev-parse', 'HEAD'); rows = []
-        text = (self.repo / 'app.py').read_text(encoding='utf-8')
+        git = lambda *args, data=b'': subprocess.run(['git', '-C', str(self.repo), *args], input=data, check=True, capture_output=True).stdout  # bytes: Windows writes other line ends
+        text = git('cat-file', 'blob', f'{base}:app.py')
         for number in range(100):
-            blob = subprocess.run(['git', '-C', str(self.repo), 'hash-object', '-w', '--stdin'], input=text.replace('f = 6', f'f = {number + 100}'), check=True, capture_output=True, text=True).stdout.strip()
-            tree = subprocess.run(['git', '-C', str(self.repo), 'mktree'], input=self.git('ls-tree', base).replace(self.git('rev-parse', f'{base}:app.py'), blob) + '\n', check=True, capture_output=True, text=True).stdout.strip()
+            blob = git('hash-object', '-w', '--stdin', data=text.replace(b'f = 6', b'f = %d' % (number + 100))).decode().strip()
+            tree = git('mktree', data=(self.git('ls-tree', base).replace(self.git('rev-parse', f'{base}:app.py'), blob) + '\n').encode()).decode().strip()
             rows.append(f'{core.now()}\t{self.git("commit-tree", tree, "-p", base, "-m", "try")}\t\t0\tseconds: {number}\tf is {number + 100}\n')
         tries.path(self.root, self.task).parent.mkdir(parents=True, exist_ok=True); tries.path(self.root, self.task).write_text(tries.HEAD + ''.join(rows), encoding='utf-8')
-        (self.repo / 'app.py').write_text(text.replace('a = 1\n', 'a = 0\n'), encoding='utf-8'); self.git('commit', '-qam', 'the one that stays')
+        (self.repo / 'app.py').write_bytes(text.replace(b'a = 1', b'a = 0')); self.git('commit', '-qam', 'the one that stays')
         with mock.patch.object(subprocess, 'run', wraps=subprocess.run) as asked: states = self.by_state()
         self.assertEqual(set(states.values()), {'undone'}); self.assertLess(asked.call_count, 16)
-        (self.repo / 'app.py').write_text(text.replace('f = 6', 'f = 142'), encoding='utf-8'); self.git('commit', '-qam', 'one of them'); states = self.by_state()
+        (self.repo / 'app.py').write_bytes(text.replace(b'f = 6', b'f = 142')); self.git('commit', '-qam', 'one of them'); states = self.by_state()
         self.assertEqual((states.pop('f is 142'), set(states.values())), ('kept', {'not known'}))
 
     def test_many_squashed_tries_ask_git_a_few_times(self):

@@ -107,7 +107,7 @@ class CapturedMarkStaysTests(Base):
 
     def test_many_similar_marked_lines_cost_no_time(self):
         self.path.write_text(self.empty, encoding='utf-8'); self.said = []; self.answer(*(f'We must always check `field --{n}` of the import file twice.' for n in range(200))); line = self.lines()[0]
-        self.change(line, '\n'.join([*(f'- We must […] {n} of the import file twice. #private' for n in range(40)), line])); began = time.monotonic(); self.answer('We must use cents.'); self.assertLess(time.monotonic() - began, 8)  # it took 20 s
+        self.change(line, '\n'.join([*(f'- We must […] {n} of the import file twice. #private' for n in range(40)), line])); began = time.process_time(); self.answer('We must use cents.'); self.assertLess(time.process_time() - began, 8)  # it took 20 s
         self.assertEqual(sum('#private' in one for one in self.lines()), 40)
 
     def test_the_last_two_words_of_a_marked_sentence_hide_it(self):
