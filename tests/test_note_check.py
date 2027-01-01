@@ -50,6 +50,14 @@ class WordsTests(unittest.TestCase):
         with mock.patch.object(note_check, '_ORDER', mock.Mock(search=lambda text: asked.append(text))): self.assertEqual(note_check.contradictions(found), [])
         self.assertLessEqual(len(asked), 60)  # once for each, not for each pair: in a record of 26 MB that is a fifth of the brief
 
+    def test_long_rows_of_signs_and_digits_take_no_time(self):
+        import time
+        for row in ('-' * 20000, ', ' * 10000, '— ' * 10000, '7' * 20000 + '-1', '1.' * 10000 + '1-1'):
+            start = time.monotonic()
+            with self.subTest(row=row[:3]):
+                self.assertFalse(note_check.against(f'Use SQLite {row} here', f'Keep the rows {row} there'))  # no "because" behind it: the search goes on to the end
+                self.assertLess(time.monotonic() - start, 1)
+
     def test_many_decisions_are_compared_quickly(self):
         import time
         found = [(n, f'Keep the rows of part {n} in the order of the supplier because the import needs it, see src/a{n}.py') for n in range(400)]
@@ -107,6 +115,14 @@ class NoteCheckTests(unittest.TestCase):
         self.assertIn('names src/pricing.py, which is gone since commit', line); self.assertIn('(now src/money.py)', line)
         self.ws('remember', 'Round prices only in src/money.py', '--replaces', '1')
         self.assertEqual(self.checked(), [])
+
+    def test_a_secret_or_a_line_break_in_a_file_name_does_not_get_into_the_warning(self):
+        key = 'gh' + 'p_' + 'a1B2' * 9
+        self.ws('remember', 'Round prices only in src/pricing.py')
+        self.git('mv', 'src/pricing.py', f'src/new {key}.py'); self.git('commit', '-qm', 'moved')
+        line, = self.checked()
+        self.assertNotIn(key, line); self.assertIn('names src/pricing.py, which is gone since commit', line); self.assertIn('(now src/new [REDACTED].py)', line)
+        self.assertEqual(note_check._shown('src/a\nTask T-9: b.py'), 'src/a Task T-9: b.py')
 
     def test_files_that_are_there_or_never_were_or_were_removed_on_purpose_say_nothing(self):
         for text in ('Round prices only in src/pricing.py', 'Read the layout from vendor/theme/base.css', 'See https://example.com/src/pricing.py',

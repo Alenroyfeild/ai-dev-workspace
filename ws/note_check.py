@@ -10,7 +10,7 @@ import time
 
 from . import core
 
-_BECAUSE = re.compile(r'(?i)[\s,;:(–—-]+(?:because|since|so that|as (?:it|they|we|the)|reason:)\b.*')
+_BECAUSE = re.compile(r'(?i)(?<![\s,;:(–—-])[\s,;:(–—-]+(?:because|since|so that|as (?:it|they|we|the)|reason:)\b.*')
 _LEAD = re.compile(r"(?i)^(?:(?:no|ok|okay|actually|now|instead|correction|decision|final decision|please|then)[,:]?\s+|(?:we|i)\s+(?:will\s+|now\s+|should\s+|must\s+|decided to\s+|agreed to\s+)?|let'?s\s+|always\s+|from now on,?\s+)+")
 _SCOPE = re.compile(r'(?i)\b(?:in|on|for|at|when|where|while|until|till|during|before|after|only|except|unless|if|under|inside|within|per|between|by default|first|temporarily|here|there|but|also|both|or|and|some|most|new|old)\b')
 _NEVER = re.compile(r"(?i)^(?:never|do not|don['’]t|must not|should not|cannot|no longer)\s+(?:ever\s+)?")
@@ -19,7 +19,7 @@ _NAME = r"([\w`'\".+#/@-]+(?: [\w`'\".+#/@-]+){0,2}?)"
 _PICK = re.compile(rf'(?i)^{_VERB}\s+(?:the\s+)?{_NAME}(?=\s*(?:[,;(]|\.?$)|\s+(?:not|instead|rather than|over)\b)')
 _NOT = re.compile(rf"(?i)(?:^(?:never use|do not use|don['’]t use|no longer use|avoid|stop using)|[,;(]?\s*\b(?:not|never|instead of|rather than))\s+(?:the\s+)?{_NAME}(?=\s*(?:[,;)]|\.?$))")
 # "over" rejects nothing: `Use gRPC over HTTP/2`.
-_NUMBER = re.compile(r'(?<![\w.])\d+(?:[.,]\d+)*(?![\w]*[/.-]\d)')
+_NUMBER = re.compile(r'(?<![\w.])\d+(?!\d)(?:[.,]\d+(?!\d))*(?![\w]*[/.-]\d)')
 _AMOUNT = re.compile(r'(?i)\b(?:to|is|are|be|of|after|within|every|most|least|under|than|use|pin \S+ to)\s*$')
 _ORDER = re.compile(r'(?i)^(?:set|keep|use|limit|cap|pin|raise|lower|retry|round|wait|expire|stop|run|allow|give|make|lock|time out|log out|sign out|block|hold|cache|store|poll|refresh|send)\b|\b(?:is|are|must be|should be|expires?|stays?)\b')
 _GONE = re.compile(r"(?i)\b(?:delet\w*|remov\w*|drop\w*|replac\w*|renam\w*|mov(?:e|ed|ing)|gone|retir\w*|instead|no longer|not|never|don['’]t|old|former|was|were|split|merg\w*|creat\w*|add\w*|new|generat\w*|writ\w*|will)\b")
@@ -105,6 +105,11 @@ def _quote(text, limit=90):
     return '“' + (text if len(text) <= limit else text[:limit - 1].rstrip() + '…') + '”'
 
 
+def _shown(name):
+    """A file name for a sentence: on one line, and without a key that stands in it."""
+    return ' '.join(core.redact(name).split())
+
+
 def notes(root, task_id, record, seconds=None, mcp=False):
     """One sentence for each decision to look at again."""
     found = decisions(record)
@@ -116,7 +121,7 @@ def notes(root, task_id, record, seconds=None, mcp=False):
         try: repo = core._task_repo(root, task_id)
         except (core.WsError, OSError, ValueError): repo = None
     for (number, text), path, commit, moved in gone_files(repo, core.parse_meta(record).get('branch', ''), found, seconds) if repo else ():
-        said.append(f'Decision {number}, {_quote(text)}, names {path}, which is gone since commit {commit}{f" (now {moved})" if moved else ""}. If it changed: {how(number)}')
+        said.append(f'Decision {number}, {_quote(text)}, names {_shown(path)}, which is gone since commit {commit}{f" (now {_shown(moved)})" if moved else ""}. If it changed: {how(number)}')
     return said
 
 
