@@ -37,23 +37,23 @@ def _same(name): return re.sub(r'[`\'"]', '', name).casefold().strip('. ')
 
 @functools.lru_cache(maxsize=1024)
 def _read(text):
-    """What a comparison needs of one decision, read once: (text, never, rest, numbers, text without numbers, chosen, refused)."""
+    """What a comparison needs of one decision, read once: (text, never, rest, numbers, text without numbers, orders something, chosen, refused)."""
     text = _plain(text)
     never = _NEVER.match(text)
     names = (frozenset(), frozenset()) if _SCOPE.search(text) else (frozenset(_same(m[1]) for m in _PICK.finditer(text)), frozenset(_same(m[1]) for m in _NOT.finditer(text)))
-    return text, bool(never), _same(text[never.end():] if never else text), [(m.start(), m[0]) for m in _NUMBER.finditer(text)], _NUMBER.sub('#', text).casefold(), *names
+    return text, bool(never), _same(text[never.end():] if never else text), [(m.start(), m[0]) for m in _NUMBER.finditer(text)], _NUMBER.sub('#', text).casefold(), bool(_ORDER.search(text)), *names
 
 
 def against(old, new):
     """Whether two decisions cannot both hold, as far as their words alone prove it."""
-    (a, never, rest, numbers, bare, chosen, refused), (b, never_b, rest_b, numbers_b, bare_b, chosen_b, refused_b) = _read(old), _read(new)
+    (a, never, rest, numbers, bare, orders, chosen, refused), (b, never_b, rest_b, numbers_b, bare_b, _, chosen_b, refused_b) = _read(old), _read(new)
     if not a or not b or a.casefold() == b.casefold(): return False
     # The same sentence with and without a "never".
     if never != never_b and rest == rest_b: return True
     # The same sentence with another amount.
-    if bare == bare_b and numbers and len(numbers) == len(numbers_b):
+    if orders and bare == bare_b and numbers and len(numbers) == len(numbers_b):
         other = [at for (at, x), (_, y) in zip(numbers, numbers_b) if x != y]
-        if len(other) == 1 and _ORDER.search(a) and _AMOUNT.search(a[:other[0]]): return True
+        if len(other) == 1 and _AMOUNT.search(a[:other[0]]): return True
     # One chooses what the other rejects, and neither says where.
     return bool(chosen & refused_b or chosen_b & refused)
 

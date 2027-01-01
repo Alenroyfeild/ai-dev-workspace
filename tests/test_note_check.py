@@ -44,6 +44,12 @@ class WordsTests(unittest.TestCase):
         for text in ('use ' + 'a ' * 20000, 'not ' * 20000, '1 ' * 20000, 'use ' + 'x' * 100000, 'never ' * 20000): note_check.against(text, 'Use SQLite, not ' + text)
         self.assertLess(time.monotonic() - start, 5)
 
+    def test_long_decisions_that_differ_in_a_number_are_read_once(self):
+        from unittest import mock
+        found, asked = [(n, f'decision {n} ' + 'x' * 500) for n in range(60)], []
+        with mock.patch.object(note_check, '_ORDER', mock.Mock(search=lambda text: asked.append(text))): self.assertEqual(note_check.contradictions(found), [])
+        self.assertLessEqual(len(asked), 60)  # once for each, not for each pair: in a record of 26 MB that is a fifth of the brief
+
     def test_many_decisions_are_compared_quickly(self):
         import time
         found = [(n, f'Keep the rows of part {n} in the order of the supplier because the import needs it, see src/a{n}.py') for n in range(400)]
