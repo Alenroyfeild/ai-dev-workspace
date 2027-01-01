@@ -15,7 +15,7 @@ Work on a new branch. Goal: make [the route in plan.py] shorter. Edit only [plan
 Measure the start first: ws check --try "baseline" --result route_km -- [python3 measure.py]
 Then repeat up to [10] times, or until I stop you:
 1. Look at ws task tries. Do not try an idea again without a new reason.
-2. Change one thing and commit it, new files too.
+2. Change one thing and make exactly one commit of it, new files too.
 3. Measure it in the same way, with --try "<what you changed, in a few words>".
 4. Better than the last kept number: leave the commit. Not better, or it failed: undo it with git revert --no-edit HEAD.
 ```
@@ -42,7 +42,7 @@ Ask "what did you try last night?", or run `ws task tries`. This is from a real 
 
 The undone lines are worth as much as the kept ones. Here 200 random swaps gave the same route as 60 and took three times as long, so nobody has to try 500.
 
-With the hooks approved, a new session in Claude Code or Codex starts with the short form:
+With the hooks approved, a new session in Claude Code or Codex starts with the short form, when the brief has room for it:
 
 > Tries: 15 measured, 7 kept, 7 undone, 1 failed. Last kept: try every stop as the first one and keep the shortest (route_km: 233.94); the one before: route_km: 234.30. Do not try again without a new reason: ...
 
@@ -54,10 +54,12 @@ With the hooks approved, a new session in Claude Code or Codex starts with the s
 
 ## How ws knows what was kept
 
-It asks Git each time you look. A try whose command passed counts as kept while its commit is on the branch, and as undone after `git revert`. After `git reset`, or when you clean up in the morning with a rebase, an amend or a squash, `ws` compares the files of the branch with the state before the try: the same change at the same place is kept, the old lines at that place are undone. Where neither is proved, it says `not known`, and the next session is not told to avoid that idea. One whose command failed stays `failed`. The list shows the commit from the time of the measurement. So the assistant has nothing to remember.
+It asks Git each time you look. A try whose command passed counts as kept while its commit is on the branch and no line that it took out is seen there again, and as undone after `git revert`. After `git reset`, or when you clean up in the morning with a rebase, an amend or a squash, `ws` compares the files of the branch with the state before the try: the same change at the same place is kept, the old lines at that place are undone. Where neither is proved, it says `not known`, and the next session is not told to avoid that idea. One whose command failed stays `failed`. The list shows the commit from the time of the measurement. So the assistant has nothing to remember.
 
 ## Limits
 
+- One commit for each idea. `ws` judges only the commit that was measured: of an idea in two commits, it can say `kept` or `undone` wrongly when only one of them is taken back.
+- `kept` says that the commit still stands. A later idea can have replaced its value; then both read `kept`.
 - Commit first, with new files, then measure. For a try that was measured before its commit, `ws` says `not committed` and does not guess. `git commit -am` leaves new files out; `ws` names them when it measures, but it cannot tell whether the try needed them.
 - Undo with `git revert`: such an idea reads `undone`, also when the next one changes the same lines. Taken out by hand, it mostly reads `not known`, but it can read `kept`. After `git reset`, an idea whose lines the next idea changes again reads `not known`.
 - A number belongs to the moment when it was measured. Later commits on the branch can change it, so measure once more before you rely on the last one.
