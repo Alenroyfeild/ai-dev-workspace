@@ -5,7 +5,7 @@ import unittest
 from unittest import mock
 
 from test_ws import Base
-from ws import core, resume, transcripts
+from ws import core, private_words, resume, transcripts
 
 SECRET = 'We must keep the launch day 14 March secret.'
 STEP = 'Last assistant summary / next step: '
@@ -59,6 +59,20 @@ class PrivateWordsInAnswersTests(Base):
                            ('we pay them 45k', 'write 45 k into the offer'), ('I have cancer', 'plan the work around the cancer'), ('I am pregnant', 'plan the work, you are pregnant'), ('I have an interview tomorrow', 'prepare the interview'),
                            ('my salary is too low', 'talk about the salary'), ('nightingale signed the contract', 'write to nightingale'), ('the partner is hp', 'write to hp'), ('We move to R&D.', 'write to R&D')):
             with self.subTest(said=said, step=step): self.assertIn('(private)', self.saved(f'{said} #private', f'Next step: add the footer, then {step}.'))
+
+    def test_a_password_or_a_code_name_may_be_an_ordinary_word(self):
+        for said, secret in (('the password is calendar', 'calendar'), ('The code name is Cloud.', 'Cloud'), ('the new name is Window', 'Window'), ('The project is called Notes.', 'Notes'), ('pw: summary', 'summary'),
+                             ('pw tulipgarden', 'tulipgarden'), ('pass tulipgarden', 'tulipgarden'), ('wifi pw tulipgarden', 'tulipgarden'), ('use tulipgarden as password', 'tulipgarden'), ('codename bluefin', 'bluefin'),
+                             ('project bluefin', 'bluefin'), ('its called bluefin', 'bluefin'), ('we call it bluefin', 'bluefin'), ('login admin tulipgarden', 'tulipgarden'), ('The branch name should be bluefin.', 'bluefin')):
+            with self.subTest(said=said): self.assertNotIn(secret, self.saved(f'{said} #private', f'Next step: open the footer and try {secret} there.'))
+        for said, step in (('the password is wrong on the form', 'repair the wrong total'), ('the file name is missing', 'add the missing test'), ('hide the password field', 'add a field for the address'), ('all tests pass locally now', 'run the page locally'),
+                           ('the name is too long for the table', 'make the table wider'), ('He uses the same password everywhere.', 'use the new helper everywhere'), ('I need a password reset.', 'add a reset button to the form'),
+                           ('My colleague changed the password recently.', 'sort the list by recently changed rows'), ('My boss called back.', 'go back to the old layout'), ('Token expired', 'hide expired entries'), ('Call him after lunch.', 'sort the list after the import')):
+            with self.subTest(said=said): self.assertEqual(self.saved(f'{said} #private', f'Next step: {step}.'), f'Next step: {step}.')
+
+    def test_a_long_row_of_signs_behind_a_name_takes_no_time(self):
+        start = time.monotonic(); marked = private_words.Private(); marked.add('password is x' + '-' * 50000 + 'x y z'); marked.add('pw x' + '=' * 50000 + ' y')
+        self.assertLess(time.monotonic() - start, 3)
 
     def test_a_short_sentence_said_again_nearly_word_for_word(self):
         for said, step in (('I look for a new job.', 'write the text, as you look for a new job'), ('I drink too much.', 'plan a walk, since you drink too much'), ('We talk with two buyers.', 'send the numbers to the two buyers'), ('We talk with two buyers.', 'send the numbers to the 2 buyers'),

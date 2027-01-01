@@ -62,6 +62,13 @@ _END = re.compile(r'(?<!\W)\W*\Z')
 _PART = re.compile(r'([;,；，、]\s*|(?<!\s)\s+[–—-]\s+|(?<!\s)\s+(?:and|but|so|then|before|after|until|till|once|when|because|with|for|on|by|to)\s+)', re.I)
 _STEP = re.compile(r'\W*next (?:step|action)\W+(?:(?:is|will be)\b\W*)?', re.I)
 _VALUE = re.compile(r'\b(?:is|are|was|am|will be)\s+|[:=]\s*|\b(?:i|he|she)\s+ha(?:ve|s)\s+(?:an?\s+)?(?=\S+(?:\s+\S+)?\s*$)', re.I)  # "the code word is bluebird": what follows is the secret itself
+# A password or a name that somebody gives to something may be a word of every plan, and people write it without "is".
+_GIVEN = r'(?:pass(?:word|wort|phrase|code)|pwd?|pin|(?:code|user|branch|project|new|secret|nick) ?(?:name|word))'
+_NAMED = re.compile(rf"""\b(?P<sure>(?:{_GIVEN}|name)(?:\s+(?:is|was|will\s+be|should\s+be)\b|\s*[:=])|\b(?:is|are|was|be|its|it['’]s)\s+(?:called|named)|call\s+it)\s*(?:now\s+)?(?=\S+(?:\s+\S+)?(?:\s\W*)?$)
+                         |(?:\b(?:{_GIVEN}|called|named)|^\W*(?:pass|project|key|token|login(?:\s+\w+)?))\s+(?=\S+(?:\s\W*)?$)""", re.I | re.X)
+_AS_NAME = re.compile(rf"(?<!\S)(?=\S+\s+as\s+(?:(?:the|an?|our|my|new)\s+)*(?:{_GIVEN}|name)\b)", re.I)  # "use bluebird as password"
+_NO_NAME = frozenset(re.findall(r'\w+', '''again anywhere away back bad broken budget correct deadline dependencies empty everywhere free friday generator gone hidden internal later legacy long longer lost lunch manager meeting missing monday nowhere
+    old once policies policy prompt public reset rules same short shorter sick slow somewhere stolen stronger strength tomorrow trouble twice usage versions visible weak wrong yesterday'''))  # "the name is missing", "a password reset"
 _NOT_TYPED = re.compile(r'\s*(?:<(?:task-notification|agent-message)[\s>]|Another Claude session sent a message|This session is being continued from a previous conversation)')
 _WRAPPER = re.compile(r'<(system-reminder|ide_\w+|command-(?:name|message|args)|bash-(?:input|stdout|stderr)|local-command-\w+)>')
 LEFT_OUT = '(private)'
@@ -96,12 +103,20 @@ def _plain(text):
     return _SEAMS.sub(' ', re.sub('[%€$£¥₹]', lambda sign: _SIGNS[sign[0]], _IN_NUMBERS.sub('', text)))
 
 
+def _is_given(given, at, key):
+    """Whether this word is the password or the name that the sentence gives."""
+    there = at >= given.end() if given.re is _NAMED else at == given.end()
+    if not there or key in _EVERYDAY or key in _NO_NAME: return False
+    return bool(given.groupdict().get('sure')) or key not in _WORK and not (len(key) > 4 and key.endswith(('ly', 'ed', 'ing')))  # "the password expired"
+
+
 def _words(text, values=False):
     """The words of one sentence in their order: (word, 2 for a name or a larger number, 1 for one that may be a name, else 0).
-    With `values`, what stands at the end after "is" or a colon counts as a name."""
+    With `values`, what stands at the end after "is" or a colon counts as a name, and so does a password or a name that is given there."""
     text = _plain(text); found, value = [], None
     for at in _VALUE.finditer(text) if values else (): value = at.end()
     if value is not None and not 0 < len(_WORD.findall(text[value:])) <= 4: value = None
+    given = next((at for pattern in (_NAMED, _AS_NAME) for at in pattern.finditer(text)), None) if values else None
     for match in _WORD.finditer(text):
         word = match.group(); key = word.casefold(); key = _AS_DIGIT.get(key) or _AS_MONTH.get(key, key); before = match.start() - 1
         while before >= 0 and text[before] in ' \t*_`#': before -= 1
@@ -110,7 +125,7 @@ def _words(text, values=False):
             found += [(word[n:n + 4], 2) for n in range(max(1, len(word) - 3))] if len(word) > 2 else [(word, 0)]
             continue
         if any(map(str.isdigit, key)): name = 2 if len(key) > 1 and not re.fullmatch(r'v\d+', key) else 0
-        elif key in _ALONE: name = 2
+        elif key in _ALONE or given and _is_given(given, match.start(), key): name = 2
         elif key in ('may', 'will', 'page', 'day', 'field', 'key', 'light', 'home'): name = 2 if word[0].isupper() and word[1:].islower() and (before.isalnum() or value is not None and match.start() >= value) else 0
         elif key in _EVERYDAY or key in _WORK: name = 0
         elif value is not None and match.start() >= value: name = 2
