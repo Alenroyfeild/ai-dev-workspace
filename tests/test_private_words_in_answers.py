@@ -123,7 +123,7 @@ class PrivateWordsInAnswersTests(Base):
                            (queued(f'{SECRET} #private', 'task-notification'), 'for 14 March.')):
             path = self.chat(('user', 'Always use tabs.'), ('assistant', 'Fine.')); path.write_text(path.read_text(encoding='utf-8') + rows + answer, encoding='utf-8'); core.capture_decisions(self.root, str(path), 'claude')
             with self.subTest(rows=rows): self.assertIn('Next step: build the page ' + kept, core.task_path(self.root, 'T-1').read_text(encoding='utf-8'))
-            folder = self.root / 'logs'; folder.mkdir(exist_ok=True); path.rename(folder / 'a.jsonl')
+            folder = self.root / 'logs'; folder.mkdir(exist_ok=True); path.replace(folder / 'a.jsonl')
             with self.subTest(search=rows): self.assertEqual([hit['snippet'] for hit in core.session_search('build the page', {'claude': folder}, hide_private=True)], [f'Next step: build the page {kept}'])
 
     def test_only_the_part_that_repeats_is_left_out(self):
