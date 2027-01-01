@@ -2,6 +2,10 @@
 
 Set up ws once in the demo repo and approve the assistant hooks yourself. After that, ask your assistant to save a decision, next step and rejected approach; it is instructed to run ws for you. No commands to learn for everyday saves; the manual examples below also work without an assistant. Recovery is best-effort. No Claude Code or real project needed. Already installed? [Make a demo repo](#make-a-demo-repo).
 
+## Look before installing
+
+On macOS/Linux, `uvx --from ai-dev-workspace ws demo` ([uv](https://docs.astral.sh/uv/getting-started/installation/)) or `pipx run --spec ai-dev-workspace ws demo` needs no permanent install or assistant. It saves and removes an example, not your tests. Then try [one handoff in a practice repository](#1-install-and-make-a-demo-repo).
+
 ## 1. Install and make a demo repo
 
 ```bash
@@ -133,6 +137,12 @@ Decision: Use the retry wrapper, not raw requests
 
 The "Do not redo" section is saved in the task, and the session-start brief below shows it.
 
+Use the same commands in different kinds of repositories:
+
+- **Documents only, no test suite:** save decisions and the next action as above. If there are no executable checks, skip `ws check`; review the changed text directly and record that review in a note. No saved `ws check` result is expected.
+- **Two parts using different languages:** from the repository root, run your existing repeatable command that checks both parts through `ws check`. If you only checked one part, say which one: for example, `ws check -- npm --prefix server test` verifies the server command, not the web part.
+- **Notebook:** a JSON syntax check is not a notebook execution. Use a repeatable notebook-run command through `ws check` if you have the kernel. Otherwise, save the next action to run it in the appropriate environment; do not report a notebook execution that did not happen.
+
 ## 4. Session 2: what the next assistant sees
 
 Open a fresh Codex session in the demo on the same branch after approving the hooks as in step 3. Ask for `my-first-task` and the three saved facts. Missing? Ask the assistant “Run ws brief and tell me,” or run `ws doctor` and `ws brief` yourself; share only relevant lines. Manual recovery does not prove the hook ran.
@@ -254,3 +264,11 @@ and memory unchanged, then checks task ID, repo, branch, decision, next step and
 rejected approach. It prints the report folder and the
 steps for recording two real assistant sessions. Fill in `manual-sessions.md`
 using your signed-in assistant, then score it with `sh scripts/stranger-check.sh --score manual-sessions.md` (only an `automatic` second answer with the right identity and all three saved facts within 5 minutes counts as activation). Review the folder before sharing it.
+
+## Returning from your own project
+
+For tests, write "Run my tests through ws check" or type `ws check -- <your test command>`. A passing check marks the task ready for review (`review`), not finished. Continue the saved next step; mark done only when finished. Rerun after dependency, interpreter or ignored-file changes too. Before switching sessions, save the latest next step. If there is no test runner, do not invent a test command; say what remains unverified.
+
+Open a fresh session on the same branch and ask what was decided, what failed, what comes next and what remains unverified. Missing? Write "Run ws brief and tell me" ([diagnosis](#4-session-2-what-the-next-assistant-sees)). What was never saved is not there: say it again and ask the assistant to save it. Saved notes do not restore or transfer a live conversation. To see it work without an assistant, open a new terminal in the project and run `ws brief`. [Tell us](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) how recovery went (public form; no private names or session text).
+
+![Offline simulation, no live assistant: a decision saved under Claude Code shows up in the brief that Codex starts from (animation)](https://raw.githubusercontent.com/Alenroyfeild/ai-dev-workspace/main/docs/demo.gif)

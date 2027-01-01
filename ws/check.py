@@ -15,7 +15,11 @@ from pathlib import Path
 
 from . import core
 
-MAX_OUTPUT = 64 * 1024
+MAX_OUTPUT = 64 * 1024  # bytes shown while the command runs, in a terminal or with --full
+SHOWN = 2 * 1024  # the same when a program reads the output, as an assistant does; what follows goes to the log
+END = 4 * 1024  # bytes shown when a longer output is over: all that is left if it fits, else failures and last lines
+PASS_END = 512  # the last lines of a check that passed: its summary
+LAST_LINES, FAILURES, CLIP = 40, 10, 300  # last lines, first and last failure lines kept for the end, and characters of each
 _BREAK_RE = re.compile(rb'[\r\n]')
 _CHUNK = 8192
 CHECK_LINE = '- Check passed (exit 0): '
@@ -37,23 +41,23 @@ LINE_DROPPED = '[ws: line over 8 MiB dropped]'
 BLOCK_CAP = 1 << 20  # longest open private-key block or <private> span held back for redaction
 
 
-def _open_log(root, task_id):
-    """Create a fresh Tasks/logs/<ID>.check-<UTC stamp>.txt next to split-log's file (O_EXCL: never reuses a name)."""
+def _open_log(root, task_id, kind='check'):
+    """Create a fresh Tasks/logs/<ID>.check-<UTC stamp>.txt (or .try-) next to split-log's file (O_EXCL: never reuses a name)."""
     logs = core.inside(core.vault(root) / 'Tasks' / 'logs', [root])
     logs.mkdir(parents=True, exist_ok=True)
     stamp = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%S%fZ')
     n = 0
     while True:
-        path = logs / (f'{task_id}.check-{stamp}.txt' if not n else f'{task_id}.check-{stamp}-{n:03d}.txt')
+        path = logs / (f'{task_id}.{kind}-{stamp}.txt' if not n else f'{task_id}.{kind}-{stamp}-{n:03d}.txt')
         try:
             return path, open(path, 'x', encoding='utf-8', newline='\n')
         except FileExistsError:
             n += 1
 
 
-def _prune(path, task_id):
-    """Keep the file just written plus the newest others, KEEP_CHECK_LOGS in all; names sort by time."""
-    others = sorted((n for n in glob.glob(glob.escape(str(path.parent / f'{task_id}.check-')) + '*.txt') if n != str(path)),
+def _prune(path, task_id, kind='check'):
+    """Keep the file just written plus the newest others of its kind, KEEP_CHECK_LOGS in all; names sort by time."""
+    others = sorted((n for n in glob.glob(glob.escape(str(path.parent / f'{task_id}.{kind}-')) + '*.txt') if n != str(path)),
                     key=lambda n: n[:-4])
     for old in others[:max(0, len(others) - (KEEP_CHECK_LOGS - 1))]:
         try: os.remove(old)
@@ -62,6 +66,9 @@ def _prune(path, task_id):
 
 _MARKS = (core.PRIVATE_TAG_RE, core.PASTED_TAG_RE)  # text waits while either sees an open <private>: the first also takes one that goes on in the next line
 _SEAM_TAIL = 512  # longer than any closing </private ...> tag or private-key END ending
+
+
+WIDE_DROPPED = '[ws check: UTF-16 output left out, because ws cannot look for secrets in it; write it to a file and run `ws digest <file>`]'
 
 
 def _is_open(text):
@@ -182,6 +189,7 @@ class _Redactor:
         self.held, self.size = [], 0  # lines of a block still open, joined only when it may have closed
         self.tail, self.state = '', ''
         self.dropping = False
+        self.wide = False
         # Two views of the same output; a frame is hidden when either hides it. The first reads context redacted without
         # core's added spans, so a label glued after a token still counts for the value on the next line or CR segment.
         views = functools.lru_cache(maxsize=4)(lambda text: core.redact_views(text))  # both mostly ask for the same text
@@ -190,6 +198,10 @@ class _Redactor:
 
     def feed(self, line):
         if self.dropping: return ''
+        if self.wide and '\x00' in line: return ''
+        if '\x00' in line and core.WIDE_TEXT_RE.search(line):  # nothing to hide is found in it
+            self.wide = True
+            return self.finish() + WIDE_DROPPED + '\n'
         self.held.append(line)
         self.size += len(line)
         if not _stays_open(self.state, self.tail, line): self.state = _is_open(''.join(self.held))
@@ -274,8 +286,159 @@ class _Display:
         return isinstance(exc, BrokenPipeError) or core.WINDOWS and exc.errno == errno.EINVAL  # Windows calls a closed pipe an invalid argument
 
 
-def _stream(command):
-    """Stream child output, redacted segment by segment, up to MAX_OUTPUT bytes; drain the rest and return its exit code.
+# A line that names a failure in the output of common test programs and compilers, and one that only may: programs also log
+# "ERROR" while their tests pass. A line with a good result is neither, whatever its test is called.
+_FAILURE_RE = re.compile(
+    r"^\s*(?:-+ )?FAIL\b|\bFAILED\b|^\s*not ok\b|^\s*[✗✘✕✖×●]\s|^E {3}|^(?:ERROR|FAIL): |\bpanicked at\b|^panic: "
+    r"|\b[Ee]rror(?:\[\w+\]| [A-Z]+\d+)?: |^Test Case .* failed\b|^npm (?:ERR!|error)|\b[Aa]ssertion failed\b|\bSegmentation fault\b")
+_MAYBE_RE = re.compile(r"\b(?:ERROR|FATAL|CRITICAL|fatal|Traceback)\b|\b\w*(?:Error|Exception)\b(?::|\s*$)|\b[Ff]ailed\b|^\s*\d+\) \S|_test\.go:\d+: ")
+_GOOD_RE = re.compile(r"\b(?:PASSED|PASS|passed|ok|OK)(?:\s*(?:\[ *\d+%\]|\([\d.]+ ?m?s\)))?\s*$|^\s*(?:-+ )?(?:PASS:?|ok|✓|✔)\s"
+                      r"|^(?!.*\b[1-9]\d* (?:failed|failures?|errors?)\b).*\b(?:0|no) (?:failed|failures|errors)\b")
+
+
+_HINTS = ('fail', 'err', 'fatal', 'panic', 'critical', 'exception', 'traceback', 'not ok', 'segm', '_test.go:', '✗', '✘', '✕', '✖', '×', '●', 'E   ', ') ')
+
+
+def _named(line):
+    """(position, True when it surely names a failure) of a line that may name one, else None."""
+    low = line.lower()
+    if not any(hint in low or hint in line for hint in _HINTS): return None  # most lines: spares three searches
+    sure = _FAILURE_RE.search(line)
+    found = sure or _MAYBE_RE.search(line)
+    return None if not found or _GOOD_RE.search(line) else (found.start(), bool(sure))
+
+
+class _Log:
+    """The full redacted output in Tasks/logs. A log that cannot be written never stops the check."""
+
+    def __init__(self, root, task_id, kind='check'):
+        self.root, self.task_id, self.kind = Path(root).resolve(), task_id, kind
+        self.path, self.file = _open_log(root, task_id, kind)
+        self.lines, self.bytes, self.capped, self.fault = 0, 0, False, ''
+        self.name = self.path.relative_to(self.root).as_posix() if self.root in self.path.parents else self.path.as_posix()
+        self.shown = self.name if Path.cwd() == self.root else self.path.as_posix()  # a path that opens from the folder of the check
+
+    def _try(self, operation, *args):
+        try: operation(*args)
+        except OSError as exc: self.capped, self.fault = True, self.fault or exc.strerror or type(exc).__name__
+
+    def add(self, line):
+        self.lines += 1
+        if self.capped: return
+        data = line + '\n'
+        size = len(data.encode('utf-8'))
+        if self.bytes + size > LOG_CAP:
+            self.capped = True
+            data = f'[ws check log truncated at {LOG_CAP // (1 << 20)} MiB]\n'
+        self.bytes += size
+        self._try(self.file.write, data)
+
+    def flush(self):
+        if not self.fault: self._try(self.file.flush)
+
+    def close(self):
+        self._try(self.file.close)
+        _prune(self.path, self.task_id, self.kind)
+
+    def reference(self):
+        return f'full output: {self.shown} ({self.lines} lines' + (f'; not complete: {self.fault})' if self.fault else ')')
+
+
+def _clip(line, at=0):
+    """At most CLIP characters of a line, with the character `at` among them."""
+    start = max(0, at - CLIP // 2) if len(line) > CLIP else 0
+    return ('…' if start else '') + line[start:start + CLIP] + ('…' if len(line) > start + CLIP else '')
+
+
+def _fitting(lines, room):
+    """The first lines that fit into `room` bytes, and always one."""
+    kept = []
+    for line in lines:
+        room -= len(line.encode('utf-8')) + 1
+        if room < 0 and kept: break
+        kept.append(line)
+    return kept
+
+
+class _Named:
+    """The first and the last lines of one kind, each text once, with up to three indented lines that follow: the reason."""
+
+    def __init__(self):
+        self.first, self.last, self.seen, self.count = [], collections.deque(maxlen=FAILURES), set(), 0
+
+    def add(self, number, line):
+        """The kept entry (number, lines), or None for a text that is there already."""
+        if line in self.seen: return None
+        if len(self.seen) < 1000: self.seen.add(line)
+        self.count += 1
+        (self.first if len(self.first) < FAILURES else self.last).append((number, [line]))
+        return (self.last or self.first)[-1]
+
+    def ranked(self):
+        """From both sides, so that a small space holds the first failure and the last one."""
+        both = [*self.first, *self.last]
+        return [both[n // 2] if n % 2 == 0 else both[-1 - n // 2] for n in range(len(both))]
+
+
+class _Rest:
+    """Output that is not shown while the command runs: all of it goes to the log, and what matters is kept for the end."""
+
+    def __init__(self, root, task_id, shown):
+        self.log, self.fault = None, ''
+        try: self.log = _Log(root, task_id)
+        except (OSError, core.WsError) as exc: self.fault = core.redact(getattr(exc, 'strerror', None) or str(exc))
+        self.count, self.first, self.cr = 0, None, False
+        self.whole, self.size = [], 0  # the rest as it came, while it is short enough to show all of it
+        self.last, self.sure, self.maybe = collections.deque(maxlen=LAST_LINES), _Named(), _Named()
+        self.entry = None  # the failure line that the next indented lines belong to
+        for text in shown: self._lines(text)
+        self.first = self.count + 1
+
+    def _lines(self, text):
+        if self.cr and text.startswith('\n'): text = text[1:]  # a CRLF that was read in two parts
+        self.cr = text.endswith('\r')
+        for line in text.splitlines():
+            self.count += 1
+            if self.log: self.log.add(line)
+            if self.first is None: continue  # it is on the screen already
+            line = line.replace('\x00', '')
+            self.last.append(_clip(line))
+            found = _named(line[:4096])
+            belongs = self.entry and len(self.entry[1]) < 4 and line[:1].isspace() and line.strip()
+            if found and (found[1] or not belongs): self.entry = (self.sure if found[1] else self.maybe).add(self.count, _clip(line, found[0]).strip())
+            elif belongs: self.entry[1].append(_clip(line))
+            else: self.entry = None
+
+    def add(self, text):
+        if self.whole is not None:
+            self.whole.append(text); self.size += len(text.encode('utf-8'))
+            if self.size > END: self.whole = None
+        self._lines(text)
+
+    def notice(self):
+        return '[ws check: long output; the rest ' + (f'goes to {self.log.shown}]\n' if self.log else f'cannot be saved: {self.fault}]\n')
+
+    def end(self, failed):
+        """The text for the end: the whole rest if it is short, else the lines that name a failure and the last lines."""
+        reference = (self.log.reference() if self.log else f'full output: not saved ({self.count} lines)') + '\n'
+        if self.whole is not None:
+            text = ''.join(self.whole)
+            return text + ('' if text.endswith('\n') else '\n') + reference
+        room = END if failed else PASS_END
+        ranked = [*self.sure.ranked(), *self.maybe.ranked()] if failed else []
+        last = _fitting(reversed(self.last), room // 2 if ranked else room)[::-1]
+        begin = self.count - len(last) + 1  # the number of the first of the last lines
+        parts = [f'[ws check: {begin - self.first} lines not shown]', *last]
+        hidden = [(number, '\n'.join(lines)) for number, lines in ranked if number < begin]
+        if named := _fitting((f'{number}: {text}' for number, text in hidden[:2 * FAILURES]), room // 2):
+            more = '; more there' if len(named) < len(hidden) or len(ranked) < self.sure.count + self.maybe.count else ''
+            parts[1:1] = [f'[lines that may name a failure, with their number in the log{more}]', *sorted(named, key=lambda text: int(text.split(':', 1)[0])), '[last lines]']
+        return '\n'.join(parts) + '\n' + reference
+
+
+def _stream(root, task_id, command, live):
+    """Show child output, redacted segment by segment, while the command runs, up to `live` bytes. A longer output goes on in a
+    log, and its end shows what is left of it. Returns the exit code and the log ('' when the output was short).
     A segment ends at a line break or a lone CR; a partial line shows when it ends or the command exits. A line over
     LINE_CAP is dropped whole (never part of a line redacted); memory stays bounded."""
     try:
@@ -286,28 +449,39 @@ def _stream(command):
     display = _Display()
     decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
     redactor = _Redactor()
-    state = {'total': 0, 'truncated': False}
+    shown, total, rest = [], 0, None
+
+    def show(text):
+        if output is None: display.call(sys.stdout.write, text)
+        else: display.call(output.write, text.encode('utf-8'))
 
     def write(text):
-        if not text or state['truncated'] or display.closed: return
-        data = text.encode('utf-8')
-        remaining = MAX_OUTPUT - state['total']
-        if len(data) > remaining:
-            cut = remaining
-            while cut > 0 and (data[cut] & 0xC0) == 0x80: cut -= 1  # never end inside a multi-byte character
-            data, state['truncated'] = data[:cut], True
-        state['total'] += len(data)
-        if output is None: display.call(sys.stdout.write, data.decode('utf-8', 'replace'))
-        else: display.call(output.write, data)
+        nonlocal total, rest
+        if not text: return
+        if rest is None:
+            total += len(text.encode('utf-8'))
+            if total <= live:
+                shown.append(text); show(text); return
+            rest = _Rest(root, task_id, shown)
+            show(('\n' if shown and not shown[-1].endswith('\n') else '') + rest.notice())
+        rest.add(text)
 
     def flush():
         display.call((output or sys.stdout).flush)
+        if rest is not None and rest.log: rest.log.flush()  # so that the output so far is there when somebody stops this program
+
+    def finish(failed):
+        if rest is None: return ''
+        if rest.log: rest.log.close()
+        show(rest.end(failed))
+        display.call((output or sys.stdout).flush)
+        return rest.log.name if rest.log else ''
 
     fd = process.stdout.fileno()
     pending, over = bytearray(), False  # pending: the unfinished last line; it never grows past LINE_CAP
     try:
         while (chunk := os.read(fd, PIECE)):
-            if state['truncated'] or display.closed: continue  # nothing more is printed: drain without redacting
+            if display.closed and rest is None: continue  # nobody reads it and no log was begun: drain without redacting
             if over:  # past the line cap: discard until the line ends
                 found = _BREAK_RE.search(chunk)
                 if not found: continue
@@ -323,84 +497,76 @@ def _stream(command):
                 end = max(pending.rfind(b'\n'), pending.rfind(b'\r')) + 1
                 done = bytes(pending[:end]); del pending[:end]
                 for match in _SEGMENT_RE.finditer(done):
-                    if state['truncated'] or display.closed: break
+                    if display.closed and rest is None: break
                     segment = match[0]
                     write(redactor.feed(LINE_DROPPED + '\n' if len(segment) > LINE_CAP else decoder.decode(segment)))
             flush()
-        if not state['truncated'] and not display.closed:
+        if rest is not None or not display.closed:
             if pending: write(redactor.feed(decoder.decode(bytes(pending), final=True)))
             write(redactor.finish())
+        flush()
+    except KeyboardInterrupt:
+        finish(True)
+        raise
     finally:
         process.stdout.close()
-    if state['truncated'] and not display.closed:
-        marker = '\n[ws check output truncated after 65536 bytes]\n'
-        if output: display.call(output.write, marker.encode())
-        else: display.call(sys.stdout.write, marker)
-    flush()
-    return process.wait()
+    code = process.wait()
+    return code, finish(code != 0)
 
 
-def _stream_tail(root, task_id, command, tail):
+def _stream_tail(root, task_id, command, tail, kind='check', heard=None):
     """Run the command; redact its output line by line into a log file (no raw output reaches disk) and print only
-    the last `tail` lines and the path. Memory stays bounded however long the output is."""
+    the last `tail` lines and the path. Memory stays bounded however long the output is. `heard` gets each redacted line too,
+    also when the log is full or cannot be written."""
     try:
         process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env={**os.environ, **core.CALLER_GIT})
     except OSError as exc:
         raise CommandNotStarted(exc) from exc
-    path, log = _open_log(root, task_id)
+    log = _Log(root, task_id, kind)
     decoder = codecs.getincrementaldecoder('utf-8')(errors='replace')
     redactor = _Redactor()
     shown = collections.deque(maxlen=tail) if tail else None
-    state = {'lines': 0, 'bytes': 0, 'capped': False}
 
     def emit(text):
         for line in text.splitlines():
-            state['lines'] += 1
             if shown is not None: shown.append(line.replace('\x00', ''))
-            if state['capped']: continue
-            data = line + '\n'
-            if state['bytes'] + len(data.encode('utf-8')) > LOG_CAP:
-                state['capped'] = True
-                log.write(f'[ws check log truncated at {LOG_CAP // (1 << 20)} MiB]\n')
-            else:
-                log.write(data)
-                state['bytes'] += len(data.encode('utf-8'))
+            if heard: heard(line.replace('\x00', ''))
+            log.add(line)
 
     try:
-        with log:
-            parts, size, over = [], 0, False
-            while (piece := process.stdout.readline(PIECE)):
-                ended = piece.endswith(b'\n')
-                if over:  # past the cap: consume and discard until the line ends
-                    if ended: over = False
-                    continue
-                parts.append(decoder.decode(piece))
-                size += len(piece)
-                if size > LINE_CAP:  # never redact part of a line: drop the whole line
-                    parts, size, over = [], 0, not ended
-                    emit(redactor.feed(LINE_DROPPED + '\n'))
-                elif ended:
-                    emit(redactor.feed(''.join(parts)))
-                    parts, size = [], 0
-            if parts: emit(redactor.feed(''.join(parts) + decoder.decode(b'', final=True)))
-            emit(redactor.finish())
+        parts, size, over = [], 0, False
+        while (piece := process.stdout.readline(PIECE)):
+            ended = piece.endswith(b'\n')
+            if over:  # past the cap: consume and discard until the line ends
+                if ended: over = False
+                continue
+            parts.append(decoder.decode(piece))
+            size += len(piece)
+            if size > LINE_CAP:  # never redact part of a line: drop the whole line
+                parts, size, over = [], 0, not ended
+                emit(redactor.feed(LINE_DROPPED + '\n'))
+            elif ended:
+                emit(redactor.feed(''.join(parts)))
+                parts, size = [], 0
+        if parts: emit(redactor.feed(''.join(parts) + decoder.decode(b'', final=True)))
+        emit(redactor.finish())
     finally:
         process.stdout.close()
+        log.close()
     code = process.wait()
-    _prune(path, task_id)
-    root_path = Path(root).resolve()
-    relative = path.relative_to(root_path).as_posix() if root_path in path.parents else path.as_posix()
     display = _Display()
     if shown: display.call(sys.stdout.write, ''.join(f'{line}\n' for line in shown))
-    display.call(sys.stdout.write, f'full output: {relative} ({state["lines"]} lines)\n')
+    display.call(sys.stdout.write, log.reference() + '\n')
     display.call(sys.stdout.flush)
-    return code, relative
+    return code, log.name
 
 
 def kept_command(text):
-    """A command as Evidence keeps it: a long one cut, with a mark that tells it from others with the same beginning."""
+    """A command as Evidence keeps it: a long one cut, with a mark that tells it from others with the same beginning, and with its `#private`, which hides the line."""
     if len(text) <= core.CHECK_COMMAND_CHARS: return text
-    return f'{text[:core.CHECK_COMMAND_CHARS - core.LONG_MARK]}…#{core.digest_text(text)[:core.LONG_MARK - 2]}'
+    cut = lambda end='': f'{text[:core.CHECK_COMMAND_CHARS - core.LONG_MARK - len(end)]}…#{core.digest_text(text)[:core.LONG_MARK - 2]}{end}'
+    marked = core._PRIVATE_MARK_RE.search
+    return cut(' #private') if marked(text) and not marked(cut()) else cut()
 
 
 def _with_line(evidence, line, since=None, repo=None):
@@ -436,7 +602,7 @@ def _saved_step(record):
     return step if core.strip_private(step).strip() else ''
 
 
-def run(root, task_id, command, next_action=None, expected_sha=None, worker=None, token=None, notes=None, tail=None):
+def run(root, task_id, command, next_action=None, expected_sha=None, worker=None, token=None, notes=None, tail=None, full=False):
     """Run the command, then save its result: with the next action as a checkpoint; without one only the result, and no step is invented."""
     given = next_action is not None
     if given:  # before a task is made or anything runs
@@ -475,7 +641,7 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         if same and before is None and why: print(f'ws check: the tested files cannot be recorded ({why[0]}), so ws cannot tell later whether this result still matches them.', file=sys.stderr)
     try:
         if tail is None:
-            code = _stream(command)
+            code, log_ref = _stream(root, task_id, command, MAX_OUTPUT if full or sys.stdout.isatty() else SHOWN)
         else:
             code, log_ref = _stream_tail(root, task_id, command, tail)
     except KeyboardInterrupt:  # the command got the same signal
@@ -533,6 +699,10 @@ def run(root, task_id, command, next_action=None, expected_sha=None, worker=None
         if code == 0 and not folder:  # `ws check -- cd ../app && test` would run the test outside `ws check`
             try: core.save_check_run(root, task_id, line, command)
             except (core.WsError, OSError, RuntimeError): pass  # no home folder or a read-only one: the check is saved, the brief then only reports it
+        if code == 0 and before and tag.startswith(f' [files-v1 {before[0]} '):
+            from . import check_docs
+            try: check_docs.save(root, task_id, line, seen[1])
+            except (core.WsError, OSError): pass  # the check is saved; the brief then names no document
         if why and line.endswith(' [files-v1 unrecorded]'):
             try: core.save_check_reason(root, task_id, line, why[0])
             except OSError: pass  # the check is saved; freshness then just names no reason

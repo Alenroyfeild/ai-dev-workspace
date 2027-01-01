@@ -42,6 +42,14 @@ class SessionClientTests(Base):
         self.assertNotIn('syntheticsecret123456', json.dumps(hits))
         self.assertEqual(core.session_search('private-output', {'cursor': directory}), [])
 
+    def test_the_command_leaves_out_what_the_tool_leaves_out(self):
+        directory = self.root / 'claude'; directory.mkdir()
+        rows = [('user', 'Searchneedle open.'), ('user', 'Searchneedle hiddenone #private'), ('user', '/private Searchneedle hiddentwo'), ('user', 'Searchneedle <private>hiddenthree</private> end.')]
+        (directory / 'a.jsonl').write_text('\n'.join(json.dumps({'type': who, 'message': {'content': text}}) for who, text in rows))
+        done = subprocess.run([sys.executable, str(KIT / 'bin/ws'), '--workspace', str(self.root), 'sessions', 'search', 'Searchneedle', '--root', f'claude={directory}'],
+                              capture_output=True, text=True, encoding='utf-8')
+        self.assertEqual(done.returncode, 0, done.stderr); self.assertEqual(len(json.loads(done.stdout)), 2); self.assertNotIn('hidden', done.stdout)
+
     def test_cli_finds_default_client_folders_in_isolated_home(self):
         home = Path(self.tmp.name) / 'home'; cursor = home / '.cursor/projects/fixture/agent-transcripts'; gemini = home / '.gemini/tmp/fixture/chats'
         cursor.mkdir(parents=True); gemini.mkdir(parents=True)

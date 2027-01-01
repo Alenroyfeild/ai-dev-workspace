@@ -21,7 +21,7 @@ def _read_limited_stdin():
         raw = stream.read(limit + 1)
         if len(raw) > limit:
             raise InputTooLarge('Input exceeds 50 MB.')
-        try: return raw.decode('utf-8')
+        try: return core.file_text(raw, 'strict')
         except UnicodeDecodeError: raise core.WsError('Paste input must be UTF-8 text; re-save the input as UTF-8.')
     text = sys.stdin.read(limit + 1)
     try: size = len(text.encode('utf-8'))
@@ -101,6 +101,15 @@ def checkpoint_reply(root, result, given=None):
     step = save_line(record['sections']['Next action'])
     if not step: return original
     return f"Saved to task: {result['task']}\nStatus: {result['status']}\nNext: {step}\nSee saved notes: {see_notes(given)}"
+
+
+def resume_terminal_layout(value):
+    """Break the already rendered ordinary decision list into readable lines."""
+    lines = value.split('\n')
+    for i, line in enumerate(lines):
+        if line.startswith('Handoff: Decision: ') and line.count('; Decision: ') >= 2:
+            lines[i] = line.replace('; Decision: ', ';\n  Decision: ')
+    return '\n'.join(lines)
 
 
 def out(value):
@@ -507,6 +516,8 @@ def _extra_hint(found, extra):
         return 'For the task on this branch, use `ws brief`. To read another task, use `ws task show <ID>`.'
     if not any(word.startswith('-') for word in extra): plain = ''  # words alone: parse_args names the quotes
     else: plain = f'Without {extra[0]}: {example}.' if example and extra[0] in ('-m', '--message', '-t', '--text') else f'Its options: `ws {command} --help`.' if command else ''
+    if command == 'remember' and extra[0].partition('=')[0] in ('--note', '--next', '--status'):
+        return f'Nothing was saved: `ws remember` takes one decision. The rest goes into a second command: {_NEXT_STEP[:-1]} --note "Do not redo=<what failed, and why>"`.'
     if command == 'start' and extra[0] in ('--disconnect', '--remove', '--uninstall', '--stop'): return 'To remove ws from this repo: `ws start --undo`.'
     if command == 'start':
         from . import setup  # lazy: only for a mistyped command
@@ -562,10 +573,19 @@ class _CleanStream:
     def __getattr__(self, name): return getattr(self._stream, name)
 
 
+def _note_parts(note):
+    """Section and text of one `--note`: "Section=Text". "Section: Text" and another case are read too, for the known sections."""
+    known = {name.casefold(): name for name in core.NOTE_SECTIONS}
+    for sign in sorted('=:', key=lambda sign: note.find(sign) if sign in note else len(note)):  # the first sign in the note counts
+        name, found, text = note.partition(sign)
+        if found and name.strip().casefold() in known: return known[name.strip().casefold()], text.strip() if sign == ':' else text
+    return tuple(note.split('=', 1)) if '=' in note else None
+
+
 def _notes(given):
     """The texts of `--note SECTION=TEXT` by section; of two for the same section the second goes below the first."""
     notes = {}
-    for name, text in (note.split('=', 1) for note in given): notes[name] = f'{notes[name]}\n{text}' if notes.get(name, '').strip(' .\n').lower() not in ('', 'none', 'none yet') else text
+    for name, text in map(_note_parts, given): notes[name] = f'{notes[name]}\n{text}' if notes.get(name, '').strip(' .\n').lower() not in ('', 'none', 'none yet') else text
     return notes
 
 
@@ -732,6 +752,8 @@ def _main(argv=None):
     s.add_argument('id'); s.add_argument('step', nargs='?', default='list', choices=('list', 'add', 'pass', 'fail'))
     s.add_argument('value', nargs='?', default='', help='criterion text (add) or number (pass/fail)'); s.add_argument('--evidence', default='')
     s = t.add_parser('sha', help='print the task record\'s current sha (pass it as --expected-sha)'); s.add_argument('id')
+    s = t.add_parser('tries', help='every measured try with its result, and whether it was kept or undone')
+    s.add_argument('id', nargs='?', help='task ID (default: your only claimed task or the current branch task)')
     s = t.add_parser('show', help='print one task record'); s.add_argument('id'); s.add_argument('--section', action='append', help='print only this section; repeat for several')
     s.add_argument('--start-here', action='store_true', help='print a human start-here page built from the saved memory (Markdown)')
     s.add_argument('--item', type=int, help='print one numbered Handoff item')
@@ -745,13 +767,17 @@ def _main(argv=None):
     s.add_argument('--worker', help='default: the worker that claimed it here'); s.add_argument('--token', help='default: the token saved by ws claim')
     valid_notes = ', '.join(core.NOTE_SECTIONS)
     check = sub.add_parser('check', help='run a check and save its result',
-                           description='Run a test command and save its result. Shows up to 64 KiB of output. If a next step is saved or given with --next, save a checkpoint too; otherwise save just the result. No command? Use checkpoint options.')
+                           description='Run a test command and save its result. Long output is shortened: you see the start, the lines that may name a failure and the end, and a log keeps all of it. If a next step is saved or given with --next, save a checkpoint too; otherwise save just the result. No command? Use checkpoint options.')
     check.add_argument('--task', dest='id', help='task ID (default: your only claimed task)')
     check.add_argument('--next', default=None, help='exact next action (default: saved action); with none, save only the result')
     check.add_argument('--status', choices=core.STATUSES, help='required when no command is supplied')
     check.add_argument('--expected-sha'); check.add_argument('--worker'); check.add_argument('--token')
-    check.add_argument('--tail', type=int, default=None, metavar='N', help='last N lines only; full output in Tasks/logs/<ID>.check-<stamp>.txt')
+    length = check.add_mutually_exclusive_group()
+    length.add_argument('--tail', type=int, default=None, metavar='N', help='last N lines only; full output in Tasks/logs/<ID>.check-<stamp>.txt')
+    length.add_argument('--full', action='store_true', help='show up to 64 KiB, as a terminal does, not only the start and the end')
     check.add_argument('--note', action='append', default=[], metavar='SECTION=TEXT')
+    check.add_argument('--try', dest='tried', metavar='TEXT', help='what this try changed: saves its result as one row of `ws task tries` instead of a check')
+    check.add_argument('--result', metavar='TEXT', help='with --try: the result is the last line that has this text (default: the last line)')
     check.add_argument('command', nargs=argparse.REMAINDER, help='command after --')
 
     s = sub.add_parser('checkpoint', help='save task status and next action',
@@ -1105,7 +1131,7 @@ def _main(argv=None):
                     if client not in ('claude', 'codex', 'cursor', 'gemini') or not separator or not directory:
                         raise core.WsError('Use ws sessions search <query> --root cursor=<dir> (or claude, codex, gemini).')
                     roots[client] = Path(directory).expanduser()
-            out(core.session_search(a.query, roots)); return 0
+            out(core.session_search(a.query, roots, hide_private=True)); return 0
         if a.cmd == 'lesson' and getattr(a, 'user', False):
             from . import user_standing
             if a.action == 'add':
@@ -1485,7 +1511,8 @@ def _main(argv=None):
             out(result['config'] if a.client == 'codex' and not a.write else result)
         elif a.cmd == 'resume':
             from . import resume
-            out(resume.build(root, a.id))
+            value = resume.build(root, a.id)
+            out(resume_terminal_layout(value) if human() else value)
         elif a.cmd == 'export':
             from . import portable_export
             if not a.handoff: raise core.WsError('Nothing to export. Next: pass --handoff [TASK].')
@@ -1534,6 +1561,13 @@ def _main(argv=None):
             elif a.action == 'criteria':
                 out(core.task_criteria(root, a.id, a.step, a.value, a.evidence))
                 if a.step != 'list': say_left_out(a.id)
+            elif a.action == 'tries':
+                from . import resume, tries
+                task = a.id or core.sole_local_claim(root) or (resume._task(root, None) or {}).get('id')
+                if not task and (here := core._branch_task_target(root)) and core.task_path(root, here[2]).exists(): task = here[2]  # finished since: the list is read in the morning
+                if not task: raise core.WsError('No task is selected here. See `ws task list`, then `ws task tries <ID>`.')
+                core.existing_task_path(root, task)
+                out(tries.table(root, task))
             elif a.action == 'split-log': out(core.task_split_log(root, a.id, a.dry_run, a.worker, a.token))
             elif a.action == 'fix-status': out(core.task_fix_status(root, a.yes))
             elif a.action == 'import':
@@ -1565,19 +1599,25 @@ def _main(argv=None):
         elif a.cmd == 'check':
             command = list(a.command or [])
             if command[:1] == ['--']: command = command[1:]
-            if (bad := [n for n in a.note if '=' not in n]):
+            if (bad := [n for n in a.note if not _note_parts(n)]):
                 raise core.WsError(f'--note needs SECTION=TEXT; got "{bad[0]}".')
             notes = _notes(a.note)
+            if a.tried is not None or a.result is not None:
+                if a.tried is None: raise core.WsError('--result needs --try "<what was tried>".')
+                if not command or a.next is not None or a.tail is not None or a.full or notes or a.status or a.expected_sha or a.worker or a.token:
+                    raise core.WsError('--try saves only the try. Example: ws check --try "bigger cache" --result seconds -- python measure.py')
+                from . import tries
+                return tries.run(root, a.id, command, a.tried, a.result)
             if command:
                 if a.status is not None: raise core.WsError('With a command, status comes from its exit code; omit `--status`. Example: `ws check -- python -m unittest`.')
                 from . import check as check_command
                 if a.tail is not None and a.tail < 0: raise core.WsError('--tail needs a number of lines, 0 or more.')
-                return check_command.run(root, a.id, command, a.next, a.expected_sha, a.worker, a.token, notes, a.tail)
+                return check_command.run(root, a.id, command, a.next, a.expected_sha, a.worker, a.token, notes, a.tail, a.full)
             if a.status is None: raise core.WsError('No check command was provided. Run `ws check -- <your test command>`. To save your place instead: `ws checkpoint --status in_progress --next "<exact next step>"`.')
             result = core.checkpoint(root, a.id, a.status, a.next or '', a.expected_sha, a.worker, a.token, notes); out(result)
             say_left_out(result['task'], a.next, *notes.values())
         elif a.cmd == 'checkpoint':
-            if (bad := [n for n in a.note if '=' not in n]):
+            if (bad := [n for n in a.note if not _note_parts(n)]):
                 raise core.WsError(f'Write a note as --note "Section=Text". Example: --note "Handoff=Decision: use Postgres". Got: "{bad[0]}".')
             notes = _notes(a.note)
             given = sys.argv[1:] if argv is None else argv  # in `--next write tests` the second word is taken for a task

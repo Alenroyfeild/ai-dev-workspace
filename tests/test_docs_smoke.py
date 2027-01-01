@@ -193,8 +193,8 @@ os.execv({shutil.which('git')!r}, [{shutil.which('git')!r}, *args])
 
     def test_the_text_for_the_assistant_previews_and_asks_before_it_writes(self):
         """The text gives an assistant the commands; the order is the safety: plan, yes, then the same setup."""
-        text = (KIT / 'README.md').read_text(encoding='utf-8').split('```text\nSet up ws', 1)[1].split('```', 1)[0]
-        steps = re.findall(r'(?m)^\d\. (.*)$', text)
+        text = (KIT / 'docs/SETUP.md').read_text(encoding='utf-8').split('```text\nSet up ws', 1)[1].split('```', 1)[0]
+        steps = [' '.join(step.split()) for step in re.split(r'(?m)^\d\. ', text)[1:]]
         self.assertEqual(len(steps), 5)
         self.assertRegex(steps[0], r'show me `pipx install ai-dev-workspace` and wait for my yes')
         self.assertIn('Then wait for my yes', steps[1])

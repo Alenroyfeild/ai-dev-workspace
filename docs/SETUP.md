@@ -4,6 +4,48 @@ Quick path: `ws start` ([README](../README.md), [tutorial](TUTORIAL.md)). This p
 
 Every step after 2 is optional. `ws doctor` checks your workspace and assistant setup: a short text summary in a terminal, JSON when piped or with `--json`. For optional products, explicitly run `ws tools`.
 
+## Quick-start help
+
+Install `ws` in one of three ways: with [uv](https://docs.astral.sh/uv/getting-started/installation/), run `uv tool install ai-dev-workspace`; without either tool, use [Python alone](TUTORIAL.md#1-install-and-make-a-demo-repo); with [pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html) (needs Python 3.11+), run `pipx install ai-dev-workspace`.
+
+Use your repo path; generated files stay out of commits. Saved notes live outside your repository folder by default. `Set up:`, `Refreshed setup:` or `Already set up:` means that it worked; if the same line says `manual step pending`, also do the step printed further up. **configured (CLI not found)** means that this assistant is not installed here yet; your notes work without it. Until then, type the `ws` commands yourself. If it finds notes that do not seem to belong to this project, it stops and shows your options. For the preview, check the repository, the files it would write and the saved-notes folder; accept only the intended changes.
+
+Codex needs no Claude install. If you connect both assistants to the same repository, save important facts once and verify the saved notes with `ws brief`; a new session still needs its own normal trust and hook approval. More: [CLI commands](COMMANDS.md) · [Advanced usage](ADVANCED.md) · [Claude-assisted setup](#let-claude-code-set-it-up).
+
+## Let Claude Code set it up
+
+Optional: paste into Claude Code in your repo (tested with Claude only). Review each step and approve hooks yourself.
+```text
+Set up ws (the PyPI package
+ai-dev-workspace) in this repository.
+It saves my decisions and my next
+step for a new session. Keep this
+order, and do not go on without my yes:
+1. Run `ws --version`. If it is
+   missing, show me
+   `pipx install ai-dev-workspace`
+   and wait for my yes before you run it.
+2. Run `ws start --dry-run --no-import`.
+   Tell me the repository, the files
+   it would write and the private
+   folder, and that its hooks read
+   local session transcripts.
+   Then wait for my yes.
+3. Only after that yes run
+   `ws start --yes --no-import`.
+   After a no, change nothing.
+4. Ask me for one decision and my
+   next step. Save my words with
+   `ws remember "..."` and
+   `ws checkpoint --status in_progress`
+   with `--next "..."`, then show me
+   `ws brief`.
+5. Tell me to open a new session in
+   this folder and to ask it what
+   was decided. Never approve hooks
+   or permissions for me.
+```
+
 ## 1. Install the kit
 
 For an isolated CLI, install from PyPI with `pipx install ai-dev-workspace`. This includes templates, packs, skills and the MCP server; generated client configs and hooks use the install's Python environment. `ws update` prints `pipx upgrade ai-dev-workspace` for this installation. It does not run pipx for you; `ws update --check` still checks release notes. A plain venv installation uses that venv's pip with the original source to update. The git-clone alternative follows:
@@ -129,7 +171,7 @@ ws pack add local-llm
 python3 ~/ai-dev-workspace/packs/local-llm/summarize.py build.log
 ```
 
-Without Homebrew, see https://ollama.com/download; instead of `ollama serve` you can start the Ollama app. The model above needs about 3 GB; any small instruct model works.
+Without Homebrew, see https://ollama.com/download; instead of `ollama serve` you can start the Ollama app. The model above is a download of several GB, depending on the variant. Runtime RAM depends on the model and context; smaller instruct models may work, but quality varies.
 
 The model only sees the deterministic digest, and its answer is checked against the source file.
 
@@ -156,7 +198,7 @@ Short route: `ws update` (the ws software); then in each repo `ws upgrade --dry-
 
 `ws connect claude` or `ws connect codex` never writes to your global folders by default; the project skills `/handoff`, `/pickup` and `/lesson` are already in the workspace. To also link the extra kit skills (such as `/thinkbeforeact`) globally, run it once with `--skills`: `~/.claude/skills` for Claude, `~/.agents/skills` for Codex. Existing names are kept; check the command's notice. Restart the client after connecting. With `ws` on PATH, Claude's `/handoff` saves the current task's next action, evidence and blockers, `/pickup` reads that task memory in a new session, and `/lesson` records a requested rule. In Codex, use `$handoff`, `$pickup`, and `$lesson` (or select them with `/skills`). These skills use the CLI without MCP. Init and MCP connection calls do not install global skill links.
 
-New workspaces include Claude Code and Codex project hooks. Approve their hook definitions in the client. SessionStart injects `ws brief`; Claude Stop requests a checkpoint when a claimed task has had no save for at least 30 minutes, and asks again after later answers until it is saved. Plain `ws nudge` is read-only. Stop/PreCompact capture cue-bearing user sentences and the last assistant summary/next step after tool use, redacted and capped at 150 words per dated Captured block in Handoff only. Each session replaces its own block; existing human text, Evidence and Next action stay intact. Capture requires exactly one locally owned, unfinished claim. A short, chat-only session with no tool use normally saves nothing automatically in Claude Code or Codex; use `ws remember` to save an important decision. Claude behavior is unchanged; Codex supports chat JSONL and persisted response-item JSONL, excluding injected context by its metadata. Missing/unreadable or unsupported transcripts are skipped; of a log over 50 MB, text is taken only from the last 20 MB; the earlier part is read only to check that it is the same, unchanged session. Captured text remains unverified; use the handoff skill for precise memory. Text inside `<private>...</private>` is cut before capture, messages containing `#private` or starting with `/private` are skipped, absolute home paths become `~/...` and the workspace root `.`, and auth headers, URL credentials and `.env`-style `*_KEY/TOKEN/SECRET/PASSWORD=` values are redacted. With `ws start --no-capture`: Nothing is saved from your chats. `ws doctor` says so too. `"capture": false` alone in `workspace.json` also turns capture off (`ws doctor` reports `disabled_by_config`), but then the first save on a new branch asks you to select a task.
+New workspaces include Claude Code and Codex project hooks. Approve their hook definitions in the client. SessionStart injects `ws brief`; Claude Stop requests a checkpoint when a claimed task has had no save for at least 30 minutes, and asks again after later answers until it is saved. Plain `ws nudge` is read-only. Stop/PreCompact capture cue-bearing user sentences and the last assistant summary/next step after tool use, redacted and capped at 150 words per dated Captured block in Handoff only. Each session replaces its own block; existing human text, Evidence and Next action stay intact. Capture requires exactly one locally owned, unfinished claim. A short, chat-only session with no tool use normally saves nothing automatically in Claude Code or Codex; use `ws remember` to save an important decision. Claude behavior is unchanged; Codex supports chat JSONL and persisted response-item JSONL, excluding injected context by its metadata. Missing/unreadable or unsupported transcripts are skipped; of a log over 50 MB, text is taken only from the last 20 MB; the earlier part is read only to check that it is the same, unchanged session. Captured text remains unverified; use the handoff skill for precise memory. Text inside `<private>...</private>` is cut before capture, messages containing `#private` or starting with `/private` are skipped, words of them that the assistant's last answer repeats are saved as `(private)`, absolute home paths become `~/...` and the workspace root `.`, and auth headers, URL credentials and `.env`-style `*_KEY/TOKEN/SECRET/PASSWORD=` values are redacted. With `ws start --no-capture`: Nothing is saved from your chats. `ws doctor` says so too. `"capture": false` alone in `workspace.json` also turns capture off (`ws doctor` reports `disabled_by_config`), but then the first save on a new branch asks you to select a task. The same private thing said in other words is not recognized, and what an assistant saves itself with a `ws` command is not compared with your marks. In a chat with a mark, `(private)` can also stand for an ordinary word that the marked sentence uses too.
 
 Claude Code, Codex, Cursor and Gemini CLI have documented blocking prompt hooks: `UserPromptSubmit`, `UserPromptSubmit`, `beforeSubmitPrompt` and `BeforeAgent`, respectively. `ws connect` installs the guard for prompts over 150 lines or 12 KB; it saves a redacted copy under `.ws/inbox/` and asks for a short question plus the relevant excerpt. Put `!raw` alone on the first line to bypass. See [Claude](https://code.claude.com/docs/en/hooks), [Codex](https://learn.chatgpt.com/docs/hooks), [Cursor](https://cursor.com/docs/hooks) and [Gemini CLI](https://github.com/google-gemini/gemini-cli/blob/main/docs/hooks/reference.md) hook docs.
 

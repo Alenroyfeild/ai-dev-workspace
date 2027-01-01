@@ -12,38 +12,38 @@ First: run the last check again, the code changed since: ws check -- python3 -m 
 
 `ws` compares files. Only running the test again shows whether it still passes.
 
-[![PyPI version](https://img.shields.io/badge/pypi-v0.6.0-blue)](https://pypi.org/project/ai-dev-workspace/) [![CI](https://github.com/Alenroyfeild/ai-dev-workspace/actions/workflows/test.yml/badge.svg)](https://github.com/Alenroyfeild/ai-dev-workspace/actions) [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) <!-- Demo GIF -->
+[![PyPI version](https://img.shields.io/badge/pypi-v0.7.0-blue)](https://pypi.org/project/ai-dev-workspace/) [![CI](https://github.com/Alenroyfeild/ai-dev-workspace/actions/workflows/test.yml/badge.svg)](https://github.com/Alenroyfeild/ai-dev-workspace/actions) [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE) <!-- Demo GIF -->
 
 ## Quick start
-**Look first.** On macOS/Linux: `uvx --from ai-dev-workspace ws demo` ([uv](https://docs.astral.sh/uv/getting-started/installation/)), or `pipx run --spec ai-dev-workspace ws demo`. No permanent install or assistant; it saves and removes an example, not your tests. Then try [one handoff in a practice repository](docs/TUTORIAL.md).<br>
-[![You are the AI: a one-minute game about a new coding session that can't see yesterday's chat](https://raw.githubusercontent.com/Alenroyfeild/ai-dev-workspace/main/assets/play-you-are-the-ai.png)](https://claude.ai/artifact/UZDuuUfSX1iKaZ4kn9UCXD)<br>**Be the AI for one minute.** You see the code, but not yesterday's chat, and your human is running out of coffee. [Play it in your browser](https://claude.ai/artifact/UZDuuUfSX1iKaZ4kn9UCXD), nothing to install.<br><br>
+**Look first.** On macOS/Linux: `uvx --from ai-dev-workspace ws demo` or `pipx run --spec ai-dev-workspace ws demo`. No permanent install or assistant; it saves and removes an example, not your tests.<br>
+[![You are the AI: a one-minute game about a new coding session that can't see yesterday's chat](https://raw.githubusercontent.com/Alenroyfeild/ai-dev-workspace/main/assets/play-you-are-the-ai.png)](https://claude.ai/artifact/UZDuuUfSX1iKaZ4kn9UCXD)<br>**Be the AI for one minute.** You see the code, but not yesterday's chat, and your human is running out of coffee. [Play it in your browser](https://claude.ai/artifact/UZDuuUfSX1iKaZ4kn9UCXD), nothing to install.
 
-**1. Set up your repository.** You need Git and Python 3.9+. Install `ws` in one of three ways: with uv, run `uv tool install ai-dev-workspace`; without either tool, use [Python alone](docs/TUTORIAL.md#1-install-and-make-a-demo-repo); with [pipx](https://pipx.pypa.io/stable/how-to/install-pipx.html) (needs Python 3.11+), run:
+**1. Set up your repository.** You need Git and Python 3.9+. With uv, run `uv tool install ai-dev-workspace`; without uv and pipx, use [Python alone](docs/TUTORIAL.md#1-install-and-make-a-demo-repo); with pipx (Python 3.11+):
 ```bash
 pipx install ai-dev-workspace
 ```
-`command not found: ws`? Run `pipx ensurepath` (uv: `uv tool update-shell`), open a new terminal. Choose Codex below; use `--assistants claude` for Claude Code or `--assistants claude,codex` for both. Check that the preview names your repository, then type `y` and Enter to accept; Enter alone declines. Preview only: `ws start --dry-run`. **Know before you accept:** the hooks read local session transcripts, even with `--no-import`, and the provider of your assistant receives the brief ([privacy](#privacy--safety)).
+`command not found: ws`? Run `pipx ensurepath` (uv: `uv tool update-shell`), reopen the terminal. For Claude Code use `--assistants claude`; both: `--assistants claude,codex`. In your repository, preview with `ws start --dry-run` (same assistant options). Check that it names your repository and only changes that you want, then run setup below; type `y` and Enter to accept; Enter alone declines. Hooks are commands the assistant runs at session events. They read local transcripts even with `--no-import`; your assistant's provider receives the brief ([privacy](#privacy--safety)).
 ```bash
 cd path/to/your/repository &&
 ws start --assistants codex
 ```
-Use your repo path; generated files stay out of commits. Saved notes live outside your checkout by default. `Set up:`, `Refreshed setup:` or `Already set up:` means that it worked; if the same line says `manual step pending`, also do the step printed further up. **configured (CLI not found)** means that this assistant is not installed here yet; your notes work without it. Until then, type the `ws` commands yourself. If it finds notes that do not seem to belong to this project, it stops and shows your options.
+Replace the path. `Set up:`, `Refreshed setup:` or `Already set up:` means setup succeeded. If the line says `manual step pending`, also do the step printed further up. **configured (CLI not found)** means that this assistant is not installed here yet; until then, type the `ws` commands yourself.
 
-**2. Let your assistant save.** Only after setup confirms the intended repository, open a new session in it (an open chat may not carry over). In Claude Code, trust the project when it asks. In Codex, trust the folder, type `/hooks`, review the entries and approve only the ones that start `ws`, then open another new session; until then, Codex gets neither your notes nor the instruction to save. Work as usual. Before you stop, write in the chat: **"Save this decision and my next step with ws, and what did not work. Then tell me what you saved."** If the assistant asks before it runs a `ws` command, look at the command and approve it. Or type it yourself:
+**2. Let your assistant save.** Only after setup confirms the intended repository, open a new session. In Claude Code, trust the project when it asks. In Codex, trust the folder, type `/hooks`, review the entries and approve only the ones that start `ws`, then open another session; until then, Codex gets neither your notes nor the instruction to save.
+
+Before stopping or switching, ask: **"Save this decision and my next step with ws. Save what did not work, and why, as a separate Do not redo note. Then tell me what you saved."** Review any requested command before approving. Or type it yourself:
 ```bash
 ws remember "<your actual decision>" &&
 ws checkpoint --status in_progress --next "<your actual next step>" && ws brief
 ```
-Something did not work? Add `--note "Do not redo=<what failed, and why>"` before `&& ws brief`. For tests, write "Run my tests through ws check" or type `ws check -- <your test command>`. A passing test says only that it ran, not that your work is finished, even when the task then shows `review`. Rerun after dependency, interpreter or ignored-file changes too. Save before pausing, switching assistants or starting a new session. When a next step is finished, ask your assistant to save the new one.
+Add `--note "Do not redo=<what failed, and why>"` before `&& ws brief` for what did not work. For tests, run `ws check -- <your test command>`. A pass means `review`, not done.
 
-**3. Come back another day.** Open a fresh session on the same branch and ask: "What did we decide, and what comes next?" Missing? Write "Run ws brief and tell me" ([diagnosis](docs/TUTORIAL.md#4-session-2-what-the-next-assistant-sees)). What was never saved is not there: say it again and ask the assistant to save it. Saved notes do not restore your conversation. Switching assistants does not transfer a live session. To see it work without an assistant, open a new terminal in the project and run `ws brief`. [Tell us](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml) how recovery went (public form; no private names or session text).
+**3. Come back another day.** Open a fresh session on the same branch. Ask: "What did we decide, what approach failed, what comes next, and what is still unverified?" Missing? Ask "Run ws brief and tell me". Without an assistant, run `ws brief` in a terminal in the project. What was never saved is not there, and a live conversation is not carried over.
 
-![Offline simulation, no live assistant: a decision saved under Claude Code shows up in the brief that Codex starts from (animation)](https://raw.githubusercontent.com/Alenroyfeild/ai-dev-workspace/main/docs/demo.gif)
-
-More: [Tutorial](docs/TUTORIAL.md) · [CLI commands](docs/COMMANDS.md) · [Advanced usage](docs/ADVANCED.md). [Claude-assisted setup](#let-claude-code-set-it-up); Codex needs no Claude install.
+<a id="let-claude-code-set-it-up"></a>More: [Setup and troubleshooting](docs/SETUP.md) · [Claude-assisted setup](docs/SETUP.md#let-claude-code-set-it-up) · [Tutorial](docs/TUTORIAL.md) · [CLI commands](docs/COMMANDS.md) · [Advanced usage](docs/ADVANCED.md).
 
 ## Everyday commands
-Run `ws start` yourself, once in each repository. Your assistant can run `remember`, `checkpoint`, `check` and `brief` for you; type them if you prefer.
+Run `ws start` yourself, once in each repository. Your assistant can run `remember`, `checkpoint`, `check` and `brief` for you; type them if you prefer. It can also try several ideas alone, and afterwards you see each one with its result, and whether it was kept or undone ([what to say](docs/guides/let-your-ai-try-ideas-overnight.md)).
 
 | Command | What it does |
 |---|---|
@@ -70,18 +70,6 @@ For Cursor (Grok Build), Copilot (older VS Code Local sessions), Gemini CLI (com
 
 Other installs: [Setup guide](docs/SETUP.md).
 
-## Let Claude Code set it up
-
-Optional: paste into Claude Code in your repo (tested with Claude only). Review each step and approve hooks yourself.
-```text
-Set up ws (the PyPI package ai-dev-workspace) in this repository. It saves my decisions and my next step for a new session. Keep this order, and do not go on without my yes:
-1. Run `ws --version`. If it is missing, show me `pipx install ai-dev-workspace` and wait for my yes before you run it.
-2. Run `ws start --dry-run --no-import`. Tell me the repository, the files it would write and the private folder, and that its hooks read local session transcripts. Then wait for my yes.
-3. Only after that yes run `ws start --yes --no-import`. After a no, change nothing.
-4. Ask me for one decision and my next step. Save my words with `ws remember "..."` and `ws checkpoint --status in_progress --next "..."`, then show me `ws brief`.
-5. Tell me to open a new session in this folder and to ask it what was decided. Never approve hooks or permissions for me.
-```
-
 ## Plugin and videos
 
 [Client installs and plugin previews](docs/INSTALL-BY-CLIENT.md) · [Two unfinished branches in 25 seconds (video)](https://youtu.be/-ARPb5tfL9I) · [Video lessons (published editions)](docs/video/README.md#watch-published-videos). The plugin alone is not enough. Install ws and set it up in your project. The plugin is not an official directory listing.
@@ -102,12 +90,10 @@ ws saves the task’s notes in local Markdown files. A new session can read a sh
 
 ## Compared with
 
-| Alongside | What it gives you | What `ws` adds |
-|---|---|---|
-| Built-in automatic memory (Claude Code auto memory, Codex memories) | Notes of one assistant, saved or generated; settings differ by client | One branch brief: next action, decisions, blockers, `Do not redo:`. [Import existing memory](docs/COMMANDS.md#import-existing-memory) |
-| Built-in memory files (CLAUDE.md, AGENTS.md) | Shared project rules (including `AGENTS.md`) | The state of one task on one branch |
-| A plain HANDOFF.md | Manual notes; it did well in earlier runs ([bench/README.md](bench/README.md)) | The brief of this branch, and whether the files of your last recorded check still match |
-| [claude-mem](https://github.com/thedotmack/claude-mem) | Hook-based AI summaries, searchable SQLite, intentional notes | Your Markdown, no background memory model calls, branch next steps and dead ends ([guide](docs/guides/keep-decisions-without-background-ai.md)) |
+- **Built-in automatic memory (Claude Code auto memory, Codex memories):** Notes of one assistant, saved or generated; settings differ by client. **ws adds:** One branch brief: next action, decisions, blockers, `Do not redo:`. [Import existing memory](docs/COMMANDS.md#import-existing-memory).
+- **Built-in memory files (CLAUDE.md, AGENTS.md):** Shared project rules (including `AGENTS.md`). **ws adds:** The state of one task on one branch.
+- **A plain HANDOFF.md:** Manual notes; it did well in earlier runs ([bench/README.md](bench/README.md)). **ws adds:** The brief of this branch, and whether the files of your last recorded check still match.
+- **[claude-mem](https://github.com/thedotmack/claude-mem):** Hook-based AI summaries, searchable SQLite, intentional notes. **ws adds:** Your Markdown, no background memory model calls, branch next steps and dead ends ([guide](docs/guides/keep-decisions-without-background-ai.md)).
 
 ## Known limits
 
@@ -143,7 +129,7 @@ ws saves the task’s notes in local Markdown files. A new session can read a sh
 
 ## Status & contributing
 
-Pre-1.0 (v0.6.0 on PyPI). Reproducible results, even when `ws` does not win ([principles](docs/PRINCIPLES.md)). [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md).
+Pre-1.0 (v0.7.0 on PyPI). Reproducible results, even when `ws` does not win ([principles](docs/PRINCIPLES.md)). [Roadmap](docs/ROADMAP.md) · [Changelog](CHANGELOG.md).
 
 Bugs: [Something broke](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=bug.yml). Feedback: [How did it go?](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml). Contributions: [CONTRIBUTING.md](CONTRIBUTING.md). If `ws` saved you from re-explaining a task, a star helps other developers find it.
 

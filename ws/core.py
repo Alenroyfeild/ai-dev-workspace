@@ -492,26 +492,37 @@ _NOT_A_SECRET_RE = re.compile(r'(?i)[-_](?:file|path|dir|type|name|stdin|format|
 _COUNT_FLAG_RE = re.compile(r'(?i)^--?(?:max|min)[-_]|[-_](?:limit|length|size|count)$')  # hidden unless the value is a number
 _CURL_USER_RE = re.compile(r'^(?:--(?:proxy-)?user(?:=|$)|-[#012346aBfgGiIjJklLMnNOpqRsSvVZ]*[uU])')  # `-u`, `-sSu`, `-uNAME:PW`
 _MYSQL = {'mysql', 'mysqladmin', 'mysqldump', 'mariadb', 'mariadb-admin', 'mariadb-dump'}
+_ASSIGNED_RE = re.compile(r'(?i)(?:--?[\w-]+=|\$env:)?([a-z_]\w*)=')  # `NAME=value`, also in `--env=NAME=value`
+_SECRET_NAME_RE = re.compile(r'(?i)(?:password|passwd|passphrase|token|secret|credentials?|authorization)$|(?:^|_|api|access|secret|private)key$|(?:^|_)(?:pass|pwd)$|_auth$')  # of a variable: its last word, so that `KEYS` and `MAX_TOKENS` stay
 _SCRIPT_FLAG_RE = re.compile(r'(?i)^(?:-[a-z]*c|/c|-command)$')  # the next argument is a command line of its own
 
 
-def _hidden_script(text):
-    """`text`, a whole command line in one argument, with its secret option values hidden; unchanged when it has none."""
-    lex = shlex.shlex(text, posix=True, punctuation_chars=True)
+def _hidden_script(script, earlier=False):
+    """`script`, a whole command line in one argument, with its secret option values hidden; unchanged when it has none."""
+    lex = shlex.shlex(script, posix=True, punctuation_chars=True)
     lex.whitespace_split, lex.commenters = True, ''
     try: words = list(lex)
-    except ValueError:  # unbalanced quotes: the values cannot be told apart
-        return '[REDACTED]' if SECRET_FLAG_RE.search(text) or re.search(r'(?:^|\s)(?:-[A-Za-z]*[uUp]|--(?:proxy-)?user)|(?:redis|valkey)-cli', text) else text
-    hidden = hide_argv(words)
-    return text if hidden == words else ' '.join(w if '[REDACTED]' in w or not w.strip('();<>|&') else shlex.quote(w) for w in hidden)
+    except ValueError: words = [script]
+    if earlier and words == [script]: return '[REDACTED]' if any(map(SECRET_FLAG_RE.search, re.split(r'''[\s=;<>|&()'"]+''', script))) or re.search(r'(?:^|\s)(?:-[A-Za-z]*[uUp]|--(?:proxy-)?user)|(?:redis|valkey)-cli', script) else script
+    if words == [script] or not earlier and re.search(r'[^\S \t\r\n]', script):  # unbalanced quotes, or a blank like a no-break space, at which shlex does not split: which word is a value cannot be told
+        rough = script + ' ' + re.sub(r'''['"\\]''', '', script)
+        if any(map(SECRET_FLAG_RE.search, re.split(r'''[\s=;<>|&()'"\\`]+''', rough))) or re.search(r'''(?:^|[\s'"\\`])(?:-[#0-9A-Za-z]*[uUp]|--(?:proxy-)?user)|(?:redis|valkey)-cli''', rough): return '[REDACTED]'
+        if words == [script]: return script
+    hidden = hide_argv(words, earlier)
+    if hidden == words: return script
+    line = ' '.join(w if '[REDACTED]' in w or not w.strip('();<>|&') else shlex.quote(w) for w in hidden)
+    if earlier: return line
+    line = redact(line)
+    return '[REDACTED]' if _shows_more(line, redact(strip_private(_hidden_script(script, earlier=True))), redact(script), strip_private(script)) else line
 
 
-def hide_argv(args):
+def hide_argv(args, earlier=False):
     """A command line with the values of its secret options replaced, everything else as given. Secret-named flags (a flag
     whose name holds key, token, secret, passw, passphrase, auth or credential, and `-pass`, `-passin`, `-passout`, `--pwd`)
     hide `--flag=VALUE`, and the next argument of `--flag VALUE` unless it starts with `-` (that is another flag, not a
     value). After curl, `-u/-U/--user/--proxy-user` hide the password of `name:password`; `docker login -p`, `sshpass -p`, `redis-cli -a` and `mysql -pVALUE` hide the value.
-    A command line in one argument (`sh -c "..."`) is read the same way."""
+    A command line in one argument (`sh -c "..."`) is read the same way.
+    `earlier`: as it was hidden before these rules, for `_shows_more`."""
     out, hide, programs, previous = [], '', set(), ''
     password = lambda value: value.partition(':')[0] + ':[REDACTED]' if value.partition(':')[2] else value
     for arg in args:
@@ -524,10 +535,11 @@ def hide_argv(args):
         if hide == 'user':
             out.append(password(arg)); hide = ''; continue
         if hide and not flag:
+            if hide == 'blank': programs.add(re.split(r'[\\/]', arg)[-1].lower().removesuffix('.exe'))
             out.append('[REDACTED]'); hide = ''; continue
         hide = ''
         if script:
-            out.append(_hidden_script(arg)); continue
+            out.append(_hidden_script(arg, earlier)); continue
         if not flag:
             programs.add(re.split(r'[\\/]', arg)[-1].lower().removesuffix('.exe'))
         takes_p = 'sshpass' in programs or {'docker', 'podman'} & programs and 'login' in programs
@@ -535,11 +547,11 @@ def hide_argv(args):
             out.append(arg); hide = 'value'; continue
         if 'curl' in programs and (user := _CURL_USER_RE.match(arg)):
             value = arg[user.end():]
-            if value: out.append(user[0] + password(value))
+            if value: out.append(user[0] + password(value)); hide = '' if earlier or value.strip() else 'blank'
             else: out.append(arg); hide = '' if arg.endswith('=') else 'user'
             continue
         if arg.startswith('-p') and (takes_p or len(arg) > 2 and _MYSQL & programs):
-            if len(arg) > 2: out.append('-p[REDACTED]')
+            if len(arg) > 2: out.append('-p[REDACTED]'); hide = '' if earlier or arg[2:].strip() else 'blank'
             else: out.append(arg); hide = 'value'
             continue
         name, equals, value = arg.partition('=') if flag else ('', '', '')
@@ -547,19 +559,48 @@ def hide_argv(args):
         if secret and _COUNT_FLAG_RE.search(name):
             following = value if equals else next(iter(args[len(out) + 1:]), '')
             secret = not str(following).isdigit()
-        out.append(f'{name}=[REDACTED]' if secret and equals else arg)
         if secret and not equals: hide = 'value'
+        part = not earlier and flag and re.match(r'([^\s=]+)\s+', arg)  # `--pass<no-break space>word`, as copied from a web page, is one argument
+        if part and (SECRET_FLAG_RE.search(part[1]) and not _NOT_A_SECRET_RE.search(part[1]) and not _COUNT_FLAG_RE.search(part[1])
+                     or part[1] in ('--user', '--proxy-user') and 'curl' in programs or part[1] == '-a' and {'redis-cli', 'valkey-cli'} & programs):
+            if arg[part.end():]: arg, equals = part[0] + '[REDACTED]', ''
+            else: hide = hide or 'blank'
+        named = not earlier and _ASSIGNED_RE.match(arg)  # here the end of the value is known, but `redact` ends at a blank or a `:`: two of the three signs hide all of it
+        if named and (bool(_SECRET_NAME_RE.search(named[1])) + bool(re.search(r'\s', arg[named.end():])) + (redact(arg) != arg)) > 1: arg = named[0] + '[REDACTED]'
+        out.append(f'{name}=[REDACTED]' if secret and equals else arg)
     return out
+
+
+_NAME_BEFORE_RE = re.compile(r'--?[A-Za-z][\w-]*=(?=\[REDACTED\])')
+
+
+def _shows_more(text, earlier, *rules):
+    """Whether `text` shows a word that `earlier`, the same command as it was hidden before these rules, or one of `rules`, hidden by one rule alone, does not show at that place.
+    The name of an option right before a hidden value (`--token=[REDACTED]`) may show where only a rule for text hides it too. One hidden word can be what the
+    next secret is known by (`Bearer`, the first line of a key, the start of a private part), so no rule for single words can promise that it never does."""
+    plain = lambda t: re.sub(r'''['"\\]+''', '', t)  # a script is written again from its words: with other quotes and blanks
+    for said, other in ((text, earlier), *((_NAME_BEFORE_RE.sub('', text), rule) for rule in rules)):
+        seen, at = plain(other).replace('[REDACTED]', '\0'), 0
+        for word in filter(None, re.split(r'\[REDACTED\]|[\s();<>|&]+', plain(said))):
+            at = seen.find(word, at)
+            if at < 0: return True
+            at += len(word)
+    return False
 
 
 def shown_argv(args, limit=200):
     """`shown` for each argument of a command line, after `hide_argv` has hidden the secret option values."""
-    return [shown(arg, limit) for arg in hide_argv(args)]
+    return ['[REDACTED]' if isinstance(arg, str) and _shows_more(shown(new), shown(old), shown(arg)) else shown(new, limit)
+            for new, old, arg in zip(hide_argv(args), hide_argv(args, earlier=True), args)]
 
 
 def command_text(args):
-    """A command line as one string that may be saved or printed. Only for reading: never run it."""
-    return redact(strip_private(shlex.join(hide_argv(args))))
+    """A command line as one string that may be saved or printed. Only for reading: never run it.
+    What the rules for text, the private marks or the hiding before these rules hide in it never shows: then all of it is hidden."""
+    given = shlex.join(args); marked = strip_private(given)
+    new, old = (redact(strip_private(shlex.join(hide_argv(args, earlier)))) for earlier in (False, True))
+    if _shows_more(new, old, redact(given), marked): new = '[REDACTED]'
+    return new + ' #private' if _PRIVATE_MARK_RE.search(marked) and not _PRIVATE_MARK_RE.search(new) else new  # it marks the whole line
 
 
 def shown_tree(value, limit=500):
@@ -1039,7 +1080,35 @@ def vault_notes(v):
     return [p for p in sorted(v.rglob('*.md')) if not any(part.startswith('.') for part in p.relative_to(v).parts)]
 
 
-def read_text(path, roots=None, errors='replace', preserve_newlines=False):
+# Four ordinary letters in a row as UTF-16 or UTF-32 write them; no chance. It begins with the zero byte, so the search stays fast.
+WIDE_TEXT_RE = re.compile('\\x00(?<=[\\t\\r\\n -~]\\x00)\\x00{0,2}(?:[\\t\\r\\n -~]\\x00{1,3}){3}')
+_WIDE_BYTES_RE = re.compile(WIDE_TEXT_RE.pattern.encode())
+_NARROW_BYTES_RE = re.compile(rb'\A[\r\n -~]{16,}|[\r\n -~]{40,}|[\r\n -~]{16,}\Z')  # ordinary letters without a zero byte: a part that another program wrote as UTF-8
+_NARROW_LINE_RE = re.compile(rb'\r\n|(?s:.)[\n ](?s:.)')  # with a blank or a line end in it; a drawn line (two such bytes for each sign) has none
+_MARKS_OF_TEXT = ((b'\xff\xfe\0\0', 'utf-32'), (b'\0\0\xfe\xff', 'utf-32'), (b'\xff\xfe', 'utf-16'), (b'\xfe\xff', 'utf-16'))
+_UNCLEAR = 'This holds UTF-16 or UTF-32 text that ws cannot read safely, so it shows nothing of it. Save it as UTF-8, then retry.'
+
+
+def file_text(data, errors='replace'):
+    """The text of the bytes of a file or a pipe that another program wrote. Read as UTF-8, a UTF-16 file (what `>` writes in
+    Windows PowerShell 5.1) has a zero byte between all letters, so that nothing to hide is found in it. A mark at the start
+    says what it is. Without one it is UTF-16 when the zero bytes stand on one side, all through. Other zero bytes between
+    letters are refused, and so is a file in two encodings, as `>>` in that PowerShell makes it of an UTF-8 log."""
+    mixed = lambda start: any(_NARROW_LINE_RE.search(part[0]) for part in _NARROW_BYTES_RE.finditer(memoryview(data)[start:]))
+    for mark, encoding in _MARKS_OF_TEXT:
+        if data.startswith(mark):
+            if mixed(len(mark)): raise WsError(_UNCLEAR)
+            return data.decode(encoding, errors)
+    if b'\0' in data and _WIDE_BYTES_RE.search(data):
+        for encoding, high in (('utf-16-le', 1), ('utf-16-be', 0)):
+            parts = (data, data[:4096], data[(len(data) - 4096) // 2 * 2 if len(data) > 4096 else 0:])
+            if all(part[high::2].count(0) > len(part) // 10 and part[1 - high::2].count(0) * 10 < part[high::2].count(0) for part in parts) and not mixed(0):
+                return data.decode(encoding, errors)
+        raise WsError(_UNCLEAR)
+    return data.decode('utf-8', errors)
+
+
+def read_text(path, roots=None, errors='replace', preserve_newlines=False, foreign=False):
     try:
         path = (inside(path, roots) if roots is not None else Path(path).expanduser()).resolve()
         info = path.stat()
@@ -1050,7 +1119,7 @@ def read_text(path, roots=None, errors='replace', preserve_newlines=False):
             if not stat.S_ISREG(os.fstat(source.fileno()).st_mode): raise WsError('Non-regular file refused; run ws doctor.')
             data = source.read(MAX_READ_BYTES + 1)
         if len(data) > MAX_READ_BYTES: raise WsError('Read exceeds 50 MB; run ws digest on a smaller file.')
-        text = data.decode('utf-8', errors=errors).removeprefix('\ufeff')  # Windows editors add a BOM; it is not content.
+        text = (file_text(data, errors) if foreign else data.decode('utf-8', errors=errors)).removeprefix('\ufeff')  # Windows editors add a BOM; it is not content.
         return text if preserve_newlines else text.replace('\r\n', '\n')  # Default reads recognize Windows frontmatter.
     except (OSError, RuntimeError) as exc:
         if WINDOWS and isinstance(exc, PermissionError): raise
@@ -2321,7 +2390,7 @@ _CHECK_RE = re.compile(r'^\s*[-*] \[([ xX])\] (T\d+)\b\s*(.*)$')
 
 def _parse_import(path):
     """Return (items, ignored): items are {key, title, objective, status, deps} with file-local keys."""
-    text = read_text(path)
+    text = read_text(path, foreign=True)
     items, ignored = [], 0
     if Path(path).suffix.lower() == '.json':
         try: data = json.loads(text)
@@ -2835,9 +2904,10 @@ def _with_dead_ends(saved, note, name):
     return '\n'.join([*kept, *new, *last]).strip()
 
 
-def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=None, token=None, notes=None, *, own_lines='', notes_only=False, step_given=True):
+def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=None, token=None, notes=None, *, own_lines='', notes_only=False, step_given=True, only_first=False):
     """Save status, next action and notes. `step_given` is False when the caller only passes on the saved step. `notes_only` is `ws check` without a saved next step: the same checks and the same
-    lock, but only the notes change. It is no checkpoint, so status, next action and the checkpoint fields stay as they are."""
+    lock, but only the notes change. It is no checkpoint, so status, next action and the checkpoint fields stay as they are. `only_first` writes nothing
+    when a checkpoint is there already: another program can save between two steps of one command."""
     status = status_aliases(root).get(status.strip().lower(), status.strip().lower())
     if status not in STATUSES and not notes_only:
         raise WsError(f'Choose a status (CLI: --status): {", ".join(STATUSES[:-1])}, or {STATUSES[-1]}.')
@@ -2858,6 +2928,7 @@ def checkpoint(root, task_id, status, next_action='', expected_sha=None, worker=
         text = before = read_exact(path)
         if conflicted(text): raise WsError(conflict_hint(root, task_id))
         meta = parse_meta(text)
+        if only_first and meta.get('checkpoint_count') not in ('0', '', None): return {'task': task_id, 'status': meta.get('status', ''), 'sha': digest_text(text)}
         if meta.get('claimed_by') and (worker != meta['claimed_by'] or token != meta.get('claim_token')):
             raise claimed_by_other(task_id, meta)
         refuse_private_notes(next_action, notes, f'{text}\n{own_lines}')
@@ -3232,9 +3303,11 @@ def remember(root, text, task_id=None, replaces=None):
             text = set_meta(set_section(original, 'Handoff', new), branch_start.at_save(root, task_id, meta, meta.get('status') == 'done'))
             atomic_write(path, set_meta(text, {'updated': now(), 'remembered_at': now()})); _name_commit(root, task_id, meta)
         refresh_native(root, locked=True)  # also when unchanged: it repairs a stale client file and writes only differences
-    both = old is None and not saved and CORRECTS.match(decision) and any(text != decision for text in _decision_texts(body))
+    from . import note_check
+    against = note_check.at_save(original, decision) if old is None and not saved else ''
+    both = against or old is None and not saved and CORRECTS.match(decision) and any(text != decision for text in _decision_texts(body))
     return {'task': task_id, 'remembered': decision, **({'replaced': old} if old is not None else {}), **({'already_saved': True} if saved and old is None else {}),
-            **({'if_it_corrects': 'The earlier decisions still count too. If this replaces one, save it again with --replaces "<words of the old one>" (MCP: replaces).'} if both else {})}
+            **({'if_it_corrects': against or 'The earlier decisions still count too. If this replaces one, save it again with --replaces "<words of the old one>" (MCP: replaces).'} if both else {})}
 
 
 PROJECT_URL = 'https://github.com/Alenroyfeild/ai-dev-workspace'
@@ -3475,23 +3548,28 @@ def _search_session_records(stream, tool):
             content = message.get('content', '')
             if isinstance(content, list):
                 content = [p for p in content if isinstance(p, str) or isinstance(p, dict) and p.get('type') == 'text']
-            yield _session_text(content), record.get('timestamp')
+            yield record['type'], _session_text(content), record.get('timestamp')
     else:
         for line in stream:
             try: record = json.loads(line)
             except ValueError: continue
             if not isinstance(record, dict): continue
+            if text := _typed_meanwhile(record): yield 'meanwhile', text, None
             payload, message = record.get('payload', {}), record.get('message', {})
             text = _session_text(message.get('content', '')) if isinstance(message, dict) else ''
             if not text and isinstance(payload, dict):
                 text = _session_text(payload.get('content', payload.get('message', payload.get('text', ''))))
-            yield text, record.get('timestamp') or (payload.get('timestamp') if isinstance(payload, dict) else '')
+            role = payload.get('role') or payload.get('type') if isinstance(payload, dict) else None
+            parts = message.get('content') if isinstance(message, dict) else None
+            if isinstance(parts, list) and any(isinstance(part, dict) and part.get('type') == 'tool_result' for part in parts): role = 'tool'  # printed by a tool, not said by the user
+            yield 'user' if role == 'user_message' else role or record.get('type'), text, record.get('timestamp') or (payload.get('timestamp') if isinstance(payload, dict) else '')
 
 
 def session_search(query, roots=None, hide_private=False):
     """Search bounded local transcripts; return redacted conversation snippets."""
     query = ' '.join(query.split())
     if not query: raise WsError('Session search needs words to find; pass at least one search word.')
+    from .private_words import Private
     roots = roots if roots is not None else {'claude': Path.home() / '.claude/projects', 'codex': Path.home() / '.codex/sessions',
                                            'cursor': Path.home() / '.cursor/projects', 'gemini': Path.home() / '.gemini/tmp'}
     hits = []
@@ -3505,11 +3583,17 @@ def session_search(query, roots=None, hide_private=False):
                 if not path.is_file() or path.stat().st_size > 50 * 1024 * 1024: continue
                 fallback = datetime.datetime.fromtimestamp(path.stat().st_mtime, datetime.timezone.utc).isoformat()
                 with path.open(encoding='utf-8', errors='replace') as stream:
-                    for text, timestamp in _search_session_records(stream, tool):
+                    private = Private()
+                    for kind, text, timestamp in _search_session_records(stream, tool):
+                        if kind == 'meanwhile':  # such a message is not found here, but its marks count
+                            if not _marks_private(private, 'user', text): private.said_openly(text)
+                            continue
                         if hide_private:  # the rule of the capture
-                            if marked_private(text) or text.lstrip().lower().startswith('/private'): continue
+                            if _marks_private(private, kind, text): continue
                             text = strip_private(text)
+                            if kind == 'user': private.said_openly(text)
                         if query.lower() not in text.lower(): continue
+                        if private and query.lower() not in (text := private.without(text)).lower(): continue
                         timestamp = timestamp or fallback
                         compact = ' '.join(redact(text).split())
                         at = compact.lower().find(query.lower())
@@ -4631,7 +4715,7 @@ def session_task(root, cwd=None, *, session_id=None, client=None, anew=False):
         raise MemoryTrouble(start_line.NOT_LOADED + conflict_hint(root, task))
     if record['meta'].get('status') == 'done': return None
     claim(root, task, 'local')
-    if created: checkpoint(root, task, 'in_progress', BRANCH_NEXT)
+    if created: checkpoint(root, task, 'in_progress', BRANCH_NEXT, only_first=True)
     return task
 
 
@@ -5054,17 +5138,23 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False, suggest=Fa
         recorded = (last['tree'], last['co']) if last['format'] == 'files-v1' else None
         if last['unrec']:  # scanning today cannot recover the state the check actually tested
             return f'{lead} {label} at {short}; cannot tell whether it still matches these files (the tested files could not be recorded{_check_reason(root, task_id, last.string)}); {advice}{tail}'
-        why = []
-        now = tree_fingerprint(root, repo, why=why) if recorded else None
+        why, seen, docs = [], {}, ''
+        now = tree_fingerprint(root, repo, why=why, seen=seen) if recorded else None
         unknown = lambda why: f'{lead} {label} at {short}; cannot tell whether it still matches these files ({why}); {advice}{tail}'
         counts = lambda n, f: (f'{lead} {label} at {short}, {n} commit{"" if n == 1 else "s"} and {len(f)} file{"" if len(f) == 1 else "s"} changed since'
                                f'; {advice}{tail}')
         comparable = bool(recorded and now and recorded[1] == now[1] and recorded[0] != 'changed')
-        def stale(line):  # the tested code changed
-            return _check_again(root, task_id, last, line, bool(failed)) if suggest else line
+        def stale(line):  # the tested files changed
+            again = _check_again(root, task_id, last, line, bool(failed)) if suggest else line
+            if not docs: return again
+            does = 'not verified now' if suggest and again == line else f'run it again with `ws check` if it uses {"one of them" if " and " in docs else "that file"}'
+            return f'{lead} {label} at {short}, only {docs} changed since; {does}{tail}'
+        if comparable and recorded[0] != now[0]:
+            from . import check_docs
+            docs = check_docs.changed(root, task_id, last, seen)
         if comparable:
             meta = task_read(root, task_id, ['Objective'])['meta']
-            if not meta.get('branch') or meta['branch'] == current_branch(repo): _BRIEF_GIT.checked = (task_id, last.string, recorded[0] == now[0])
+            if not meta.get('branch') or meta['branch'] == current_branch(repo): _BRIEF_GIT.checked = (task_id, last.string, recorded[0] == now[0], docs)
         if comparable and recorded[0] == now[0]:
             if meta.get('branch') and meta['branch'] != current_branch(repo):  # these files are not the task's: answer as `ws needs-you` does
                 from .check_age import CheckAge
@@ -5095,6 +5185,12 @@ def _check_freshness(root, task_id, evidence, ignore_workspace=False, suggest=Fa
         return unknown('files changed while it ran')
     except (WsError, OSError, ValueError, subprocess.SubprocessError):  # a slow Git too: without a word the old pass would stand there alone
         return unknown('git could not compare') if unknown else ''
+
+
+def dated_evidence(root, task_id, evidence, when='When this was written'):
+    """The saved Evidence with a line in front that says whether the last check still fits the files: for a text whose reader has no ws to ask. The files go on changing, so with its time."""
+    fresh = _check_freshness(root, task_id, evidence)
+    return f"{when}: {fresh.replace(' with `ws check`', '')}\n{evidence}" if fresh else evidence
 
 
 def failed_earlier(evidence, repo=None):
@@ -5303,7 +5399,7 @@ def _capture_constraint_order(clauses, limit, *, multiline=False, clip=True, as_
     for clause in reversed(clauses):
         reserve = int(multiline)
         if remaining <= reserve: break
-        if not clip and len(clause.split()) + reserve > remaining: break
+        if len(clause.split()) + reserve > remaining and (not clip or remaining - reserve < 3): break  # one or two words alone say something else
         clipped = _capture_words(clause, remaining - reserve) if clip else clause.strip()
         if not clipped: continue
         selected.insert(0, clipped)
@@ -5457,7 +5553,8 @@ def _step_mark(step):
 
 
 def _step_behind(meta, step, evidence):
-    """'Next action saved 2 h before the newest decision.', or the last passed check. A fact, no judgement: the step can still be right.
+    """'Next action saved 2 h before the newest decision; check that it still fits.', or the last passed check, which says nothing against
+    the step. The step can still be right.
     '' when the time of this step is not known."""
     if meta.get('next_mark') != _step_mark(step): return ''
     passed = [run['at'] for run in map(_CHECK_EVIDENCE_RE.match, map(str.strip, evidence.splitlines())) if run and run['kind'] == 'passed']
@@ -5467,7 +5564,7 @@ def _step_behind(meta, step, evidence):
     if not saved or not times: return ''
     what = max(times, key=times.get); minutes = int((times[what] - saved).total_seconds() // 60)
     if minutes < STEP_BEHIND_MINUTES: return ''
-    return f"Next action saved {f'{minutes // 60} h' if minutes < 48 * 60 else f'{minutes // 1440} days'} before {what}."
+    return f"Next action saved {f'{minutes // 60} h' if minutes < 48 * 60 else f'{minutes // 1440} days'} before {what}{'; check that it still fits' if what == 'the newest decision' else ''}."
 
 
 def _place_step_behind(text, line, room):
@@ -5655,7 +5752,7 @@ def start_here(root, task_id):
     for heading, items in (('Standing rules', rules), ('Next action', [saved_next_action(section(text, 'Next action'), meta) and body('Next action')]), ('Blockers', [body('Blockers')]),
                            ('Decisions (newest first)', list(reversed(decisions))[:15]), ('Do not redo', [body('Do not redo')]),
                            ('Objective', [body('Objective')]), ('Acceptance criteria', [body('Acceptance criteria')]),
-                           ('Evidence', [body('Evidence')])):
+                           ('Evidence', [dated_evidence(root, task_id, body('Evidence'), 'When this page was written')])):
         items = [i for i in items if i]
         if not items: continue
         out += ['', f'## {heading}', '']
@@ -5911,9 +6008,10 @@ def _save_outlook(root):
 
 
 def _done_branch_task_text(root, task, name):
-    from . import branch_start
+    from . import branch_start, tries
     unsure = branch_start.older(root, task, task_read(root, task, ['Next action'])['meta'])  # Git cannot tell whether this one is new: the person can
     return (f'Task {task} for branch {name} is done. To reopen it: ws checkpoint {task} --status in_progress --next "<next step>"; for new work, create a branch. To read what it saved: ws task show {task}.'
+            + (f' Its measured tries: ws task tries {task}.' if tries.rows(root, task) else '')
             + (f' If this branch is new: ws checkpoint {task} --status done, then save again.' if unsure else ''))
 
 
@@ -5984,7 +6082,7 @@ def _brief_once(root, task_id=None, hint=False, state=None):
             rules = [(f"Task {task['id']}:", task['title'], 10),
                      ('Status:', task['status'], 1), ('Claim:', display_claim(task['claim']), 12)] + rules
         note = foreign_task_note(root, closed[0]['id']) if hint else ''
-        return closed_followup.render(closed, '\n'.join(filter(None, (note, _bounded_brief(rules, budget=120)))), next_hint=bool(placeholder) and not task['id'].startswith('BR-')), ''
+        return closed_followup.render(closed, '\n'.join(filter(None, (note, _bounded_brief(rules, budget=120)))), next_hint=bool(placeholder) and not task['id'].startswith('BR-'), root=root), ''
     if not task:
         from . import answers, earlier_branch, knowledge
         stop = guard or unlisted_hint(root) or open_hint or several_claims_hint(root) or unread_hint(root)
@@ -6138,7 +6236,9 @@ def _brief_once(root, task_id=None, hint=False, state=None):
     if len(lessons) > 3: fields.append(('Lessons:', f'{len(lessons) - 3} more (ws lesson search)', 8))
     # The hook appends the checkpoint commands, which repeat the next action: keep brief plus commands under the total.
     commands = ' '.join(resume.command_lines(resume.checkpoint_commands(task['id'], next_action if saved_next else '', unsaved=task['status'] in resume.OFFER_NEXT and not saved_next and not hidden_next, once=True, status=task['status'])))
-    most = BRIEF_TOTAL_WORDS - len(commands.split())
+    from . import tries as saved_tries
+    measured = saved_tries.lines(root, task['id'], meta); held_tries = len(measured[-1].split()) if measured else 0  # the shortest one always has its room
+    most = BRIEF_TOTAL_WORDS - len(commands.split()) - held_tries
     # One limit for everything: the start text with its commands stays under BRIEF_TOTAL_WORDS. The count of open points always has its room,
     # also when there is none: so a point never costs another line a word (_place_done_when).
     total = most - 1 - reserved - DONE_WHEN_WORDS
@@ -6368,6 +6468,9 @@ def _brief_once(root, task_id=None, hint=False, state=None):
         if shown := longer.count('\nFrom branch ') - text.count('\nFrom branch '):
             summary = summary.replace(' · next: ws remember ', f" · {shown} decision{'s' * (shown > 1)} from earlier branches shown · next: ws remember ", 1)
         text = longer
+    from . import note_check
+    text = note_check.add(text, note_check.notes(root, task['id'], raw, note_check.SECONDS), most - 1, answers.LIMIT)
+    text = saved_tries.add(text, measured, most + held_tries - 1, answers.LIMIT)
     # Explain capture-only context without competing for the room given to saved facts,
     # including the earlier-branch decisions rendered above.
     if captured:
@@ -6487,6 +6590,64 @@ def _is_closed(root, task_id):
     except (WsError, OSError, ValueError): return True  # read it under the lock, which says why
 
 
+def _marks_private(private, kind, text):
+    """Whether a message of a chat is marked private as a whole. What the user marks in it goes into `private`, to know it again in later answers."""
+    from .private_words import typed
+    whole = marked_private(text) or text.lstrip().lower().startswith('/private')  # a path at the start leaves the message out too, but its words are not marked
+    if kind != 'user' or not (text := typed(text)): return whole
+    marked = marked_private(text); rest = text
+    for start, end in reversed(_private_parts(text)):
+        if not PASTED_TAG_RE.match(text, start): continue  # `<private-ip>`
+        inside = _MARK_RE.sub(' ', text[start:end]).strip(); rest = rest[:start] + ' ' + rest[end:]
+        private.add(' '.join((*text[max(0, start - 60):start].split()[-1:], inside, *text[end:end + 60].split()[:1])) if inside.isdigit() and len(inside) == 1 else inside)
+    if not marked: return whole
+    for line in _PRIVATE_MARK_RE.sub(' ', rest).splitlines():
+        bare = line[_LINE_LEAD_RE.match(line).end():].strip()
+        private.add(bare[len('/private'):] if _PRIVATE_LINE_RE.match(bare) else line)
+    return True
+
+
+def _said_text(content):
+    """The text of a message, without tool calls and their results."""
+    return content if isinstance(content, str) else _session_text([item for item in content if isinstance(item, dict) and item.get('type') == 'text']) if isinstance(content, list) else ''
+
+
+_ANSWERED_RE = re.compile(r"\s*(?:User has answered your questions|Your questions have been answered|The user doesn't want to)\b")
+
+
+def _typed_meanwhile(entry):
+    """What a person typed in another place than the prompt: while the assistant worked (Claude Code keeps it as an attachment of the
+    running turn), or in the answer to a question or to a refused tool (a result of that tool)."""
+    if entry.get('type') == 'user' and isinstance(content := (entry.get('message') or {}).get('content') if isinstance(entry.get('message'), dict) else None, list):
+        given = [item.get('content') for item in content if isinstance(item, dict) and item.get('type') == 'tool_result']
+        return '\n'.join(text for text in map(_said_text, given) if _ANSWERED_RE.match(text))
+    queued = entry.get('attachment') if entry.get('type') == 'attachment' else None
+    if not isinstance(queued, dict) or queued.get('type') != 'queued_command': return ''
+    origin = queued.get('origin'); return _said_text(queued.get('prompt')) if not isinstance(origin, dict) or origin.get('kind') == 'human' else ''
+
+
+def _hear_private(private, path, tail, client):
+    """The marks in the part of a large log before the end that is read: they still count for its last answer."""
+    from .transcripts import _open, records
+    with _open(path) as stream:
+        lines, left = [], tail.start
+        while left > 0 and (block := stream.read(min(left, 1 << 20))):
+            if len(block) < left: block += stream.readline()
+            left -= len(block)
+            if b'rivate' in block or b'RIVATE' in block: lines += [line.decode('utf-8', 'replace') for line in block.splitlines(True) if b'rivate' in line or b'RIVATE' in line]
+    if client == 'vscode' and tail.head: lines.insert(0, tail.head.decode('utf-8', 'replace'))
+    for entry in map(_json_or_none, lines) if client == 'claude' else records(io.StringIO(''.join(lines)), client):
+        if not isinstance(entry, dict): continue
+        if text := _typed_meanwhile(entry): _marks_private(private, 'user', text)
+        if entry.get('type') != 'user' or entry.get('isMeta') or entry.get('isCompactSummary') or entry.get('isSidechain') or not isinstance(entry.get('message'), dict): continue
+        _marks_private(private, 'user', _said_text(entry['message'].get('content')))
+
+
+def _json_or_none(line):
+    try: return json.loads(line)
+    except ValueError: return None
+
+
 def _read_chat(root, transcript_path, client, task_id=None, session_id=None, *, _source=None, last_assistant_message=None, ahead=False):
     """What a chat holds for its task: why nothing, or (source, decisions, when each was said, the last words,
     whether earlier text is missing, the follow-up of a finished task). It writes nothing, except for a finished task, whose follow-up needs the
@@ -6498,7 +6659,8 @@ def _read_chat(root, transcript_path, client, task_id=None, session_id=None, *, 
             return 'disabled_by_config'
     except (OSError, ValueError, AttributeError):
         pass  # Unreadable config keeps the default: capture on.
-    decisions, summaries, summary, worked, recognized = [], [], '', False, False
+    from .private_words import Private, typed
+    decisions, summaries, summary, worked, recognized, private, reported = [], [], '', False, False, Private(), set()  # reported: numbers of the sentences that no person typed
     spoken = {}  # when each of the decisions was said last
     source = None
     followup = None
@@ -6534,6 +6696,7 @@ def _read_chat(root, transcript_path, client, task_id=None, session_id=None, *, 
                 clipped = data.start > followup['size']
                 data = data[max(0, followup['size'] - data.start):]
             else: data = source[1][followup['size']:].decode('utf-8')
+        if large and not followup: _hear_private(private, path, data, client)
         if large:  # decode line by line; a half-written line is skipped like any unparsable one
             if client == 'vscode' and getattr(data, 'start', 0) and b'"session.start"' in data.head: data = data.head + data
             stream = io.TextIOWrapper(io.BytesIO(data), encoding='utf-8', errors='replace', newline='\n')
@@ -6547,15 +6710,14 @@ def _read_chat(root, transcript_path, client, task_id=None, session_id=None, *, 
                     content = message.get('content')
                 except (ValueError, AttributeError):
                     continue
+                if (text := _typed_meanwhile(entry)) and not _marks_private(private, 'user', text): private.said_openly(text)
                 if kind not in ('user', 'assistant') or entry.get('isMeta') or entry.get('isCompactSummary'):
                     continue
                 recognized = True
-                text = content if isinstance(content, str) else ''
-                if isinstance(content, list):
-                    text = _session_text([item for item in content if isinstance(item, dict) and item.get('type') == 'text'])
+                text = _said_text(content)
                 # Private markers: `#private`, or `/private` at the start of a line, drops the message; <private> blocks are cut.
-                if marked_private(text) or text.lstrip().lower().startswith('/private'):
-                    continue
+                if _marks_private(private, 'other' if entry.get('isSidechain') else kind, text): continue
+                if kind == 'user' and text and not entry.get('isSidechain'): private.said_openly(text)
                 if kind == 'assistant':
                     worked |= isinstance(content, list) and any(isinstance(item, dict) and item.get('type') == 'tool_use' for item in content)
                     if text: summaries.append(text)  # only the last one is kept, so clean it after the loop
@@ -6572,6 +6734,7 @@ def _read_chat(root, transcript_path, client, task_id=None, session_id=None, *, 
                                      and (re.match(r'\s*decision\s*:', sentence, re.I) or not re.search(r'\bsession\b', sentence, re.I))
                                      for item in re.split(r';?\s+(?=\(\d+\)\s)', sentence))
                     spoken.update((_spoken_key(item), entry.get('timestamp')) for item in decisions[before:])
+                    if not typed(text) or entry.get('isSidechain'): reported.update(range(before, len(decisions)))
         # Newest assistant message that still has text once private spans are cut. What it says about test results is left out below.
         summary = next(filter(str.strip, (localize_paths(redact(strip_private(text)), root) for text in reversed(summaries))), '')
         # Claude Stop can include its latest message before the transcript is fully updated.
@@ -6584,6 +6747,10 @@ def _read_chat(root, transcript_path, client, task_id=None, session_id=None, *, 
             candidate = _captured_step(localize_paths(redact(strip_private(last_assistant_message)), root))
             if candidate: summary = candidate
         spoke, summary = bool(summary), _without_said_results(summary)
+        if private and reported: decisions = [text for n, text in enumerate(decisions) if n not in reported or private.without(text) == text]
+        if private and spoke:  # an answer of which nothing may stay does not replace the one before
+            earlier = (_without_said_results(localize_paths(redact(strip_private(text)), root)) for text in reversed(summaries))
+            summary = next(filter(str.strip, (private.without(_captured_step(text) or text) for text in itertools.chain([summary], earlier))), '')
     except WsError:
         return 'unreadable_transcript'
     except (OSError, UnicodeError, ValueError, TypeError, AttributeError, KeyError, RecursionError):
@@ -6656,9 +6823,9 @@ def _repeats(step, plain, forms):
     return _is_cut(plain) and any(_shortens_to(text, plain, forms) for text in {step, (name[0] if name else '') + _STEP_NAME.sub('', step, count=1)})
 
 
-def _says(clause, plain, forms):
-    """Whether a sentence is this marked line, which may be a shortened one."""
-    return _flat_line(clause) == _flat_line(plain) or _spoken_key(clause) == _spoken_key(plain) != '' or '[…]' in plain and _shortens_to(clause, plain, forms)
+def _mark_key(text):
+    """The words of a sentence, to find a marked one again: "Never push main!" is "Never push main."."""
+    return _flat_line(text).rstrip(' .,;:!?')
 
 
 def _said_as(plain, clauses, whole, block, own, forms):
@@ -6781,7 +6948,8 @@ def _capture_decisions(root, transcript_path, client, task_id=None, session_id=N
     match = re.search(r'^## Handoff[ \t]*\n.*?(?=^## |\Z)', text, re.M | re.S)
     if followup:
         hidden = _hidden_lines('<private>' * _private_depth(text[:match.start()])[0] + match.group()) if match else {}; forms = {}
-        said = [clause for clause in decisions if not any(_says(clause, plain, forms) for plain in hidden)]  # marked while the task was open, said again after it
+        names = {_mark_key(plain) for plain in hidden} | {_mark_key(_spoken_key(plain)) for plain in hidden} - {''}; cut = [plain for plain in hidden if '[…]' in plain]
+        said = [clause for clause in decisions if not ({_mark_key(clause), _mark_key(_spoken_key(clause))} & names or any(_shortens_to(clause, plain, forms) for plain in cut))]  # marked while the task was open, said again after it
         if hidden and not said: return 'unchanged'
         if len(said) < len(decisions): decisions = said; body = compose()
         stored = section(original, closed_followup.SECTION)
@@ -7053,7 +7221,7 @@ def _focus_pattern(source):
 def digest_file(path, max_lines=60, root=None, focus=None):
     """Deterministic summary of a big file: JSON shape, or deduplicated error lines of a log."""
     path = Path(path)
-    raw = read_text(path, read_roots(root) if root is not None else None)
+    raw = read_text(path, read_roots(root) if root is not None else None, foreign=True)
     out = {'file': redact(str(path)), 'bytes': len(raw), 'lines': raw.count('\n') + (raw[-1:] not in ('', '\n'))}  # as `grep -n` numbers them: a lone CR or a form feed ends no line
     shown, said = leave_out_private(raw, keep_lines=True)
     if said: out['private'] = said
@@ -7368,6 +7536,7 @@ _NON_STRING_BRANCH = re.compile(
 
 
 def validate(root):
+    from . import note_check
     errors, warnings, texts = [], [], {}
     v = vault(root)
     budget_kb = task_record_budget_kb(root)
@@ -7417,6 +7586,7 @@ def validate(root):
         keys = re.findall(r'^([A-Za-z_][\w-]*):', text.split('\n---', 1)[0][4:], re.M) if text.startswith('---\n') else []
         for key in sorted({k for k in keys if keys.count(k) > 1}):
             warnings.append(f'{path.name}: duplicate frontmatter key {key}; the last value wins')
+        if status != 'done': warnings.extend(f'{path.name}: {said}' for said in note_check.notes(root, path.stem, text))
         graph[path.stem] = [d.strip() for d in meta.get('depends_on', '').split(',') if d.strip()]
     for task, deps in graph.items():
         for dep in deps:

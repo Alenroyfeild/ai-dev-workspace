@@ -30,9 +30,14 @@ class DiscoverabilityTests(unittest.TestCase):
 
     def test_quick_start_explains_missing_cli_passing_check_and_manual_recovery(self):
         quick = (ROOT / 'README.md').read_text(encoding='utf-8').split('## Quick start', 1)[1].split('\n## ', 1)[0]
-        self.assertIn('**configured (CLI not found)** means that this assistant is not installed here yet; your notes work without it.', quick)
-        self.assertIn('A passing test says only that it ran, not that your work is finished, even when the task then shows `review`.', quick)
-        self.assertIn('To see it work without an assistant, open a new terminal in the project and run `ws brief`.', quick)
+        setup = (ROOT / 'docs/SETUP.md').read_text(encoding='utf-8')
+        tutorial = (ROOT / 'docs/TUTORIAL.md').read_text(encoding='utf-8')
+        self.assertIn('**configured (CLI not found)** means that this assistant is not installed here yet; until then, type the `ws` commands yourself.', quick)
+        self.assertIn('**configured (CLI not found)** means that this assistant is not installed here yet; your notes work without it.', setup)
+        self.assertIn('A pass means `review`, not done.', quick)
+        self.assertIn('A passing check marks the task ready for review (`review`), not finished. Continue the saved next step; mark done only when finished.', tutorial)
+        self.assertIn('Without an assistant, run `ws brief` in a terminal in the project.', quick)
+        self.assertIn('To see it work without an assistant, open a new terminal in the project and run `ws brief`.', tutorial)
 
     def test_both_summaries_state_release_channels_and_runtime_limits(self):
         for name in ('llms.txt', 'llms-full.txt'):
