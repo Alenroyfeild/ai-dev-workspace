@@ -74,6 +74,12 @@ class PrivateWordsInAnswersTests(Base):
         start = time.monotonic(); marked = private_words.Private(); marked.add('password is x' + '-' * 50000 + 'x y z'); marked.add('pw x' + '=' * 50000 + ' y')
         self.assertLess(time.monotonic() - start, 3)
 
+    def test_the_step_behind_a_colon_stays(self):
+        said = 'Between us: we launch on 24 March and the first customer is Bison Bakery. #private'
+        for answer, kept in (('Left before the 24 March launch for Bison Bakery: add `tests/test_totals.py`.', 'Left before (private) for (private): add `tests/test_totals.py`.'),
+                             ('Next step: for Bison Bakery: add the footer.', 'Next step: (private): add the footer.'), ('Next step: tell them: the launch is on 24 March.', 'Next step: tell them: the launch is on (private).')):
+            with self.subTest(answer=answer): self.assertEqual(self.saved(said, answer), kept)
+
     def test_a_short_sentence_said_again_nearly_word_for_word(self):
         for said, step in (('I look for a new job.', 'write the text, as you look for a new job'), ('I drink too much.', 'plan a walk, since you drink too much'), ('We talk with two buyers.', 'send the numbers to the two buyers'), ('We talk with two buyers.', 'send the numbers to the 2 buyers'),
                            ('I take antidepressants.', 'look what goes with your antidepressants'), ('i met priya at the fair', 'write to priya'), ('We hire 20 people in porto', 'open the page about porto'), ('The door code is 47 11.', 'enter 4711'), ('Le client est José.', 'write to Jose'),

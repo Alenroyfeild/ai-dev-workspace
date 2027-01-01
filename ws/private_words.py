@@ -59,7 +59,7 @@ _WORD = re.compile(r'[^\s\x00-/:-@\[-`{-\xbf\u060c\u061b\u061f\u0964\u0965\u2000
 _NO_BLANKS = re.compile(r'[\u0e00-\u0eff\u1000-\u109f\u1780-\u17ff\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff]')  # Thai, Japanese, Chinese ...: no blanks between words
 _SENTENCE = re.compile(r'((?<=[.!?。！？।])\s+|(?<=[。！？])|\n+)')
 _END = re.compile(r'(?<!\W)\W*\Z')
-_PART = re.compile(r'([;,；，、]\s*|(?<!\s)\s+[–—-]\s+|(?<!\s)\s+(?:and|but|so|then|before|after|until|till|once|when|because|with|for|on|by|to)\s+)', re.I)
+_PART = re.compile(r'([;,；，、：]\s*|:\s+|(?<!\s)\s+[–—-]\s+|(?<!\s)\s+(?:and|but|so|then|before|after|until|till|once|when|because|with|for|on|by|to)\s+)', re.I)
 _STEP = re.compile(r'\W*next (?:step|action)\W+(?:(?:is|will be)\b\W*)?', re.I)
 _VALUE = re.compile(r'\b(?:is|are|was|am|will be)\s+|[:=]\s*|\b(?:i|he|she)\s+ha(?:ve|s)\s+(?:an?\s+)?(?=\S+(?:\s+\S+)?\s*$)', re.I)  # "the code word is bluebird": what follows is the secret itself
 # A password or a name that somebody gives to something may be a word of every plan, and people write it without "is".
