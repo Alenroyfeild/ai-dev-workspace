@@ -297,6 +297,63 @@ class TryTests(unittest.TestCase):
         text = (self.repo / 'app.py').read_text(encoding='utf-8'); (self.repo / 'app.py').write_text(text.replace('SLOW = True', 'SLOW = 0'), encoding='utf-8'); self.git('commit', '-qam', 'beside it')
         self.assertEqual(self.by_state(), {'limit 20': 'not known'})
 
+    def edit(self, title, *pairs):
+        """A commit that is no try."""
+        text = (self.repo / 'app.py').read_text(encoding='utf-8')
+        for old, new in pairs: self.assertIn(old, text); text = text.replace(old, new)
+        (self.repo / 'app.py').write_text(text, encoding='utf-8'); self.edits = getattr(self, 'edits', 0) + 1; self.git('commit', '-qam', title, clock=int(time.time()) + 120 * self.edits)  # no two in one second
+
+    def test_a_try_that_was_taken_out_by_hand_beside_another_change_is_not_called_kept(self):
+        self.shop(); self.change('limit 20', 'LIMIT = 10', 'LIMIT = 20'); self.edit('back, and not slow', ('LIMIT = 20', 'LIMIT = 10'), ('SLOW = True', 'SLOW = False'))
+        self.assertEqual(self.by_state(), {'limit 20': 'not known'}); self.assertNotIn('limit 20', self.ws('brief').stdout)
+
+    def code_with_its_start(self):
+        """The start was measured on the commit that added the code, and a line of it stands twice."""
+        (self.repo / 'app.py').write_text(self.SHOP + '\ndef other():\n    LIMIT = 10\n', encoding='utf-8'); self.git('add', 'app.py'); self.git('commit', '-qm', 'the code'); self.git('branch', '-f', 'main'); self.attempt(1, 'baseline', commit=False)
+
+    def test_lines_from_before_a_try_do_not_look_moved_after_a_squash(self):
+        self.code_with_its_start(); self.change('limit 20', 'LIMIT = 10', 'LIMIT = 20'); self.change('end 2', 'END = 1', 'END = 2'); self.squash()
+        self.assertEqual(self.by_state(), {'baseline': 'kept', 'limit 20': 'kept', 'end 2': 'kept'})
+
+    def test_lines_from_before_a_try_do_not_look_moved_after_a_reset(self):
+        self.code_with_its_start(); self.change('second limit', 'return split()', 'LIMIT = 10', keep=False); self.change('end 2', 'END = 1', 'END = 2')
+        self.assertEqual(self.by_state(), {'baseline': 'kept', 'second limit': 'undone', 'end 2': 'kept'})
+
+    def test_a_reverted_try_that_came_back_beside_another_change_is_not_called_undone(self):
+        self.shop(); self.change('limit 20', 'LIMIT = 10', 'LIMIT = 20'); self.git('revert', '--no-edit', 'HEAD'); self.assertEqual(self.by_state(), {'limit 20': 'undone'})
+        self.edit('back again, and not slow', ('LIMIT = 10', 'LIMIT = 20'), ('SLOW = True', 'SLOW = False')); self.assertEqual(self.by_state(), {'limit 20': 'not known'})
+        self.edit('another limit', ('LIMIT = 20', 'LIMIT = 30')); self.assertEqual(self.by_state(), {'limit 20': 'undone'})
+
+    def test_an_answer_of_git_that_nobody_can_read_stops_nothing(self):
+        self.shop(); self.change('limit 20', 'LIMIT = 10', 'LIMIT = 20'); self.change('end 2', 'END = 1', 'END = 2', keep=False); real = tries._raw
+        def odd(repo, *args, **more):
+            said = real(repo, *args, **more)
+            return b'\n'.join(line for line in said.split(b'\n') if not line.startswith(b'diff --git ')) if '-U0' in args else said
+        with mock.patch.object(tries, '_raw', odd): self.assertEqual(self.by_state(), {'limit 20': 'kept', 'end 2': 'not known'})
+
+    def test_an_idea_taken_out_by_hand_with_each_next_one_is_not_called_kept(self):
+        """Lines that stand side by side: the change of each commit is one place, and only a part of it is taken back."""
+        self.shop(); self.change('limit 20', 'LIMIT = 10', 'LIMIT = 20'); self.change('limit back, not slow', 'LIMIT = 20\nSLOW = True', 'LIMIT = 10\nSLOW = False'); self.change('slow again, end 2', 'SLOW = False\nEND = 1', 'SLOW = True\nEND = 2')
+        self.assertEqual(self.by_state(), {'limit 20': 'not known', 'limit back, not slow': 'not known', 'slow again, end 2': 'kept'})
+
+    def test_a_revert_that_a_squash_swallowed_beside_another_change_is_not_called_kept(self):
+        self.shop(); self.change('limit 20', 'LIMIT = 10', 'LIMIT = 20'); commit = self.git('rev-parse', 'HEAD'); self.git('revert', '--no-edit', 'HEAD'); self.edit('not slow', ('SLOW = True', 'SLOW = False'))
+        self.git('reset', '-q', '--soft', commit); self.git('commit', '-qm', 'both in one'); self.assertEqual(self.by_state(), {'limit 20': 'not known'})
+
+    def test_a_try_of_which_one_of_two_places_was_taken_out_by_hand_is_not_called_kept(self):
+        self.shop(); self.edit('two places', ('LIMIT = 10', 'LIMIT = 20'), ('def parse', '@cache\ndef parse')); self.attempt(0, 'two places', commit=False)
+        self.assertEqual(self.by_state(), {'two places': 'kept'}); self.edit('one out', ('LIMIT = 20', 'LIMIT = 10')); self.assertEqual(self.by_state(), {'two places': 'not known'})
+
+    def test_a_revert_that_left_a_part_of_the_try_is_not_called_undone(self):
+        self.shop(); self.edit('two places', ('LIMIT = 10', 'LIMIT = 20'), ('def parse', '@cache\ndef parse')); self.attempt(0, 'two places', commit=False); self.git('revert', '--no-edit', 'HEAD')
+        self.assertEqual(self.by_state(), {'two places': 'undone'}); self.edit('one in again', ('LIMIT = 10', 'LIMIT = 20')); self.assertEqual(self.by_state(), {'two places': 'not known'})
+
+    def test_a_revert_and_its_revert_in_one_commit_with_both_messages_leave_it_open(self):
+        self.shop(); self.change('limit 20', 'LIMIT = 10', 'LIMIT = 20'); commit = self.git('rev-parse', 'HEAD'); said = []
+        for _ in range(2): self.git('revert', '--no-edit', 'HEAD'); said.append(self.git('log', '-1', '--format=%B'))
+        self.edit('not slow', ('SLOW = True', 'SLOW = False')); self.git('reset', '-q', '--soft', commit); self.git('commit', '-qm', '\n\n'.join([*said, 'not slow']))
+        self.assertEqual(self.by_state(), {'limit 20': 'not known'}); self.assertEqual(self.not_again(), '')
+
     def test_a_blank_line_of_a_try_that_was_changed_since_leaves_it_open(self):
         two = self.SHOP.replace('LIMIT = 10', 'LIMIT = 20').replace('def load():\n', 'def load():\n\n')
         self.shop(); self.change('two places', self.SHOP, two); self.change('fill it', 'def load():\n\n', 'def load():\n    x = 1\n'); self.squash()

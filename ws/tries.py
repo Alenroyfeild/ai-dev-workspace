@@ -18,8 +18,9 @@ RESULT_CHARS, TRIED_CHARS = 100, 200
 SHOWN = 100  # rows of `ws task tries`; the file has them all
 LAST_LINES = 20  # of a try that failed
 WORDS = 70  # of the line in a brief
-ALL = 4  # seconds for all answers of Git together: the hook at the start of a session has ten for everything
+ALL = 2  # seconds for all answers of Git together: the hook at the start of a session has ten for everything
 MOST = 16 << 20  # bytes of changed lines that are compared
+PART, BACK = 'part', 'back'
 KEPT, UNDONE, FAILED, OPEN, UNKNOWN = 'kept', 'undone', 'failed', 'not committed', 'not known'
 _GIT = ('-c', 'core.fsmonitor=false', '-c', 'log.showSignature=false', '--no-optional-locks')
 _until = []  # when the time for all answers is over
@@ -104,10 +105,10 @@ def _telling(lines):
 
 
 def _in_files(repo, tip, commits):
-    """{commit: True when its change stands in the files of the branch, False when they have the state before it, None when they cannot tell}.
+    """{commit: what each place of its change says: True when it stands in the files of the branch, False when they have the state before it, None when they cannot tell}.
     `commits`: {commit: its parents}. A squash, an amend or a rebase writes a commit again under another number, often with other changes in it.
     So both are compared with the state before the try: the try itself, and the branch as it is now. At each place that the try changed, the same replacement
-    is a yes, and lines that are as before, with the one above and the one below, are a no. Everything else, and a mixture, is no proof."""
+    is a yes, and lines that are as before, with the one above and the one below, are a no. Everything else is no proof. PART: a line that the try took out still stands there. BACK: one that it put in does."""
     names = {commit: (f'{before[0]}^{{tree}}', f'{commit}^{{tree}}') for commit, before in commits.items() if len(before) == 1}
     if not names: return {}
     asked = [f'{tip}^{{tree}}', *(name for pair in names.values() for name in pair)]
@@ -119,8 +120,9 @@ def _in_files(repo, tip, commits):
     changed = (re.sub(rb'^(?:[0-9a-f]{40,64} [0-9a-f]{40,64}\n)+', b'', name) for name in changed.split(b'\0'))  # the first name of a pair stands behind the line with the pair
     paths = sorted({':(literal)' + os.fsdecode(name) for name in changed if name})
     if sum(map(len, paths)) > 20_000: return {}  # longer than a command line may be on Windows
-    since = _changes(repo, [(before, top) for before, _ in pairs.values()], paths)
-    first = next(iter(pairs.values()))[0]; whole = _changes(repo, [(first, top)]).get((first, top))
+    tops = dict.fromkeys((before, top) for before, _ in pairs.values())
+    many = _raw(repo, 'diff-tree', '--stdin', '-r', '-z', '--name-only', '--no-renames', data=''.join(f'{a} {b}\n' for a, b in tops).encode()).count(b'\0') > 2_000  # after a rebase over the work of others
+    since = _changes(repo, tops, paths if many else ()); oldest = next(iter(tops)); whole = _changes(repo, [oldest]).get(oldest) if many else {}
     if whole is None: return {}
     def lines(files, side): return _telling(line for places in files.values() for place in places or [] for line in place[side])
     out, put = lines(whole, 2), lines(whole, 3)
@@ -133,14 +135,16 @@ def _in_files(repo, tip, commits):
                 # The same lines put in or taken out elsewhere: they were moved, or stand side by side with equal ones and Git chose another of them.
                 came, went = _telling(added), _telling(taken)
                 if (start, end, taken, added) in (now or []): yield None if (went - came) & new else True
-                elif any(one[0] <= end and one[1] >= start for one in now or []): yield None
+                elif near := [one for one in now or [] if one[0] <= end and one[1] >= start]:
+                    yield PART if sum(max(0, min(one[1], end) - max(one[0], start)) for one in near) < end - start else None
+                    if (came - went) & _telling(line for one in near for line in one[3]): yield BACK
                 else: yield None if came & new or went & gone else False
     found = {}
     for commit, (before, after) in pairs.items():
         if (before, after) not in mine or (before, top) not in since: continue
         answers = set(told(mine[before, after], since[before, top]))
         if not any(lines(mine[before, after], side) for side in (2, 3)): continue  # only blank lines and brackets
-        found[commit] = answers.pop() if len(answers) == 1 else None
+        found[commit] = answers
     return found
 
 
@@ -167,6 +171,7 @@ def _on_branch(repo, branch, found):
         if new := next((one for one in reversed(same) if patches.get(one) == tried[commit].partition('.')[2]), None): now[commit] = new  # the oldest: a later one was picked again
     order += [commit for commit in now.values() if commit not in order]
     taken_back, opposite = {}, None  # {commit: its revert}
+    several = {commit for commit, names in reverts if len(names) > 1}  # a squash of reverts, perhaps of one and the one that took it back
     for commit, names in reverts:
         if commit in taken_back: continue  # a revert that was reverted
         older = order[order.index(commit) + 1:]
@@ -179,17 +184,19 @@ def _on_branch(repo, branch, found):
                 old = next((one for one in older if one not in taken_back and patches.get(one) and patches[one] == opposite.get(commit)), None)
             if old: taken_back[old] = commit
     try: files = _in_files(repo, tip, {commit: before.split() for commit, before, _ in own})
-    except (OSError, ValueError, subprocess.SubprocessError): files = {}
+    except (OSError, ValueError, LookupError, subprocess.SubprocessError): files = {}
     def proven(commit):
         if commit in only_back: return None
-        if commit not in now: return files.get(commit)
-        # What the history says and the files deny is no proof: a revert with other words, code that somebody took out or put back by hand.
-        if now[commit] not in taken_back: return None if files.get(commit) is False else True
+        places = files.get(commit, set())
+        if commit not in now: return True if places == {True} else False if places == {False} else None
+        # What the history says and one place in the files denies is no proof: a revert with other words, code that somebody took out or put back by hand.
+        if now[commit] not in taken_back: return None if places & {False, PART} else True
+        if taken_back[now[commit]] in several and places != {False}: return None
         made, _, number = tried[commit].partition('.')
         later = order[:order.index(taken_back[now[commit]])]
         picked = any(one in later and one not in taken_back and one not in now.values() for one in written.get(made, []))  # it keeps the author's time
         again_tried = any(change.partition('.')[2] == number and int(change.partition('.')[0]) > int(made) and other in now and now[other] not in taken_back for other, change in tried.items() if change and made)
-        return None if (files.get(commit) or picked) and not again_tried else False  # the same change tried again later: that try says that it is kept
+        return None if (places & {True, BACK} or picked) and not again_tried else False  # the same change tried again later: that try says that it is kept
     return {commit: proven(commit) for commit in tried}
 
 
@@ -202,7 +209,7 @@ def with_state(root, task_id, meta=None):
         meta = meta or core.task_read(root, task_id, ['Objective'])['meta']
         repo = core._task_repo(root, task_id)
         on = _on_branch(repo, meta.get('branch', ''), [row for row in found if row['commit']]) if repo and any(row['commit'] for row in found) else {}
-    except (core.WsError, OSError, ValueError, RuntimeError, subprocess.SubprocessError): on = {}
+    except (core.WsError, OSError, ValueError, LookupError, RuntimeError, subprocess.SubprocessError): on = {}
     finally: _until.clear()
     measured = {}  # commit: the words of its first try. Another one on the same commit is in no file of it (a setting, an ignored file), so Git cannot tell
     for row in found:

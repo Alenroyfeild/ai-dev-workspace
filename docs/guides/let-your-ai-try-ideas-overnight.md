@@ -59,9 +59,9 @@ It asks Git each time you look. A try whose command passed counts as kept while 
 ## Limits
 
 - Commit first, with new files, then measure. For a try that was measured before its commit, `ws` says `not committed` and does not guess. `git commit -am` leaves new files out; `ws` names them when it measures, but it cannot tell whether the try needed them.
-- Undo with `git revert`: such an idea reads `undone`, whatever the next one changes. After `git reset`, an idea whose lines the next idea changes again reads `not known`.
+- Undo with `git revert`: such an idea reads `undone`, also when the next one changes the same lines. Taken out by hand, it mostly reads `not known`, but it can read `kept`. After `git reset`, an idea whose lines the next idea changes again reads `not known`.
 - A number belongs to the moment when it was measured. Later commits on the branch can change it, so measure once more before you rely on the last one.
-- It also says `not known` after a squash merge with the branch deleted, when a later idea changed the same lines and both were squashed, when the lines were moved, when Git threw an undone commit away after some weeks, and for an idea that is only a setting of the command. Measure the start first, as in the text above: without it, a first idea of that kind reads `kept`.
+- It also says `not known` after a squash merge with the branch deleted, when a later idea changed the same lines and both were squashed, when the lines were moved, when Git threw an undone commit away after some weeks, and for an idea that is only a setting of the command. Measure the start first, as in the text above: an idea of that kind reads `kept` when it is the first one measured on its commit. An idea that was moved and rewritten before a squash can read `undone`.
 - `ws` saves the number. It does not know whether lower or higher is better, and it undoes nothing.
 - The optional guards pack refuses `git reset --hard`. `git revert` works with it.
 - The list stays on this computer, beside the check logs of the task. `ws export` does not include it. To hide a line from the brief and the list, add `#private` to it in the file.
