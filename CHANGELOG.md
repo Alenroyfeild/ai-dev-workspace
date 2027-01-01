@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.7.0 (Unreleased)
+## 0.7.0 (2027-01-01)
 
 Your assistant can try ideas on its own, and you see afterwards what it tried, what each try measured and what was kept. `ws` says when a new decision contradicts a saved one, and of a long test output your assistant sees the lines that may name the failure, also when they stand at the end. After you update the program, run these two commands in each project: `ws upgrade --yes`, then `ws start`. The hooks are the same as in 0.6.0, so Codex asks for no new approval.
 

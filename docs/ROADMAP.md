@@ -3,9 +3,9 @@
 The pre-1.0 tool is usable for personal session memory and consent-based team sharing.
 Compatibility claims stay limited to tested behavior; see the [client table](CLIENT-VERIFICATION.md).
 
-## 0.7.0 (in release candidate)
+## 0.7.0 (released)
 
-See [the 0.7.0 changelog](../CHANGELOG.md#070-unreleased) for the full release and its limits.
+See [the 0.7.0 changelog](../CHANGELOG.md#070-2027-01-01) for the full release and its limits.
 
 - [x] `ws check --try` saves each measured try, and `ws task tries` lists which were kept, undone or failed.
 - [x] `ws remember` and `ws validate` name decisions that contradict each other, `ws validate` also one that tells to use a file which is gone. So do the brief and `ws resume` when they have room.
