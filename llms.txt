@@ -6,7 +6,7 @@
 
 Ten core commands: `ws start`, `ws remember`, `ws checkpoint`, `ws brief`, `ws check`, `ws task new`, `ws task list`, `ws task show`, `ws claim`, `ws release`. Flag variations, including `ws start --undo`, belong to the same command. The default MCP profile lists seven tools: `brief`, `find_task`, `read_task`, `checkpoint`, `remember`, `search_vault`, `add_lesson`. [Core reference](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/COMMANDS.md#core).
 
-## Stable — published 0.6.0
+## Stable — published 0.7.0
 
 - Saved Markdown defaults to `~/.ai-dev-workspace/<repo-name>`, outside the checkout. Back up your notes.
 - Seven core MCP tools by default; other tools remain callable by name.
@@ -38,6 +38,18 @@ Commands beyond the core list are Experimental and may change or be removed. Exp
 - Private team sharing (Preview): no hosted team check yet.
 - Codex plugin and Cursor plugin (Preview), MCP plugin roots discovery (Preview), Codex SessionStart catch-up (Preview).
 - Cursor, Copilot (older Local sessions in VS Code), Gemini CLI (company licenses and paid API keys) and Antigravity: fixture-tested (CI); [live reports welcome](https://github.com/Alenroyfeild/ai-dev-workspace/issues/new?template=feedback.yml).
+
+## Released in 0.7.0
+
+Labels in the release sections below are as published in that release; the current split between the 1.0 promise and Experimental is in the sections above.
+
+- `ws check --try` saves each measured try, and `ws task tries` lists which were kept, undone or failed.
+- `ws remember` and `ws validate` name decisions that contradict each other, `ws validate` also one that tells to use a file which is gone. So do the brief and `ws resume` when they have room.
+- Of a long output, `ws check` shows an assistant the start, the lines that may name a failure and the end; a log keeps the rest.
+- After a README edit alone, the brief names the document, so a code change can be told apart.
+- `--note "Do not redo: ..."` with a colon is saved too.
+- `ws run import codeburn` reads the export of CodeBurn 0.9.28 and later.
+- Full list: [CHANGELOG](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/CHANGELOG.md).
 
 ## Released in 0.6.0
 

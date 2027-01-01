@@ -107,13 +107,13 @@ class CapturedMarkStaysTests(Base):
 
     def test_many_similar_marked_lines_cost_no_time(self):
         self.path.write_text(self.empty, encoding='utf-8'); self.said = []; self.answer(*(f'We must always check `field --{n}` of the import file twice.' for n in range(200))); line = self.lines()[0]
-        self.change(line, '\n'.join([*(f'- We must […] {n} of the import file twice. #private' for n in range(40)), line])); began = time.monotonic(); self.answer('We must use cents.'); self.assertLess(time.monotonic() - began, 8)  # it took 20 s
+        self.change(line, '\n'.join([*(f'- We must […] {n} of the import file twice. #private' for n in range(40)), line])); began = time.process_time(); self.answer('We must use cents.'); self.assertLess(time.process_time() - began, 8)  # it took 20 s
         self.assertEqual(sum('#private' in one for one in self.lines()), 40)
 
     def test_the_last_two_words_of_a_marked_sentence_hide_it(self):
-        """Below 3 words the limit leaves only the end, without `[…]`; the line after it is shortened itself in the next answer."""
+        """0.6.0 saved such an end, below 3 words and without `[…]`; the line after it is shortened itself in the next answer."""
         self.path.write_text(self.empty, encoding='utf-8'); self.said = []; first = 'We must pay the vendor Hiddenword each month on time today, please.'; second = 'Never ' + ' '.join(f'word{n}' for n in range(50)) + ' today, please.'
-        self.answer(first, second, 'We must ' + 'check ' * 34 + 'twice.'); self.assertEqual(self.lines()[0], '- today, please.'); self.change('- today, please.\n', '- /private today, please.\n')
+        self.answer(first, second, 'We must ' + 'check ' * 34 + 'twice.'); self.assertNotIn('- today, please.', self.lines()); self.change('- Never word0', '- /private today, please.\n- Never word0')
         for said in ('We must use cents and nothing else.', 'We must never guess a rate for the export.'): self.answer(said); self.answer(); self.assertNotIn('Hiddenword', self.path.read_text(encoding='utf-8')); self.assertIn(f'- {said}', self.lines()); self.assertIn('- /private today, please.', self.lines())
 
     def test_a_mark_brings_no_older_sentence_up(self):

@@ -1763,6 +1763,11 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
             if not restore_file(repo, state, name): raise core.WsError('Local file changed; review it before ws start: ' + name)
             core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
         if gone: shrink_exclude(repo, state, gone)
+    covered = selected is None or set(state.get('assistants', ['claude', 'codex'])) <= set(selected)  # a narrower run leaves other clients' hook files untouched
+    was, now = state.get('kit_version'), core.kit_meta()['version']
+    # Nothing to preview, but `ws status --versions` stops saying "behind": say why.
+    record_only = not (changes or gone or still) and covered and not set(keep) - set(current) and was and core._vtuple(was) < core._vtuple(now)
+    if record_only and dry_run: print(f"No setup file needs a change for this version; ws start only writes {now} instead of {was} into ws's own record, {LINK}.", file=sys.stderr)
     if dry_run: return sorted({*changes, *gone})
     if still and not (changes or gone):  # only the record changes: that needs the same answer
         if not confirm(yes, dry_run): return None
@@ -1777,12 +1782,12 @@ def refresh(repo, root, state, yes, dry_run, keep=(), current=(), selected=None,
         except (core.WsError, OSError): state.clear(); state.update(known)  # lines changed by hand, or a file that cannot be written, stay as they are
     # Kept (user-edited) files stay pending unless customized-but-current: the version moves only once every recorded file is current. Packs and plugin describe the hook/MCP files only,
     # so they move as soon as none of those is kept; otherwise a stale value would hide a later flip back (the rest was already rewritten).
-    covered = selected is None or set(state.get('assistants', ['claude', 'codex'])) <= set(selected)  # a narrower run leaves other clients' hook files untouched
-    if covered and not set(keep) - set(current): state['kit_version'] = core.kit_meta()['version']
+    if covered and not set(keep) - set(current): state['kit_version'] = now
     if covered and not {*HOOK_FILES, '.mcp.json'} & set(keep): state['hook_packs'] = hook_packs(root); state['plugin'] = plugin
     if claude_dir(): state['claude_config_dir'] = claude_dir()  # kept when a later shell lacks CLAUDE_CONFIG_DIR
     if covered: state['left_out'] = sorted(left_out(repo, clients, plugin, state['files']))
     core.atomic_write(path(repo, LINK), json.dumps(state, indent=2) + '\n')
+    if record_only: print(f"No setup file needed a change for this version; ws's own record, {LINK}, now says {now} instead of {was}.", file=sys.stderr)
     return sorted({*changes, *gone})
 
 
@@ -1999,7 +2004,7 @@ def _start(yes=False, dry_run=False, workspace=None, remove=False, memory_dir=No
         if 'ollama' in selected: raise core.WsError('Ollama has no repo wiring; choose another assistant for ws start.')
     if why := core.unclear_tree('so nothing was set up or removed'): raise core.WsError(why)
     try: result = subprocess.run(['git', 'rev-parse', '--show-toplevel'], capture_output=True, encoding='utf-8', errors='replace', timeout=10)
-    except (OSError, subprocess.SubprocessError) as exc: raise core.WsError('Cannot inspect this Git repo; check git and retry ws start: ' + str(exc))
+    except (OSError, subprocess.SubprocessError) as exc: raise core.WsError('Cannot inspect this Git repo. Run git --version to check that Git is installed and available on PATH, then retry ws start from your repository: ' + str(exc))
     if result.returncode: raise core.WsError('This folder is in no Git repository. Go to your project folder and run `ws start` there; for a new project run `git init` first.')
     repo = Path(result.stdout.strip()).resolve(); current = setup.branch(repo)
     if not current and not remove: raise core.WsError('Choose a git branch before ws start; detached HEAD has no task name.')

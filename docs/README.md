@@ -24,6 +24,7 @@ Choose the guide that matches the task you are returning to.
 ## Keeping useful notes
 
 - [Claude Code keeps trying the same failed fix: how to stop it](guides/stop-retrying-failed-approaches.md)
+- [Let Claude Code or Codex try ideas overnight, and see in the morning what it tried](guides/let-your-ai-try-ideas-overnight.md)
 - [Is this test result still valid?](guides/is-this-test-result-still-valid.md)
 - [Keep a long task short](guides/keep-a-long-task-short.md)
 - [How to write better prompts for Claude Code and Codex: ten habits](guides/get-better-results-with-fewer-tokens.md)

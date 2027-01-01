@@ -187,14 +187,14 @@ enables no write worker. Scope is a review contract, not a filesystem sandbox.
 
 ## Usage import
 
-`ws run import codeburn [--since YYYY-MM-DD] [--task ID]` reads local `codeburn.export.v2` records. Matches require canonical repository paths and task windows; ambiguous records are skipped. Input totals include cache reads/writes, and reasoning tokens are not counted twice. Re-importing a growing session updates its existing entry keyed by task, session, provider and model. Task text remains unchanged; run logs retain neither raw exports nor project paths. CodeBurn exports 30 days by default. See [the export implementation](https://github.com/getagentseal/codeburn/blob/main/src/export.ts).
+`ws run import codeburn [--since YYYY-MM-DD] [--task ID]` reads the local records of CodeBurn, in its formats `codeburn.export.v2` and `codeburn.export.v3` (CodeBurn 0.9.28 and later). Any other format is refused by name and nothing is imported. Matches require canonical repository paths and task windows; ambiguous records are skipped. Input totals include cache reads/writes, and reasoning tokens are not counted twice. Re-importing a growing session updates its existing entry keyed by task, session, provider and model. Task text remains unchanged; run logs retain neither raw exports nor project paths. CodeBurn exports 30 days by default. See [the export implementation](https://github.com/getagentseal/codeburn/blob/main/src/export.ts).
 
 
 ## Provider definitions
 
 `routing.json` defines each provider's `cli` (a name on PATH), `models` family mapping, `tiers`, optional `headless` argv and manual `prepare` argv. Templates substitute `{model}`, `{effort}`, `{effort_json}`, `{repo}` and `{prompt}` without a shell. Review custom headless commands before using `--run`: routing data is trusted configuration, not a sandbox verifier. Old files receive missing command fields from kit data; upgrade preserves their provider settings and root role overrides. No credentials or provider discovery service is read.
 
-Cursor, Copilot CLI and Gemini are **prepare-only and live-untested** here. Cursor's manual recipe uses [documented Ask/print flags](https://cursor.com/docs/cli/using), with [print parameters](https://cursor.com/docs/cli/reference/parameters). Copilot's manual recipe restricts tools using its [command reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference) and [allow/deny controls](https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/allowing-tools). Gemini has no automatic worker recipe: its [headless Plan Mode can exit into YOLO implementation](https://geminicli.com/docs/cli/plan-mode/). Preparing a brief launches none of these clients; review it and the printed command before launching manually. Availability means PATH presence, not login or account access.
+Cursor, Copilot CLI and Gemini are **prepare-only and live-untested** here. Cursor's manual recipe uses [documented Ask/print flags](https://cursor.com/docs/cli/using), with [print parameters](https://cursor.com/docs/cli/reference/parameters). Copilot's manual recipe restricts tools using its [command reference](https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-command-reference) and [allow/deny controls](https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/allowing-tools). Gemini has no automatic worker recipe here: its [documentation](https://geminicli.com/docs/cli/plan-mode/) says that non-interactive Plan Mode returns to the approval mode of the launch; `ws` has not verified this as a worker path. Preparing a brief launches none of these clients; review it and the printed command before launching manually. Availability means PATH presence, not login or account access.
 
 
 ## Routing presets
@@ -316,7 +316,7 @@ Every line in this section is opt-in. `ws` does not write these settings: copy w
 }
 ```
 
-- `CLAUDE_CODE_SUBAGENT_MODEL` sets the default model for subagents that are not given a model another way; it accepts an alias such as `haiku` or a full model name. A subagent's own `model` field takes precedence, and it does not change the built-in Explore and Plan subagents unless you also set `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` to `1`. Docs: [model configuration](https://code.claude.com/docs/en/model-config), [sub-agents](https://code.claude.com/docs/en/sub-agents#run-every-subagent-on-one-model).
+- `CLAUDE_CODE_SUBAGENT_MODEL` sets the default model for subagents that are not given a model another way; it accepts an alias such as `haiku` or a full model name. A subagent's own `model` field takes precedence, and it does not change the built-in Explore and Plan subagents unless you also set `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` to `1` (Claude Code 2.1.257 or later). Docs: [model configuration](https://code.claude.com/docs/en/model-config), [sub-agents](https://code.claude.com/docs/en/sub-agents#run-every-subagent-on-one-model).
 - `CLAUDE_CODE_AUTO_COMPACT_WINDOW` is a token count (100000 or more) for how full the context gets before auto-compaction. It takes precedence over the `/autocompact` command, the `--autocompact` flag and the `autoCompactWindow` setting. Docs: [environment variables](https://code.claude.com/docs/en/env-vars), [set the auto-compact window](https://code.claude.com/docs/en/model-config#set-the-auto-compact-window). One user's measurement, not from the docs: in one setup a percentage override for auto-compaction was not honoured while this variable was.
 - `BASH_MAX_OUTPUT_LENGTH` caps the characters of bash output read back into a command result (default 30000, maximum 150000; the value above is the default, lower it to trim). If the `bashOutputMaxChars` setting is set, Claude Code ignores this variable. Docs: [environment variables](https://code.claude.com/docs/en/env-vars).
 - `"model": "opusplan"` uses Opus in plan mode and Sonnet when executing. Plan before you implement: the costs page recommends plan mode for complex tasks to avoid expensive re-work. Docs: [model configuration](https://code.claude.com/docs/en/model-config), [manage costs](https://code.claude.com/docs/en/costs#work-efficiently-on-complex-tasks).
@@ -328,13 +328,13 @@ Every line in this section is opt-in. `ws` does not write these settings: copy w
 
 If your agent keeps pasting huge test or build logs into its context, use one of these.
 
-- Keep the log out of the context with `ws check --tail N`. The full output is redacted as it streams and saved in `Tasks/logs/<ID>.check-<UTC stamp>.txt` (the newest 5 per task are kept). Only the last N lines print, then the path of the log.
+- Run the command through `ws check`. When an assistant reads the output, only the first 2 KiB, the lines that may name a failure and the last lines print, then the path of the log. Every such long check leaves a file on your disk: the full output is redacted as it streams (redaction can miss a secret) and saved in `Tasks/logs/<ID>.check-<UTC stamp>.txt` (the newest 5 per task are kept). `--tail N` prints only the last N lines.
 
   ```bash
-  ws check --tail 40 -- pytest -q
+  ws check -- pytest -v
   ```
 
-  Without `--tail`, `ws check` prints the output but cuts it at 64 KiB and saves no log.
+  `--full` prints up to 64 KiB before it goes on in the log, as in a terminal. Redacting a long log takes time: about 1 second for each MB on the Linux computer where this was measured.
 
 - Send a long command's output to a file, then read a digest of it, not the file. `--focus` shows the lines that match a regex first.
 
@@ -355,7 +355,7 @@ No `ws` hook rewrites or trims tool output. The provider's own cap is the hard l
 
 ## Long runs with ralph-loop
 
-Anthropic's official `ralph-loop` Claude Code plugin ([source](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/ralph-loop)) keeps one session working on the same prompt until a check passes. ws supplies what the loop lacks: saved state that survives compaction. ws does not install or manage the plugin.
+Anthropic's official `ralph-loop` Claude Code plugin ([source](https://github.com/anthropics/claude-plugins-official/tree/main/plugins/ralph-loop)) repeats the same prompt in one session until your completion phrase appears or the limit of rounds is reached. The phrase is what the assistant says, not a proof that a check passed. ws keeps the task notes that were saved, also across a compaction. ws does not install or manage the plugin.
 
 ### How the plugin works
 
@@ -367,7 +367,7 @@ Use it for a task with an automatic check: tests that must pass, a linter that m
 
 ### Prompt template
 
-Always set `--max-iterations`. It is your only stop when the task is stuck, because printing the promise means done, never "gave up".
+Always set `--max-iterations`. It stops a loop whose task is stuck, because printing the promise means done, never "gave up"; `/cancel-ralph` stops it by hand.
 
 The plugin pastes your arguments into a shell command line. Put the prompt in single quotes and leave out apostrophes. Inside double quotes, backticks and `$` would run as commands when the loop starts, and `<` or `>` would be read as file redirects. Example for task T-12 whose check is `python3 -m pytest tests/test_parser.py`:
 

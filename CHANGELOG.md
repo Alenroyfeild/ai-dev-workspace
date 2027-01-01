@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.7.0 (2027-01-01)
+
+Your assistant can try ideas on its own, and you see afterwards what it tried, what each try measured and what was kept. `ws` says when a new decision contradicts a saved one, and of a long test output your assistant sees the lines that may name the failure, also when they stand at the end. After you update the program, run these two commands in each project: `ws upgrade --yes`, then `ws start`. The hooks are the same as in 0.6.0, so Codex asks for no new approval.
+
+### New
+
+- `ws check --try "<what was tried>" -- <command>` saves each measured try with its result, and `ws task tries` lists the newest 100 with `kept`, `undone` or `failed`, also after `git reset`, `git revert`, a rebase or a squash, and with `not known` where nothing proves it. The next session reads the last kept result and what was undone. Your assistant runs both; you give it the goal ([guide](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/docs/guides/let-your-ai-try-ideas-overnight.md)).
+- `ws remember` says at once when a new decision contradicts a saved one. `ws validate` names both, and also a decision that tells to use a file which is gone since. So do the brief and `ws resume` when they have room.
+
+### Improved
+
+- `ws check` shows an assistant the start of a long output, the lines that may name a failure and the end, and saves all of it in a log; `--full` shows up to 64 KiB as before.
+- When only documents changed since your last `ws check`, the brief, `ws resume` and the line at session start name them (`only README.md changed since`), so you or your assistant can tell a README edit from a code change. The result still counts as out of date.
+- `--note "Do not redo: …"` with a colon, or with the section in small letters, is saved like `--note "Do not redo=…"`; before it was refused. `ws remember … --note` names the command that takes the note.
+- In a terminal, `ws resume` shows each decision on its own line when a task has three or more. The output for programs is unchanged.
+- After an update that changes none of your setup files, `ws start --dry-run` and `ws start` now say that only the version in ws's own record changes. Before, they said only `Already set up`, while `ws status --versions` said `behind`.
+- When the next step is an hour or more older than the newest decision, the brief adds "check that it still fits".
+
+### Fixed
+
+- `ws check` saves the result also when the script after `sh -c` has no ordinary space but, for example, a no-break space copied from a web page. Before, the test ran, then `ws check` stopped with a `RecursionError` and saved nothing. A script that `ws` cannot take apart is hidden whole as soon as it seems to hold a secret option.
+- `ws run import codeburn` reads the export of CodeBurn 0.9.28 and later (`codeburn.export.v3`) as well; before it was refused. Any other format is refused by name.
+- The first automatic note of `ws` on a new branch no longer writes over a next step that another terminal has just saved.
+- The file that `ws export --handoff` writes, the page of `ws task show ID --start-here` and the brief of `ws delegate` now say whether the last `ws check` still fits the files. Before, a test that had passed before the last edit stood there without a word about it. The brief of `ws worker prepare` says that those checks ran in your files, not in the helper's copy.
+- One privacy rule covers a chat, the answer saved from it and both searches of earlier sessions. The same thing said in other words is not recognized.
+- Logs written by Windows PowerShell (UTF-16) are read as text. A log in two encodings, as `>>` there can make it, is refused with a hint.
+
+### Known limits
+
+- `ws task tries` says `kept` or `undone` when the history of Git and the files speak for it, otherwise `not known`. That is so when the same lines were changed again after a `git reset`, a squash or an amend, when they were moved, when Git threw the commit away after some weeks, and for a setting of the command that was measured on the commit of another try. A try that was taken back with `git revert` reads `undone`, also when the next one changes the same lines. Only the commit that was measured is judged, so give each idea one commit of its own: of an idea in two commits, `ws` can say `kept` or `undone` wrongly when only one of them is taken back. Three more answers can be wrong: an idea that somebody takes out by hand mostly reads `not known`, but can read `kept`; an idea that was moved and rewritten before a squash can read `undone`; and a try that is only a setting of the command reads `kept` when it is the first one measured on its commit, so measure the start first. A try that was measured before its commit reads `not committed`. New files that are not in Git are named when you measure; `ws` cannot tell whether the try needed them. The list stays on this computer; `ws search` and `ws export` do not include it.
+- The hint about contradicting decisions reads only plain sentences in English, such as `Use Postgres, not SQLite` and `Switch to SQLite`. A pair that names a place, such as `Use Postgres for the orders` and `Use SQLite for the orders, not Postgres`, brings no hint. No hint does not mean that all notes agree. A gone file is found when the decision names it with its folder, such as `docs/plan.md`.
+- When output is long, `ws check` keeps the newest 5 logs of a task and at most 64 MiB of each. The lines that may name a failure are found by their words; the log has the rest.
+- An assistant can still miss a save or a check. For what matters, say "save this with ws".
+- The list of tries, the shorter view of a long test output and the line about contradicting decisions in the brief were each seen to work once in a live Claude Code session (macOS, small invented projects). The rest was tried from the command line on Linux and macOS only, and nothing yet in a live Codex session.
+- The [known limits of 0.6.0](https://github.com/Alenroyfeild/ai-dev-workspace/blob/main/CHANGELOG.md#060-2026-12-29) still hold.
+
 ## 0.6.0 (2026-12-29)
 
 More of what you save is kept and shown right, also with renamed or reused branches, removed worktrees, a new `.git` and several projects in one notes folder. A line that you mark private by hand is left out by the brief, by search and by the other commands that print notes. The brief says when files changed after the last passing check. Search finds words in Telugu, Hindi, Tamil, Chinese, Japanese and Korean. After you update the program, run these two commands in each project: `ws upgrade --yes`, then `ws start`. The hooks are the same as in 0.5.0.

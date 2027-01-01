@@ -7,7 +7,7 @@ from unittest import mock
 
 from test_ws import Base
 from testutil import run_ws, seeded_repo
-from ws import core
+from ws import check, core
 
 CANARY = 'sk-test-canary-0123456789abcdef'
 PLAIN = 'zq9x7wv5canary01'  # no known prefix: only a keyed pair or flag pairing hides it
@@ -133,12 +133,13 @@ class OutputSites(Helpers):
         for keep in ('line one ok', 'token expired', 'tail line'):
             self.assertIn(keep, result.stdout)
 
-    def test_check_without_tail_keeps_the_64k_cap(self):
+    def test_full_check_shows_64_kib_and_then_only_the_end(self):
         core.claim(self.root, 'T-1', 'synthetic')
         core.checkpoint(self.root, 'T-1', 'in_progress', 'Run the focused check.')
-        result = self.ws('check', '--task', 'T-1', '--', sys.executable, '-c', 'print("a" * 100)\n' * 1 + 'for _ in range(3000): print("b" * 100)')
-        self.assertIn('truncated after 65536 bytes', result.stdout)
-        self.assertLess(len(result.stdout.encode()), 65536 + 200)
+        result = self.ws('check', '--task', 'T-1', '--full', '--', sys.executable, '-c', 'print("a" * 100)\n' * 1 + 'for _ in range(3000): print("b" * 100)')
+        self.assertIn('long output; the rest goes to ', result.stdout)
+        self.assertGreater(len(result.stdout.encode()), 65536 - 200)
+        self.assertLess(len(result.stdout.encode()), 65536 + check.PASS_END + 1024)
 
 
 class FixRoundTests(Helpers):

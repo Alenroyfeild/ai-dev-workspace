@@ -9,9 +9,10 @@ from pathlib import Path
 
 CLI = Path(__file__).resolve().parents[1] / 'bin/ws'
 FILL = {'<your decision>': 'Totals are integer cents', '<exact next step>': 'Write the refund test', '<exact next action>': 'Write the refund test',
-        '<title>': 'Refund totals', '<ID>': 'T-1', '<word>': 'refund', '<words of the old one>': 'Prices', '<command>': f'"{sys.executable}" -c pass',
+        '<title>': 'Refund totals', '<ID>': 'T-1', '<word>': 'refund', '<words of the old one>': 'Prices', '<command>': f'"{sys.executable}" -c pass', '<what failed, and why>': 'Floats lost a cent',
         '<your test command>': f'"{sys.executable}" -c pass'}
 WRONG = {  # what a person types -> the commands that the answer names
+    **dict.fromkeys(('remember Cents --note "Do not redo=Floats"', 'remember Cents --next Tests', 'remember Cents --note=Handoff=x'), ('ws remember', 'ws checkpoint --status in_progress --next "<exact next step>" --note "Do not redo=<what failed, and why>"')),
     'save Cents': ('ws remember "<your decision>"', 'ws checkpoint --status in_progress --next "<exact next step>"'),
     'note Cents': ('ws remember "<your decision>"', 'ws checkpoint --status in_progress --next "<exact next step>"'),
     'add Cents': ('ws remember "<your decision>"', 'ws checkpoint --status in_progress --next "<exact next step>"'),
@@ -88,13 +89,26 @@ class NewcomerCommandTests(unittest.TestCase):
         self.project()
         self.assertEqual(self.ws('task new T-1 "Refund totals"').returncode, 0)
         self.assertEqual(self.ws('remember "Prices are cents"').returncode, 0)
-        named = dict.fromkeys(c for commands in WRONG.values() for c in commands if c not in ('ws start --undo', 'ws task new T-1 "<title>"', 'ws demo', 'ws sync'))  # sync needs a team
+        named = dict.fromkeys(c for commands in WRONG.values() for c in commands if c not in ('ws start --undo', 'ws task new T-1 "<title>"', 'ws demo', 'ws sync', 'ws remember'))  # sync needs a team
         for command in sorted(named, key=lambda c: c.endswith('done')):  # finishing the task comes last
             with self.subTest(command=command):
                 line = command.removeprefix('ws ')
                 for name, value in FILL.items(): line = line.replace(name, value.replace('\\', '/'))
                 run = self.ws(line + ' --yes' * line.startswith('start'))  # nobody answers its question here
                 self.assertEqual(run.returncode, 0, run.stderr)
+
+    def test_a_note_with_a_colon_or_in_small_letters_is_saved(self):
+        self.project(); step = 'checkpoint --status in_progress --next "Write the refund test" --note '
+        for note, line in (('Do not redo: Floats lost a cent', 'Do not redo: Floats lost a cent'), ('do not redo=Rounding: twice was wrong', 'Rounding: twice was wrong'), ('Do not redo: a=b is slow', 'a=b is slow'),
+                           ('Handoff=Decision: use cents', 'Decision: use cents'), ('HANDOFF : Decision: use kopecks', 'Decision: use kopecks')):
+            with self.subTest(note):
+                done = self.ws(step + f'"{note}"'); self.assertEqual(done.returncode, 0, done.stderr); self.assertIn(line, self.ws('brief').stdout)
+        self.assertEqual(self.ws(f'check --note "Risks: none left" -- "{sys.executable}" -c pass'.replace('\\', '/')).returncode, 0)
+        before = self.ws('task show main').stdout
+        for note, said in (('Floats lost a cent', 'Write a note as --note "Section=Text"'), ('Lesson: floats', 'Write a note as --note "Section=Text"'), ('Lesson=floats', 'Unknown section Lesson;'), ('Lesson: Handoff=x', 'Unknown section Lesson: Handoff;')):
+            with self.subTest(note):
+                done = self.ws(step + f'"{note}"'); self.assertNotEqual(done.returncode, 0); self.assertIn(said, done.stderr)
+        self.assertEqual(self.ws('task show main').stdout, before)
 
     def test_other_mistakes_read_as_before(self):
         self.project()

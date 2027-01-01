@@ -44,6 +44,44 @@ class ClosedFollowupTests(unittest.TestCase):
     def capture(self, task, sid, source, client='codex'):
         return core.capture_decisions(self.root, str(source), client, task, sid)
 
+    def test_the_followup_says_when_the_files_have_changed_since_the_check(self):
+        task, sid, source = self.close()
+        core.checkpoint(self.root, task, 'in_progress', 'Test it')
+        with mock.patch.dict(os.environ, CODEX_THREAD_ID=sid), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            os.chdir(self.root); self.assertEqual(cli.main(['--workspace-root', str(self.root), 'check', '--task', task, '--', 'git', 'cat-file', '-e', 'HEAD']), 0)
+            core.checkpoint(self.root, task, 'done', 'Report and stop.')
+        self.append(source, 'Correction: always use violet instead.'); self.capture(task, sid, source); self.resume(sid)
+        self.assertIn('Last evidence (saved data):', core.brief(self.root))
+        (self.root / 'app.py').write_text('value = 2\n')
+        brief = core.brief(self.root); self.assertIn('Recently closed: ' + task, brief)
+        self.assertIn('Last evidence (saved data, may be outdated):', brief)
+
+    def followup(self, command, passes=True):
+        """The text after a finished task with this check and a correction; then the same after an edit. As `ws brief`, `ws resume` and the brief tool say it."""
+        from ws import resume
+        task, sid, source = self.close()
+        core.checkpoint(self.root, task, 'in_progress', 'Test it')
+        with mock.patch.dict(os.environ, CODEX_THREAD_ID=sid), contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            os.chdir(self.root); self.assertEqual(cli.main(['--workspace-root', str(self.root), 'check', '--task', task, '--', *command]) == 0, passes)
+            core.checkpoint(self.root, task, 'done', 'Report and stop.')
+        self.append(source, 'Correction: always use violet instead.'); self.capture(task, sid, source)
+        core.task_new(self.root, 'main', 'main', branch='main', repo=str(self.root)); core.claim(self.root, 'main', 'local')
+        texts = lambda: {'brief': core.brief(self.root), 'resume': resume.build(self.root), 'brief tool': resume.build(self.root, mcp=True)}
+        first = texts(); (self.root / 'app.py').write_text('value = 2\n')
+        return first, texts()
+
+    def test_brief_resume_and_the_brief_tool_all_say_that_the_files_have_changed(self):
+        first, then = self.followup(['git', 'cat-file', '-e', 'HEAD'])
+        for name in first:
+            with self.subTest(name=name): self.assertIn('Last evidence (saved data):', first[name]); self.assertIn('Last evidence (saved data, may be outdated):', then[name])
+
+    def test_words_in_the_command_do_not_decide_whether_a_check_is_outdated(self):
+        for name, text in self.followup(['git', 'log', '--grep=still current', '-1'])[1].items():
+            with self.subTest(name=name): self.assertIn('Last evidence (saved data, may be outdated):', text)
+
+    def test_a_check_that_only_failed_is_not_called_outdated(self):
+        for text in self.followup(['git', 'cat-file', '-e', 'no-such-name'], passes=False)[0].values(): self.assertIn('Last evidence (saved data):', text)
+
     def test_active_claude_capture_does_not_touch_codex_cursor(self):
         task,sid,source=self.claude_closed()
         core.checkpoint(self.root,task,'in_progress','Continue')
@@ -288,7 +326,7 @@ class ClosedFollowupTests(unittest.TestCase):
         task, sid, source = self.claude_closed(); path = core.task_path(self.root, task)
         path.write_text(path.read_text(encoding='utf-8').replace('## Handoff\n', '## Handoff\n\n<!-- ws:captured:0 -->\n### Captured 2026-12-01 (unverified transcript)\nUser constraints (oldest first; later lines override earlier):\n- Never paint it Hiddenword. #private\n<!-- /ws:captured -->\n'), encoding='utf-8')
         self.claude_append(source, sid, 'Never paint it Hiddenword.'); self.capture(task, sid, source, 'claude'); self.assertEqual(path.read_text(encoding='utf-8').count('Hiddenword'), 1)
-        self.claude_append(source, sid, 'Correction: never paint it Hiddenword. Always use violet.'); self.assertTrue(self.capture(task, sid, source, 'claude'))
+        self.claude_append(source, sid, 'Correction: never paint it Hiddenword! Always use violet.'); self.assertTrue(self.capture(task, sid, source, 'claude'))
         text = path.read_text(encoding='utf-8'); self.assertEqual(text.count('Hiddenword'), 1); self.assertIn('use violet', core.for_readers(text)); self.assertNotIn('Hiddenword', core.for_readers(text))
 
     def test_claude_session_end_hook_captures_verified_followup(self):

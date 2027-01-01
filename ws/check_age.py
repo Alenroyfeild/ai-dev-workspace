@@ -5,7 +5,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from . import core
+from . import check_docs, core
 
 PASS_WORDS = {False: 'the last pass still matches the files', True: 'the last pass is older than the code', None: 'cannot tell whether the last pass still matches the files'}
 SECONDS = 8  # for all tasks of one list together; after that the answer is "cannot tell"
@@ -28,7 +28,7 @@ def recorded_check_summary(root, task_id, evidence, meta):
     if not line: return ''
     record = core._CHECK_EVIDENCE_RE.match(line)
     if not record: return 'The latest recorded check could not be read.'
-    changed = None
+    changed, docs = None, ''
     # Failed runs and old records do not carry a comparable file snapshot.
     if record['format'] == 'files-v1' and record['tree'] != 'changed' and record['kind'] == 'passed':
         repo = core._task_repo(root, task_id)
@@ -37,7 +37,8 @@ def recorded_check_summary(root, task_id, evidence, meta):
             branch = meta.get('branch', '')
             changed = (age._older(repo, record, branch, meta.get('status') == 'done') if branch
                        else age.open_files_older(repo, record))
-    files = {True: 'yes (recorded project files differ)', False: 'no (recorded project files match)',
+            if changed: docs = age.documents(task_id, record)
+    files = {True: f'yes (only in {docs})' if docs else 'yes (recorded project files differ)', False: 'no (recorded project files match)',
              None: 'unknown (no comparable recorded snapshot)'}[changed]
     command = core._clean_command(record['cmd'], core.CHECK_COMMAND_CHARS)
     earlier = core._failed_earlier_line(evidence, lambda: core._task_repo(root, task_id))
@@ -52,6 +53,7 @@ class CheckAge:
 
     def __init__(self, root):
         self.root, self.deadline, self.left, self.blobs, self.seen = root, time.monotonic() + SECONDS, MEGABYTES << 20, {}, {}
+        self.files, self.scanned = {}, {}  # folder -> its files now; Evidence line -> the folder it was compared with
 
     def __call__(self, task_id, evidence, branch='', done=False, known=None):
         """`known`: (Evidence line, whether its files are the ones now) when the caller has just compared them."""
@@ -70,7 +72,9 @@ class CheckAge:
             passed = next((m for m in reversed(records) if m['kind'] == 'passed'), None)
             return f'The last recorded check failed: {label}' + (f'; {PASS_WORDS[is_older(passed)]}: {core._clean_command(passed["cmd"])}' if passed else '')
         older = is_older(last)
-        if older: return f'The last recorded check is older than the code: {label}'
+        if older:
+            docs = self.documents(task_id, last)
+            return f'The last recorded check is older than {docs}, the only change: {label}' if docs else f'The last recorded check is older than the code: {label}'
         # Finished work is often merged and its branch deleted: nothing left to compare is no news then.
         return '' if done or older is False else f'{UNSURE}: {label}'
 
@@ -81,6 +85,15 @@ class CheckAge:
             except (core.WsError, OSError, ValueError, subprocess.SubprocessError): self.seen[key] = None
         return self.seen[key]
 
+    def documents(self, task_id, last):
+        """The documents that are the only change since this pass, in words; '' when more changed or no folder was read."""
+        return check_docs.changed(self.root, task_id, last, self.files.get(self.scanned.get(last.string), {}))
+
+    def _now(self, folder, last):
+        self.scanned[last.string] = str(folder)
+        files = self.files.setdefault(str(folder), {})
+        return self._once(('now', str(folder)), lambda: core.tree_fingerprint(self.root, folder, budget=min(4, self.deadline - time.monotonic()), seen=files))
+
     def open_files_older(self, repo, last):
         """A branchless task describes the files in its open checkout, like the brief, not the default branch."""
         def compare():
@@ -88,7 +101,7 @@ class CheckAge:
             if not here or not top or not core._same_folder(here, top): return None
             if self._partial(repo) is not False: return None
             if not self._say(repo, 'rev-parse', '--verify', '--quiet', last['sha'] + '^{commit}'): return None
-            now = core.tree_fingerprint(self.root, repo, budget=min(4, self.deadline - time.monotonic()))
+            now = self._now(repo, last)
             return now[0] != last['tree'] if now and now[1] == last['co'] else None
         return self._once(('open-files', str(repo), last['sha'], last['tree'], last['co']), compare)
 
@@ -116,7 +129,7 @@ class CheckAge:
             return False if self._print(repo, tip) == last['tree'] else searched()
         folder = self._folder(repo, name)
         if not folder: return commits()
-        now = self._once(('now', str(folder)), lambda: core.tree_fingerprint(self.root, folder, budget=min(4, self.deadline - time.monotonic())))
+        now = self._now(folder, last)
         if not now: return None
         if now[0] == last['tree']: return False
         same = now[1] == last['co']

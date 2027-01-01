@@ -174,6 +174,34 @@ class BranchTaskTests(unittest.TestCase):
             futures = [pool.submit(core.task_new, self.root, 'T-1', title) for title in ('first', 'second')]
             self.assertEqual(sum(future.exception() is None for future in futures), 1)
 
+    def saved_in_between(self, branch, after, status, start=None):
+        """The record of a new branch task when another terminal saves right after the step `after` of making it. `start` makes it; without one it is `session_task` itself."""
+        self.git('switch', '-qc', branch); original = getattr(core, after); saved = []
+        def and_another_save(root, task, *args, **kwargs):
+            result = original(root, task, *args, **kwargs)
+            if not saved: saved.append(task); core.claim(root, task, 'local'); core.remember(root, 'use Postgres', task_id=task); core.checkpoint(root, task, status, 'Repair the login test.', notes={'Do not redo': 'Polling: too slow'})
+            return result
+        with mock.patch.object(core, after, and_another_save): (start or (lambda: core.session_task(self.root, str(self.root))))()
+        self.assertEqual(len(saved), 1)
+        return core.task_read(self.root, saved[0], ['Next action', 'Handoff', 'Do not redo'])
+
+    def test_a_step_saved_while_the_task_is_being_made_is_not_written_over(self):
+        # Making a branch task takes the lock three times. Another terminal can save in between, and its words were gone although it had said that they are saved.
+        for branch, after, status, start in (('feature/new', 'task_new', 'in_progress', None), ('feature/claim', 'claim', 'in_progress', None), ('feature/blocked', 'claim', 'blocked', None),
+                                             ('feature/session', 'claim', 'review', self.hook), ('feature/remember', 'claim', 'in_progress', lambda: (os.chdir(self.root), core.remember(self.root, 'write in English')))):
+            with self.subTest(branch=branch):
+                record = self.saved_in_between(branch, after, status, start)
+                self.assertEqual((record['sections']['Next action'].strip(), record['meta']['status'], record['meta']['checkpoint_count']), ('Repair the login test.', status, '1'))
+                self.assertIn('Decision: use Postgres', record['sections']['Handoff']); self.assertIn('Polling: too slow', record['sections']['Do not redo'])
+
+    def test_a_note_saved_while_the_task_is_being_made_leaves_the_first_step_to_ws(self):
+        original = core.claim
+        def and_a_note(root, task, *args, **kwargs):
+            result = original(root, task, *args, **kwargs); core.remember(root, 'use Postgres', task_id=task); return result
+        with mock.patch.object(core, 'claim', and_a_note): task = core.session_task(self.root, str(self.root))
+        record = core.task_read(self.root, task, ['Next action', 'Handoff'])
+        self.assertEqual(record['sections']['Next action'].strip(), core.BRANCH_NEXT); self.assertIn('use Postgres', record['sections']['Handoff'])
+
     def test_relative_repo_reuses_record_and_invalid_cwd_is_rejected(self):
         core.task_new(self.root, 'T-1', 'existing', branch='feature/a', repo='.')
         self.assertEqual(core.session_task(self.root, str(self.root)), 'T-1')

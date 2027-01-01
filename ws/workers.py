@@ -24,7 +24,7 @@ def git(repo, *args, env_extra=None, binary=False, stdin=None):
 
 def prepare(root, task_id, scope, base='HEAD', apply=False, confirm=None):
     root = Path(root).resolve()
-    task = orchestration.brief_task(root, task_id)
+    task = orchestration.brief_task(root, task_id, same_files=False)
     meta = task['meta']; worker, token = core._claim_defaults(root, task_id, None, None)
     if task.get('conflicted') or meta.get('status') == 'done' or not token or meta.get('claimed_by') != worker or meta.get('claim_token') != token:
         raise core.WsError('Worker preparation needs a current local task claim; claim the task first.')

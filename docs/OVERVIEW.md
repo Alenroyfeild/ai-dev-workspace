@@ -138,7 +138,7 @@ Updating? `ws update` updates the ws software (a package install prints the `pip
 | | AI Dev Workspace | Manual HANDOFF.md | Built-in assistant memory | claude-mem | Beads |
 |---|---|---|---|---|---|
 | Works across different assistants | yes, measured Claude → Codex | yes, if each is told to read it | one assistant | several (Claude Code, Codex, Gemini, and others) | yes, through its CLI/MCP |
-| Plain files you can commit and share | yes, Markdown | yes, one file | per-machine local store | local store | yes, git-backed |
+| Plain files you can commit and share | yes, Markdown | yes, one file | local files; scope and sharing vary by client | local store | Dolt database; versioned sync, JSONL export |
 | Captures conversation decisions automatically | yes (Claude, Codex hooks) | no, written by hand at the end | when the model chooses to | yes | no, the agent files issues |
 | Task status, claims and dependencies | yes | yes, edited by hand | per tool (Claude Tasks, Codex goals) | no | yes |
 | Warns when memory may be stale | yes | no, relies on dates | not documented | not documented | not applicable |
@@ -168,7 +168,7 @@ not submitted, with no verified install command. See [plugin limits](ADVANCED.md
 
 ## FAQ
 
-**Claude Code and Codex already have memory. Why this?** Built-in memory belongs to one assistant on one machine, and the model decides what to keep. This keeps task state and decisions in files configured clients can read at session start, and it is measured: decisions given in Claude were followed by Codex in 5 of 5 runs.
+**Claude Code and Codex already have memory. Why this?** Claude Code and Codex can recall earlier work through their own memory systems. ws is for task state and decisions saved on purpose, in files that configured clients of different assistants can read at session start. The handoff is measured: decisions given in Claude were followed by Codex in 5 of 5 runs.
 
 **Is it another CLAUDE.md?** No. Rules files say how to work; this records what is happening: the current task, its next action, decisions, blockers and lessons, updated as you work and kept short.
 
